@@ -26,6 +26,12 @@ Local well records, subsurface logs, local atlas imports, camera images, room me
 5. Run `npm run check:cloudflare`. After authorization deploy with `npx wrangler deploy -c .wrangler.landform.json`. Verify `GET /api/v1/me` reports the expected login availability and `GET /api/v1/projects` rejects anonymous access. Exercise sign-in, save, a second account, removal, headset unpairing, sign-out and the anonymous map. A successful redirect alone cannot prove an OAuth login. To roll back, restore the prior Worker version while retaining the additive tables.
 6. Check [D1 limits](https://developers.cloudflare.com/d1/platform/limits/) and usage. The API caps a save at 16 MiB, scenes at 6 MiB, owned properties at 12 and additional members at 24. Polling is limited to active sessions. Each user writes presence about five times per minute, so measure write and read volume before expanding. No paid model, streaming server or extra object store is required.
 
+## Verify the shared session
+
+Run `npm run test:collaboration` from the repository root with [the Quest build prerequisites](quest.md#build-and-verify). The test bundles the Worker API, applies the migrations to a disposable Miniflare D1 database and uses two Chromium profiles with different viewport sizes. It opens the actual Quest Java room client on a host JVM. A local responder supplies fictional GitHub identities. The test uses private pipes for the headset transport. It does not use a live provider, access a public account or require a headset.
+
+An owner saves a map, the second account approves pairing from a phone viewport, and the headset starts with no access. The owner grants editor access and shares a web pin. The test checks that the Java client sees the aerial, peer and pin, shares a line back and clears the scene after removal. Validate the real provider and headset rendering separately.
+
 ## Client contract
 
 Requests use JSON under `/api/v1`. Web writes require the site's Origin and a secure HttpOnly cookie. Native calls use a short-lived bearer from pairing. A device can list projects, fetch scenes, join rooms and edit marks within its account role. Profile updates, access management, pairing approval, project saves and deletion require a browser session. See [the role matrix](workspace.md).

@@ -14,7 +14,29 @@ def generateDemo = tasks.register('generateLandformDemo', Exec) {
 }
 android.sourceSets.main.assets.srcDir(data)
 tasks.named('preBuild').configure { dependsOn generateDemo }
+configurations { hostJson }
 dependencies {
     testImplementation 'junit:junit:4.13.2'
-    testImplementation 'org.json:json:20240303'
+    def json = 'org.json:json:20240303'
+    testImplementation json
+    hostJson json
+}
+
+// Exercise the very same Java room state machine against the web build and Worker.
+// The transport stub and test identities never enter the Android package.
+def hostClasses = layout.buildDirectory.dir('host/room')
+def client = tasks.register('compileRoomProbe', JavaCompile) {
+    source fileTree('src/main/java') { include '**/LandformApi.java', '**/LandformRoom.java', '**/LandformScene.java' }
+    source new File(repo, 'tests/integration/RoomProbe.java')
+    classpath = configurations.hostJson
+    destinationDirectory = hostClasses
+    options.release.set(17)
+}
+tasks.register('verifyCollaboration', Exec) {
+    dependsOn client, generateDemo
+    workingDir repo
+    def cp = files(hostClasses, configurations.hostJson)
+    doFirst { environment 'LANDFORM_PROBE_CLASSPATH', cp.asPath }
+    environment 'LANDFORM_JAVA', new File(System.getProperty('java.home'), 'bin/java').absolutePath
+    commandLine 'node', '--test', 'tests/integration/collaboration.mjs'
 }

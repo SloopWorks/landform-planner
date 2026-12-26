@@ -81,10 +81,12 @@ export async function oauth(req: Request, env: Bindings, provider: typeof fetch)
     "user-agent": "SloopWorks-Landform",
   };
   // A GitHub App requests no repo permissions. Never store the provider bearer or return it to the device.
+  // Reject redirects as non-2xx responses. The deployed Workers compatibility
+  // date does not support fetch's "error" redirect mode.
   const token = await provider("https://github.com/login/oauth/access_token", {
     method: "POST",
     headers,
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(10000),
     body: new URLSearchParams({
       client_id,
@@ -99,7 +101,7 @@ export async function oauth(req: Request, env: Bindings, provider: typeof fetch)
   if (!access_token) return failed();
   const who = await provider("https://api.github.com/user", {
     headers: { ...headers, authorization: "Bearer " + access_token },
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(10000),
   });
   if (!who.ok) return failed();

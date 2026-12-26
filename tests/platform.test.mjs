@@ -53,7 +53,7 @@ function service(t) {
   const env = { DB: localD1(t), GITHUB_CLIENT_ID: "client", GITHUB_CLIENT_SECRET: "fixture" };
   let identity, challenge;
   async function provider(url, init) {
-    assert.equal(init.redirect, "error");
+    assert.equal(init.redirect, "manual");
     if (url === "https://github.com/login/oauth/access_token") {
       assert.equal(init.method, "POST");
       assert.equal(init.body.get("redirect_uri"), origin + "/api/v1/callback");

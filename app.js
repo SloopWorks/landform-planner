@@ -80,7 +80,7 @@
   const mobile = window.matchMedia("(max-width: 767px)");
   let farmSession = null;
   const state = {
-    site: offline?.site ?? farmSite ?? terrain.sample,
+    site: offline?.site ?? {...(farmSite ?? terrain.sample)},
     isSample: !(offline?.site?.dataset || farmSite),
     start: offline || farmSite ? null : { x: 311, y: 384 },
     grade: offline || farmSite ? 0 : -.5,
@@ -184,7 +184,8 @@
     return layers[state.mode === "manual" ? "manual" : state.inspectKind] ? state.plotPoint : null;
   }
 
-  let cachedSceneLines, studyDrainage = false;
+  let cachedSceneLines, studyDrainage = false, projectWorkspace, teamRoutes = [], teamCursor;
+  let currentStudy = state.site;
   function updateTerrainView() {
     // Keep the chosen terrain on Plan and Info. Never mix the unmodified
     // study with a modified drainage surface or fill a dry storm with paths.
@@ -204,7 +205,7 @@
     const trace = state.mode === "manual" && layers.manual ? state.trace : null;
     const designs = fieldWorkspace?.getRoutes(animated);
     if (!cachedSceneLines || cachedSceneLines.base !== state.overlays || cachedSceneLines.designs !== designs || cachedSceneLines.trace !== trace || cachedSceneLines.crossings !== crossings) {
-      const manual = [];
+      const manual = [...teamRoutes];
       if (trace) {
         manual.push({id:"manual",layer:"manual",points:trace.points,color:"#095ac6",width:2.8});
         if (trace.target) manual.push({id:"manual-target",layer:"manual",points:[trace.target],color:"#007266",marker:true});
@@ -456,6 +457,7 @@
     landscape?.map(map);
     graphics.mapFocus(map, landscape?.focus() ?? visibleProfilePoint());
     boundaryVertices?.render();
+    if (teamRoutes.length) window.LandformLandscape.plotRoom(map, state.setup ? [] : teamRoutes, state.magnification);
     updateTerrainView();
   }
 
@@ -530,12 +532,13 @@
   function openSample() {
     U.useDefault(false);
     exitPreview();
-    if (state.site.dataset === imported) {
+    if (state.site.dataset === imported && !state.site.privateProject) {
       const { site, start, grade, gradePreference, lineType, direction, bearing, destination } = state;
       farmSession = { site, start, grade, gradePreference, lineType, direction, bearing, destination };
     }
     state.loadId++;
-    state.site = terrain.sample;
+    if (state.site.privateProject) farmSession = null;
+    state.site = {...terrain.sample};
     state.isSample = true;
     state.setup = null;
     state.start = null;
@@ -560,7 +563,7 @@
     U.useDefault(false);
     exitPreview();
     state.loadId++;
-    Object.assign(state, farmSession ?? { site: farmSite, start: null, grade: 0, gradePreference: -.5, lineType: "level", direction: "both", bearing: 90, destination: null });
+    Object.assign(state, farmSession ?? { site: {...farmSite}, start: null, grade: 0, gradePreference: -.5, lineType: "level", direction: "both", bearing: 90, destination: null });
     state.isSample = false;
     state.setup = null;
     state.areaPoints = [];
@@ -640,6 +643,14 @@
   }
 
   function renderSite() {
+    if (currentStudy !== state.site) {
+      if ((currentStudy.privateProject && !state.site.privateProject) || currentStudy.dataset !== state.site.dataset ||
+          (!currentStudy.dataset && currentStudy.name !== state.site.name)) {
+        projectWorkspace?.siteChanged();
+        teamCursor = undefined;
+      }
+      currentStudy = state.site;
+    }
     const dataset = state.site.dataset;
     const overviewOnly = dataset?.planningAllowed === false;
     if (dataset !== displayedDataset) {
@@ -1695,7 +1706,7 @@
   const lastFieldKey = "landform-last-atlas-view";
   let restoreController, liveSelection;
   function saveViewport() {
-    if (offline || restoreController || state.setup) return;
+    if (offline || restoreController || state.setup || state.site.privateProject) return;
     const kind = state.site.dataset?.live ? "live" : state.site.dataset === imported ? "farm" : state.isSample ? "sample" : null;
     try {
       if (!kind) { localStorage.removeItem(lastFieldKey); return; }
@@ -1719,7 +1730,7 @@
         if (site.dataset.aerial?.startsWith("blob:")) URL.revokeObjectURL(site.dataset.aerial);
         input.signal.throwIfAborted();
       }
-      if (state.site.dataset === imported) {
+      if (state.site.dataset === imported && !state.site.privateProject) {
         const { site: originalSite, start, grade, gradePreference, lineType, direction, bearing, destination } = state;
         farmSession = { site: originalSite, start, grade, gradePreference, lineType, direction, bearing, destination };
       }
@@ -1801,7 +1812,7 @@
         datum: byId("dem-datum").value,
         name: file.name
       });
-      if (state.site.dataset === imported) {
+      if (state.site.dataset === imported && !state.site.privateProject) {
         const { site, start, grade, gradePreference, lineType, direction, bearing, destination } = state;
         farmSession = { site, start, grade, gradePreference, lineType, direction, bearing, destination };
       }
@@ -1904,6 +1915,103 @@
   computeLine();
   recomputePlan(true);
   resetViewport();
+  const workspaceLink = /^#(?:project=|pair(?:=|$)|workspace$)/.test(location.hash) || new URLSearchParams(location.search).has("signin");
+  if (!offline && landscape && /^https?:$/.test(location.protocol)) {
+    const pointAt = ([x,y]) => {
+      const z = terrain.ground(x,y,state.site.dataset);
+      if (Number.isFinite(z) && !terrain.inGap(x,y,state.site.dataset)) return [x,y,z];
+    };
+    map.addEventListener("pointermove", event => {
+      if (!teamSession || state.view !== "map" || state.setup) return;
+      const p = mapPointFromEvent(map,event);
+      teamCursor = p && terrain.inside(p.x,p.y,state.site.boundary) ? pointAt([p.x,p.y]) : undefined;
+    });
+    let teamSession = false;
+    projectWorkspace = window.LandformLandscape.connectWorkspace({
+      site: () => state.site, bundled: imported, transform: window.LandformIO.transform,
+      capture(){
+        if (state.setup || state.tool) throw Error("Finish drawing or close the active tool before saving.");
+        if (planFrame) { cancelAnimationFrame(planFrame); planFrame = 0; recomputePlan(); }
+        const {mode,grade,gradePreference,bearing,start,destination,lineType,direction} = state;
+        return {...landscape.projectInput(), settings:{...planSettings}, layers:{...layers,...planBeforeLandscape},
+          surface:state.terrainSurface, interval:state.interval, terrain:state.view === "terrain",
+          exaggeration:Number(byId("exaggeration").value), field:fieldWorkspace.projectField(),
+          line:{mode,grade,gradePreference,bearing,start,destination,lineType,direction}};
+      },
+      saved(){
+        state.site.privateProject = true;
+        farmSession = null;
+      },
+      apply(site,saved){
+        cancelRestore();
+        exitPreview();
+        cancelAnimationFrame(planFrame);
+        planFrame = 0;
+        fieldWorkspace.cancelDraw();
+        setTool("");
+        farmSession = null;
+        planBeforeLandscape = null;
+        currentStudy = site;
+        teamCursor = undefined;
+        state.loadId++;
+        Object.assign(state, saved.line, {site,isSample:!site.dataset,terrainSurface:saved.surface,
+          setup:null, areaPoints:[],trace:null,reference:null,plotPoint:null,previousAtlasMarkKey:null});
+        Object.assign(planSettings,saved.settings);
+        for (const [id,key] of Object.entries(planFields)) byId(id).value = planSettings[key];
+        for (const key of Object.keys(layers)) {
+          if (typeof saved.layers[key] === "boolean") layers[key] = saved.layers[key];
+          byId("layer-"+key).checked = layers[key];
+        }
+        byId("plan-interval").value = saved.interval;
+        byId("exaggeration").value = saved.exaggeration;
+        setView("map");
+        renderSite();
+        planBearingLabel();
+        resetViewport();
+        setMode(saved.line.mode);
+        computeLine();
+        recomputePlan(true);
+        if (saved.terrain) setView("terrain");
+        announce("Opened " + site.name + ".");
+      },
+      units(value){ U.setMetric(value === "metric"); },
+      reset(){
+        if (!state.site.privateProject) return;
+        farmSession = null;
+        fieldWorkspace.cancelDraw();
+        currentStudy = farmSite ?? terrain.sample;
+        if (farmSite) openFarm(); else openSample();
+      },
+      display(routes,active){
+        teamSession = active;
+        if (!active) teamCursor = undefined;
+        if (JSON.stringify(teamRoutes) === JSON.stringify(routes)) return;
+        teamRoutes = routes;
+        cachedSceneLines = undefined;
+        window.LandformLandscape.plotRoom(map,teamRoutes,state.magnification);
+        updateTerrainView();
+      },
+      draw(kind){
+        return new Promise((resolve,reject) => {
+          fieldWorkspace.draw({
+            label:kind === "pin" ? "Place a shared pin" : "Draw a shared line",
+            min:kind === "pin" ? 1 : 2, max:kind === "pin" ? 1 : 256,
+            onDone(points){
+              const placed = points.map(pointAt);
+              if (placed.some(p => !p)) reject(Error("A point is missing elevation. Choose a new position."));
+              else resolve(placed);
+            },
+            onCancel:() => resolve([])
+          });
+        });
+      },
+      focus([x,y]){
+        if (state.view === "terrain") terrainView?.focusAt?.([x,y]);
+        else { setMapCenter(x,y); updateViewport(); }
+      },
+      cursor: () => state.view === "map" ? teamCursor : undefined
+    });
+  }
   // A dock can resize the atlas without resizing the browser window.
   const mapResize = new ResizeObserver(() => {
     if (state.view === "map" && !workspace.hidden) updateViewport();
@@ -1918,5 +2026,5 @@
       setView("terrain");
       landscape.open(location.hash.slice(1));
     }, { once: true });
-  } else if (!offline) void restoreViewport();
+  } else if (!offline && !workspaceLink) void restoreViewport();
 })();

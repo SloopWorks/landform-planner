@@ -1,6 +1,8 @@
-import type { ARPath, ARPoint } from "./ar-contract.ts";
+import type { ARLayer, ARPath, ARPoint } from "./ar-contract.ts";
 import type { XY } from "./types.ts";
 import type { Transform } from "./model.ts";
+import type { ARExtras } from "./ar-layers.ts";
+import type { ViewState } from "./view.ts";
 
 export const mPerFt = 0.3048,
   rad = Math.PI / 180;
@@ -161,4 +163,41 @@ export function viewpoint(line: ARPath, sample: Sample, span: number) {
   const origin = choices[0] ?? t;
   const lift = Math.max(5.25, distance(origin, t) * 0.44);
   return { origin, lift, ...look(raise(origin, lift), t) };
+}
+
+// Field AR and saved scenes must nominate the same physical locations.
+export function surveyFrame(view: ViewState, extras: ARExtras) {
+  const { dataset } = view.site;
+  const width = dataset?.width ?? 1200,
+    height = dataset?.height ?? 720;
+  const sample: Sample = (x, y) => {
+    if (!(x >= 0 && y >= 0 && x <= width && y <= height) || (!dataset && extras.inGap?.(x, y))) return;
+    const z = view.ground(x, y, dataset);
+    if (Number.isFinite(z)) return [x, y, z];
+  };
+  return { width, height, sample };
+}
+export const routes = ["keylines", "manual", "graded", "guides", "transects", "design", "boundary"];
+export const defaultLayers = ["keylines", "guides", "boundary", "manual"];
+export function routePaths(layers: ARLayer[]) {
+  return routes.flatMap((id) => layers.find((l) => l.id === id)?.paths ?? []);
+}
+export function initialView(
+  layers: ARLayer[],
+  selected: string | null | undefined,
+  sample: Sample,
+  span: number,
+) {
+  const paths = routePaths(layers);
+  const first =
+    paths.find((p) => p.id === selected) ?? paths[0] ?? layers.find((l) => l.paths.length)?.paths[0];
+  if (!first) return;
+  const preview = viewpoint(first, sample, span);
+  const aim = along(first, 0.5);
+  // Suggest a short baseline in the same direction as the overview.
+  const d = distance(preview.origin, aim);
+  const [ax, ay] = mix(aim, preview.origin, d > 50 ? 50 / d : 1);
+  const a = sample(ax, ay) ?? preview.origin;
+  const b = sample(aim[0], aim[1]) ?? first.points[0];
+  return { paths, first, preview, a, b };
 }

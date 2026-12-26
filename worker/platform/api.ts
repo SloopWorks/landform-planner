@@ -1,0 +1,47 @@
+import { authenticate, identity, oauth } from "./auth.ts";
+import { projects } from "./projects.ts";
+import { Problem, check, reply, throttle } from "./http.ts";
+import type { Bindings } from "./http.ts";
+
+export async function handlePlatform(req: Request, env: Bindings, provider: typeof fetch = fetch) {
+  try {
+    const url = new URL(req.url),
+      path = url.pathname.slice("/api/v1/".length);
+    const route = req.method + " " + path;
+    if (route === "GET login" || route === "GET callback") {
+      await throttle(env.IDENTITY_RATE, "oauth:" + (req.headers.get("CF-Connecting-IP") || "local"));
+      return await oauth(req, env, provider);
+    }
+    const origin = req.headers.get("Origin"),
+      bearer = req.headers.has("Authorization");
+    check(!origin || origin === url.origin, 403, "Open the planner directly.");
+    const device = route === "POST pair/start" || route === "POST pair/poll";
+    if (req.method !== "GET") {
+      check(bearer || device || origin === url.origin, 403, "Only same-origin requests can change projects.");
+      check(
+        !req.body || req.headers.get("Content-Type")?.split(";")[0] === "application/json",
+        415,
+        "Expected JSON.",
+      );
+    }
+    const session = device ? null : await authenticate(req, env);
+    if (session && req.method !== "GET") await throttle(env.WRITE_RATE, "write:" + session.id);
+    const response = await identity(req, env, route, session);
+    if (response) return response;
+    check(session, 401, "Sign in to open a project.");
+    return await projects(req, env.DB, session, path.split("/"));
+  } catch (e) {
+    if (e instanceof Problem) return reply({ message: e.message }, e.status);
+    return reply({ message: "The project service is unavailable. Please try again." }, 503);
+  }
+}
+
+// Expiry is enforced on reads. This housekeeping job also removes abandoned
+// pointers and credentials when a property has no further visitors.
+export async function expireSessions(env: Bindings, now = Date.now()) {
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM presence WHERE expires<=?").bind(now),
+    env.DB.prepare("DELETE FROM pairing WHERE expires<=?").bind(now),
+    env.DB.prepare("DELETE FROM sessions WHERE expires<=?").bind(now),
+  ]);
+}

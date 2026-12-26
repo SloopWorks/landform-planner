@@ -520,7 +520,7 @@ window.LandformEarthworks = (() => {
       if (grade) doGrade();
       if (pond) doPond();
       try {
-        localStorage.setItem(cacheKey, JSON.stringify(brushes));
+        if (!site.privateProject) localStorage.setItem(cacheKey, JSON.stringify(brushes));
       } catch {}
     }
     function customElevation(g, compute) {
@@ -2173,15 +2173,14 @@ window.LandformEarthworks = (() => {
     let stateKey = "",
       lastSaved = "",
       restoring = false;
-    function saveWork() {
-      if (!stateKey || restoring) return;
+    function projectField() {
       const controls = Object.fromEntries(
         storedControls.map((c) => [c.key, c.read()]),
       );
       // Other workbenches save through the same routine during a seek. Store
       // the last complete storm settings together while the form has a draft.
       Object.assign(controls, committedStormControls);
-      const json = JSON.stringify({
+      return {
         controls,
         gradeEdits,
         split,
@@ -2194,7 +2193,11 @@ window.LandformEarthworks = (() => {
         rainPoint,
         graded: Boolean(grade),
         traced: Boolean(water),
-      });
+      };
+    }
+    function saveWork() {
+      if (!stateKey || restoring || site?.privateProject) return;
+      const json = JSON.stringify(projectField());
       if (lastSaved === json) return;
       try {
         localStorage.setItem(stateKey, json);
@@ -2238,7 +2241,7 @@ window.LandformEarthworks = (() => {
       brushes = [];
       stateKey = api.storageKey("earthworks");
       try {
-        lastSaved = localStorage.getItem(stateKey) || "";
+        lastSaved = site.privateProject ? JSON.stringify(site.projectField || {}) : localStorage.getItem(stateKey) || "";
       } catch {
         lastSaved = "";
       }
@@ -2303,7 +2306,7 @@ window.LandformEarthworks = (() => {
           site.boundary,
         ]);
       try {
-        const stored = JSON.parse(localStorage.getItem(cacheKey) || "[]");
+        const stored = site.privateProject ? saved.brushes || [] : JSON.parse(localStorage.getItem(cacheKey) || "[]");
         brushes = stored
           .filter(
             (b) =>
@@ -2359,6 +2362,7 @@ window.LandformEarthworks = (() => {
     });
     return {
       refresh,
+      projectField: () => ({...projectField(), brushes}),
       baseGrid,
       activate(id) {
         active = id;

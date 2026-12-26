@@ -53,7 +53,8 @@ export function subControls(api: Controls) {
     const sub = state().sub;
     sub.logs = logs;
     try {
-      localStorage.setItem(api.storage(), JSON.stringify(logs));
+      if (state().site.privateProject) text += " Export logs before closing this property. They stay on this device.";
+      else localStorage.setItem(api.storage(), JSON.stringify(logs));
     } catch {
       text += " Device storage is unavailable. Export to keep your logs.";
     }

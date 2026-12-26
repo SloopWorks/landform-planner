@@ -1,0 +1,159 @@
+import { drawable, fineSurvey } from "../shared/survey.ts";
+import type { Dataset } from "./model.ts";
+import type { Scene } from "../shared/project.ts";
+import type { ARLayer, ARPoint } from "./ar-contract.ts";
+import { arLayers, type ARExtras } from "./ar-layers.ts";
+import { defaultLayers, distance, initialView, mPerFt, surveyFrame } from "./ar-math.ts";
+import { bounds } from "./model.ts";
+import type { ViewState } from "./view.ts";
+
+// Store complete layers. Never join segments across data gaps or silently
+// simplify an alignment to fit additional context in the headset's budget.
+function prioritize(layers: ARLayer[], preferred: string[]) {
+  const order = new Set([
+    "manual",
+    "design",
+    "edits",
+    "marks",
+    "boundary",
+    "keylines",
+    ...preferred,
+    "guides",
+    "contours",
+    "flow",
+    "graded",
+    "transects",
+    "checks",
+    "soil",
+    "roads",
+    "buildings",
+    "atlas-usgs3dhp",
+    "atlas-nwi",
+    "atlas-parcels",
+    ...layers.map((l) => l.id),
+  ]);
+  const kept: ARLayer[] = [];
+  let segments = 0,
+    pins = 0;
+  for (const id of order) {
+    const layer = layers.find((l) => l.id === id);
+    if (!layer) continue;
+    const count = layer.paths.reduce((n, path) => n + path.points.length - 1, 0);
+    if (count + segments > 30000 || pins + layer.pins.length > 300) continue;
+    kept.push(layer);
+    segments += count;
+    pins += layer.pins.length;
+    if (kept.length === 64) break;
+  }
+  return kept;
+}
+
+// Millifeet avoid sending long interpolation tails. This is a transport
+// precision only, independent of the survey's actual resolution or accuracy.
+const rounded = (n: number) => Math.round(n * 1000) / 1000;
+const point = ([x, y, z]: ARPoint): ARPoint => [rounded(x), rounded(y), rounded(z)];
+
+/** Mask the closest display vertices to every missing source cell. Include the
+ * one-cell interpolation footprint even if a small hole fell between samples. */
+function retainGaps(d: Dataset | undefined, z: Scene["elevations"], cols: number, rows: number) {
+  if (!d) return;
+  const grid = d as Dataset & { elevations?: ArrayLike<number>; columns: number; noData?: number };
+  if (!grid.elevations) return;
+  const sx = ((cols - 1) * d.spacing) / d.width,
+    sy = ((rows - 1) * d.spacing) / d.height;
+  for (let n = 0; n < grid.elevations.length; n++) {
+    const h = grid.elevations[n];
+    if (Number.isFinite(h) && h !== (grid.noData ?? -32768)) continue;
+    const x = (n % grid.columns) + 0.5,
+      y = Math.floor(n / grid.columns) + 0.5;
+    const x1 = Math.min(cols - 1, Math.round((x + 1) * sx)),
+      y1 = Math.min(rows - 1, Math.round((y + 1) * sy));
+    for (let j = Math.max(0, Math.round((y - 1) * sy)); j <= y1; j++)
+      for (let i = Math.max(0, Math.round((x - 1) * sx)); i <= x1; i++) z[j * cols + i] = null;
+  }
+}
+
+/** Produce the same portable view for web projects and the public offline demo. */
+export function buildScene(
+  view: ViewState,
+  extras: ARExtras,
+  image?: string,
+  preferred = defaultLayers,
+): Scene {
+  const { boundary, name } = view.site;
+  const { width, height, sample } = surveyFrame(view, extras);
+  // Row-major, NW first. Sample both endpoints so UVs land on the same
+  // projected bounds as the aerial. Keep a missing DEM value as null.
+  const size = (n: number) => Math.max(2, Math.round((192 * n) / Math.max(width, height)) + 1);
+  const cols = size(width),
+    rows = size(height);
+  const elevations: Scene["elevations"] = [];
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const p = sample(width * (i / (cols - 1)), height * (j / (rows - 1)));
+      elevations.push(p ? rounded(p[2]) : null);
+    }
+  }
+  const d = view.site.dataset;
+  retainGaps(d, elevations, cols, rows);
+  if (!drawable(elevations, cols))
+    throw Error("This study has no usable terrain quads. Try a smaller survey.");
+  const bundled = !!d && !d.live && !d.localImport && d.crs === "EPSG:6543" && d.planningAllowed !== false;
+  const fieldEligible = bundled || (!!d && fineSurvey(d));
+  const terrainNote = !d
+    ? "Simulated terrain"
+    : bundled
+      ? "NC LiDAR · 3.125 ft grid"
+      : (d.localImport ? "Imported grid · unverified" : d.source?.name || "Elevation overview").slice(
+          0,
+          150,
+        ) +
+        " · " +
+        Number(d.spacing.toFixed(2)) +
+        " ft grid";
+  // Exclude device-only evidence before extracting any layer, including derived proposals.
+  // Hiding a layer is insufficient because the headset can enable it independently.
+  const atlas = view.atlas;
+  const published = Object.fromEntries(
+    Object.entries(atlas.layers).filter(
+      ([id]) => atlas.origin[id] === "live" || atlas.origin[id] === "sample",
+    ),
+  );
+  const all = arLayers(
+    {
+      ...view,
+      sub: { ...view.sub, logs: [] },
+      gw: { ...view.gw, local: [], located: (view.gw?.located ?? []).filter((w) => w.source !== "local") },
+      atlas: { ...atlas, layers: published },
+    },
+    extras,
+  );
+  const box = bounds(boundary);
+  const initial = initialView(all, extras.selected, sample, Math.max(box.width, box.height));
+  const layers = prioritize(all, preferred);
+  for (const layer of layers) {
+    for (const path of layer.paths) path.points = path.points.map(point);
+    for (const pin of layer.pins) pin.point = point(pin.point);
+  }
+  const scene: Scene = {
+    schemaVersion: 1,
+    fieldEligible,
+    terrainNote,
+    name,
+    width,
+    height,
+    boundary,
+    cols,
+    rows,
+    elevations,
+    layers,
+    defaultLayers: layers.filter((l) => preferred.includes(l.id)).map((l) => l.id),
+  };
+  if (initial && fieldEligible) {
+    const a = point(initial.a),
+      b = point(initial.b);
+    if (distance(a, b) * mPerFt >= 3) scene.flags = [a, b];
+  }
+  if (image) scene.image = image;
+  return scene;
+}

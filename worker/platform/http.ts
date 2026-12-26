@@ -1,0 +1,83 @@
+import type { D1Database } from "@cloudflare/workers-types";
+import type { Profile } from "../../shared/project.ts";
+import type { ZodType } from "zod";
+
+type Limiter = {
+  limit(params: { key: string }): Promise<{ success: boolean }>;
+};
+export interface Bindings {
+  DB: D1Database;
+  IDENTITY_RATE?: Limiter;
+  WRITE_RATE?: Limiter;
+  GITHUB_CLIENT_ID?: string;
+  GITHUB_CLIENT_SECRET?: string;
+}
+export interface Session extends Profile {
+  digest: string;
+  kind: "web" | "quest";
+}
+export class Problem extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+export function check(
+  test: unknown,
+  status = 400,
+  message = "Check the submitted information.",
+): asserts test {
+  if (!test) throw new Problem(status, message);
+}
+export const headers = {
+  "cache-control": "private, no-store",
+  "referrer-policy": "no-referrer",
+  "x-content-type-options": "nosniff",
+  "cross-origin-resource-policy": "same-origin",
+};
+export function reply(data: unknown, status = 200, cookie?: string) {
+  const h = new Headers(headers);
+  if (cookie) h.append("Set-Cookie", cookie);
+  return Response.json(data, { headers: h, status });
+}
+export function redirect(to: string, ...cookies: string[]) {
+  const h = new Headers({ ...headers, location: to });
+  for (const c of cookies) h.append("Set-Cookie", c);
+  return new Response(null, { status: 303, headers: h });
+}
+export async function throttle(limiter: Limiter | undefined, key: string) {
+  if (limiter) check((await limiter.limit({ key })).success, 429, "Please wait a minute and try again.");
+}
+export function parse<T>(schema: ZodType<T>, value: unknown): T {
+  const result = schema.safeParse(value);
+  check(result.success, 400, "Check the data and its size. Reload if your planner is out of date.");
+  return result.data;
+}
+export async function read(req: Request, max = 65536): Promise<unknown> {
+  const reader = req.body?.getReader();
+  const big = "The study is too large. Try a smaller boundary.";
+  check(Number(req.headers.get("content-length") || 0) <= max, 413, big);
+  if (!reader) return {};
+  let size = 0,
+    body = "";
+  const decoder = new TextDecoder();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > max) {
+      await reader.cancel();
+      throw new Problem(413, big);
+    }
+    body += decoder.decode(value, { stream: true });
+  }
+  try {
+    return JSON.parse(body + decoder.decode());
+  } catch {
+    throw new Problem(400, "Expected JSON.");
+  }
+}
+export const idPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+export const colorPattern = /^#[0-9a-f]{6}$/i;
+export const handlePattern = /^[a-z0-9-]{1,39}$/i;

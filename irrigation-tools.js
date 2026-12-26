@@ -1187,9 +1187,9 @@ window.LandformIrrigation = (() => {
     function restoreField() {
       storedState={};saveProblem={};
       for(const id of ids){
-        const key=api.storageKey?.("irrigation-v1-"+id); if(!key)continue;
+        const key=api.storageKey?.("irrigation-v1-"+id);
         try{
-          const item=JSON.parse(localStorage.getItem(key)||"null");
+          const item=site.privateProject ? site.projectField?.irrigation?.[id] : key ? JSON.parse(localStorage.getItem(key)||"null") : null;
           if ([1,2,3].includes(item?.version)) {
             for(const [k,v] of Object.entries(config[id])){
               const value=item.params?.[k];
@@ -1659,7 +1659,9 @@ window.LandformIrrigation = (() => {
       if (active) render(active);
     }
     U.subscribe(()=>{if(active && site) render(active);});
-    return {refresh,activate(id){
+    return {refresh,
+      projectField: () => Object.fromEntries(ids.map(id => [id, JSON.parse(persisted(id))])),
+      activate(id){
       if (active && active !== id) {
         api.timeline?.hide(active);
         updatePlayButton(active, false);

@@ -9,7 +9,7 @@ export interface Dataset {
   live?: boolean;
   planningAllowed?: boolean;
   aerial?: string;
-  source?: { name?: string };
+  source?: { name?: string; class?: string; nativeSpacing?:number|null; effectiveSpacing?:number|null };
   referenceFrame?: number[];
   extent?: number[];
   address?: XY;
@@ -17,6 +17,8 @@ export interface Dataset {
   localImport?: boolean;
 }
 export interface Site {
+  privateProject?: boolean;
+  projectEdits?: Edits;
   name: string;
   boundary: Ring;
   dataset?: Dataset;

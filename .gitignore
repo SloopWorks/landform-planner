@@ -22,3 +22,15 @@ dist/
 *.p12
 *.key
 .npmrc
+
+# Android tools, developer credentials, and private deployment bindings
+.gradle/
+.cxx/
+.idea/
+local.properties
+*.jks
+*.keystore
+*.apk
+*.aab
+/quest/**/build/
+.wrangler.landform.json

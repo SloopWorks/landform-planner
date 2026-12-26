@@ -1,3 +1,4 @@
+import { handlePlatform, expireSessions } from "./platform/api.ts";
 import videoSizes from "./tour-sizes.json" with { type: "json" };
 import { tourVideo } from "./tour.mjs";
 import { searchLocation } from "./geocode.mjs";
@@ -45,6 +46,7 @@ function frameFrom(params, minimumCell) {
 async function serve(request, env, ctx) {
   const url = new URL(request.url);
   const path = url.pathname;
+  if (path.startsWith("/api/v1/")) return handlePlatform(request, env);
   if (Object.hasOwn(videoSizes, path) && (request.method === "GET" || request.method === "HEAD")) {
     return tourVideo(request, env.ASSETS, videoSizes[path]);
   }
@@ -91,6 +93,7 @@ async function serve(request, env, ctx) {
 }
 
 export default {
+  async scheduled(_event, env) { await expireSessions(env); },
   async fetch(request, env, ctx) {
     try {
       return await serve(request, env, ctx);

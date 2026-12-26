@@ -4,7 +4,10 @@ import type { ARPath, ARLayer } from "./ar-contract.ts";
 import { arLayers, type ARExtras } from "./ar-layers.ts";
 import { imageAsset, readImage, chooseLayers } from "./ar-surfaces.ts";
 import {
-  along,
+  routes,
+  defaultLayers,
+  routePaths,
+  initialView,
   bearing,
   clamp,
   corrected,
@@ -13,8 +16,6 @@ import {
   locate,
   look,
   mPerFt,
-  mix,
-  distance,
   nearestOnPath,
   rad,
   raise,
@@ -23,7 +24,7 @@ import {
   wrap,
   type Camera,
   type Pose,
-  type Sample,
+  surveyFrame,
 } from "./ar-math.ts";
 import { createDrawing, size, fallback, type Drawing } from "./ar-render.ts";
 import { compass, tags, direction } from "./ar-hud.ts";
@@ -35,36 +36,27 @@ import { drawLocator } from "./ar-map.ts";
 import { startXR, xrAvailable } from "./ar-xr.ts";
 
 export type ARInputs = ARExtras & { designSurface?: HTMLCanvasElement | null };
-const routes = ["keylines", "manual", "graded", "guides", "transects", "design", "boundary"];
-const defaultLayers = ["keylines", "guides", "boundary", "manual"];
 const panels = { flags: "Align with flags", layers: "Layers", view: "View settings", spatial: "Spatial AR" };
 
 export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => void) {
   let v = state();
   const { site, u } = v,
     { dataset } = site;
-  const width = dataset?.width ?? 1200,
-    height = dataset?.height ?? 720;
+  const { width, height, sample } = surveyFrame(v, inputs);
   const box = bounds(site.boundary),
     span = Math.max(box.width, box.height);
-  const sample: Sample = (x, y) => {
-    if (!(x >= 0 && y >= 0 && x <= width && y <= height) || (!dataset && inputs.inGap?.(x, y))) return;
-    const z = v.ground(x, y, dataset);
-    if (Number.isFinite(z)) return [x, y, z];
-  };
   const fmt = (n: number) => u.format(n, "ft", 0);
   let layers = arLayers(v, inputs);
   const enabled = new Set(defaultLayers);
-  const list = () => routes.flatMap((id) => layers.find((l) => l.id === id)?.paths ?? []);
-  let paths = list();
-  const first =
-    paths.find((p) => p.id === inputs.selected) ?? paths[0] ?? layers.find((l) => l.paths.length)?.paths[0];
-  if (!first) {
+  const initial = initialView(layers, inputs.selected, sample, span);
+  if (!initial) {
     window.alert(
       "This study has no lines on usable terrain. Check the elevation coverage or open another study.",
     );
     return;
   }
+  const { first, a, b } = initial;
+  let paths = initial.paths;
   let selected = first,
     active: ARLayer[] = [],
     focus: ARPath | undefined;
@@ -93,7 +85,7 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
   get("site").textContent = site.name;
   const credit = document.getElementById("map-credit")?.textContent;
   get("credit").textContent = credit || dataset?.source?.name || "";
-  let preview = viewpoint(first, sample, span);
+  let preview = initial.preview;
   let base: HTMLImageElement | undefined, tint: TexImageSource | undefined, drawing: Drawing | undefined;
   let closed = false,
     request = 0,
@@ -107,12 +99,7 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
   const phone = createPhone(video, update);
   const live = () => phone.state().camera === "live";
   const capturing = () => live() || phone.state().camera === "starting";
-  const aim = along(first, 0.5);
-  // Suggest a short baseline in the same direction as the overview.
-  const d = distance(preview.origin, aim);
-  const [ax, ay] = mix(aim, preview.origin, d > 50 ? 50 / d : 1);
-  const a = sample(ax, ay) ?? preview.origin;
-  const marks = stations(root, v, sample, a, sample(aim[0], aim[1]) ?? first.points[0], () => {
+  const marks = stations(root, v, sample, a, b, () => {
     if (registration !== "gps") reset();
     invalidate();
   });
@@ -248,7 +235,7 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
     if (closed) return;
     v = state();
     layers = arLayers(v, inputs);
-    paths = list();
+    paths = routePaths(layers);
     selected = paths.find((p) => p.id === selected.id) ?? paths[0] ?? selected;
     rebuildRoutes();
     configure();

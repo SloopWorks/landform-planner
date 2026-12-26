@@ -1,0 +1,715 @@
+import type { Profile, ProjectSummary, Room } from "../shared/project.ts";
+import { projectPath, request, roomLink, WorkspaceError } from "./workspace-client.ts";
+import type { Me, Member, Project, WorkspaceBridge } from "./workspace-client.ts";
+import * as ui from "./workspace-ui.ts";
+
+/** Reserved fragments are invitations, never authorization or a request to approve a device. */
+function readIntent() {
+  const url = new URL(location.href);
+  const params = new URLSearchParams(url.hash.slice(1));
+  const done = url.searchParams.get("signin") === "done";
+  const failed = url.searchParams.get("signin") === "failed";
+  const candidate = params.get("project") || "";
+  const project = /^[a-z0-9-]{1,64}$/i.test(candidate) ? candidate : "";
+  // A link must never choose which headset receives access.
+  const pair = params.has("pair");
+  const open = done || failed || params.has("workspace") || pair || !!project;
+  if (open) {
+    url.searchParams.delete("signin");
+    url.hash = "";
+    history.replaceState(history.state, "", url);
+  }
+  return { open, done, failed, project, pair };
+}
+
+const denied = (error: unknown) => error instanceof WorkspaceError && [401, 403, 404].includes(error.status);
+const message = (error: unknown) =>
+  error instanceof Error && !(error instanceof TypeError) && error.name !== "TimeoutError"
+    ? error.message
+    : "Unable to reach the project service. Check your connection and retry.";
+const codeValue = (code: string) => code.replace(/[\s-]/g, "").toUpperCase();
+const field = (form: HTMLFormElement, key: string) => String(new FormData(form).get(key) || "").trim();
+
+function confirmAction(title: string, detail: string, label: string, destructive = false) {
+  const prompt = document.createElement("dialog");
+  prompt.className = "wp wp-confirm";
+  prompt.setAttribute("aria-labelledby", "wp-confirm-title");
+  prompt.innerHTML = `<div class="wp-body"><h3 id="wp-confirm-title"></h3>${ui.confirmAction(detail, label, destructive)}</div>`;
+  prompt.querySelector("h3")!.textContent = title;
+  document.body.append(prompt);
+  return new Promise<boolean>((resolve) => {
+    prompt.onclick = (e) => {
+      const action = (e.target as Element).closest<HTMLElement>("[data-wp]")?.dataset.wp;
+      if (action) prompt.close(action);
+    };
+    prompt.onclose = () => {
+      prompt.remove();
+      resolve(prompt.returnValue === "confirm");
+    };
+    prompt.showModal();
+    if (destructive) prompt.querySelector<HTMLButtonElement>('[data-wp="cancel"]')?.focus();
+  });
+}
+
+export function mountWorkspace(bridge: WorkspaceBridge) {
+  const trigger = document.querySelector<HTMLButtonElement>("#project-workspace");
+  if (!trigger || !/^https?:$/.test(location.protocol)) return { siteChanged() {} };
+  const button = trigger;
+  const panel = document.createElement("dialog");
+  panel.className = "wp wp-drawer";
+  panel.setAttribute("aria-labelledby", "wp-title");
+  panel.innerHTML = `<div class="wp-heading"></div><div class="wp-status" role="status" hidden></div><div class="wp-body"></div>`;
+  document.body.append(panel);
+  const head = panel.querySelector<HTMLElement>(".wp-heading")!;
+  const status = panel.querySelector<HTMLElement>(".wp-status")!;
+  const body = panel.querySelector<HTMLElement>(".wp-body")!;
+  const bar = document.createElement("div");
+  bar.className = "wp-bar";
+  bar.hidden = true;
+  bar.innerHTML = `<button type="button" data-wp="session" aria-haspopup="dialog"></button><button type="button" data-wp="leave">Leave</button>`;
+  document.querySelector(".site-header")?.append(bar);
+
+  let me: Me = { user: null, loginEnabled: false };
+  let projects: ProjectSummary[] = [];
+  let active: Project | undefined;
+  let members: Member[] = [];
+  let channel: ReturnType<typeof roomLink> | undefined;
+  let room: Room | null = null;
+  let offline = false;
+  let screen = "";
+  let shareBack = "home";
+  let busy = false;
+  let waiting = false;
+  let changed = false;
+  let drawing = false;
+  let generation = 0;
+  let intent = readIntent();
+  const callbackDeadline = intent.done ? Date.now() + 15000 : 0;
+  let eager = true;
+  const contents = new WeakMap<HTMLElement, string>();
+  const auth = typeof BroadcastChannel === "function" ? new BroadcastChannel("landform-account") : null;
+
+  function notice(text = "", error = false) {
+    status.textContent = text;
+    status.hidden = !text;
+    status.classList.toggle("wp-warning", error);
+  }
+  function show(next: string, title: string, html: string, back = "home") {
+    screen = next;
+    changed = false;
+    head.innerHTML = ui.heading(title, back, next === "home" ? me.user : null);
+    body.innerHTML = html;
+    body.scrollTop = 0;
+    notice();
+    if (!panel.open) panel.showModal();
+    head.querySelector("h2")?.focus({ preventScroll: true });
+    ui.preview(body.querySelector("canvas"));
+  }
+  function home() {
+    const goal = intent.pair ? "pair" : intent.project ? "open" : "";
+    show(
+      "home",
+      "Projects",
+      (goal ? "" : ui.study(bridge.name(), active?.project)) +
+        (me.user ? ui.library(projects, active, !!channel) : ui.signIn(me.loginEnabled, goal)),
+      "",
+    );
+  }
+  function profile() {
+    if (me.user) show("profile", "Profile", ui.profile(me.user));
+  }
+  function pair() {
+    if (me.user) show("pair", "Pair headset", ui.pairing(me.user), "profile");
+  }
+  function updateTrigger() {
+    button.innerHTML = ui.launch(me.user);
+    button.title = me.user ? `Projects and account · @${me.user.handle}` : "Projects and account";
+    button.hidden = false;
+  }
+  function leave(notify = true) {
+    channel?.leave(notify);
+    if (channel) bridge.showRoom(null);
+    channel = undefined;
+    room = null;
+    offline = false;
+    bar.hidden = true;
+    bar.firstElementChild!.replaceChildren();
+  }
+  function clearProject(reset = false, notify = true) {
+    leave(notify);
+    active = undefined;
+    members = [];
+    if (reset) bridge.reset();
+  }
+  function identify(next: Me) {
+    if (me.user && me.user.id !== next.user?.id) {
+      clearProject(true, false);
+      projects = [];
+      document.querySelector<HTMLDialogElement>(".wp-confirm")?.close();
+      head.replaceChildren();
+      body.replaceChildren();
+      notice();
+    }
+    if (next.user && me.user?.units !== next.user.units) bridge.units(next.user.units);
+    me = next;
+    updateTrigger();
+  }
+
+  // A study switch or loss of access must invalidate pending captures, fetches and strokes.
+  function siteChanged() {
+    generation++;
+    clearProject();
+    panel.close();
+    body.replaceChildren();
+    document.querySelector<HTMLDialogElement>(".wp-confirm")?.close();
+  }
+  function check(current: number) {
+    if (generation !== current) throw new DOMException("Project changed.", "AbortError");
+  }
+  function expired(error: unknown) {
+    const reopen = panel.open || !!channel;
+    generation++;
+    if (error instanceof WorkspaceError && error.status === 401) identify({ ...me, user: null });
+    else if (active) {
+      projects = projects.filter((p) => p.id !== active!.project.id);
+      clearProject(true, false);
+    }
+    document.querySelector<HTMLDialogElement>(".wp-confirm")?.close();
+    if (reopen) {
+      home();
+      notice("Access changed. Sign in or ask the project owner for access.", true);
+    }
+  }
+  async function run(task: (current: number) => void | Promise<void>) {
+    if (busy) return;
+    const current = generation;
+    busy = true;
+    panel.setAttribute("aria-busy", "true");
+    notice();
+    try {
+      await task(current);
+    } catch (error) {
+      if (current !== generation || (error instanceof DOMException && error.name === "AbortError")) return;
+      if (error instanceof WorkspaceError && error.status === 401) expired(error);
+      else if (panel.open) notice(message(error), true);
+    } finally {
+      busy = false;
+      panel.removeAttribute("aria-busy");
+    }
+  }
+  async function api<T>(current: number, path: string, method = "GET", data?: unknown): Promise<T> {
+    check(current);
+    try {
+      const result = await request<T>(path, method, data);
+      check(current);
+      return result;
+    } catch (error) {
+      if (generation === current && active && denied(error) && error instanceof WorkspaceError) {
+        const base = projectPath(active.project.id);
+        if (path === base || (path.startsWith(base + "/") && error.status === 404)) expired(error);
+      }
+      throw error;
+    }
+  }
+
+  async function openProject(current: number, id: string) {
+    const name = projects.find((p) => p.id === id)?.name || "this property";
+    const approved = await confirmAction(
+      "Open project?",
+      `Opening ${name} replaces your current map and any unsaved edits. Save your changes first if you want to keep them.`,
+      "Open project",
+    );
+    if (!approved) return;
+    notice("Opening saved map…");
+    const { project, notes, snapshot } = await api<Project & { snapshot: unknown }>(current, projectPath(id));
+    clearProject();
+    await bridge.restore(snapshot);
+    check(current);
+    active = { project, notes };
+    home();
+    notice("Project opened. Close this panel to explore the map.");
+  }
+
+  async function refresh(current: number) {
+    eager = false;
+    if (!panel.open) {
+      show("home", "Projects", "<p>Loading projects…</p>" + ui.action("refresh", "Retry", "wp-link"), "");
+    }
+    const response = await api<Me>(current, "/me");
+    identify(response);
+    if (!me.user) {
+      home();
+      if (intent.failed) {
+        notice("GitHub sign-in did not complete. Retry when you’re ready.", true);
+        intent.failed = false;
+      }
+      return;
+    }
+    if (waiting) auth?.postMessage("resumed");
+    waiting = false;
+    const list = await api<{ projects: ProjectSummary[] }>(current, "/projects");
+    projects = list.projects;
+    if (active) {
+      const existing = projects.find((p) => p.id === active!.project.id);
+      if (!existing) {
+        expired(new WorkspaceError(403, "Access revoked."));
+        return;
+      }
+      active.project.role = existing.role;
+    }
+    const target = intent;
+    intent = { open: false, done: false, failed: false, project: "", pair: false };
+    home();
+    if (target.pair) pair();
+    else if (target.project) await openProject(current, target.project);
+    else if (target.done) notice("Signed in. You can return to your original map.");
+  }
+
+  async function save(current: number, form: HTMLFormElement, copy = false) {
+    const name = field(form, "name");
+    const notes = String(new FormData(form).get("notes") || "");
+    if (!name) throw new Error("Enter a project name.");
+    if (/[<>]/.test(name)) throw new Error("Remove angle brackets from the project name.");
+    const previous = copy ? undefined : active?.project;
+    if (previous?.role === "viewer") return;
+    notice("Preparing terrain and layers…");
+    const capture = await bridge.capture();
+    check(current);
+    notice("Saving project…");
+    try {
+      const { project } = await api<{ project: ProjectSummary }>(
+        current,
+        previous ? projectPath(previous.id) : "/projects",
+        previous ? "PUT" : "POST",
+        { name, notes, revision: previous?.revision, ...capture },
+      );
+      if (!previous) clearProject();
+      active = { project, notes };
+      bridge.saved?.();
+      projects = [project, ...projects.filter((p) => p.id !== project.id)];
+      home();
+      notice(previous ? "Project updated." : "Project saved. Only you have access.");
+    } catch (error) {
+      if (error instanceof WorkspaceError && error.status === 409 && previous) {
+        notice(error.message, true);
+        const conflict = body.querySelector<HTMLElement>("[data-conflict]")!;
+        conflict.hidden = false;
+        conflict.scrollIntoView({ block: "nearest" });
+      } else throw error;
+    }
+  }
+
+  async function sharing(current: number) {
+    if (!active) return;
+    if (screen !== "share") shareBack = screen === "session" ? "session" : "home";
+    const project = active.project;
+    members =
+      project.role === "owner"
+        ? (await api<{ members: Member[] }>(current, projectPath(project.id) + "/members")).members
+        : [];
+    const url = location.origin + "/#project=" + encodeURIComponent(project.id);
+    show("share", "Share project", ui.sharing(project, members, url), shareBack);
+  }
+  async function grant(current: number, handle: string, role: string) {
+    if (!active || active.project.role !== "owner") return;
+    handle = handle.replace(/^@/, "");
+    if (!/^[a-z0-9-]{1,39}$/i.test(handle)) throw new Error("Enter a Landform handle, for example @river.");
+    await api(current, projectPath(active.project.id) + "/members", "PUT", { handle, role });
+    await sharing(current);
+    notice(`@${handle} now has ${role} access.`);
+  }
+
+  function live() {
+    if (!channel || !active || !me.user) return;
+    bar.hidden = false;
+    bar.firstElementChild!.innerHTML = ui.liveBar(room, offline);
+    if (screen !== "session") return;
+    const text = offline
+      ? "Connection interrupted. Retrying…"
+      : !room
+        ? "Joining session…"
+        : room.revision > active.project.revision
+          ? "New map version available. Reopen it from Projects."
+          : "";
+    const report = body.querySelector<HTMLElement>("[data-room-status]")!;
+    if (report.textContent !== text) report.textContent = text;
+    if (!room) return;
+    const update = (selector: string, content: string) => {
+      const slot = body.querySelector<HTMLElement>(selector)!;
+      if (contents.get(slot) === content) return;
+      contents.set(slot, content);
+      const focused = slot.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
+      slot.innerHTML = content;
+      if (focused) {
+        Array.from(slot.querySelectorAll<HTMLElement>("[data-wp]"))
+          .find((b) => b.dataset.id === focused.dataset.id && b.dataset.wp === focused.dataset.wp)
+          ?.focus({ preventScroll: true });
+      }
+    };
+    update("[data-room-people]", ui.people(room, me.user));
+    update("[data-room-marks]", ui.marks(room, me.user));
+  }
+  function session() {
+    if (active && channel) {
+      show("session", "Live session", ui.session(active.project, active.project.role));
+      live();
+    }
+  }
+  function join() {
+    if (!active) return;
+    if (!channel) {
+      channel = roomLink(
+        active.project.id,
+        bridge,
+        (next) => {
+          if (!active) return;
+          const changed = active.project.role !== next.role;
+          active.project.role = next.role;
+          room = next;
+          offline = false;
+          bridge.showRoom(next);
+          if (changed && panel.open && screen === "session") session();
+          else live();
+        },
+        (error) => {
+          if (denied(error)) {
+            expired(error);
+            return;
+          }
+          offline = true;
+          live();
+        },
+      );
+      void channel.poll();
+    }
+    session();
+  }
+  async function draw(current: number, form: HTMLFormElement, kind: "pin" | "line") {
+    if (!active || !channel || !me.user || active.project.role === "viewer") return;
+    const label = field(form, "label");
+    if (!label) throw new Error("Name the mark before drawing.");
+    if (/[<>]/.test(label)) throw new Error("Remove angle brackets from the label.");
+    const color = me.user.color;
+    const { revision } = active.project;
+    const path = projectPath(active.project.id) + "/annotations";
+    if (room && room.revision !== revision) throw new Error("Reopen the newer project before placing marks.");
+    drawing = true;
+    panel.close();
+    try {
+      const points = await bridge.draw(kind);
+      check(current);
+      if (!channel || !points.length) return;
+      await api(current, path, "POST", { id: crypto.randomUUID(), revision, label, color, points });
+      form.reset();
+      void channel.poll();
+      notice("Mark shared with the project.");
+    } finally {
+      drawing = false;
+      if (current === generation && channel && !panel.open) panel.showModal();
+    }
+  }
+
+  async function action(current: number, key: string, id: string) {
+    if (changed && ["close", "home", "pair"].includes(key)) {
+      if (
+        !(await confirmAction(
+          "Discard changes?",
+          "Edits in this form have not been saved.",
+          "Discard changes",
+          true,
+        ))
+      )
+        return;
+      check(current);
+    }
+    const project = active?.project;
+    switch (key) {
+      case "close":
+        return panel.close();
+      case "refresh":
+        return refresh(current);
+      case "home":
+        return home();
+      case "profile":
+        return profile();
+      case "pair":
+        return pair();
+      case "logout": {
+        if (
+          !(await confirmAction(
+            "Sign out?",
+            "This clears the open project and unsaved edits on this device. Paired headsets stay signed in.",
+            "Sign out",
+            true,
+          ))
+        )
+          return;
+        leave();
+        await api(current, "/logout", "POST", {});
+        identify({ ...me, user: null });
+        auth?.postMessage("logout");
+        home();
+        notice("Signed out.");
+        return;
+      }
+      case "unpair": {
+        if (
+          !(await confirmAction(
+            "Sign out all headsets?",
+            "You’ll need to pair each Quest again to access your projects.",
+            "Sign out headsets",
+            true,
+          ))
+        )
+          return;
+        await api(current, "/unpair", "POST", {});
+        notice("All headsets signed out.");
+        return;
+      }
+      case "open":
+        return openProject(current, id);
+      case "create": {
+        if (project?.role === "viewer") return;
+        const name = project ? project.name.slice(0, 93) + " (copy)" : bridge.name().slice(0, 100);
+        show("create", "New project", ui.editor(name, active?.notes || ""));
+        return;
+      }
+      case "session":
+        return session();
+      case "leave": {
+        leave();
+        if (panel.open) home();
+        return;
+      }
+      case "join": {
+        if (
+          !(await confirmAction(
+            "Join live session?",
+            "People in this project can see your name and map pointer while connected. Choosing Place my location when drawing shares that point.",
+            "Join session",
+          ))
+        )
+          return;
+        check(current);
+        join();
+        return;
+      }
+      case "participant":
+      case "mark": {
+        const point =
+          key === "participant"
+            ? room?.participants.find((p) => p.id === id)?.point
+            : room?.annotations.find((a) => a.id === id)?.points[0];
+        if (point) {
+          panel.close();
+          bridge.focus(point);
+        }
+        return;
+      }
+    }
+    if (!active || !project) return;
+    const path = projectPath(project.id);
+    switch (key) {
+      case "edit":
+        return show(
+          "edit",
+          project.role === "viewer" ? "Project notes" : "Save changes",
+          ui.editor(project.name, active.notes, project.role),
+        );
+      case "copyDraft":
+        return save(current, body.querySelector("form")!, true);
+      case "reload":
+        return openProject(current, project.id);
+      case "delete": {
+        if (
+          project.role !== "owner" ||
+          !(await confirmAction(
+            "Delete project?",
+            `Permanently delete ${project.name}, including all shared marks, notes and member access?`,
+            "Delete project",
+            true,
+          ))
+        )
+          return;
+        await api(current, path, "DELETE", { revision: project.revision });
+        projects = projects.filter((p) => p.id !== project.id);
+        clearProject();
+        home();
+        notice("Saved project deleted. Your map is still open.");
+        return;
+      }
+      case "share":
+        return sharing(current);
+      case "copyLink": {
+        const input = body.querySelector<HTMLInputElement>("[data-link]")!;
+        try {
+          await navigator.clipboard.writeText(input.value);
+          notice("Project link copied.");
+        } catch {
+          input.hidden = false;
+          input.select();
+          notice("Copy the selected project link.");
+        }
+        return;
+      }
+      case "remove": {
+        const member = members.find((m) => m.id === id);
+        if (
+          !member ||
+          member.role === "owner" ||
+          !(await confirmAction(
+            "Remove access?",
+            `@${member.handle} will lose access to this project, its notes and shared session.`,
+            "Remove access",
+            true,
+          ))
+        )
+          return;
+        await api(current, path + "/members/" + encodeURIComponent(id), "DELETE", {});
+        await sharing(current);
+        notice(`Removed @${member.handle}.`);
+        return;
+      }
+      case "erase": {
+        const mark = room?.annotations.find((a) => a.id === id);
+        if (
+          !mark ||
+          !(await confirmAction(
+            "Remove mark?",
+            `Remove “${mark.label}” for everyone in this project?`,
+            "Remove mark",
+            true,
+          ))
+        )
+          return;
+        await api(current, path + "/annotations/" + encodeURIComponent(id), "DELETE", {});
+        void channel?.poll();
+        notice("Mark removed.");
+        return;
+      }
+    }
+  }
+
+  async function submit(current: number, form: HTMLFormElement, button: HTMLElement | null) {
+    switch (form.dataset.form) {
+      case "save":
+        return save(current, form, screen === "create");
+      case "invite":
+        return grant(current, field(form, "handle"), field(form, "role"));
+      case "mark":
+        return draw(current, form, button?.getAttribute("value") === "line" ? "line" : "pin");
+      case "profile": {
+        const name = field(form, "name");
+        if (!name) throw new Error("Enter a display name.");
+        if (/[<>]/.test(name)) throw new Error("Remove angle brackets from your display name.");
+        const data = { name, color: field(form, "color"), units: field(form, "units") };
+        const { user } = await api<{ user: Profile }>(current, "/me", "PATCH", data);
+        identify({ ...me, user });
+        profile();
+        notice("Profile saved.");
+        return;
+      }
+      case "pair": {
+        const userCode = codeValue(field(form, "code"));
+        if (!/^[A-Z0-9]{8}$/.test(userCode))
+          throw new Error("Enter the eight letters or numbers shown in your headset.");
+        await api(current, "/pair/approve", "POST", { userCode });
+        profile();
+        notice("Headset approved. Return to your Quest.");
+        return;
+      }
+    }
+  }
+
+  function onClick(event: MouseEvent) {
+    const node = event.target as Element;
+    if (node.closest("[data-login]")) {
+      waiting = true;
+      return;
+    }
+    const element = node.closest<HTMLElement>("[data-wp]");
+    if (!element) return;
+    const key = element.dataset.wp!;
+    if (key === "leave" && drawing) {
+      leave();
+      return;
+    }
+    void run((current) => action(current, key, element.dataset.id || ""));
+  }
+  panel.onclick = onClick;
+  bar.onclick = onClick;
+  panel.oninput = (event) => {
+    if ((event.target as Element).closest('[data-form="save"],[data-form="profile"]')) changed = true;
+  };
+  panel.oncancel = (event) => {
+    event.preventDefault();
+    void run((current) => action(current, "close", ""));
+  };
+  panel.onsubmit = (event) => {
+    event.preventDefault();
+    void run((current) => submit(current, event.target as HTMLFormElement, event.submitter));
+  };
+  panel.onchange = (event) => {
+    const input = event.target as HTMLSelectElement;
+    const member = members.find((m) => m.id === input.dataset.member);
+    if (!member) return;
+    const role = input.value;
+    input.value = member.role;
+    void run((current) => grant(current, member.handle, role));
+  };
+  button.onclick = () => void run(refresh);
+
+  // GitHub sign-in happens in a separate tab so an unsaved map survives OAuth navigation.
+  async function checkAccount() {
+    const previous = me.user?.id;
+    const response = await request<Me>("/me").catch(() => null);
+    if (!response || me.user?.id !== previous || response.user?.id === previous) return;
+    generation++;
+    identify(response);
+    if (panel.open) home();
+  }
+  if (auth)
+    auth.onmessage = (event) => {
+      if (event.data === "logout" && me.user) {
+        generation++;
+        identify({ ...me, user: null });
+        if (panel.open) home();
+      }
+      if (event.data === "signed-in") {
+        if (waiting) void run(refresh);
+        else void checkAccount();
+      }
+      if (
+        event.data === "resumed" &&
+        Date.now() < callbackDeadline &&
+        !navigator.userActivation?.hasBeenActive
+      )
+        window.close();
+    };
+  window.addEventListener("focus", () => {
+    if (waiting && panel.open) void run(refresh);
+  });
+  window.addEventListener("hashchange", () => {
+    const next = readIntent();
+    if (!next.open) return;
+    intent = next;
+    void run(refresh);
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) void checkAccount();
+  });
+  updateTrigger();
+  if (intent.open) {
+    if (intent.done) auth?.postMessage("signed-in");
+    void run(refresh);
+  } else {
+    void request<Me>("/me")
+      .then((response) => {
+        if (eager) identify(response);
+      })
+      .catch(() => {
+        /* The map remains usable when the account service is offline. */
+      });
+  }
+  return { siteChanged };
+}

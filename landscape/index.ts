@@ -33,6 +33,7 @@ import {
   inRing,
   labels,
   locationKey,
+  emptyEdits,
   readEdits,
   validPolygon,
   workRings,
@@ -236,7 +237,7 @@ export function mount(api: Bridge) {
     kind = "parking";
     const saved = offline?.site === site ? offline : null;
     data = saved?.data ?? emptyEvidence();
-    edits = saved?.edits ?? readEdits(storage, site.boundary);
+    edits = saved?.edits ?? (site.privateProject ? site.projectEdits ?? emptyEdits() : readEdits(storage, site.boundary));
     maps = saved?.maps ?? defaults();
     rain = saved?.rain ?? 1;
     const address = site.dataset?.address;
@@ -245,7 +246,7 @@ export function mount(api: Bridge) {
     atlas = saved?.atlas ?? defaultsAtlas(!!offline);
     controls.reset(site);
     sub = saved?.sub ?? subDefaults(site, probe, ground);
-    if (!saved) sub.logs = readLogs(logKey(), site.boundary);
+    if (!saved && !site.privateProject) sub.logs = readLogs(logKey(), site.boundary);
     planningArea = workRings(site.boundary, edits);
     root.replaceChildren();
     if (!root.hidden) placeholder();
@@ -496,7 +497,7 @@ export function mount(api: Bridge) {
     message = "";
     checks = surface = undefined;
     try {
-      localStorage.setItem(storage, JSON.stringify(edits));
+      if (!site.privateProject) localStorage.setItem(storage, JSON.stringify(edits));
     } catch {
       message = "Local storage unavailable. Edits last until closing the page.";
     }
@@ -909,6 +910,10 @@ export function mount(api: Bridge) {
   }).observe(root);
   return {
     setSite,
+    projectInput() {
+      const view = state();
+      return { view, extras: api.arInputs() };
+    },
     ar() {
       if (!site || !plan || fieldAR) return;
       if (!site.dataset?.localImport) load();
@@ -985,3 +990,5 @@ export function mount(api: Bridge) {
     },
   };
 }
+
+export {connectWorkspace,plotRoom} from "./project-bridge.ts";

@@ -234,9 +234,10 @@ window.LandformFieldWorkspace = (() => {
     });
     function cancelDraw(restoreFocus = false) {
       if (!drawing) return;
-      const trigger = drawing.trigger;
+      const {trigger,onCancel} = drawing;
       stopGPS();
       drawing = null;
+      onCancel?.();
       syncTimeline();
       drawBar.hidden = true;
       onPickMode(false);
@@ -249,6 +250,7 @@ window.LandformFieldWorkspace = (() => {
     function finish() {
       if (!drawing || drawing.points.length < (drawing.min || 1)) return;
       const { onDone, points, trigger } = drawing;
+      drawing.onCancel = undefined;
       cancelDraw();
       onDone(points);
       if (!drawing && trigger?.isConnected && trigger.getClientRects().length) trigger.focus({preventScroll:true});
@@ -275,7 +277,7 @@ window.LandformFieldWorkspace = (() => {
     const api = {
       timeline,
       showDesign: () => setDesignVisible(true),
-      storageKey: (name) => "landform-field-v1:" + name + ":" + storageIdentity,
+      storageKey: (name) => site?.privateProject ? null : "landform-field-v1:" + name + ":" + storageIdentity,
       getSite,
       getRawGrid: () => (grid ??= window.LandformFieldCore.grid(getSite())),
       getGrid: () => analysis?.baseGrid() ?? api.getRawGrid(),
@@ -567,6 +569,7 @@ window.LandformFieldWorkspace = (() => {
       setDesignVisible,
       setDrainageContext,
       draw: api.draw,
+      projectField: () => ({...analysis.projectField(), irrigation: irrigation.projectField()}),
       addPoint,
       cancelDraw,
       renderMap,

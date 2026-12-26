@@ -45,6 +45,7 @@ test(
     const online = await tab();
     await online.route("https://planner.test/**", (route) => {
       const path = new URL(route.request().url()).pathname.slice(1) || "index.html";
+      if (path === "api/v1/me") return route.fulfill({ json: {user:null,loginEnabled:false} });
       if (path === "assets/vendor-field/landscape.js")
         return route.fulfill({
           contentType: "text/javascript",

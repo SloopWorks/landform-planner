@@ -65,8 +65,35 @@ export function layerPanel(
     if (menu.value) hint(menu.selectedOptions[0].text + " · " + alpha.value + "%");
     redraw();
   };
+  const search = get("find") as HTMLInputElement;
+  const only = root.querySelector<HTMLButtonElement>('[data-act="visible"]')!;
+  let status = "";
+  function filter() {
+    const query = search.value.trim().toLocaleLowerCase();
+    const visible = only.getAttribute("aria-pressed") === "true";
+    const rows = options.querySelectorAll("label");
+    let found = 0,
+      count = 0;
+    for (const row of rows) {
+      const checked = row.querySelector("input")!.checked;
+      if (checked) count++;
+      row.hidden = (visible && !checked) || !row.textContent?.toLocaleLowerCase().includes(query);
+      if (!row.hidden) found++;
+    }
+    const result = visible || query ? (found ? found + " matches. " : "No matches. ") : "";
+    get("loading").textContent =
+      status === "Reading site layers…"
+        ? status
+        : result + count + " of " + rows.length + " groups visible. " + status;
+  }
+  search.oninput = filter;
+  only.onclick = () => {
+    only.setAttribute("aria-pressed", String(only.getAttribute("aria-pressed") !== "true"));
+    filter();
+  };
   function sync() {
     for (const input of options.querySelectorAll("input")) input.checked = enabled.has(input.value);
+    filter();
   }
   function refresh(v: ViewState, layers: ARLayer[], available: boolean) {
     const id = menu.value;
@@ -102,22 +129,29 @@ export function layerPanel(
           if (input.checked) enabled.add(l.id);
           else enabled.delete(l.id);
           change();
+          if (row.hidden) only.focus({ preventScroll: true });
         };
         const text = document.createElement("div"),
           detail = document.createElement("small");
         detail.textContent = l.note || "";
+        detail.id = "far-source-" + l.id;
+        if (l.note) input.setAttribute("aria-describedby", detail.id);
         text.append(swatch(l.color, l.title), detail);
         row.append(input, text);
         return row;
       }),
     );
-    get("loading").textContent = v.pending
-      ? "Reading site layers…"
-      : layers.length + " groups available. " + (available ? "" : "Ground surfaces need WebGL.");
+    status = v.pending ? "Reading site layers…" : available ? "" : "Ground surfaces need WebGL.";
+    filter();
   }
   return {
     refresh,
     sync,
+    resetFilter() {
+      search.value = "";
+      only.setAttribute("aria-pressed", "false");
+      filter();
+    },
     select(id: string) {
       menu.value = id;
       if (menu.selectedIndex < 0) menu.selectedIndex = 0;

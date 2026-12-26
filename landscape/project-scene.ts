@@ -1,9 +1,11 @@
-import { drawable, fineSurvey } from "../shared/survey.ts";
+import { drawable } from "../shared/survey.ts";
+import { enrichSceneNotes } from "./project-notes.ts";
+import { buildCover } from "./project-cover.ts";
 import type { Dataset } from "./model.ts";
 import type { Scene } from "../shared/project.ts";
 import type { ARLayer, ARPoint } from "./ar-contract.ts";
 import { arLayers, type ARExtras } from "./ar-layers.ts";
-import { defaultLayers, distance, initialView, mPerFt, surveyFrame } from "./ar-math.ts";
+import { defaultLayers, distance, fieldSurvey, initialView, mPerFt, surveyFrame } from "./ar-math.ts";
 import { bounds } from "./model.ts";
 import type { ViewState } from "./view.ts";
 
@@ -17,19 +19,23 @@ function prioritize(layers: ARLayer[], preferred: string[]) {
     "marks",
     "boundary",
     "keylines",
-    ...preferred,
+    // A dense scan grid can displace the entire soil overlay in a default
+    // project. Prefer complete mapped evidence over the exploratory transects.
+    ...preferred.filter((id) => id !== "transects"),
     "guides",
     "contours",
     "flow",
-    "graded",
-    "transects",
-    "checks",
     "soil",
+    "geology",
+    "wells",
+    "graded",
+    "checks",
     "roads",
     "buildings",
     "atlas-usgs3dhp",
     "atlas-nwi",
     "atlas-parcels",
+    "transects",
     ...layers.map((l) => l.id),
   ]);
   const kept: ARLayer[] = [];
@@ -99,7 +105,7 @@ export function buildScene(
   if (!drawable(elevations, cols))
     throw Error("This study has no usable terrain quads. Try a smaller survey.");
   const bundled = !!d && !d.live && !d.localImport && d.crs === "EPSG:6543" && d.planningAllowed !== false;
-  const fieldEligible = bundled || (!!d && fineSurvey(d));
+  const fieldEligible = fieldSurvey(d);
   const terrainNote = !d
     ? "Simulated terrain"
     : bundled
@@ -131,6 +137,7 @@ export function buildScene(
   const box = bounds(boundary);
   const initial = initialView(all, extras.selected, sample, Math.max(box.width, box.height));
   const layers = prioritize(all, preferred);
+  enrichSceneNotes(view, layers);
   for (const layer of layers) {
     for (const path of layer.paths) path.points = path.points.map(point);
     for (const pin of layer.pins) pin.point = point(pin.point);
@@ -154,6 +161,8 @@ export function buildScene(
       b = point(initial.b);
     if (distance(a, b) * mPerFt >= 3) scene.flags = [a, b];
   }
+  const cover = buildCover(view, scene);
+  if (cover) scene.cover = cover;
   if (image) scene.image = image;
   return scene;
 }

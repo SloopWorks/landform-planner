@@ -588,3 +588,167 @@ dialog.far {
     display: none !important;
   }
 }
+/* The introduction shares the locator's baseline and leaves the sight and tools available. */
+#far-intro {
+  position: absolute;
+  left: max(16px, env(safe-area-inset-left));
+  bottom: calc(var(--edge) + 156px);
+  display: flex;
+  align-items: start;
+  background: var(--glass);
+  color: var(--light);
+  border: var(--line);
+  border-radius: 16px;
+  max-width: 260px;
+}
+#far-intro [data-act="tour"] {
+  display: block;
+  padding: 11px 0 11px 14px;
+  text-align: left;
+  white-space: normal;
+}
+#far-intro span {
+  display: block;
+  color: #aff6d5;
+  font-size: 12px;
+  font-weight: 500;
+  margin-top: 3px;
+}
+#far-intro [data-act="dismiss"] {
+  flex: 0 0 44px;
+  padding: 0;
+}
+#far-intro svg {
+  vertical-align: middle;
+  width: 16px;
+  height: 16px;
+}
+.far-line button#far-station {
+  width: 100%;
+  text-align: left;
+  min-height: 24px;
+  font-weight: 500;
+  border: 0;
+  border-radius: 3px;
+  text-decoration: underline;
+  text-decoration-color: #aff6d588;
+  text-underline-offset: 3px;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.far .far-search {
+  margin-bottom: 8px;
+}
+.far .far-search input {
+  min-width: 0;
+  flex: 3;
+  border: 1px solid #9ab5ab;
+  min-height: 44px;
+  border-radius: 10px;
+  background: white;
+  color: var(--ink);
+  font-size: 16px;
+  padding: 0 10px;
+}
+.far #far-lesson,
+.far #far-summary {
+  padding: 5px 0 12px;
+  overflow-wrap: anywhere;
+}
+.far #far-lesson h3,
+.far #far-summary h3 {
+  font-size: 21px;
+  margin: 5px 0 8px;
+}
+.far #far-lesson p {
+  font-size: 15px;
+  color: #264844;
+}
+.far #far-lesson button {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: #116256;
+  text-decoration: underline;
+}
+.far #far-topics button {
+  width: 100%;
+  justify-content: start;
+  background: none;
+  border: 0;
+  border-top: 1px solid #d6dfd6;
+  border-radius: 0;
+  font-size: 14px;
+}
+.far #far-topics button[aria-current="step"] {
+  color: #116256;
+  background: #ddf3e6;
+}
+.far #far-summary dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  row-gap: 8px;
+}
+.far #far-summary dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 720;
+}
+@media (max-width: 850px) and (min-height: 606px) {
+  #far-intro {
+    left: 136px;
+    right: 12px;
+    bottom: calc(var(--edge) + 156px);
+  }
+}
+@media (max-height: 605px) {
+  #far-intro {
+    left: 12px;
+    bottom: calc(var(--edge) + 153px);
+  }
+}
+@media (max-height: 495px) {
+  #far-intro {
+    bottom: 88px;
+  }
+}
+@media (max-width: 450px) {
+  #far-intro [data-act="tour"] {
+    padding: 8px 0 8px 10px;
+    font-size: 13px;
+  }
+  #far-xr {
+    font-size: 0;
+    gap: 0;
+  }
+  .far-title {
+    gap: 6px;
+  }
+}
+
+#far-xr-tools {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  max-height: 46dvh;
+  overflow-y: auto;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+#far-xr-tools button {
+  grid-column: 1 / -1;
+  border: 1px solid #ffffff55;
+  white-space: normal;
+  padding: 5px;
+}
+#far-xr-tools button[aria-pressed="true"] {
+  color: var(--ink);
+  background: #aff6d5;
+}
+#far-xr-tools :is([data-command="Room"], [data-command="Black"], [data-command="Pine"]) {
+  grid-column: auto;
+}
+#far-immersive {
+  max-height: calc(100dvh - var(--edge) - 10px);
+  overflow-y: auto;
+}

@@ -1,5 +1,6 @@
 import type { ARLayer, ARPoint } from "./ar-contract.ts";
 import type { Sample } from "./ar-math.ts";
+import { panel, paintMenu, type Backdrop, type FloatingMenu } from "./ar-xr-menu.ts";
 import { gridMesh } from "./ar-render.ts";
 import { finite, metre, rotation, type XYZ } from "./ar-xr-fit.ts";
 
@@ -162,11 +163,12 @@ void main(){
 
 const signVertex = `
 attribute vec2 uv;
+uniform vec4 bounds;
 uniform mat4 model, eye, projection;
 varying vec2 pixel;
 void main(){
  pixel=uv;
- gl_Position=projection*eye*model*vec4((uv.x-.5)*.84,.36-uv.y*.1575,-1.40,1.);
+ gl_Position=projection*eye*model*vec4((uv.x-.5)*bounds.x,bounds.z-uv.y*bounds.y,-bounds.w,1.);
 }`;
 const signFragment = `
 precision mediump float;
@@ -337,6 +339,9 @@ export interface DrawState {
   hit?: XYZ;
   overlay?: Float32Array;
   message: string;
+  backdrop?: Backdrop;
+  menu?: FloatingMenu;
+  hint?: string;
 }
 export function xrRenderer(gl: WebGLRenderingContext, spec: SceneSpec, dom: boolean) {
   const lines = program(gl, lineVertex, lineFragment);
@@ -351,11 +356,12 @@ export function xrRenderer(gl: WebGLRenderingContext, spec: SceneSpec, dom: bool
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
     return { v, n: data.length / stride };
   }
-  const { geometry, priority, truncated } = overlayGeometry(spec);
+  const initial = overlayGeometry(spec);
+  let { priority, truncated } = initial;
   const ground = xrGround(gl, spec);
-  if (!geometry.length && !ground)
+  if (!initial.geometry.length && !ground)
     throw Error("Select a visible line, pin or overlay before starting spatial AR.");
-  const overlay = buffer(geometry),
+  const overlay = buffer(initial.geometry),
     marker = buffer(target("#ffffff", false, spec.tabletop));
   const flags = ["#ffc044", "#45ecf5"].map((c) => buffer(target(c, true, false)));
   let guide: ReturnType<typeof makeGuide> | undefined;
@@ -369,32 +375,45 @@ export function xrRenderer(gl: WebGLRenderingContext, spec: SceneSpec, dom: bool
     if (!ctx) throw Error("Cannot show headset alignment guidance.");
     const strip = buffer(new Float32Array([0, 0, 0, 1, 1, 0, 1, 1]));
     const uv = gl.getAttribLocation(sign.p, "uv");
+    const bounds = gl.getUniformLocation(sign.p, "bounds");
     let last = "";
     function show(state: DrawState, view: Eye) {
       if (!ctx) return;
       gl.useProgram(sign.p);
       gl.bindTexture(gl.TEXTURE_2D, label);
-      if (state.message !== last) {
-        last = state.message;
-        ctx.clearRect(0, 0, 1024, 192);
-        ctx.fillStyle = "#102d39ef";
-        ctx.fillRect(0, 0, 1024, 192);
-        ctx.textAlign = "center";
-        ctx.font = "600 37px sans-serif";
-        ctx.fillStyle = "#f5ffff";
-        const words = last.split(" ");
-        let i = 1;
-        while (i < words.length && ctx.measureText(words.slice(0, i + 1).join(" ")).width < 990) i++;
-        ctx.fillText(words.slice(0, i).join(" "), 512, 53, 990);
-        ctx.fillText(words.slice(i).join(" "), 512, 100, 990);
-        ctx.fillStyle = "#ffda89";
-        ctx.font = "600 31px sans-serif";
-        ctx.fillText("Squeeze to reset   •   System control to exit", 512, 157, 990);
+      const open = state.menu;
+      const stamp = open
+        ? JSON.stringify([open.rows, open.controls, open.hover])
+        : state.message + state.hint;
+      if (open) gl.uniform4f(bounds, panel.width, panel.height, panel.height / 2, panel.depth);
+      else gl.uniform4f(bounds, 0.84, 0.1575, 0.36, 1.4);
+      if (stamp !== last) {
+        last = stamp;
+        if (open) {
+          if (canvas.height !== 658) canvas.height = 658;
+          paintMenu(ctx, open);
+        } else {
+          if (canvas.height !== 192) canvas.height = 192;
+          ctx.clearRect(0, 0, 1024, 192);
+          ctx.fillStyle = "#102d39ef";
+          ctx.fillRect(0, 0, 1024, 192);
+          ctx.textAlign = "center";
+          ctx.font = "600 37px sans-serif";
+          ctx.fillStyle = "#f5ffff";
+          const words = state.message.split(" ");
+          let i = 1;
+          while (i < words.length && ctx.measureText(words.slice(0, i + 1).join(" ")).width < 990) i++;
+          ctx.fillText(words.slice(0, i).join(" "), 512, 53, 990);
+          ctx.fillText(words.slice(i).join(" "), 512, 100, 990);
+          ctx.fillStyle = "#ffda89";
+          ctx.font = "600 31px sans-serif";
+          ctx.fillText(state.hint || "Squeeze to reset   •   System control to exit", 512, 157, 990);
+        }
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
       }
       gl.uniformMatrix4fv(sign.eye, false, view.transform.inverse.matrix);
       gl.uniformMatrix4fv(sign.projection, false, view.projectionMatrix);
-      gl.uniformMatrix4fv(sign.model, false, state.viewer);
+      gl.uniformMatrix4fv(sign.model, false, open?.pose ?? state.viewer);
       gl.bindBuffer(gl.ARRAY_BUFFER, strip.v);
       gl.enableVertexAttribArray(uv);
       gl.vertexAttribPointer(uv, 2, gl.FLOAT, false, 0, 0);
@@ -413,9 +432,11 @@ export function xrRenderer(gl: WebGLRenderingContext, spec: SceneSpec, dom: bool
   gl.disable(gl.DEPTH_TEST);
   gl.enable(gl.BLEND);
   gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-  function clear(surface: Surface) {
+  function clear(surface: Surface, backdrop: Backdrop = "Room") {
     gl.bindFramebuffer(gl.FRAMEBUFFER, surface.framebuffer);
-    gl.clearColor(0, 0, 0, 0);
+    if (spec.tabletop && backdrop === "Black") gl.clearColor(0, 0, 0, 1);
+    else if (spec.tabletop && backdrop === "Pine") gl.clearColor(0.04, 0.16, 0.14, 1);
+    else gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   }
   function stroke(data: ReturnType<typeof buffer>, model: Float32Array, top = 0) {
@@ -430,7 +451,7 @@ export function xrRenderer(gl: WebGLRenderingContext, spec: SceneSpec, dom: bool
     if (top) gl.drawArrays(gl.TRIANGLES, 0, top);
   }
   function draw(surface: Surface, eyes: Eye[], state: DrawState) {
-    clear(surface);
+    clear(surface, state.overlay ? state.backdrop : "Room");
     for (const view of eyes) {
       const viewport = surface.getViewport(view);
       if (!viewport) continue;
@@ -453,5 +474,21 @@ export function xrRenderer(gl: WebGLRenderingContext, spec: SceneSpec, dom: bool
     ground?.destroy();
     guide?.destroy();
   }
-  return { clear, draw, destroy, truncated };
+  function setLayers(layers: ARLayer[]) {
+    const next = overlayGeometry({ ...spec, layers });
+    gl.bindBuffer(gl.ARRAY_BUFFER, overlay.v);
+    gl.bufferData(gl.ARRAY_BUFFER, next.geometry, gl.STATIC_DRAW);
+    overlay.n = next.geometry.length / stride;
+    priority = next.priority;
+    truncated = next.truncated;
+  }
+  return {
+    clear,
+    draw,
+    destroy,
+    setLayers,
+    get truncated() {
+      return truncated;
+    },
+  };
 }

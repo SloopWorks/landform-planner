@@ -1,12 +1,16 @@
 # Spatial AR for Landform
 
-Use [Field AR](field-ar.md) to choose visible lines, point markers and one optional surface color layer. Open an immersive view from a secure browser after checking the study and legend. Layer choices remain fixed until you exit that session. The regular [phone view](field-ar-phone.md) is available independently of WebXR.
+Use [Field AR](field-ar.md) to choose visible lines, point markers and one optional surface color layer. Open an immersive view from a secure browser after checking the study and legend. You can change vector layers after placement. Choose the surface tint before entry. The regular [phone view](field-ar-phone.md) is available independently of WebXR.
 
 ## Choosing a view
 
 **Spatial AR → Place model** lets you inspect relief, color and drainage patterns at a desk. Slowly look down at a mapped horizontal surface. When a white ring appears and steadies, tap or press the primary select control to place the study center. North points away from you at placement. The study's longest side spans 1.2 m. Heights use the same scale as horizontal distances. The miniature uses shaded terrain with the supplied basemap and optional tint. Parts of the study below the center elevation may extend below the placement surface.
 
 **Spatial AR → Align to flags** shows the design at actual scale on a compatible phone. Choose two known positions A and B at least 3 m apart horizontally. Confirm the physical bases and the map points refer to the same places. With the ring centered on the ground at A, tap to mark it in amber. Repeat at B for cyan. Aim with the center of the view, even when using a controller. Flags are visual references you identify manually. The app does not recognize markers automatically. Keep still while using the display. Check the result against another known position and reset whenever it drifts. Use field measurements for layout, staking and earthwork.
+
+**After placement** select **Layers** or **Layers & background** on the phone. On a headset without on-screen buttons, use primary select (trigger or a pinch mapped to select by the browser). A menu opens where you were looking. Turn your head to highlight a button, then select to activate it. Select outside to bring the menu in front again. **More layers** cycles through groups. Changes also update the phone preview. Use **Back to model** to close controls.
+
+**Tabletop backgrounds** work on displays with alpha-blended passthrough. **Black VR** and **Pine VR** cover your surroundings in a solid color. Stay stationary and keep the system boundary active. **Show room** restores the room without moving the model. This changes the backdrop in the same spatial session. Field placement always keeps passthrough visible. Tracking loss, suspension and reset restore the room.
 
 **Reset or exit** using the on-screen controls when available. Without [DOM overlays](https://www.w3.org/TR/webxr-dom-overlays-1/), guidance appears in the headset. Use a controller squeeze to clear placement when supported, or use the system exit control and re-enter. Keep headset use to a clear, controlled space within the device's configured boundary. Follow [Meta's headset safety guidance](https://www.meta.com/legal/quest/health-and-safety-warnings/).
 
@@ -27,4 +31,4 @@ node --test tests/ar-xr.test.mjs
 LANDFORM_OFFLINE_BROWSER=1 node --test tests/ar-xr-browser.test.mjs
 ```
 
-The browser test supplies synthetic session events, poses and room geometry to real WebGL shaders. It reads both eye viewports, checks translucent and opaque terrain, rejects mis-spaced flags and verifies tracking loss, reset, headset guidance and cleanup. Hardware checks remain necessary for passthrough, permissions, tracking drift and frame rate. On Android, try a known pair and deliberately miss B. On Quest, try placement inside and outside a mapped desk. On both, verify reset, visibility interruption, system exit and a clean second launch.
+The browser test supplies synthetic session events, poses and room geometry to real WebGL shaders. It reads both eye viewports, checks translucent and opaque terrain, menu aiming, background changes, layer toggles and passthrough recovery, rejects mis-spaced flags and verifies tracking loss, reset, headset guidance and cleanup. Hardware checks remain necessary for passthrough, permissions, tracking drift and frame rate. On Android, try a known pair and deliberately miss B. On Quest, try placement inside and outside a mapped desk. On both, verify reset, visibility interruption, system exit and a clean second launch.

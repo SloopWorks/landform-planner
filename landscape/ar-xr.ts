@@ -1,4 +1,5 @@
-import type { ARPoint } from "./ar-contract.ts";
+import { xrMenu, hitMenu, backdrops, type Backdrop, type FloatingMenu } from "./ar-xr-menu.ts";
+import type { ARLayer, ARPoint } from "./ar-contract.ts";
 import { type Eye, type SceneSpec, type Surface, xrRenderer } from "./ar-xr-gl.ts";
 import {
   baseline,
@@ -16,6 +17,8 @@ export interface XRConfig extends SceneSpec {
   b: ARPoint;
   root: HTMLElement;
   signal?: AbortSignal;
+  available?: ARLayer[];
+  onLayers?: (shown: Set<string>) => void;
   report: (message: string) => void;
   end: () => void;
 }
@@ -202,6 +205,76 @@ async function openXR(config: XRConfig): Promise<XRControls> {
     local: EventTarget | undefined;
   let gl: WebGLRenderingContext | undefined, renderer: ReturnType<typeof xrRenderer> | undefined;
   const canvas = document.createElement("canvas");
+  let backdrop: Backdrop = "Room",
+    page = 0;
+  let menu: FloatingMenu | undefined;
+  const dom = !!session.domOverlayState;
+  const tools = dom ? config.root.querySelector?.<HTMLElement>("#far-xr-tools") : null;
+  const canHide = config.tabletop && session.environmentBlendMode === "alpha-blend";
+  const choices = config.available ?? config.layers;
+  const shown = new Set(config.layers.map((l) => l.id));
+  let placed = false,
+    expanded = false;
+  function model() {
+    return xrMenu(choices, shown, canHide ? backdrop : undefined, page);
+  }
+  function renderTools() {
+    if (!tools) return;
+    tools.hidden = !placed;
+    const { rows, controls } = model();
+    const buttons = expanded ? [...rows.slice(3), ...controls] : [];
+    buttons.unshift({
+      id: "menu",
+      label: expanded ? "Hide controls" : canHide ? "Layers & background" : "Layers",
+    });
+    const focus = tools.contains(document.activeElement)
+      ? (document.activeElement as HTMLElement).dataset.command
+      : null;
+    tools.replaceChildren(
+      ...buttons.map(({ id, label, pressed }) => {
+        const btn = document.createElement("button");
+        btn.dataset.command = id;
+        btn.textContent = label;
+        if (pressed !== undefined) btn.setAttribute("aria-pressed", String(pressed));
+        btn.onclick = () => command(id);
+        return btn;
+      }),
+    );
+    if (focus) {
+      const button =
+        Array.from(tools.querySelectorAll("button")).find((el) => el.dataset.command === focus) ??
+        tools.querySelector("button");
+      button?.focus({ preventScroll: true });
+      button?.scrollIntoView({ block: "nearest" });
+    }
+  }
+  function command(id: string) {
+    if (!placed || closed) return;
+    if (id === "reset") return reset();
+    if (id === "exit") return stop();
+    if (id === "close") {
+      menu = undefined;
+      return;
+    }
+    if (id === "menu") expanded = !expanded;
+    if (id === "next") page = (page + 1) % Math.max(1, Math.ceil(choices.length / 4));
+    if (canHide && backdrops.includes(id as Backdrop)) backdrop = id as Backdrop;
+    if (id.startsWith("layer-")) {
+      const key = id.slice(6);
+      if (shown.has(key)) shown.delete(key);
+      else shown.add(key);
+      renderer?.setLayers(choices.filter((l) => shown.has(l.id)));
+      config.onLayers?.(new Set(shown));
+    }
+    if (menu) Object.assign(menu, model());
+    renderTools();
+  }
+  function releaseView() {
+    menu = undefined;
+    backdrop = "Room";
+    placed = expanded = false;
+    if (tools) tools.hidden = true;
+  }
   const marks: Mark[] = [];
   let selected = false,
     previous: XYZ | undefined,
@@ -216,6 +289,7 @@ async function openXR(config: XRConfig): Promise<XRControls> {
     }
   };
   function reset() {
+    releaseView();
     for (const m of marks.splice(0)) dispose(m.anchor);
     selected = false;
     previous = undefined;
@@ -224,10 +298,13 @@ async function openXR(config: XRConfig): Promise<XRControls> {
     problem = "";
   }
   function select() {
-    if (previous) selected = true;
+    if (previous || (placed && !dom)) selected = true;
   }
   function before(event: Event) {
-    if (event.target instanceof Element && event.target.closest("button,input,a,select,[role=button]"))
+    if (
+      event.target instanceof Element &&
+      event.target.closest("#far-xr-tools,button,input,a,select,[role=button]")
+    )
       event.preventDefault();
   }
   function onVisibility() {
@@ -255,6 +332,7 @@ async function openXR(config: XRConfig): Promise<XRControls> {
       /* ended */
     }
     reset();
+    tools?.replaceChildren();
     renderer?.destroy();
     gl?.getExtension("WEBGL_lose_context")?.loseContext();
     if (started) config.end();
@@ -339,6 +417,7 @@ async function openXR(config: XRConfig): Promise<XRControls> {
           else m.at = position(pose.transform.matrix);
         }
         if (!tracked || !viewer) {
+          releaseView();
           draw.clear(surface);
           selected = false;
           previous = undefined;
@@ -366,6 +445,7 @@ async function openXR(config: XRConfig): Promise<XRControls> {
             else place(frame, target);
           }
         }
+        const interact = placed && selected && !dom;
         selected = false;
         previous = target?.point;
         let overlay: Float32Array | undefined, message: string;
@@ -397,12 +477,33 @@ async function openXR(config: XRConfig): Promise<XRControls> {
           if (!source && !target && !problem)
             message = "Scan a mapped surface for " + action + ". Check room setup or use Camera.";
         }
+        if (!overlay && placed) releaseView();
+        if (overlay && !placed) {
+          placed = true;
+          renderTools();
+        }
+        if (menu) menu.hover = hitMenu(menu, matrix);
+        if (interact && placed) {
+          // The panel stays in space. A select outside it brings it back in front.
+          if (menu?.hover) command(menu.hover);
+          else menu = { ...model(), pose: matrix.slice(), hover: "" };
+          if (closed) return;
+          if (!placed) {
+            draw.clear(surface);
+            next();
+            return;
+          }
+        }
+        if (overlay && backdrop !== "Room") message += " · " + backdrop + " VR";
         report(message);
         draw.draw(surface, viewer.views, {
           viewer: matrix,
           flags: config.tabletop ? [] : marks.map((m) => m.at),
           hit: marks.length < need ? target?.point : undefined,
           overlay,
+          backdrop,
+          menu,
+          hint: placed ? "Select for controls   •   Squeeze to reset" : undefined,
           message,
         });
         next();

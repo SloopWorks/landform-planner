@@ -13,6 +13,7 @@ struct Bridge {
     jobject activity;
     JavaVM* vm;
     jmethodID state, display, snapshot, scene, image, label, command;
+    jmethodID listenAction, cancelAction, voiceEvent, seenGuide, doneGuide;
     void check() {
         if (env->ExceptionCheck()) {
             env->ExceptionClear();
@@ -29,7 +30,42 @@ struct Bridge {
         image = env->GetMethodID(c, "imageXR", "()Landroid/graphics/Bitmap;");
         label = env->GetMethodID(c, "labelXR", "([B)Landroid/graphics/Bitmap;");
         command = env->GetMethodID(c, "commandXR", "([B)V");
+        listenAction = env->GetMethodID(c, "listenXR", "()V");
+        cancelAction = env->GetMethodID(c, "cancelVoiceXR", "()V");
+        voiceEvent = env->GetMethodID(c, "voiceXR", "()Ljava/lang/String;");
+        seenGuide = env->GetMethodID(c, "guideSeenXR", "(I)Z");
+        doneGuide = env->GetMethodID(c, "guideDoneXR", "(I)V");
         env->DeleteLocalRef(c);
+        check();
+    }
+    void listen() {
+        env->CallVoidMethod(activity, listenAction);
+        check();
+    }
+    void cancelVoice() {
+        env->CallVoidMethod(activity, cancelAction);
+        check();
+    }
+    string voice() {
+        // Only ASCII command IDs and status codes. No audio or transcripts.
+        auto result = static_cast<jstring>(env->CallObjectMethod(activity, voiceEvent));
+        check();
+        if (!result)
+            return {};
+        const char* chars = env->GetStringUTFChars(result, nullptr);
+        check();
+        string event(chars);
+        env->ReleaseStringUTFChars(result, chars);
+        env->DeleteLocalRef(result);
+        return event;
+    }
+    bool guideSeen(int edition) {
+        bool seen = env->CallBooleanMethod(activity, seenGuide, jint(edition));
+        check();
+        return seen;
+    }
+    void guideDone(int edition) {
+        env->CallVoidMethod(activity, doneGuide, jint(edition));
         check();
     }
     int lifecycle() {

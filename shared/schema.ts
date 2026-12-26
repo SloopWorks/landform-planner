@@ -47,6 +47,26 @@ const layer = z.strictObject({
   note: text(2048).optional(),
   weight: z.number().optional(),
 });
+const crown = z.tuple([
+  coordinate,
+  coordinate,
+  z.number().positive().max(500),
+  z.number().positive().max(32),
+  z.number().min(0).max(6.284),
+  z.number().min(0.5).max(1.5),
+]);
+const building = z.strictObject({
+  points: z.array(xy).min(3).max(1024),
+  ends: z.array(z.number().int().min(3).max(1024)).min(1).max(256),
+  faces: z.array(z.number().int().nonnegative().max(1023)).min(3).max(4608),
+  height: z.number().positive().max(4000),
+  estimated: z.boolean(),
+});
+const cover = z.strictObject({
+  source: z.enum(["lidar", "mapped", "none"]),
+  crowns: z.array(crown).max(4096),
+  buildings: z.array(building).max(512),
+});
 const dimension = z.number().int().min(2).max(253);
 export const sceneSchema = z
   .strictObject({
@@ -64,6 +84,7 @@ export const sceneSchema = z
     terrainNote: text(240).optional(),
     flags: z.tuple([pointSchema, pointSchema]).optional(),
     image: jpeg.optional(),
+    cover: cover.optional(),
   })
   .refine((s) => {
     const ids = new Set(s.layers.map((l) => l.id));
@@ -71,6 +92,24 @@ export const sceneSchema = z
     const inside = ([x, y]: Point) =>
       x >= -0.001 && y >= -0.001 && x <= s.width + 0.001 && y <= s.height + 0.001;
     if (s.flags && !s.flags.every(inside)) return false;
+    if (s.cover) {
+      const { crowns, buildings, source } = s.cover;
+      if ((source === "none") !== (crowns.length === 0)) return false;
+      if (!crowns.every(([x, y]) => inside([x, y, 0]))) return false;
+      let nodes = 0;
+      for (const { points, ends, faces } of buildings) {
+        const count = points.length;
+        nodes += count;
+        if (nodes > 4096 || !points.every(([x, y]) => inside([x, y, 0]))) return false;
+        if (ends.at(-1) !== count || ends.some((end, i) => end - (ends[i - 1] ?? 0) < 3)) return false;
+        if (
+          faces.length % 3 ||
+          faces.length > 3 * (count + 2 * ends.length - 4) ||
+          faces.some((i) => i >= count)
+        )
+          return false;
+      }
+    }
     let segments = 0,
       pins = 0;
     for (const layer of s.layers) {

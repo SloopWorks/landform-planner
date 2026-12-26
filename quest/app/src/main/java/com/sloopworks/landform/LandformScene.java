@@ -40,6 +40,7 @@ final class LandformScene {
             }
         }
         require(drawable);
+        if (scene.has("cover")) validateCover(scene.getJSONObject("cover"));
         JSONArray outline = scene.getJSONArray("boundary");
         require(outline.length() >= 3 && outline.length() <= 2048);
         for (int i = 0; i < outline.length(); i++) require(validPoint(outline.getJSONArray(i), 2));
@@ -102,6 +103,50 @@ final class LandformScene {
         }
     }
 
+    // Keep geometry and allocation budgets in sync with shared/schema.ts.
+    // Malformed face indices must never reach the asynchronous native mesh builder.
+    private void validateCover(JSONObject cover) throws JSONException {
+        String source = cover.getString("source");
+        JSONArray crowns = cover.getJSONArray("crowns");
+        require(crowns.length() <= 4096 && (crowns.length() == 0 ? source.equals("none")
+                : source.equals("lidar") || source.equals("mapped")));
+        for (int i = 0; i < crowns.length(); ++i) {
+            JSONArray c = crowns.getJSONArray(i);
+            require(c.length() == 6);
+            for (int k = 0; k < 6; ++k) require(number(c, k));
+            require(inside(c) && c.getDouble(2) > 0 && c.getDouble(2) <= 500
+                    && c.getDouble(3) > 0 && c.getDouble(3) <= 32
+                    && c.getDouble(4) >= 0 && c.getDouble(4) <= 6.284
+                    && c.getDouble(5) >= .5 && c.getDouble(5) <= 1.5);
+        }
+        int nodes = 0;
+        JSONArray blocks = cover.getJSONArray("buildings");
+        require(blocks.length() <= 512);
+        for (int i = 0; i < blocks.length(); ++i) {
+            JSONObject b = blocks.getJSONObject(i);
+            require(b.opt("estimated") instanceof Boolean && b.opt("height") instanceof Number
+                    && b.getDouble("height") > 0 && b.getDouble("height") <= 4000);
+            JSONArray points = b.getJSONArray("points"), ends = b.getJSONArray("ends");
+            JSONArray faces = b.getJSONArray("faces");
+            int count = points.length();
+            nodes += count;
+            require(count >= 3 && count <= 1024 && nodes <= 4096 && ends.length() <= 256);
+            for (int k = 0; k < count; ++k) require(validPoint(points.getJSONArray(k), 2));
+            int last = 0;
+            for (int k = 0; k < ends.length(); ++k) {
+                int end = ends.getInt(k);
+                require(number(ends, k) && ends.getDouble(k) == end && end <= count && end >= last + 3);
+                last = end;
+            }
+            require(last == count && faces.length() >= 3 && faces.length() % 3 == 0
+                    && faces.length() <= 3 * (count + 2 * ends.length() - 4));
+            for (int k = 0; k < faces.length(); ++k) {
+                int index = faces.getInt(k);
+                require(number(faces, k) && faces.getDouble(k) == index && index >= 0 && index < count);
+            }
+        }
+    }
+
     private static void require(boolean ok) throws JSONException {
         if (!ok) throw new JSONException("Unsupported terrain or layer data");
     }
@@ -114,6 +159,10 @@ final class LandformScene {
         if (point == null || point.length() != dimensions) return false;
         for (int i = 0; i < dimensions; i++) if (!number(point, i)) return false;
         if (dimensions == 3 && Math.abs(point.optDouble(2)) > 50000) return false;
+        return inside(point);
+    }
+
+    private boolean inside(JSONArray point) {
         // Millifeet of tolerance for decimal export and projection roundoff at the southeast edge.
         return point.optDouble(0) >= -0.001 && point.optDouble(0) <= width + 0.001
             && point.optDouble(1) >= -0.001 && point.optDouble(1) <= height + 0.001;

@@ -5,6 +5,7 @@ import { arLayers, type ARExtras } from "./ar-layers.ts";
 import { imageAsset, readImage, chooseLayers } from "./ar-surfaces.ts";
 import {
   routes,
+  fieldSurvey,
   defaultLayers,
   routePaths,
   initialView,
@@ -30,13 +31,21 @@ import { createDrawing, size, fallback, type Drawing } from "./ar-render.ts";
 import { compass, tags, direction } from "./ar-hud.ts";
 import { fieldDialog, icon } from "./ar-ui.ts";
 import { layerPanel } from "./ar-panel.ts";
+import { fieldGuide, lineSummary } from "./ar-guide.ts";
 import { stations } from "./ar-stations.ts";
 import { createPhone, type PhoneState } from "./ar-phone.ts";
 import { drawLocator } from "./ar-map.ts";
 import { startXR, xrAvailable } from "./ar-xr.ts";
 
 export type ARInputs = ARExtras & { designSurface?: HTMLCanvasElement | null };
-const panels = { flags: "Align with flags", layers: "Layers", view: "View settings", spatial: "Spatial AR" };
+const panels = {
+  guide: "Field guide",
+  details: "Line details",
+  flags: "Align with flags",
+  layers: "Layers",
+  view: "View settings",
+  spatial: "Spatial AR",
+};
 
 export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => void) {
   let v = state();
@@ -84,7 +93,39 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
     fov = control("fov");
   get("site").textContent = site.name;
   const credit = document.getElementById("map-credit")?.textContent;
-  get("credit").textContent = credit || dataset?.source?.name || "";
+  get("credit").textContent = dataset?.localImport
+    ? "Imported terrain · unverified"
+    : !dataset
+      ? "Simulated terrain"
+      : credit || dataset.source?.name || "";
+  const field = fieldSurvey(dataset);
+  if (!field) {
+    button("camera").disabled = true;
+    button("camera").title = "A fine terrain survey is required";
+    button("field").previousElementSibling!.textContent =
+      "Overview only. Use fine bare-earth terrain for field alignment.";
+  }
+  const lineTitle = () => picker.selectedOptions[0]?.textContent || selected.label || selected.id;
+  const guide = fieldGuide(root, () => ({
+    name: site.name,
+    line: lineTitle(),
+    count: layers.length,
+    field,
+    spatial: !get("spatial").hidden,
+    credit: get("credit").textContent || "",
+  }));
+  let returnFocus: HTMLElement | null = null;
+  function details() {
+    lineSummary(
+      root,
+      selected,
+      lineTitle(),
+      layers.find((l) => l.paths.includes(selected)),
+      !!focus,
+      fmt,
+      get("credit").textContent || "",
+    );
+  }
   let preview = initial.preview;
   let base: HTMLImageElement | undefined, tint: TexImageSource | undefined, drawing: Drawing | undefined;
   let closed = false,
@@ -153,16 +194,25 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
       get("problem").scrollIntoView({ block: "nearest" });
       return;
     }
+    if (p && !pane)
+      returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     pane = p ?? "";
     shade.hidden = sheet.hidden = !p;
-    for (const el of [dock, get("locator"), q(".far-title")]) el.inert = !!p;
+    for (const el of [dock, get("locator"), get("intro"), q(".far-title")]) el.inert = !!p;
     if (p) {
       get("heading").textContent = panels[p];
       for (const el of root.querySelectorAll<HTMLElement>("[data-pane]")) el.hidden = el.dataset.pane !== p;
       if (p === "flags") marks.sync();
+      if (p === "guide") guide.show();
+      if (p === "details") details();
+      if (p === "layers") panel.resetFilter();
       q(".far-body").scrollTop = 0;
       button("done").focus({ preventScroll: true });
-    } else if (sheet.contains(document.activeElement)) button("camera").focus({ preventScroll: true });
+    } else if (returnFocus) {
+      const target = root.contains(returnFocus) && returnFocus.offsetWidth ? returnFocus : button("guide");
+      target.focus({ preventScroll: true });
+      returnFocus = null;
+    }
     invalidate();
   }
   function setupDrawing() {
@@ -240,6 +290,8 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
     rebuildRoutes();
     configure();
     panel.refresh(v, layers, !!drawing);
+    if (pane === "guide") guide.update();
+    if (pane === "details") details();
   }
   function choose(p: ARPath) {
     if (!p) return;
@@ -363,8 +415,10 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
     };
     const msg =
       message ||
-      (!dataset
-        ? "Simulated terrain"
+      (!field
+        ? dataset
+          ? "Overview only · Field alignment unavailable"
+          : "Simulated terrain · Preview only"
         : !drawing
           ? "Vector preview · WebGL terrain unavailable"
           : !active.length && !tint
@@ -471,6 +525,12 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
           if (task === launch) xrEnd();
         },
         layers: active,
+        available: layers,
+        onLayers: (shown) => {
+          enabled.clear();
+          shown.forEach((id) => enabled.add(id));
+          configure();
+        },
         terrain: { width, height, sample, base, tint, opacity: panel.opacity() },
       });
       if (closed || task !== launch) session.stop();
@@ -482,6 +542,20 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
     }
   }
   function action(id: string) {
+    guide.dismiss();
+    if (id === "dismiss") return button("guide").focus({ preventScroll: true });
+    if (id === "tour") return open("guide");
+    if (id === "advance" || id === "prior") {
+      if (!guide.step(id === "advance" ? 1 : -1)) open();
+      return;
+    }
+    if (id === "reveal") {
+      choose(selected);
+      return open();
+    }
+    if (id === "manage") return open("layers");
+    if (id.startsWith("visit-")) id = id.slice(6);
+    if (!field && (id === "camera" || id === "align" || id === "field")) return;
     if (id === "close") return close();
     if (Object.hasOwn(panels, id)) return open(id as keyof typeof panels);
     if (id === "done") return open();
@@ -546,6 +620,7 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
   let drag: { x: number; y: number; id: number } | undefined;
   hud.onpointerdown = (e) => {
     if (pane || drag) return;
+    guide.dismiss();
     drag = { x: e.clientX, y: e.clientY, id: e.pointerId };
     hud.setPointerCapture(e.pointerId);
   };
@@ -574,6 +649,7 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
   void xrAvailable().then((ok) => {
     if (closed) return;
     get("xr").hidden = get("spatial").hidden = !ok;
+    if (pane === "guide") guide.update();
     get("capability").textContent = ok
       ? "WebXR is available. Placement requires positional tracking and a detected surface."
       : "This browser does not offer immersive AR. Try Camera, or open on a compatible Android phone or headset using HTTPS.";

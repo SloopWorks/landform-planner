@@ -7,7 +7,7 @@ const source = await readFile(new URL("../main/cpp/Renderer.hpp", import.meta.ur
 const shaders = Object.fromEntries([...source.matchAll(/\*\s*(\w+[VF]S)\s*=\s*R"\(([\s\S]*?)\)";/g)]
   .map(([, name, code]) => [name, code]));
 const encoders = [...source.matchAll(/"(vec3 encode\(vec3 v\).*?)\\n"/g)].map(([, fn]) => fn);
-if (encoders.length !== 2 || Object.keys(shaders).length !== 5) throw Error("Update GLSL extraction");
+if (encoders.length !== 2 || Object.keys(shaders).length !== 7) throw Error("Update GLSL extraction");
 const browser = await chromium.launch({ args: ["--enable-unsafe-swiftshader"] });
 try {
   await (await browser.newPage()).evaluate(({ shaders, encoders }) => {
@@ -22,7 +22,7 @@ try {
         if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw Error(id + gl.getShaderInfoLog(shader));
         return shader;
       };
-      for (const [v, f] of [["surfaceVS", "paintFS"], ["panelVS", "paintFS"], ["lineVS", "lineFS"]]) {
+      for (const [v, f] of [["surfaceVS", "paintFS"], ["panelVS", "paintFS"], ["lineVS", "lineFS"], ["modelVS", "lineFS"], ["skyVS", "lineFS"]]) {
         const program = gl.createProgram();
         gl.attachShader(program, compile(v, gl.VERTEX_SHADER));
         gl.attachShader(program, compile(f, gl.FRAGMENT_SHADER));
@@ -31,7 +31,7 @@ try {
       }
     }
   }, { shaders, encoders });
-  console.log("Linked terrain, panel and line shaders for both color formats");
+  console.log("Linked terrain, cover, sky, panel and line shaders for both color formats");
 } finally {
   await browser.close();
 }

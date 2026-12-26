@@ -1,7 +1,7 @@
 import type { ViewState } from "./view.ts";
 import type { ARPoint } from "./ar-contract.ts";
 import { angle } from "./ar-hud.ts";
-import { bearing, distance, mPerFt, type Sample } from "./ar-math.ts";
+import { bearing, distance, fieldSurvey, mPerFt, type Sample } from "./ar-math.ts";
 import { downloadFlags } from "./ar-flags.ts";
 
 export function stations(
@@ -17,6 +17,7 @@ export function stations(
   const pair = root.querySelector<HTMLElement>("#far-pair")!;
   const [first, last] = form.querySelectorAll("input");
   const { transform: t, u } = v;
+  const previewOnly = !fieldSurvey(v.site.dataset);
   const unit = u.symbol("ft"),
     factor = u.factor("ft");
   const btn = (id: string) => root.querySelector<HTMLButtonElement>(`[data-act="${id}"]`)!;
@@ -52,10 +53,11 @@ export function stations(
     btn("out").disabled = zoom === 1;
     const d = distance(a, b);
     pair.textContent = "A → B  ·  " + u.format(d, "ft", 1) + "  ·  " + angle(bearing(a, b)) + " grid";
-    if (d * mPerFt < 3) problem.textContent = "Move the flags at least 3 m apart.";
+    if (previewOnly) problem.textContent = "Preview only. Use a fine bare-earth survey for field alignment.";
+    else if (d * mPerFt < 3) problem.textContent = "Move the flags at least 3 m apart.";
     for (const id of ["stand", "download", "align", "confirm", "field"]) {
       for (const action of root.querySelectorAll<HTMLButtonElement>(`[data-act="${id}"]`))
-        action.disabled = d * mPerFt < 3;
+        action.disabled = d * mPerFt < 3 || (previewOnly && id !== "stand");
     }
   }
   function place(point?: ARPoint) {

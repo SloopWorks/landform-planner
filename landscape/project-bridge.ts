@@ -7,6 +7,8 @@ import type { Point, Room } from "../shared/project.ts";
 import type { ARExtras } from "./ar-layers.ts";
 import { base64, restoreProjection } from "./offline-codec.ts";
 import { snapshotSchema, type Snapshot } from "../shared/schema.ts";
+import { loadStudy } from "./study.ts";
+import { studyGeology } from "./geology-study.ts";
 import { buildScene } from "./project-scene.ts";
 
 type Inputs = Pick<
@@ -158,7 +160,13 @@ export function connectWorkspace(host: Host) {
       const { view, extras, ...inputs } = host.capture();
       const { dataset, name, boundary, center } = view.site;
       const kind = !dataset ? "sample" : dataset === host.bundled ? "transou" : "grid";
-      const image = await jpeg(dataset?.aerial);
+      // The bundled map can be saved directly from Plan before Landscape has
+      // mounted. Reuse its local survey asset without starting remote lookups.
+      const [image, study] = await Promise.all([
+        jpeg(dataset?.aerial),
+        kind === "transou" && !view.data.lidar ? loadStudy().catch(() => undefined) : undefined,
+      ]);
+      const source = study ? { ...view, data: { ...view.data, ...study, geology: studyGeology } } : view;
       if (host.site() !== view.site) throw Error("The open study changed before it could be saved.");
       const result = snapshotSchema.safeParse({
         schemaVersion: 1,
@@ -178,7 +186,7 @@ export function connectWorkspace(host: Host) {
       if (inputs.layers.design) preferred.push("edits", "marks");
       return {
         snapshot: result.data,
-        scene: buildScene(view, extras, image, preferred),
+        scene: buildScene(source, extras, image, preferred),
       };
     },
     async restore(raw) {

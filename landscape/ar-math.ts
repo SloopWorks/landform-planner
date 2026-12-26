@@ -1,6 +1,7 @@
 import type { ARLayer, ARPath, ARPoint } from "./ar-contract.ts";
 import type { XY } from "./types.ts";
-import type { Transform } from "./model.ts";
+import type { Dataset, Transform } from "./model.ts";
+import { fineSurvey } from "../shared/survey.ts";
 import type { ARExtras } from "./ar-layers.ts";
 import type { ViewState } from "./view.ts";
 
@@ -163,6 +164,14 @@ export function viewpoint(line: ARPath, sample: Sample, span: number) {
   const origin = choices[0] ?? t;
   const lift = Math.max(5.25, distance(origin, t) * 0.44);
   return { origin, lift, ...look(raise(origin, lift), t) };
+}
+
+/** Spatial placement is advisory and only available on fine terrain grids. */
+export function fieldSurvey(d: Dataset | undefined) {
+  return (
+    !!d &&
+    ((!d.live && !d.localImport && d.crs === "EPSG:6543" && d.planningAllowed !== false) || fineSurvey(d))
+  );
 }
 
 // Field AR and saved scenes must nominate the same physical locations.

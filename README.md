@@ -14,7 +14,7 @@ Open [Landform Planner](https://landform-planner-explorer.patjackson52.workers.d
 
 Open [Projects](https://landform-planner-explorer.patjackson52.workers.dev/#workspace) to save a property under a GitHub identity, invite other Landform accounts as viewers or editors, and share pins and paths during a planning session. [Projects and headset pairing](docs/workspace.md) explains the controls. Sign-in requires a configured GitHub App. The map and bundled demo remain usable without an account.
 
-The [native Quest 3 and 3S app](docs/quest.md) uses OpenXR, Touch or hand input and local rendering. Explore an aerial tabletop in passthrough, enter a full-scale VR view or align eligible survey geometry to two known physical marks. Field placement is advisory. Check an independent control mark.
+The [native Quest 3 and 3S app](docs/quest.md) uses OpenXR, Touch or hand input and local rendering. Use the first-run tour or open **Guide** any time. Explore [an aerial tabletop with 3D canopy and buildings](docs/quest-previews/pine-ridge.png), switch between passthrough and VR in place, enter a full-scale view or align eligible survey geometry to two known physical marks. **Ask** supports on-device voice commands with tap or pinch alternatives. Field placement is advisory. Check an independent control mark.
 
 Read the [platform plan](docs/platform-plan.md) for code sharing, [service and privacy guide](docs/project-service.md) for setup, and [AGENTS.md](AGENTS.md) for development conventions. The [land steward](.codex/agents/land-steward.toml) reviews sources, uncertainty and land-use decisions.
 

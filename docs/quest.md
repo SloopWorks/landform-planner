@@ -2,9 +2,15 @@
 
 The native Android app opens the public Transou terrain offline. The first view places an aerial-textured, shaded relief model about 1.2 m ahead of you. Open **View** to change scale, exaggeration, height or mode. Unsupported passthrough falls back to the VR studio. The APK is a developer build for sideloading. Treat hardware usability, field placement and performance as experimental until you have completed the headset checks below.
 
+![Quest renderer showing the aerial terrain, tree clusters and buildings against Pine ridge](quest-previews/pine-ridge.png)
+
+The image above is a fixed-camera render of the public sample on a Quest 3S GPU. The forest skyline is a decorative VR background. Only the survey model and its overlays describe the study. [Welcome panel](quest-previews/guide.png) · [Soil details](quest-previews/soil.png) · [Ask panel](quest-previews/ask.png) · [Phone guide](quest-previews/phone-guide.png)
+
 ## First session
 
-Use the headset in a clear, stationary space with tracking and the system boundary enabled. Aim at the surface to see the controller or hand ray, then select a point to read its elevation and a nearby visible feature. Press **A** or pinch thumb to middle finger to open the panel. The panel stays in place while you look around. Close and reopen it to bring it back in front.
+Use the headset in a clear, stationary space with tracking and the system boundary enabled. The nine-part guide opens on first use. Select **Continue** to walk through it, try a linked control or **Close** to skip. Reopen **Guide** at any time. The headset remembers dismissal locally.
+
+Aim at the strip below the model. **Menu** opens the controls, **Home** brings the study back in front of you, and **VR** or **AR** switches the room on or off at the table. All three work with an index pinch or either trigger. Look around freely. The open panel returns in front if you turn away or move out of reach. Press **A** or pinch thumb to middle finger for a shortcut.
 
 | Action | Touch Plus | Hands when hand tracking is active |
 | --- | --- | --- |
@@ -13,14 +19,34 @@ Use the headset in a clear, stationary space with tracking and the system bounda
 | Cancel, undo last draft vertex or return from field | B | Ring pinch |
 | Save a multi-vertex sketch | X or Edit → Save path | Middle pinch, then select Save path |
 | Recenter and reset to a table | Y | Little finger pinch |
-| Pan table | Left stick | Recenter |
+| Pan table | Left stick | View → third page |
 | Zoom or rotate | Right stick | View → next page |
 | Raise or lower | View → next page | View → next page |
 
-- **View** switches between the passthrough tabletop and opaque VR studio. **Walk here in VR** lets you select a surface point and teleport to it at full scale. Select again to change viewpoints. Select **Aerial** to compare the image and elevation shading. Relief exaggeration only applies on the table.
-- **Layers** pages through the exported geometry, including keylines, contours, runoff and available atlas features. Each headset can independently hide layers. Lines draw through terrain for planning, so a line can belong to the far side of a hill. Aerial, terrain gaps and the visibility of individual vector layers are independent.
+- **View** switches between the passthrough tabletop and VR studio without losing placement, rotation, zoom, layer switches, a draft path or the team session. Use the footer arrows to position the table or choose **Pine ridge**, **Black**, **Spruce**, **Slate** or **Dusk** on page four. **Walk here in VR** lets you select a surface point and teleport at full scale. Select again to move. Back returns to the previous tabletop. **Aerial** compares the image with elevation shading. Relief exaggeration only affects the table. Field alignment keeps passthrough on.
+- **Layers** has independent switches for 3D canopy clusters and buildings. **Plan only** and **Water only** filter vector overlays and keep the study outline. **Hide overlays** and **Saved overlays** clear or restore those vectors. Use the arrows for Plan, Water, Soil & rock and Context. Each section appears only when populated. Aim at an overlay for a note, toggle it, then select **Details** for its record. Lines remain visible through hills for planning.
+- **Details** shows the survey sources, inspected point, 3D model and individual layer records. With no tool active, select the ground and open the menu for elevation, survey coordinates and the nearest visible feature. The sampled ground is the reference even under a tree or roof.
+- **Ask** offers property questions and optional voice control. The same data is available by pinch or trigger.
 - **Edit** cycles a short list of labels and colors. Select a pin or sketch a path on the terrain. Paths need 2–256 vertices. The app saves pins immediately and waits for confirmation to save a path. **Delete latest** asks for confirmation and selects the latest mark you may remove. Owners can remove any mark, editors can remove their own, and viewers can point. Detailed survey, grading and keyline computations stay in the browser.
 - **Team** pairs with a signed-in browser. Select **Pair with phone**, open the displayed Landform address on a trusted device, and approve only the matching code. Choose a project you own or can access. Grant or revoke access on the web. Save a study on the web first if the list is empty. **Local demo** leaves a project. **Sign out** ends the headset session.
+
+## Ask about the study
+
+Select **Ask → Listen once**. If Android requests microphone permission, choose whether to allow it and select **Listen once** again. Say one English command. The app asks Android for on-device recognition only. If the service or language model is unavailable, use the buttons. Listening ends after a result, cancellation, leaving Ask, focus loss or a ten-second timeout. Landform does not save audio or transcripts. It passes only a supported command or status to the renderer. No cloud model or API key is used.
+
+| Example | Result |
+| --- | --- |
+| “Show soil levels” | Enable mapped boundaries and read available representative horizons, with textures and depths in centimetres. Profiles describe map units. They cannot establish the soil under a specific point. |
+| “Show groundwater” | Show available in-study well locations and stored observations. With no included wells, depth stays unknown. This does not infer an aquifer surface. |
+| “Summarize geodata sources for this property” | Build a summary from the saved scene and page through publisher notes. |
+| “Show contours”, “show trees”, “show drainage” | Enable that available layer locally. |
+| “Go home”, “open layers”, “switch to VR”, “help” | Recover the map, navigate or switch tabletop settings. |
+
+Only supported intents change the display. Voice cannot save, delete or share data. It cannot calibrate field placement.
+
+## Bring the 3D model to Quest
+
+The offline demo includes LiDAR-derived canopy clusters, building footprints with estimated roof heights, terrain, imagery and soil profiles. Crowns illustrate vegetation height and distribution. They are not counted individual trees. For a live study, open **Landscape** on the web, let available survey layers load and save the project. Older projects can be opened without the new model. Save a new revision on the web to include it. The headset skips unsupported cover at missing terrain cells. Display geometry and representative soil notes have size limits. For detailed profiles and evidence review use the full browser study.
 
 ## Work together
 
@@ -28,7 +54,7 @@ Opening a project shares presence with its participants. Choose **Edit → Share
 
 The app uses the same identity across phone, laptop and headset. Integrating [Meta Avatars](https://developers.meta.com/vr/documentation/unity/meta-avatars-config-project/) would require additional platform dependencies and permissions. The cross-device name and color representation works with an ordinary Landform account.
 
-The headset keeps the access token in memory. Sign out before handing it to someone else. After pause the prior private frame stays hidden while the app rechecks account access. Network failures on resume return to the demo. Demo edits use local app preferences and are excluded from Android backup. The app requests internet, OpenXR and optional hand tracking. Passthrough runs in the compositor. No camera frames, room geometry or controller poses are sent to the service.
+The headset keeps the access token in memory. Sign out before handing it to someone else. After pause the prior private frame stays hidden while the app rechecks account access. Network failures on resume return to the demo. Demo edits use local app preferences and are excluded from Android backup. The app requests internet, OpenXR, optional hand tracking and a microphone permission only when you choose to listen. Passthrough runs in the compositor. No camera frames, room geometry or controller poses are sent to the service.
 
 ## Field alignment
 
@@ -67,6 +93,8 @@ Check for **OpenXR stereo**, **First stereo frame submitted** with GL error zero
 ## Quest 3S device check
 
 A sideloaded debug build with the native sources in `3e31f63` ran the public demo on a Quest 3S. After the system boundary prompt, OpenXR reached focused state, reported a tracked stage and hand aim support, and submitted two layers at 1680 × 1760 per eye. The first submitted frame reported GL error zero. The renderer then confirmed the aerial texture upload. The headset reported about 72 frames per second in a short steady sample at a 72 Hz target. There were stale frames during startup. This is a single launch check, with no sustained performance guarantee.
+
+The later guide and 3D cover build also reached focused state on a Quest 3S and submitted two layers with zero initial GL errors. The app reported aerial, canopy and building buffers present. A separate, offscreen device test rendered the public study with its real GLES shaders, fixed viewpoints and no camera input. The bundled model produced 1,730 canopy clusters and 14 buildings. These checks do not evaluate human comfort or speech recognition quality.
 
 The automated desktop, mobile and Java client journey covers pairing, access grants, shared edits and revocation. It runs on a host computer. Hardware tests still need to cover the Quest 3, physical alignment at independent landmarks, interaction comfort and multiple headsets in the same space.
 

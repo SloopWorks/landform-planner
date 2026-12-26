@@ -43,6 +43,9 @@
     },
     "image": {
       "$ref": "#/$defs/__schema21"
+    },
+    "cover": {
+      "$ref": "#/$defs/__schema22"
     }
   },
   "required": [
@@ -290,6 +293,128 @@
       "type": "string",
       "maxLength": 2400000,
       "pattern": "^data:image\\/jpeg;base64,\\/9j\\/[a-zA-Z0-9+/]+={0,2}$"
+    },
+    "__schema22": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "lidar",
+            "mapped",
+            "none"
+          ]
+        },
+        "crowns": {
+          "maxItems": 4096,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema23"
+          }
+        },
+        "buildings": {
+          "maxItems": 512,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema24"
+          }
+        }
+      },
+      "required": [
+        "source",
+        "crowns",
+        "buildings"
+      ],
+      "additionalProperties": false
+    },
+    "__schema23": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "$ref": "#/$defs/__schema6"
+        },
+        {
+          "$ref": "#/$defs/__schema6"
+        },
+        {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 500
+        },
+        {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 32
+        },
+        {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 6.284
+        },
+        {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 1.5
+        }
+      ],
+      "items": false,
+      "minItems": 6,
+      "maxItems": 6
+    },
+    "__schema24": {
+      "type": "object",
+      "properties": {
+        "points": {
+          "minItems": 3,
+          "maxItems": 1024,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema5"
+          }
+        },
+        "ends": {
+          "minItems": 1,
+          "maxItems": 256,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema25"
+          }
+        },
+        "faces": {
+          "minItems": 3,
+          "maxItems": 4608,
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema26"
+          }
+        },
+        "height": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 4000
+        },
+        "estimated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "points",
+        "ends",
+        "faces",
+        "height",
+        "estimated"
+      ],
+      "additionalProperties": false
+    },
+    "__schema25": {
+      "type": "integer",
+      "minimum": 3,
+      "maximum": 1024
+    },
+    "__schema26": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1023
     }
   },
   "title": "Landform scene v1",

@@ -68,8 +68,9 @@ static void aim(World& w, V target) {
     w.step(i, .01f);
 }
 static void button(World& w, int key) {
-    int x = key < 20 ? 140 + 274 * (key - 10) : 200 + 548 * ((key - 20) % 2);
-    int y = key < 20 ? 185 : 290 + 103 * ((key - 20) / 2);
+    auto box = control(key);
+    int x = box.x + box.w / 2, y = box.y + box.h / 2;
+    assert(buttonAt({float(x) / 1152, float(y) / 704}) == key);
     auto q = w.menuQuad;
     V p = q.center + q.right * (float(x) / 1152 - .5f) + q.top * (.5f - float(y) / 704);
     aim(w, p);
@@ -85,6 +86,7 @@ static void transitions() {
     assert(w.labels().size() == 1);
     menu(w);
     button(w, 11);
+    button(w, 27);
     button(w, 20);
     assert(!w.layers[0].visible);
     button(w, 12);
@@ -173,6 +175,104 @@ static void transitions() {
     assert(!vr.hud["cells"][3]["enabled"]);
 }
 
+static void dock(World& w, int key) {
+    auto q = w.display();
+    auto box = dockControl(key);
+    auto in = home();
+    in.hands = true;
+    in.click = true;
+    V target = q.center + q.right * ((box.x + box.w / 2.f) / 1408 - .5f);
+    in.ray = Ray{in.head, (target - in.head).unit()};
+    w.step(in, .01f);
+}
+static void navigation() {
+    World w(true, true);
+    auto scene = sample();
+    scene["layers"][0]["id"] = "soil";
+    scene["layers"][0]["note"] = "Soil survey.\nA · Representative · 0–10 cm · Silt";
+    w.load(scene);
+    w.snapshot(session());
+    w.guideRequested = true;
+    w.step(home(), .01f);
+    assert(w.hud["tab"] == Guide && w.hud["page"] == 0);
+    for (size_t i = 0; i < std::size(guideCards); ++i) {
+        assert(w.hud["page"] == i && !w.hud["story"].get<string>().empty());
+        button(w, 25);
+    }
+    assert(w.guideDismissed && w.hud.contains("hint"));
+    dock(w, 0);
+    button(w, 28);
+    assert(w.hud["tab"] == Guide && w.hud["page"] == 0);
+    button(w, 24);
+    assert(w.hud["tab"] == View);
+    button(w, 27);
+    button(w, 21); // zoom
+    button(w, 23); // turn
+    button(w, 27);
+    button(w, 20); // pan
+    auto prior = w.placement.transform().m;
+    button(w, 27);
+    button(w, 21); // black
+    assert(w.backdrop == 1 && !w.passthrough() && w.placement.transform().m == prior);
+    button(w, 25); // passthrough
+    assert(w.passthrough() && w.placement.transform().m == prior);
+    button(w, 30);
+    dock(w, 2);
+    assert(!w.passthrough() && w.placement.transform().m == prior);
+    dock(w, 0);
+    button(w, 10);
+    button(w, 22);
+    aim(w, w.placement.anchor);
+    assert(w.placement.scale == metres);
+    auto back = home();
+    back.back = true;
+    w.step(back, .01f);
+    assert(w.placement.transform().m == prior && !w.passthrough());
+    dock(w, 0);
+    auto turn = home();
+    turn.forward = {0, 0, 1};
+    w.step(turn, .01f);
+    assert(w.menuQuad.center.z > 0);
+    w.step(home(), .01f);
+    button(w, 11);
+    button(w, 24);
+    assert(!w.layers[0].visible);
+    button(w, 25);
+    assert(w.layers[0].visible);
+    button(w, 24);
+    button(w, 15);
+    assert(!w.hud["cells"][0]["enabled"]);
+    button(w, 23);
+    assert(w.hud["note"].get<string>().find("unknown") != string::npos);
+    w.receiveVoice("ready");
+    w.step(home(), .01f);
+    button(w, 20);
+    assert(w.startVoice);
+    w.receiveVoice("soil");
+    w.step(home(), .01f);
+    assert(w.layers[0].visible && w.hud["tab"] == Details);
+    assert(w.hud["story"].get<string>().find("Silt") != string::npos);
+    button(w, 15);
+    button(w, 20);
+    button(w, 30);
+    w.receiveVoice("home"); // ignore a late result after closing Ask
+    w.step(home(), .01f);
+    assert(w.placement.transform().m == prior);
+    dock(w, 1);
+    assert(w.placement.transform().m != prior);
+    aim(w, w.placement.anchor);
+    dock(w, 0);
+    assert(w.hud["tab"] == Details && w.hud["story"].get<string>().find("101 ft") != string::npos);
+    button(w, 12);
+    button(w, 21);
+    aim(w, w.placement.anchor);
+    dock(w, 2);
+    aim(w, w.placement.anchor + V{.08f, 0, 0});
+    dock(w, 0);
+    button(w, 21);
+    assert(w.outbox.size() == 1 && w.outbox[0]["points"].size() == 2);
+}
+
 static void demo(const char* file) {
     std::ifstream input(file);
     assert(input);
@@ -198,6 +298,7 @@ int main(int argc, char** argv) {
     assert(argc == 2);
     geometry();
     transitions();
+    navigation();
     demo(argv[1]);
     std::cout << "Spatial checks passed\n";
 }

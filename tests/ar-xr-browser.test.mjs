@@ -29,7 +29,10 @@ test(
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     await page.route("https://field.test/", (route) =>
-      route.fulfill({ contentType: "text/html", body: "<main><button>Reset</button></main>" }),
+      route.fulfill({
+        contentType: "text/html",
+        body: "<main><button>Reset</button><div id='far-xr-tools' hidden></div></main>",
+      }),
     );
     await page.goto("https://field.test/");
     await page.addScriptTag({ content: app.outputFiles[0].text });
@@ -148,12 +151,12 @@ test(
         end: () => ends++,
       };
       cfg.layers.push({ ...cfg.layers[0], id: "contours", color: "#0088cc" });
-      function frame(x = 0, tracked = true, room = false) {
+      function frame(x = 0, tracked = true, room = false, pitch = 0) {
         const hit = matrix(x, 0, -3),
           viewer = matrix(0, 1.5, 0);
         if (room) {
-          viewer[9] = 1 / Math.sqrt(5);
-          viewer[10] = 2 / Math.sqrt(5);
+          viewer[9] = Math.sin(Math.atan(0.5) + pitch);
+          viewer[10] = Math.cos(Math.atan(0.5) + pitch);
           viewer[5] = viewer[10];
           viewer[6] = -viewer[9];
         }
@@ -212,6 +215,14 @@ test(
       await Promise.resolve();
       frame();
       const aligned = count();
+      const tools = root.querySelector("#far-xr-tools");
+      const press = (id) => tools.querySelector('[data-command="' + id + '"]').click();
+      press("menu");
+      const noFieldBlackout = !tools.querySelector('[data-command="Black"]');
+      press("layer-keylines");
+      frame();
+      const off = count();
+      press("layer-keylines");
       frame(0, false);
       const lost = count();
       frame();
@@ -232,8 +243,10 @@ test(
       tint.width = tint.height = 40;
       ctx.fillStyle = "#00ff00";
       ctx.fillRect(20, 20, 10, 10);
+      const enabled = [];
       const table = await FieldXR.startXR({
         ...cfg,
+        onLayers: (layers) => enabled.push(layers.has("keylines")),
         tabletop: true,
         center: [25, 25, 10],
         layers: cfg.layers.map((layer) => ({
@@ -252,6 +265,21 @@ test(
       });
       aim(0, true);
       const tabletop = count();
+      // Headset without DOM controls. Select opens a menu in front of the viewer.
+      // Look toward Black then back to the first layer and the Back button.
+      function menuAction(v) {
+        session.dispatchEvent(new Event("select"));
+        frame(0, true, true, Math.atan(((v - 0.5) * 0.72) / 1.4));
+      }
+      menuAction(0.5);
+      menuAction(0.305);
+      const black = count();
+      menuAction(0.442);
+      menuAction(0.442);
+      frame(0, false, true);
+      const interrupted = count();
+      frame(0, true, true);
+      const recovered = count();
       session.dispatchEvent(new Event("squeeze"));
       frame(0, true, true);
       const squeeze = count();
@@ -344,6 +372,12 @@ test(
         restored,
         cleared,
         tabletop,
+        noFieldBlackout,
+        off,
+        black,
+        enabled,
+        interrupted,
+        recovered,
         squeeze,
         paused,
         resumed,
@@ -378,6 +412,13 @@ test(
     assert.equal(output.cleared.left, 0);
     assert.ok(output.tabletop.left > 30 && output.tabletop.labels > 50);
     assert.ok(output.tabletop.mesh > 100);
+    assert.equal(output.noFieldBlackout, true);
+    assert.equal(output.off.left, 0);
+    assert.equal(output.black.alpha, 640 * 320);
+    assert.deepEqual(output.enabled, [false, true]);
+    assert.equal(output.recovered.left, output.tabletop.left);
+    assert.equal(output.interrupted.alpha, 0);
+    assert.equal(output.recovered.alpha, output.tabletop.alpha);
     assert.ok(output.tabletop.alpha - output.tabletop.labels < 7500);
     assert.equal(output.squeeze.mesh, 0);
     assert.equal(output.squeeze.left, 0);

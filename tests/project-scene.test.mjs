@@ -31,6 +31,9 @@ test("the APK demo and portable aerial both pass the server scene validator", as
   const jpeg = await readFile(join(dir, "demo.jpg"));
   sceneSchema.parse({ ...data, image: "data:image/jpeg;base64," + jpeg.toString("base64") });
   assert.equal(data.cols, 193);
+  assert.ok(data.cover.source === "lidar" && data.cover.crowns.length > 500);
+  assert.ok(data.cover.buildings.length > 0 && data.cover.buildings.every((b) => b.estimated));
+  assert.match(data.layers.find((l) => l.id === "soil").note, /Representative.*cm/);
   assert.ok(data.flags.every((p) => p.length === 3));
   assert.ok(!sceneSchema.safeParse({ ...data, elevations: data.elevations.slice(1) }).success);
   assert.ok(!sceneSchema.safeParse({ ...data, defaultLayers: ["missing"] }).success);
@@ -180,4 +183,52 @@ test("source holes between mesh nodes survive export, and overview grids cannot 
   view.site.dataset.planningAllowed = true;
   assert.equal(buildScene(view, {}).fieldEligible, true);
   assert.equal(buildScene(field(), {}).fieldEligible, false);
+});
+
+test("Quest cover keeps supported clusters and clipped roofs, with holes and bounded mesh indices", () => {
+  const view = field();
+  const ring = (left, top, right, bottom) => [
+    [left, top],
+    [right, top],
+    [right, bottom],
+    [left, bottom],
+  ];
+  view.data.cover.canopy = {
+    left: 0,
+    top: 0,
+    width: 1200,
+    height: 720,
+    rows: 1,
+    columns: 4,
+    values: Float32Array.of(30, 0, NaN, 50),
+  };
+  view.data.cover.buildings = [
+    { rings: [ring(-10, 10, 80, 90), ring(20, 20, 30, 30)], heightFt: 14, estimated: true },
+    { rings: [ring(500, 200, 560, 260)], heightFt: null },
+    { rings: [ring(805, 20, 960, 120)], heightFt: 32 },
+  ];
+  const extras = { inGap: (x) => x > 850 };
+  const scene = sceneSchema.parse(buildScene(view, extras));
+  const { crowns, source, buildings } = scene.cover;
+  assert.deepEqual(buildScene(view, extras).cover, scene.cover);
+  assert.equal(crowns.length, 1);
+  assert.equal(crowns[0][2], 30);
+  assert.equal(source, "mapped");
+  assert.equal(buildings.length, 1);
+  const roof = buildings[0];
+  assert.deepEqual(roof.ends, [4, 8]);
+  assert.ok(roof.points.every(([x]) => x >= 0 && x <= 80));
+  assert.equal(roof.height, 14);
+  assert.ok(roof.estimated);
+  for (const malformed of [
+    { crowns: [[0, 0, -1, 1, 0, 1]] },
+    { crowns: [[1201, 0, 10, 1, 0, 1]] },
+    { crowns: Array(4097).fill(crowns[0]) },
+    { source: "none" },
+    { buildings: [{ ...roof, faces: [1, 2, 8] }] },
+    { buildings: [{ ...roof, ends: [1, 8] }] },
+    { buildings: [{ ...roof, ends: [4, 7] }] },
+  ]) {
+    assert.ok(!sceneSchema.safeParse({ ...scene, cover: { ...scene.cover, ...malformed } }).success);
+  }
 });

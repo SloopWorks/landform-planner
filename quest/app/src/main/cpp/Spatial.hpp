@@ -192,21 +192,42 @@ struct Quad {
         return V{u, v, t};
     }
 };
+// Logical pixels, also sent to Android for painting. A single layout keeps
+// ray targets and visuals together for both Touch and hand tracking.
+struct Rect {
+    int x, y, w, h;
+    bool contains(int a, int b) const { return a >= x && a < x + w && b >= y && b < y + h; }
+};
+inline Rect control(int key) {
+    if (key >= 10 && key < 16)
+        return {32 + (key - 10) * 183, 140, 173, 80};
+    if (key >= 20 && key < 26)
+        return {32 + (key - 20) % 2 * 550, 242 + (key - 20) / 2 * 106, 538, 94};
+    if (key == 26 || key == 27)
+        return {866 + (key - 26) * 132, 580, 122, 92};
+    if (key >= 28 && key <= 30)
+        return {662 + (key - 28) * 154, 31, 146, 82};
+    return {};
+}
 inline int buttonAt(V uv) {
-    int x = int(uv.x * 1152), y = int(uv.y * 704);
-    auto inside = [&](int l, int t, int w, int h) { return x >= l && x < l + w && y >= t && y < t + h; };
-    if (inside(936, 35, 184, 78))
-        return 30;
-    for (int i = 0; i < 4; i++)
-        if (inside(32 + 274 * i, 148, 266, 78))
-            return 10 + i;
-    for (int i = 0; i < 6; i++)
-        if (inside(32 + 548 * (i % 2), 251 + 103 * (i / 2), 540, 92))
-            return 20 + i;
-    if (inside(871, 581, 116, 90))
-        return 26;
-    if (inside(1004, 581, 116, 90))
-        return 27;
+    for (int k = 10; k <= 30; ++k)
+        if (control(k).contains(int(uv.x * 1152), int(uv.y * 704)))
+            return k;
+    return -1;
+}
+inline Rect dockControl(int key) {
+    if (key == 0)
+        return {14, 14, 172, 116};
+    if (key == 1)
+        return {1222, 14, 172, 116};
+    if (key == 2)
+        return {1048, 14, 158, 116};
+    return {};
+}
+inline int dockAt(V uv) {
+    for (int k = 0; k < 3; ++k)
+        if (dockControl(k).contains(int(uv.x * 1408), int(uv.y * 144)))
+            return k;
     return -1;
 }
 } // namespace land

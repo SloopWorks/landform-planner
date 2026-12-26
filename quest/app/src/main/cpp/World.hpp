@@ -1,5 +1,7 @@
 #pragma once
 #include "Spatial.hpp"
+#include "CoverModel.hpp"
+#include "FieldGuide.hpp"
 #include <nlohmann/json.hpp>
 #include <string>
 #include <cstdint>
@@ -47,6 +49,8 @@ struct Layer {
         string name;
     };
     vector<Path> paths;
+    string id, note;
+    bool initial{};
 };
 struct Person {
     string name;
@@ -69,7 +73,14 @@ enum class Tool { Look, Pin, Path, Teleport, MarkA, MarkB, ConfirmFlags, Point }
 class World {
     static constexpr const char* types[] = {"Site note", "Water", "Planting", "Access", "Erosion"};
     static constexpr const char* colors[] = {"#ffd15a", "#54d9ff", "#8cf8b6", "#eceaf5", "#ffa278"};
-    int kind = 0, tab = 0, page = 0, hover = -1;
+    int kind = 0, tab = View, page = 0, hover = -1;
+    vector<LayerPage> groups;
+    vector<Reading> readings;
+    optional<Placement> priorTable;
+    Mode priorMode = Mode::Table;
+    string lastPoint, voiceNote;
+    bool voiceAvailable = false, speechPending = false;
+    int dockHover = -1, lastLayer = -1;
     string pendingDelete, notice, terrainNote;
     bool fieldEligible = false;
     float noticeDuration = 0;
@@ -140,7 +151,14 @@ class World {
         noticeDuration = 0;
     }
     void recenter() {
-        clearTool();
+        if (tool != Tool::Path)
+            clearTool();
+        priorTable.reset();
+        if (tab == Guide) {
+            guideDismissed = true;
+            tab = View;
+        }
+        page = 0;
         if (!table() || (!hasMR && mode == Mode::Table))
             mode = hasMR ? Mode::Table : Mode::Studio;
         placement = {terrain.center, head + forward * 1.2f - up * .48f, 1.35f / terrain.span,
@@ -148,11 +166,44 @@ class World {
         menuOpen = false;
         needsReset = false;
     }
+    void positionPanel() {
+        menuQuad = {head + forward * 1.28f - up * .06f, cross(forward, up) * 1.24f, up * .758f};
+        hover = -1;
+    }
+    void section(int destination, int start = 0) {
+        if (tab == Guide && destination != Guide)
+            guideDismissed = true;
+        tab = destination;
+        page = std::clamp(start, 0, pages() - 1);
+        pendingDelete.clear();
+    }
     void panel() {
+        if (menuOpen && tab == Guide)
+            section(View);
         menuOpen = !menuOpen;
         pendingDelete.clear();
-        hover = -1;
-        menuQuad = {head + forward * 1.28f - up * .06f, cross(forward, up) * 1.24f, up * .758f};
+        positionPanel();
+    }
+    void inspectPanel(int target) {
+        if (!menuOpen)
+            panel();
+        section(Details, target);
+    }
+    void switchTable(bool ar) {
+        if (!table() || (ar && !hasMR))
+            return;
+        mode = ar ? Mode::Table : Mode::Studio;
+    }
+    void returnToTable() {
+        if (mode != Mode::Walk || !priorTable) {
+            recenter();
+            return;
+        }
+        mode = priorMode == Mode::Table && !hasMR ? Mode::Studio : priorMode;
+        placement = *priorTable;
+        priorTable.reset();
+        select(Tool::Look);
+        page = 0;
     }
     void save() {
         if (!writable() || draft.empty() || (tool == Tool::Path && draft.size() < 2))
@@ -200,6 +251,10 @@ class World {
     void choose(const V& p) {
         switch (tool) {
         case Tool::Teleport: {
+            if (table()) {
+                priorMode = mode;
+                priorTable = placement;
+            }
             V floor = head - up * 1.58f;
             if (hasStage && head.y > .45f)
                 floor.y = 0;
@@ -243,7 +298,13 @@ class World {
             notify("Pointer queued · B stops sharing");
             break;
         case Tool::Look:
-            notify(inspect(p));
+            lastPoint = inspect(p);
+            readings[1].text = lastPoint + " · " + to_string(std::lround(p.x)) + " ft east, " +
+                               to_string(std::lround(p.z)) +
+                               " ft south of grid NW. Nearest visible feature.";
+            tab = Details;
+            page = 1;
+            notify(lastPoint);
             break;
         }
     }
@@ -262,12 +323,179 @@ class World {
         mode = Mode::Field;
         notify("Approximate only · Y returns to table");
     }
+    // Rebuild only on scene changes, never on every OpenXR frame.
+    void indexStudy() {
+        groups.clear();
+        string sources = terrainNote;
+        for (const auto& l : layers) {
+            if (l.id == "soil")
+                sources +=
+                    l.note.find("SSURGO") != string::npos ? " · NRCS SSURGO soils" : " · Mapped soils";
+            if (l.id == "flow")
+                sources += " · Modeled runoff";
+            if (l.id == "wells")
+                sources += " · Well records";
+            if (l.id == "atlas-usgs3dhp")
+                sources += " · USGS channels";
+            if (l.id == "atlas-nwi")
+                sources += " · NWI wetlands";
+        }
+        vector<Reading> summary;
+        paragraphs(summary, "Survey and sources", sources + ". " + to_string(layers.size()) + " overlays.");
+        readings = {summary.front(),
+                    {"Inspect the terrain", "Select the ground to read its elevation and nearest visible "
+                                            "feature. The point stays here until your next selection."}};
+        readings.push_back({"3D landscape", cover.note.empty()
+                                                ? "No 3D cover in this save. Load Landscape and save the "
+                                                  "project again to include available survey models."
+                                                : to_string(cover.treeCount) + " canopy clusters and " +
+                                                      to_string(cover.buildingCount) + " buildings. " +
+                                                      cover.note + ". Shapes are illustrative."});
+        readings.insert(readings.end(), summary.begin() + 1, summary.end());
+        const char* sections[] = {"Plan", "Water", "Soil & rock", "Context"};
+        for (int c = 0; c < 4; c++) {
+            int count = 0;
+            for (size_t i = 0; i < layers.size(); ++i) {
+                auto& layer = layers[i];
+                if (category(layer.id) != c)
+                    continue;
+                if (count++ % 6 == 0)
+                    groups.push_back({sections[c], {}});
+                groups.back().rows.push_back(int(i));
+                string body =
+                    layer.note.empty() ? "No source note was included with this overlay." : layer.note;
+                paragraphs(readings, layer.title, body, int(i));
+                if (layer.id == "wells")
+                    for (auto& marker : layer.markerNames)
+                        paragraphs(readings, "Well record", marker, int(i));
+            }
+        }
+    }
     int pages() const {
-        int count = tab == 0   ? (table() ? 2 : 1)
-                    : tab == 1 ? (int(layers.size()) + 5) / 6
-                    : tab == 3 ? (int(projects.size()) + 2) / 3
-                               : 1;
-        return std::max(1, count);
+        if (tab == View)
+            return table() ? 4 : 1;
+        if (tab == Layers)
+            return 1 + int(groups.size());
+        if (tab == Details)
+            return std::max(1, int(readings.size()));
+        if (tab == Guide)
+            return int(std::size(guideCards));
+        if (tab == Team)
+            return std::max(1, (int(projects.size()) + 2) / 3);
+        return 1;
+    }
+    void toggle(int index) {
+        auto& l = layers.at(index);
+        lastLayer = index;
+        l.visible = !l.visible;
+        vectorsDirty = true;
+    }
+    void modelSwitch(bool trees) {
+        bool& enabled = trees ? cover.treesVisible : cover.buildingsVisible;
+        if (showTerrain() && (trees ? cover.treeCount : cover.buildingCount))
+            enabled = !enabled;
+    }
+    void layerAction(int i) {
+        if (page) {
+            const auto& rows = groups.at(page - 1).rows;
+            if (size_t(i) < rows.size())
+                toggle(rows[i]);
+        } else if (i < 2)
+            modelSwitch(i == 0);
+        else {
+            for (auto& layer : layers)
+                layer.visible = i == 5   ? layer.initial
+                                : i == 4 ? false
+                                         : layer.id == "boundary" || category(layer.id) == i - 2;
+            vectorsDirty = true;
+        }
+    }
+    void command(const string& intent) {
+        if (intent == "home") {
+            recenter();
+            return;
+        }
+        if (intent == "help" || intent == "layers" || intent == "menu") {
+            if (!menuOpen)
+                panel();
+            section(intent == "help" ? Guide : intent == "layers" ? Layers : View);
+            return;
+        }
+        if (intent == "ar" || intent == "vr") {
+            if (!table() || (intent == "ar" && !hasMR)) {
+                voiceNote = "Return Home first or check passthrough.";
+                return;
+            }
+            switchTable(intent == "ar");
+            panel();
+            return;
+        }
+        if (intent == "sources") {
+            inspectPanel(0);
+            return;
+        }
+        if (intent == "trees" || intent == "buildings") {
+            bool trees = intent == "trees";
+            if (showTerrain() && (trees ? cover.treeCount : cover.buildingCount)) {
+                (trees ? cover.treesVisible : cover.buildingsVisible) = true;
+                panel();
+                notify(cover.note);
+                return;
+            }
+            if (trees) {
+                voiceNote = "No canopy model in this view.";
+                return;
+            }
+        }
+        string id = intent == "groundwater" ? "wells" : intent;
+        for (size_t i = 0; i < layers.size(); i++) {
+            if (layers[i].id != id)
+                continue;
+            layers[i].visible = true;
+            vectorsDirty = true;
+            if (id == "soil" || id == "wells") {
+                for (size_t j = 0; j < readings.size(); ++j)
+                    if (readings[j].layer == int(i)) {
+                        if (j + 1 < readings.size() && readings[j + 1].layer == int(i) &&
+                            (id == "wells" || readings[j + 1].text.find("Representative") != string::npos))
+                            ++j;
+                        inspectPanel(int(j));
+                        return;
+                    }
+            }
+            panel();
+            notify(layers[i].title + " shown");
+            return;
+        }
+        voiceNote = intent == "groundwater" ? "No in-study wells in this save. Depth unknown."
+                    : intent == "soil"      ? "No soil boundaries in this save."
+                                            : "Layer unavailable for this study.";
+    }
+    void voiceEvent(const string& event) {
+        if (event.empty())
+            return;
+        if (event == "unavailable" || event == "ready" || event == "granted" || event == "denied" ||
+            event == "permission") {
+            voiceAvailable = event != "unavailable";
+            speechPending = false;
+            voiceNote = event == "denied"       ? "Microphone off. Use the actions below."
+                        : event == "permission" ? "Check microphone permission."
+                        : event == "granted"    ? "Permission granted. Select Listen again."
+                                                : "";
+            return;
+        }
+        if (!asking() || !speechPending)
+            return;
+        if (event == "listening") {
+            voiceNote = "Listening… Try “show soil levels”";
+            return;
+        }
+        speechPending = false;
+        voiceNote = "";
+        if (event == "retry" || event == "unknown")
+            voiceNote = "Try “show contours” or choose an action.";
+        else
+            command(event);
     }
     const Json* removable() const {
         if (!writable())
@@ -282,10 +510,27 @@ class World {
             panel();
             return;
         }
-        if (key >= 10 && key <= 13) {
-            tab = key - 10;
-            page = 0;
-            pendingDelete.clear();
+        if (key == 29) {
+            recenter();
+            return;
+        }
+        if (key == 28) {
+            section(Guide);
+            return;
+        }
+        if (key >= 10 && key < 10 + int(std::size(tabs))) {
+            if (key == 10 + Details && tab == Layers && page > 0) {
+                // Details follows the last layer changed on this page.
+                auto& rows = groups.at(page - 1).rows;
+                int index =
+                    std::find(rows.begin(), rows.end(), lastLayer) != rows.end() ? lastLayer : rows.front();
+                for (size_t i = 0; i < readings.size(); ++i)
+                    if (readings[i].layer == index) {
+                        inspectPanel(int(i));
+                        return;
+                    }
+            }
+            section(key - 10);
             return;
         }
         if (key == 26 || key == 27) {
@@ -296,7 +541,54 @@ class World {
         if (!hud.contains("cells") || i < 0 || i >= 6 || !hud["cells"][i].is_object() ||
             !hud["cells"][i].value("enabled", true))
             return;
-        if (tab == 0) {
+        if (tab == Guide) {
+            const auto& card = guideCards[page];
+            if (i == 4)
+                section(card.destination, card.page);
+            if (i == 5) {
+                if (page + 1 < pages())
+                    ++page;
+                else
+                    panel();
+            }
+        } else if (tab == Details) {
+            int layer = readings.at(page).layer;
+            if (i == 4 && layer >= 0)
+                toggle(layer);
+            else if (i == 4)
+                section(Layers);
+            else if (i == 5)
+                panel();
+        } else if (tab == Ask) {
+            if (i == 0) {
+                startVoice = true;
+                speechPending = true;
+                voiceNote = "Starting microphone…";
+            } else {
+                constexpr const char* intents[] = {"",     "sources", "soil", "groundwater",
+                                                   "flow", "contours"};
+                command(intents[i]);
+            }
+        } else if (tab == View) {
+            if (page == 3 && table()) {
+                if (i < 5) {
+                    backdrop = i;
+                    switchTable(false);
+                } else
+                    switchTable(true);
+                return;
+            }
+            if (page == 2 && table()) {
+                if (i < 4) {
+                    const V right = cross(forward, up);
+                    placement.anchor =
+                        placement.anchor + (i < 2 ? right : forward) * (i % 2 == 0 ? -.15f : .15f);
+                } else if (i == 4)
+                    placement.yaw = std::atan2(forward.x, -forward.z);
+                else
+                    recenter();
+                return;
+            }
             if (page == 1 && table()) {
                 if (i < 2)
                     placement.scale = std::clamp(placement.scale * (i == 0 ? .78f : 1.28f),
@@ -312,12 +604,16 @@ class World {
                 return;
             switch (i) {
             case 0:
-                mode = Mode::Table;
-                recenter();
-                break;
             case 1:
-                mode = Mode::Studio;
-                recenter();
+                if (table())
+                    switchTable(i == 0);
+                else if (mode == Mode::Walk) {
+                    returnToTable();
+                    switchTable(i == 0);
+                } else {
+                    recenter();
+                    switchTable(i == 0);
+                }
                 break;
             case 2:
                 select(Tool::Teleport);
@@ -339,13 +635,9 @@ class World {
                 placement.exaggeration = placement.exaggeration == 4 ? 1 : placement.exaggeration * 2;
                 break;
             }
-        } else if (tab == 1) {
-            if (size_t(page * 6 + i) >= layers.size())
-                return;
-            auto& layer = layers.at(page * 6 + i);
-            layer.visible = !layer.visible;
-            vectorsDirty = true;
-        } else if (tab == 2) {
+        } else if (tab == Layers) {
+            layerAction(i);
+        } else if (tab == Edit) {
             if (i != 5)
                 pendingDelete.clear();
             switch (i) {
@@ -396,43 +688,134 @@ class World {
     }
     Json pins = Json::array(), projects = Json::array();
     void menu() {
-        string note, sub;
+        string note, sub, headline, story;
         auto cells = Json::array();
         auto cell = [&](string label, bool on = false, bool enabled = true, uint32_t color = 0) {
             cells.push_back(
                 {{"text", label}, {"on", on && enabled}, {"enabled", enabled}, {"color", color}});
         };
-        if (tab == 0 && page == 1 && table()) {
+        const string position = to_string(page + 1) + " / " + to_string(pages());
+        if (tab == Guide || tab == Details) {
+            for (int k = 0; k < 4; k++)
+                cells.push_back(nullptr);
+            if (tab == Guide) {
+                auto& card = guideCards[page];
+                headline = card.title;
+                story = card.description;
+                cell(card.action);
+                cell(page + 1 == pages() ? "Finish tour" : "Continue  ›", true);
+                note = "Getting started   " + position;
+                sub = "Close to skip · Guide to replay";
+            } else if (!readings.empty()) {
+                auto& entry = readings.at(page);
+                headline = entry.title;
+                story = entry.text;
+                if (entry.layer >= 0) {
+                    auto& layer = layers[entry.layer];
+                    cell(layer.visible ? "Hide layer" : "Show layer", layer.visible, true, layer.color);
+                    sub = to_string(layer.paths.size()) +
+                          (layer.paths.size() == 1 ? " path · " : " paths · ") +
+                          to_string(layer.markers.size()) +
+                          (layer.markers.size() == 1 ? " point" : " points");
+                } else {
+                    cell("Explore layers");
+                    sub = to_string(terrain.vertices.size()) + " terrain nodes · " +
+                          to_string(layers.size()) + " layers";
+                }
+                cell("Back to map");
+                note = "Property details   " + position;
+            }
+        } else if (tab == Ask) {
+            cell(speechPending    ? "Listening…"
+                 : voiceAvailable ? "Listen once"
+                                  : "Voice unavailable",
+                 speechPending, voiceAvailable && !speechPending);
+            cell("Summarize sources");
+            cell("Show soil levels");
+            cell("Show groundwater");
+            cell("Show drainage");
+            cell("Show contours");
+            note = voiceNote.empty() ? (voiceAvailable ? "Try “show trees” or “switch to VR”"
+                                                       : "Use the buttons without a microphone")
+                                     : voiceNote;
+            sub = voiceAvailable ? "One English command · on device · no recording saved"
+                                 : "On-device English speech is unavailable";
+        } else if (tab == View && page == 3 && table()) {
+            const char* settings[] = {"Pine ridge", "Black", "Spruce", "Slate", "Dusk"};
+            for (int i = 0; i < 5; i++)
+                cell(settings[i], mode == Mode::Studio && backdrop == i);
+            cell("AR · passthrough", mode == Mode::Table, hasMR);
+            note = "Background   " + position;
+            sub = "Decorative scenery · your table stays in place";
+        } else if (tab == View && page == 2 && table()) {
+            cell("Move left");
+            cell("Move right");
+            cell("Bring closer");
+            cell("Move away");
+            cell("Orient north");
+            cell("Fit in front");
+            note = "Pan the table   " + position;
+            sub = "Home always fits the study in front of you";
+        } else if (tab == View && page == 1 && table()) {
             cell("Zoom out");
             cell("Zoom in");
             cell("Turn left");
             cell("Turn right");
             cell("Lower table");
             cell("Raise table");
-            note = "Table placement · 2 / 2";
-            sub = useHands ? "Pinch little finger to recenter" : "Y · recenter in front of you";
-        } else if (tab == 0) {
-            cell("MR tabletop", mode == Mode::Table, hasMR && ready());
-            cell("VR studio", mode == Mode::Studio, ready());
-            cell("Walk here in VR", mode == Mode::Walk, ready());
-            cell("Field · review A + B", mode == Mode::Field, canAlign());
+            note = "Table placement   " + position;
+            sub = "Next · pan by hand and face north";
+        } else if (tab == View) {
+            cell(table() ? "AR · passthrough" : "Return to AR table", mode == Mode::Table,
+                 hasMR && ready());
+            cell(table() ? "VR · studio" : "Return to VR table", mode == Mode::Studio,
+                 ready() && mode != Mode::Field);
+            cell("Walk here in VR", mode == Mode::Walk, ready() && mode != Mode::Field);
+            cell("Field · review A + B", mode == Mode::Field, canAlign() && table());
             cell("Aerial", aerial && mode != Mode::Field, image && mode != Mode::Field);
             cell("Relief   ×" + to_string(int(placement.exaggeration)), false, table());
-            note = table() ? "Left stick · pan     Right · turn and zoom" : "Y · return to the tabletop";
-            if (useHands)
-                note = "Index selects · Little finger resets";
+            note = table() ? "View   " + position + "    ›    Move, pan, backdrops"
+                           : "Home · return to tabletop";
             sub = !fieldEligible ? terrainNote
                   : !hasMR       ? "Passthrough unavailable · VR only"
                   : !hasStage    ? "Floor tracking unavailable · field disabled"
                   : !canAlign()  ? "Choose two known survey points in Edit first"
                                  : "Field needs two known marks and tracked floor";
-        } else if (tab == 1) {
-            for (size_t i = page * 6; i < layers.size() && i < size_t(page * 6 + 6); i++) {
-                auto& l = layers[i];
-                cell(l.title, l.visible, true, l.color);
+        } else if (tab == Layers) {
+            int total = 0;
+            for (auto& l : layers)
+                if (l.visible)
+                    ++total;
+            if (!page) {
+                cell(cover.treeCount ? "Canopy clusters · " + to_string(cover.treeCount)
+                                     : "No canopy model",
+                     cover.treesVisible, showTerrain() && cover.treeCount > 0);
+                cell(cover.buildingCount ? "3D buildings · " + to_string(cover.buildingCount)
+                                         : "No building model",
+                     cover.buildingsVisible, showTerrain() && cover.buildingCount > 0);
+                cell("Plan only");
+                cell("Water only", false, std::any_of(layers.begin(), layers.end(), [](auto& l) {
+                         return category(l.id) == 1;
+                     }));
+                cell("Hide overlays");
+                cell("Saved overlays");
+                note = "Layers   " + position + "   ·   " + to_string(total) + " vector overlays on";
+                sub = hover == 20 || hover == 21
+                          ? (cover.note.empty() ? "No 3D cover in this save" : cover.note)
+                          : (pages() > 1 ? "Next · browse each overlay by topic"
+                                         : "No vector layers in this save");
+            } else {
+                auto& group = groups.at(page - 1);
+                for (int k : group.rows) {
+                    auto& l = layers[k];
+                    if (hover == 20 + int(cells.size()))
+                        sub = l.note.substr(0, l.note.find('\n'));
+                    cell(l.title, l.visible, true, l.color);
+                }
+                note = group.title + "   " + position + "   ·   " + to_string(total) + " active";
+                if (sub.empty())
+                    sub = "Aim for a source note · Details for more";
             }
-            note = "Overlays   " + to_string(page + 1) + " / " + to_string(pages());
-            sub = "Each switch affects your view only";
         } else if (tab == 2) {
             cell("Place a pin", tool == Tool::Pin, writable());
             cell(tool == Tool::Path ? "Save path" : "Sketch path", tool == Tool::Path,
@@ -471,8 +854,9 @@ class World {
         }
         while (cells.size() < 6)
             cells.push_back(nullptr);
-        hud = {{"mode", modeName()}, {"tab", tab},           {"title", title}, {"hover", hover},
-               {"cells", cells},     {"pages", pages() > 1}, {"note", note},   {"sub", sub}};
+        hud = {{"mode", modeName()},   {"tab", tab},           {"title", title}, {"hover", hover},
+               {"cells", cells},       {"pages", pages() > 1}, {"note", note},   {"sub", sub},
+               {"headline", headline}, {"story", story},       {"page", page},   {"total", pages()}};
     }
     void hint() {
         string info = modeName() + "   ·   " + title, help = "A   Menu      B   Cancel      Y   Recenter";
@@ -515,8 +899,17 @@ class World {
         }
         if (noticeDuration > 0)
             info = notice;
-        if (hud.value("hint", "") != info || hud.value("help", "") != help)
-            hud = {{"hint", info}, {"help", help}};
+        if (tool == Tool::Look && !aligning() && mode != Mode::Field)
+            help = useHands ? "Index selects · Middle menu · Ring back"
+                            : "A menu · B back · Y fit · Select for details";
+        const string switchLabel = table() && hasMR && ready() ? (mode == Mode::Table ? "VR" : "AR") : "";
+        if (hud.value("hint", "") != info || hud.value("help", "") != help ||
+            hud.value("dock", -1) != dockHover || hud.value("switch", "") != switchLabel)
+            hud = {{"hint", info},
+                   {"help", help},
+                   {"switch", switchLabel},
+                   {"dock", dockHover},
+                   {"aligning", aligning()}};
     }
 
   public:
@@ -524,6 +917,12 @@ class World {
     int64_t sceneVersion = 0, version = 0;
     string title = "Landform";
     Terrain terrain;
+    CoverModel cover;
+    int backdrop = 0;
+    bool guideRequested = false, guideDismissed = false, startVoice = false;
+    void receiveVoice(const string& event) { voiceEvent(event); }
+    bool asking() const { return menuOpen && tab == Ask; }
+    bool canShowGuide() const { return ready() && !menuOpen && !aligning(); }
     vector<Layer> layers;
     vector<Person> people;
     Placement placement;
@@ -536,11 +935,21 @@ class World {
     bool passthrough() const { return mode == Mode::Table || aligning() || mode == Mode::Field; }
     bool showTerrain() const { return !aligning() && mode != Mode::Field && ready(); }
     bool showVectors() const { return !aligning() && ready(); }
+    // A compositor interruption invalidates field placement. Do not throw away
+    // a tabletop, edit or guide just because a permission dialog appeared.
+    void interrupt() {
+        if (!table())
+            reset();
+        speechPending = false;
+        startVoice = false;
+    }
     void reset() { needsReset = true; }
     void disableCamera() {
         hasMR = false;
-        mode = Mode::Studio;
-        reset();
+        if (!table() && mode != Mode::Walk)
+            reset();
+        if (mode != Mode::Walk)
+            mode = Mode::Studio;
         notify("Passthrough unavailable · VR studio");
     }
     void load(const Json& j) {
@@ -549,6 +958,7 @@ class World {
             z.push_back(h.is_number() ? h.get<float>() : NAN);
         terrain = {};
         terrain.build(z, j.at("cols"), j.at("rows"), j.at("width"), j.at("height"));
+        cover.load(j, terrain);
         sceneVersion = j.at("sceneVersion");
         title = j.at("title");
         fieldEligible = j.contains("fieldEligible") && j.at("fieldEligible") == true;
@@ -561,6 +971,9 @@ class World {
         for (const auto& source : j.at("layers")) {
             Layer layer{source.at("title"), argb(source.value("color", "")),
                         source.value("visible", false)};
+            layer.id = source.value("id", "");
+            layer.note = source.value("note", "");
+            layer.initial = layer.visible;
             float width = source.value("id", "") == "keylines"   ? 4.4f
                           : source.value("id", "") == "contours" ? 1.25f
                                                                  : 2.6f;
@@ -569,7 +982,8 @@ class World {
                 size_t first = layer.lines.size();
                 for (size_t i = 1; i < pts.size(); i++)
                     layer.lines.push_back(
-                        {fromWire(pts[i - 1]), fromWire(pts[i]), rgb(layer.color), width});
+                        {fromWire(pts[i - 1]), fromWire(pts[i]),
+                         rgb(path.contains("color") ? argb(path.value("color", "")) : layer.color), width});
                 layer.paths.push_back(
                     {first, layer.lines.size(), layer.title + " · " + path.value("label", "")});
             }
@@ -579,6 +993,7 @@ class World {
             }
             layers.push_back(std::move(layer));
         }
+        indexStudy();
         flagA.reset();
         flagB.reset();
         if (fieldEligible && j.contains("flags")) {
@@ -622,8 +1037,8 @@ class World {
     Quad display() const {
         if (menuOpen)
             return menuQuad;
-        return {head + forward * 1.65f - up * 1.03f, cross(forward, up) * 1.1f,
-                (up * .85f + forward * .53f) * .124f};
+        return {head + forward * 1.48f - up * 1.04f, cross(forward, up) * 1.46f,
+                (up * .82f + forward * .574f) * .149f};
     }
     vector<Label> labels() const {
         vector<Label> list;
@@ -657,6 +1072,17 @@ class World {
             forward = in.forward.flat();
         if (needsReset || in.reset)
             recenter();
+        if (guideRequested && canShowGuide()) {
+            guideRequested = false;
+            panel();
+            section(Guide);
+        }
+        if (menuOpen) {
+            V toPanel = menuQuad.center - head;
+            if (dot(toPanel.unit(), forward) < .52f || toPanel.length() < .6f || toPanel.length() > 2.1f)
+                positionPanel();
+        }
+        dockHover = -1;
         dynamic.clear();
         noticeDuration -= dt;
         if (in.back) {
@@ -664,18 +1090,19 @@ class World {
                 panel();
             else if (aligning() || ((mode == Mode::Field || mode == Mode::Walk) &&
                                     (tool == Tool::Look || tool == Tool::Teleport)))
-                recenter();
+                returnToTable();
             else if (!draft.empty())
                 draft.pop_back();
             else
                 select(Tool::Look);
         }
-        if (in.menu && !aligning()) {
+        if (in.menu && aligning())
+            recenter();
+        else if (in.menu) {
             panel();
             page = std::min(page, pages() - 1);
             if (menuOpen && tool == Tool::Path) {
-                tab = 2;
-                page = 0;
+                section(Edit);
             }
         }
         if (in.finish && tool == Tool::Path && draft.size() > 1)
@@ -688,12 +1115,38 @@ class World {
             placement.anchor = placement.anchor +
                                (cross(forward, up) * axis(in.east) + forward * axis(in.north)) * dt * .58f;
         }
+        if (table() && ready()) {
+            V offset = placement.anchor - head;
+            if (offset.planar() > 3.0f)
+                placement.anchor = head + offset.flat() * 3.0f + up * offset.y;
+        }
         hover = -1;
         if (in.ray) {
             auto ray = *in.ray;
             V end = ray.at(.82f);
             bool hit = false;
-            if (menuOpen) {
+            auto dock = display().target(ray);
+            if (dock && !menuOpen) {
+                dockHover = dockAt(*dock);
+                if (dockHover == 2 && (!table() || !hasMR || !ready()))
+                    dockHover = -1;
+                if (dockHover == 0 && aligning())
+                    dockHover = -1;
+            }
+            if (dockHover >= 0) {
+                hit = true;
+                end = ray.at(dock->z);
+                if (in.click) {
+                    if (dockHover == 0) {
+                        panel();
+                        if (tool == Tool::Path)
+                            section(Edit);
+                    } else if (dockHover == 1)
+                        recenter();
+                    else
+                        switchTable(!passthrough());
+                }
+            } else if (menuOpen) {
                 if (auto uv = menuQuad.target(ray)) {
                     hover = buttonAt(*uv);
                     end = ray.at(uv->z);
@@ -762,6 +1215,10 @@ class World {
             menu();
         else
             hint();
+        if (!asking()) {
+            speechPending = false;
+            startVoice = false;
+        }
     }
 };
 } // namespace land

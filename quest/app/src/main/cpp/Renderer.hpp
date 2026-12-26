@@ -1,8 +1,19 @@
 #pragma once
 #include "Bridge.hpp"
+#include "Backdrop.hpp"
 #include <future>
 
 namespace land {
+constexpr const char* skyVS = R"(
+layout(location=0) in vec3 direction;
+layout(location=1) in vec3 tint;
+uniform mat4 view;
+out vec3 color;
+void main(){
+  vec4 p=view*vec4(direction,0.0);
+  gl_Position=vec4(p.xy,0.0,p.w);
+  color=tint;
+})";
 constexpr const char* surfaceVS = R"(
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 uvLight;
@@ -11,6 +22,30 @@ out vec3 samplePoint;
 void main(){
   samplePoint=uvLight;
   gl_Position=view*vec4(position,1.0);
+})";
+// Ground follows terrain relief. Height above ground remains at survey scale.
+constexpr const char* modelVS = R"(
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 tint;
+layout(location=2) in float lift;
+layout(location=3) in vec4 baseHeight;
+layout(location=4) in vec4 crown;
+uniform mat4 view;
+uniform float relief;
+uniform bool canopy;
+out vec3 color;
+void main(){
+  vec3 p=position;
+  color=tint;
+  if (canopy) {
+    vec2 q=p.xz*vec2(1.0,crown.w)*crown.x;
+    vec2 side=crown.yz;
+    p=baseHeight.xyz+vec3(dot(q,vec2(side.x,-side.y)),p.y*baseHeight.w/relief,dot(q,side.yx));
+    color*=mix(vec3(.68,.89,.83),vec3(1.20,1.07,.86),fract(crown.x*2.3));
+  } else {
+    p.y+=lift/relief;
+  }
+  gl_Position=view*vec4(p,1.0);
 })";
 constexpr const char* panelVS = R"(
 uniform vec3 center;
@@ -102,7 +137,26 @@ struct Program {
 class Renderer {
     Bridge& bridge;
     Program surface, panel, line;
-    GLuint textures[14]{}, buffers[4]{}, arrays[3]{};
+    Program model, sky;
+    GLuint horizon{}, scenery{};
+    int skyCount{};
+    bool intro{}, voiceReady{}, askOpen{};
+    // Share hit rectangles with the bitmap painter only when the texture changes.
+    static Json withLayout(Json panel) {
+        auto rect = [](Rect b) { return Json::array({b.x, b.y, b.w, b.h}); };
+        Json layout = Json::object();
+        if (panel.contains("hint")) {
+            for (int k = 0; k < 3; ++k)
+                layout[to_string(k)] = rect(dockControl(k));
+        } else {
+            for (int k = 10; k <= 30; ++k)
+                layout[to_string(k)] = rect(control(k));
+            panel["tabs"] = tabs;
+        }
+        panel["layout"] = std::move(layout);
+        return panel;
+    }
+    GLuint textures[14]{}, buffers[7]{}, arrays[5]{};
     Json lastHUD;
     bool visible = false;
     struct Update {
@@ -118,13 +172,17 @@ class Renderer {
             if (next.scene) {
                 bool mr = world.hasMR;
                 world = std::move(*next.scene);
+                world.receiveVoice(voiceReady ? "ready" : "unavailable");
                 if (!mr && world.hasMR)
                     world.disableCamera();
                 glBindVertexArray(arrays[0]);
                 upload(buffers[0], world.terrain.vertices);
                 upload(buffers[1], world.terrain.indices, GL_ELEMENT_ARRAY_BUFFER);
                 glBindVertexArray(0);
-                LFLOG("Scene uploaded, aerial %d", world.image);
+                upload(buffers[5], world.cover.crowns);
+                upload(buffers[6], world.cover.blocks);
+                LFLOG("Scene uploaded, aerial %d, canopy %d, buildings %d", world.image,
+                      !world.cover.crowns.empty(), !world.cover.blocks.empty());
             }
             world.snapshot(std::move(next.state));
         }
@@ -176,11 +234,23 @@ class Renderer {
   public:
     World world;
     Renderer(Bridge& b, bool mr, bool stage, bool srgb) : bridge(b), world(mr, stage) {
+        intro = !bridge.guideSeen(guideEdition);
+        sky.init(skyVS, lineFS, srgb);
+        auto background = pineRidge();
+        skyCount = int(background.size());
+        glGenBuffers(1, &scenery);
+        glGenVertexArrays(1, &horizon);
+        glBindVertexArray(horizon);
+        upload(scenery, background);
+        attr(0, 3, sizeof(SkyVertex), 0);
+        attr(1, 3, sizeof(SkyVertex), sizeof(V));
+        glBindVertexArray(0);
         surface.init(surfaceVS, paintFS, srgb);
         line.init(lineVS, lineFS, srgb);
         panel.init(panelVS, paintFS, srgb);
-        glGenBuffers(4, buffers);
-        glGenVertexArrays(3, arrays);
+        model.init(modelVS, lineFS, srgb);
+        glGenBuffers(7, buffers);
+        glGenVertexArrays(5, arrays);
         glGenTextures(14, textures);
         glBindVertexArray(arrays[0]);
         glBindBuffer(GL_ARRAY_BUFFER, buffers[0]);
@@ -195,23 +265,69 @@ class Renderer {
             attr(2, 4, sizeof(Segment), 2 * sizeof(V), 1);
         }
         glBindVertexArray(0);
+        // One reusable faceted crown, one small instance per supported canopy cluster.
+        upload(buffers[4], CoverModel::tree());
+        for (int i : {3, 4}) {
+            glBindVertexArray(arrays[i]);
+            glBindBuffer(GL_ARRAY_BUFFER, buffers[i == 3 ? 4 : 6]);
+            attr(0, 3, sizeof(CoverVertex), offsetof(CoverVertex, base));
+            attr(1, 3, sizeof(CoverVertex), offsetof(CoverVertex, color));
+            attr(2, 1, sizeof(CoverVertex), offsetof(CoverVertex, lift));
+            if (i == 3) {
+                glBindBuffer(GL_ARRAY_BUFFER, buffers[5]);
+                attr(3, 4, sizeof(Crown), offsetof(Crown, base), 1);
+                attr(4, 4, sizeof(Crown), offsetof(Crown, radius), 1);
+            }
+        }
+        glBindVertexArray(0);
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     }
     ~Renderer() {
         for (auto p : {surface.id, line.id, panel.id})
             glDeleteProgram(p);
         glDeleteTextures(14, textures);
-        glDeleteBuffers(4, buffers);
-        glDeleteVertexArrays(3, arrays);
+        glDeleteProgram(sky.id);
+        glDeleteBuffers(1, &scenery);
+        glDeleteVertexArrays(1, &horizon);
+        glDeleteProgram(model.id);
+        glDeleteBuffers(7, buffers);
+        glDeleteVertexArrays(5, arrays);
     }
     void step(const Inputs& input, float dt) {
         refresh();
         visible = bridge.canDisplay(world);
         if (!visible) {
-            world.reset();
+            if (askOpen) {
+                bridge.cancelVoice();
+                askOpen = false;
+            }
+            world.interrupt();
             return;
         }
+        if (intro && world.canShowGuide()) {
+            world.guideRequested = true;
+            intro = false;
+        }
+        string event = bridge.voice();
+        if (!event.empty()) {
+            if (event == "unavailable")
+                voiceReady = false;
+            if (event == "ready" || event == "granted" || event == "denied")
+                voiceReady = true;
+            world.receiveVoice(event);
+        }
         world.step(input, dt);
+        if (world.guideDismissed) {
+            bridge.guideDone(guideEdition);
+            world.guideDismissed = false;
+        }
+        if (world.startVoice) {
+            world.startVoice = false;
+            bridge.listen();
+        }
+        if (askOpen && !world.asking())
+            bridge.cancelVoice();
+        askOpen = world.asking();
         for (const auto& c : world.outbox)
             bridge.send(c);
         world.outbox.clear();
@@ -226,7 +342,8 @@ class Renderer {
         }
         upload(buffers[3], world.dynamic, GL_ARRAY_BUFFER, GL_STREAM_DRAW);
         if (world.hud != lastHUD) {
-            bridge.texture(textures[1], &world.hud);
+            Json data = withLayout(world.hud);
+            bridge.texture(textures[1], &data);
             lastHUD = world.hud;
         }
         names = world.labels();
@@ -244,12 +361,27 @@ class Renderer {
         glViewport(0, 0, w, h);
         if (world.passthrough())
             glClearColor(0, 0, 0, 0);
-        else
-            glClearColor(.006f, .032f, .038f, 1);
+        else {
+            const V palette[] = {{.006f, .032f, .038f},
+                                 {0, 0, 0},
+                                 {.008f, .055f, .046f},
+                                 {.035f, .050f, .083f},
+                                 {.078f, .036f, .085f}};
+            const V color = palette[world.backdrop];
+            glClearColor(color.x, color.y, color.z, 1);
+        }
         glEnable(GL_DEPTH_TEST);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         if (!visible)
             return;
+        if (!world.passthrough() && world.backdrop == 0) {
+            glDisable(GL_DEPTH_TEST);
+            sky.use(view);
+            glBindVertexArray(horizon);
+            glDrawArrays(GL_TRIANGLES, 0, skyCount);
+            glBindVertexArray(0);
+            glEnable(GL_DEPTH_TEST);
+        }
         Matrix pose = view * world.placement.transform();
         if (world.showTerrain()) {
             surface.use(pose);
@@ -257,6 +389,21 @@ class Renderer {
             glBindTexture(GL_TEXTURE_2D, textures[0]);
             glBindVertexArray(arrays[0]);
             glDrawElements(GL_TRIANGLES, world.terrain.indices.size(), GL_UNSIGNED_SHORT, nullptr);
+            auto& cover = world.cover;
+            if (cover.buildingsVisible || cover.treesVisible) {
+                model.use(pose);
+                glUniform1f(model.slot("relief"), world.placement.exaggeration);
+                if (cover.buildingsVisible && cover.buildingCount) {
+                    glUniform1i(model.slot("canopy"), false);
+                    glBindVertexArray(arrays[4]);
+                    glDrawArrays(GL_TRIANGLES, 0, cover.blocks.size());
+                }
+                if (cover.treesVisible && cover.treeCount) {
+                    glUniform1i(model.slot("canopy"), true);
+                    glBindVertexArray(arrays[3]);
+                    glDrawArraysInstanced(GL_TRIANGLES, 0, CoverModel::tree().size(), cover.treeCount);
+                }
+            }
         }
         // Planning overlays stay visible across folds in tabletop and in optical passthrough.
         glDisable(GL_DEPTH_TEST);

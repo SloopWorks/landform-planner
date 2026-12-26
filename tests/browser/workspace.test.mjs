@@ -162,6 +162,10 @@ test("project lifecycle, headset consent, permissions and shared marks across ph
   const scene = sceneSchema.parse(saved.scene);
   const snapshot = snapshotSchema.parse(saved.snapshot);
   assert.equal(snapshot.kind, "transou");
+  // Saving directly from Plan still carries the packaged landscape into Quest.
+  assert.ok(scene.cover?.crowns.length > 0);
+  assert.ok(scene.cover.buildings.length > 0);
+  assert.ok(scene.layers.some((layer) => layer.id === "soil"));
   assert.deepEqual(scene.boundary, snapshot.site.boundary);
   assert.ok(scene.layers.some((layer) => layer.id === "keylines"));
   assert.ok(!scene.layers.some((layer) => layer.id === "logs"));

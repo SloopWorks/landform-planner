@@ -3,6 +3,7 @@ const paths = {
   camera:
     "M3 6h4l2-3h6l2 3h4a1 1 0 011 1v12a1 1 0 01-1 1H3a1 1 0 01-1-1V7a1 1 0 011-1z M16 13a4 4 0 11-8 0 4 4 0 018 0",
   preview: "M2 18L9 5l6 10 3-6 5 9z M6 11l3 1 2-3",
+  guide: "M12 6C9 4 6 4 2 5v14q5-2 10 1 5-3 10-1V5c-4-1-7-1-10 1v14",
   flags: "M5 21V3m0 1c5-5 9 4 15 0v10c-6 4-10-5-15 0",
   layers: "M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5",
   view: "M2 6h8m4 0h8M2 18h4m4 0h12M2 12h13m4 0h3M14 6a2 2 0 11-4 0 2 2 0 014 0M10 18a2 2 0 11-4 0 2 2 0 014 0M19 12a2 2 0 11-4 0 2 2 0 014 0",
@@ -31,6 +32,10 @@ export function fieldDialog() {
  </div>
  <div class="far-info"><div id="far-msg" role="status" hidden></div><span id="far-legend" hidden></span></div>
  <button data-act="flags" id="far-locator" aria-label="Open flag map"><canvas></canvas></button>
+ <aside id="far-intro" hidden aria-label="Welcome to Field AR">
+ <button data-act="tour"><strong>Explore this study</strong><span>Drag to look around. Take a short tour ${icon("next")}</span></button>
+ <button data-act="dismiss" aria-label="Dismiss introduction">${icon("close")}</button>
+ </aside>
  <div class="far-dock">
  <div class="far-sight" hidden>
  <p id="far-guidance"></p>
@@ -39,7 +44,7 @@ export function fieldDialog() {
  </div>
  <div class="far-line">
  <button data-act="prev" aria-label="Previous line">${icon("back")}</button>
- <div><select id="far-route" aria-label="Focus line"></select><small id="far-station"></small></div>
+ <div><select id="far-route" aria-label="Focus line"></select><button id="far-station" data-act="details" aria-label="Focused line details"></button></div>
  <button data-act="next" aria-label="Next line">${icon("next")}</button>
  <button data-act="center" aria-label="Recenter preview" title="Recenter preview">${icon("center")}</button>
  </div>
@@ -48,12 +53,22 @@ export function fieldDialog() {
  <button data-act="flags">${icon("flags")}Flags</button>
  <button data-act="layers">${icon("layers")}Layers</button>
  <button data-act="view">${icon("view")}View</button>
+ <button data-act="guide">${icon("guide")}Guide</button>
  </div>
  </div>
  <div class="far-shade" hidden></div>
  <section class="far-sheet" role="dialog" aria-labelledby="far-heading" hidden>
  <div class="far-head"><h2 id="far-heading"></h2><button data-act="done">Done</button></div>
  <div class="far-body">
+ <div data-pane="guide">
+ <div id="far-lesson" aria-live="polite"></div>
+ <div class="far-row"><button data-act="prior">Back</button><button data-act="advance" class="far-primary">Next</button></div>
+ <div id="far-topics" aria-label="Guide topics" role="group"></div>
+ </div>
+ <div data-pane="details">
+ <div id="far-summary"></div>
+ <div class="far-row"><button data-act="reveal" class="far-primary">Show line</button><button data-act="manage">Open layers</button></div>
+ </div>
  <div data-pane="flags">
  <p>Stand at A and aim at the base of B. Replace the suggested points with two known ground locations at least 3 m apart. Tap the map to move a flag.</p>
  <div class="far-row"><button data-act="A">Flag A</button><button data-act="B">Flag B</button>
@@ -77,7 +92,9 @@ export function fieldDialog() {
  <p id="far-note"></p><div id="far-key"></div>
  <label>Opacity <output></output><input type="range" id="far-opacity" min="5" max="100" value="52"></label>
  <h3>Lines and features</h3>
- <div id="far-layers"></div><p id="far-loading"></p>
+ <div class="far-row far-search"><input id="far-find" type="search" aria-label="Search lines and features" placeholder="Search lines and features">
+ <button data-act="visible" aria-pressed="false">Visible</button></div>
+ <p id="far-loading" role="status"></p><div id="far-layers"></div>
  <p>Load more sources in Landscape, then reopen AR. Regional summaries and records without mapped locations stay in the planner.</p>
  </div>
  <div data-pane="view">
@@ -104,11 +121,11 @@ export function fieldDialog() {
  <h3>Full scale</h3>
  <p>Set A and B in Flags first. Aim at the ground at A and select, then repeat at B. Clear a safe space and keep both markers in view.</p>
  <button data-act="field" class="far-primary">Align to flags</button>
- <p>Use the selected layers. Squeeze to reset placement or exit using the system menu. Verify alignment before use.</p>
+ <p>After placement, use the controls or select to open the headset menu. Tabletop can hide your surroundings. Stay still, keep the boundary enabled and verify field alignment.</p>
  </div>
  </div>
  </div></section>
- <div id="far-immersive" hidden><p></p><div class="far-row"><button data-act="reset">Reset</button><button data-act="end">Exit AR</button></div></div>`;
+ <div id="far-immersive" hidden><p role="status"></p><div id="far-xr-tools" hidden></div><div class="far-row"><button data-act="reset">Reset</button><button data-act="end">Exit AR</button></div></div>`;
   document.body.append(root);
   root.showModal();
   return root;

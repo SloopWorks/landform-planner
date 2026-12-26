@@ -2,7 +2,7 @@
 
 ## Boundaries
 
-The browser is the authoring surface for surveys, detailed designs, layer selection and analysis. The Worker stores two representations atomically at each revision. A snapshot preserves editable inputs. A portable scene is a bounded rendering of that same study for headsets. Durable team annotations and short-lived participants live separately so pointing at a ridge does not force another DEM upload. A property link selects a project and still requires an authorized account.
+The browser is the authoring surface for surveys, detailed designs, layer selection and analysis. The Worker stores two representations atomically at each revision. A snapshot preserves editable inputs. A portable scene is a bounded rendering of that same study for headsets. Optional canopy instances, triangulated footprints and representative soil notes reuse browser evidence. A headset drapes the instances over its own terrain mesh. Old scenes remain readable and gain the new data on the next web save. Durable team annotations and short-lived participants live separately so pointing at a ridge does not force another DEM upload. A property link selects a project and still requires an authorized account.
 
 | Responsibility | Shared implementation or contract | Platform-specific work |
 | --- | --- | --- |

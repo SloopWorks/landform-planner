@@ -37,6 +37,20 @@ export interface Room {
   annotations: Annotation[];
   participants: Participant[];
 }
+/** Display geometry in local feet. Ground is resolved on the exact headset DEM.
+ * Crowns represent supported raster clusters, never individual surveyed trees.
+ * Ends are exclusive ring offsets. Roof triangles index the clipped footprint. */
+export interface SceneCover {
+  source: "lidar" | "mapped" | "none";
+  crowns: [east: number, south: number, height: number, radius: number, angle: number, aspect: number][];
+  buildings: {
+    points: [number, number][];
+    ends: number[];
+    faces: number[];
+    height: number;
+    estimated: boolean;
+  }[];
+}
 export interface Scene {
   schemaVersion: 1;
   name: string;
@@ -52,4 +66,5 @@ export interface Scene {
   flags?: [Point, Point];
   defaultLayers: string[];
   image?: string;
+  cover?: SceneCover;
 }

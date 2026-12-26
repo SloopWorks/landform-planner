@@ -16,11 +16,20 @@ Map with camera tile               Full field view
 │                      │           │          ╲_____      │
 ├──────────────────────┤           │ map             ╲    │
 │ alignment controls   │           │   line and distance  │
-│ layer controls       │           │ Camera  Flags  Layers│
+│ layer controls       │           │ Camera · Flags · View│
+│ guide                │           │ Layers · Guide       │
 └──────────────────────┘           └──────────────────────┘
 ```
 
 The sight and bearing scale are centered. Place names and instructions are left aligned. The system sans family matches Landform controls and uses tabular figures for bearings. The palette uses field ink `#102f31`, cloud `#f7faf6`, selected line `#ffd15a`, water `#54d9ff`, guides `#f6fcfb` and clay `#ff9374`. Stroke halos keep paths legible across bright grass and shadow. Labels are limited near the sight. Inspect a single ground tint alongside any combination of vector lines. Gaps, regional data and unlocated records stay separate from measured ground.
+
+## Guide and details
+
+The first preview offers a tour alongside the locator. Dismiss it, start exploring, or select **Guide** to open the lessons at any time. The guide uses your current study, focused line and available groups. The browser stores only a local dismissal flag for the introduction. If storage is unavailable it can appear again. Lessons never start camera or location access. Choose **About Field AR** for data credits and privacy.
+
+Tap the distance under the line selector for **Line details**. Length follows the displayed segment in plan view. The elevation range and relief come from its sampled ground elevations. **Show line** restores a hidden line and **Recenter preview** points the preview back at the selected route. Neither control moves a physical flag. In Layers, search by title or source note and choose **Visible** to restrict the list to enabled groups. Presets still affect all groups.
+
+Simulated and coarse terrain are limited to previews and tabletop. Camera alignment, flag printouts and full-scale placement require a qualifying fine survey. Imported elevations are unverified.
 
 ## In the field
 
@@ -30,7 +39,7 @@ The sight and bearing scale are centered. Place names and instructions are left 
 4. In **Flags**, replace the proposed points with known locations. Select A or B, then tap the north-up map or enter coordinates and choose **Set A** or **Set B**. Check separation and grid bearing. Choose two visible ground points at least 3 m apart. Use **Preview from A** to check the sight line and **Print flags** to download a two-page HTML sheet if useful. Verify a clear path to B on the ground.
 5. In **View**, set lens height and adjust field of view to match the rear camera. Use **Camera** or **Align camera at A**. Stand over A and center the base of B in the sight, then choose **Sight B**. Keep the lens over A. Turn in place to inspect the lines. With no orientation sensor, hold still and drag to adjust a single view. If you move to another position, update A and sight again. The phone does not recognize printed targets automatically.
 6. On a georeferenced study, **Use GPS** is an alternative for approximate walking reconnaissance with an absolute heading. The camera hides the overlay without a usable heading, current fix and mapped terrain. Fixes older than 15 seconds or reporting uncertainty above 25 m do not qualify. Smaller reported uncertainty still permits substantial error.
-7. On devices offering immersive AR, choose **Spatial AR** or **View → Spatial AR**. Use **Place model** on a detected surface for tabletop inspection, or **Align to flags** for full scale. Use the physical locations defined in Flags, in order. Squeeze or choose **Reset** to clear placement. Exit and change layers before starting another session.
+7. On devices offering immersive AR, choose **Spatial AR** or **View → Spatial AR**. Use **Place model** on a detected surface for tabletop inspection, or **Align to flags** for full scale. Use the physical locations defined in Flags, in order. Squeeze or choose **Reset** to clear placement. Change line layers in the session controls. Tabletop also offers solid backgrounds on compatible devices.
 
 ## What the display represents
 

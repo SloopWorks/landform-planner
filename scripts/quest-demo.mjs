@@ -8,6 +8,7 @@ import { distance } from "../landscape/ar-math.ts";
 import { evaluate, routeWater } from "../landscape/analysis.ts";
 import { defaultsAtlas, initialize } from "../landscape/atlas.ts";
 import { center, emptyEdits } from "../landscape/model.ts";
+import { studyGeology } from "../landscape/geology-study.ts";
 import { decodeStudy } from "../landscape/study.ts";
 import { study } from "./atlas-crops-frame.mjs";
 
@@ -29,6 +30,7 @@ const site = { name: "Transou, North Carolina", boundary: dataset.studyArea, dat
 const plan = window.LandformPlanning.generate(site.boundary, dataset, { grade: -0.4 });
 const data = decodeStudy(window.LandformStudyData),
   edits = emptyEdits();
+data.geology = studyGeology;
 const water = routeWater(site, window.LandformFieldCore, 1);
 const checks = evaluate(plan, site, data, edits, water, data.lidar),
   atlas = defaultsAtlas(false);
@@ -59,6 +61,8 @@ const segments = layers.reduce((n, l) => n + l.paths.reduce((m, p) => m + p.poin
 const pins = layers.reduce((n, l) => n + l.pins.length, 0);
 assert.ok(flags && distance(...flags) > 10);
 assert.ok(segments <= 30000 && pins <= 300);
+assert.ok(scene.cover?.source === "lidar" && scene.cover.crowns.length && scene.cover.buildings.length);
+assert.ok(layers.some((l) => l.id === "soil" && l.note.includes("SSURGO")));
 assert.ok(["keylines", "guides", "boundary"].every((id) => scene.defaultLayers.includes(id)));
 assert.ok([...scene.defaultLayers, "contours", "flow"].every((id) => layers.some((l) => l.id === id)));
 assert.equal(elevations.length, cols * rows);

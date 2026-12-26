@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { hasInvites, invitedSubject } from "./access.ts";
+import { hasInvites, invitationFor } from "./access.ts";
 import { issueWebSession } from "./auth.ts";
 import { check, parse, read, reply } from "./http.ts";
 import type { Bindings } from "./http.ts";
@@ -45,11 +45,12 @@ async function signature(env: Bindings, ...data: string[]) {
 }
 
 async function deliver(env: Bindings, email: string, challenge: string) {
-  const subject = invitedSubject(env, email);
-  if (!subject) return;
+  const invite = invitationFor(env, email);
+  if (!invite) return;
+  const { subject, destination } = invite;
   const code = newCode();
-  const mailbox = await signature(env, "mailbox", email);
-  const proof = await signature(env, "proof", subject, email, challenge, code);
+  const mailbox = await signature(env, "mailbox", destination);
+  const proof = await signature(env, "proof", subject, email, destination, challenge, code);
   const now = Date.now();
   // The quota decision and reservation are a single primary D1 write. Neither
   // a delayed send nor a rejected address should grant unbounded retries.
@@ -68,7 +69,7 @@ async function deliver(env: Bindings, email: string, challenge: string) {
   try {
     await env.EMAIL!.send({
       from: env.EMAIL_FROM!,
-      to: email,
+      to: destination,
       subject: "Your Landform Planner sign-in code",
       text:
         "Enter " +
@@ -103,8 +104,17 @@ export async function emailRoute(
   }
 
   const { email, challenge, code } = parse(verify, body);
-  const subject = invitedSubject(env, email);
-  const proof = await signature(env, "proof", subject ?? "", email, challenge, code);
+  const invite = invitationFor(env, email);
+  const subject = invite?.subject;
+  const proof = await signature(
+    env,
+    "proof",
+    subject ?? "",
+    email,
+    invite?.destination ?? "",
+    challenge,
+    code,
+  );
   // Charge a guess and consume the winning proof atomically. Two correct
   // submissions can never both succeed, even when routed to different isolates.
   const result = await env.DB.prepare(

@@ -4,7 +4,7 @@ Explore the sample without an account. [Join the waitlist](https://sloopworks.co
 
 ## Save a study
 
-1. Select **Sign in**. Enter an invited email address, choose **Email me a code** and enter the eight digits in the same window within ten minutes. If your GitHub identity is linked, you can use **Sign in with GitHub** instead. Once signed in, search for your property, complete the outline and open **Projects**.
+1. Select **Sign in**. Enter an invited email address, choose **Email me a code** and enter the eight digits in the same window within ten minutes. For a shared or former address, the code goes to your personal invitation inbox. If your GitHub identity is linked, you can use **Sign in with GitHub** instead. Once signed in, search for your property, complete the outline and open **Projects**.
 2. Choose **Profile** to set a display name, avatar color and default units. Give collaborators the Landform handle shown here. It can differ from your current GitHub username.
 3. Choose **Save current property**. Check the study name and outline, name the project, add notes and choose **Save project**. The new property is private. Signing in alone does not upload a study.
 4. To reopen a project, select its row under **Saved & shared** or **Other projects**. Confirm only after saving anything you need from the current map. Close the panel to use the map.

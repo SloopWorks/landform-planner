@@ -22,13 +22,13 @@ Local well records, subsurface logs, local atlas imports, camera images, room me
 
 ## Manage beta access
 
-Keep a single private JSON array outside the checkout. Keep subjects stable across changes. A subject is the verified numeric GitHub ID in string form or `email:` followed by a fresh random UUID for an email-only account. Each row has an `emails` array of individually confirmed aliases. Example using a fictional identity and reserved address.
+Keep a single private JSON array outside the checkout. Keep subjects stable across changes. A subject is the verified numeric GitHub ID in string form or `email:` followed by a fresh random UUID for an email-only account. Each row has an `emails` array of personally controlled delivery addresses. Use the first entry as the primary mailbox. An optional `lookupOnly` array identifies historical or shared aliases. These can start sign-in, but codes always go to the primary mailbox and count against its limits. Example using a fictional identity and reserved address.
 
 ```json
 [{"subject":"email:00000000-0000-4000-8000-000000000001","emails":["member@example.test"]}]
 ```
 
-Only include mailboxes still controlled by that person. Addresses are trimmed and lowercased. Plus signs and dots stay significant. An alias cannot occur twice. A profile handle, client flag, project link or waitlist row cannot grant access. Project permissions are checked separately.
+Only include mailboxes still controlled by that person in `emails`. Addresses are trimmed and lowercased. Plus signs and dots stay significant. An alias cannot occur twice. A profile handle, client flag, project link or waitlist row cannot grant access. Project permissions are checked separately.
 
 Use Node 24 with the intended Cloudflare account. After reviewing the entire list, update both Worker secrets together. Do not print the output, paste the addresses into a command or enable shell tracing.
 

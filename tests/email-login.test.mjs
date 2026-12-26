@@ -216,3 +216,28 @@ test("email starts and confirmations require same-origin JSON, rate limits and a
   assert.equal((await request("email/start", { email: address })).status, 503);
   assert.equal(outbox.length, 0);
 });
+
+test("shared and retired aliases route only to the private inbox and share its limits", async (t) => {
+  const retired = "former@old.example";
+  const shared = "shared@family.example";
+  const account = { ...invite([address]), lookupOnly: [retired, shared] };
+  const { env, outbox, request, start, verify, lastCode, advance } = await fixture(t, [account]);
+  const challenge = await start(retired);
+  assert.equal(outbox[0].to, address);
+  assert.ok(!JSON.stringify(outbox).includes(retired));
+  const code = lastCode();
+  await start(shared);
+  await start(address);
+  assert.equal(outbox.length, 1);
+  assert.equal((await verify(challenge, code, address)).status, 401);
+  assert.equal((await verify(challenge, code, retired)).status, 200);
+  await advance(minute);
+  const again = await start(shared);
+  assert.equal(outbox[1].to, address);
+  env.LANDFORM_INVITES = JSON.stringify([{ ...account, emails: [alias] }]);
+  assert.equal((await verify(again, lastCode(), shared)).status, 401);
+  for (const invalid of [[account, invite([retired])], [{ ...account, emails: [] }]]) {
+    env.LANDFORM_INVITES = JSON.stringify(invalid);
+    assert.equal((await (await request("me")).json()).emailLoginEnabled, false);
+  }
+});

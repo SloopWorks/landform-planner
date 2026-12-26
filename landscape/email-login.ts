@@ -7,7 +7,7 @@ export function mountEmailLogin(host: HTMLElement, onSuccess: () => void) {
     <label>Email address<input name="email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" maxlength="254" placeholder="you@example.com" required></label>
     <div data-verification hidden>
       <div class="wp-stack">
-        <p class="wp-fine">If you’re invited, look for a code from Landform Planner. It expires in 10 minutes. Check your spam folder if needed.</p>
+        <p class="wp-fine">If you’re invited, check your inbox for a code from Landform Planner. For a shared or former address, check your personal invitation inbox. The code expires in 10 minutes.</p>
         <label>Sign-in code<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" placeholder="8 digits" disabled required></label>
       </div>
     </div>

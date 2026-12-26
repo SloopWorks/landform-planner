@@ -16,9 +16,11 @@ for await (const part of process.stdin) {
 try {
   const invites = JSON.parse(raw);
   const env = { LANDFORM_INVITES: JSON.stringify(invites) };
-  if (Buffer.byteLength(env.LANDFORM_INVITES) > 5000 || !(hasGithubInvites(env) || hasInvites(env))) throw Error();
+  if (Buffer.byteLength(env.LANDFORM_INVITES) > 5000 || !(hasGithubInvites(env) || hasInvites(env)))
+    throw Error();
   for (const row of invites) {
-    for (const email of row.emails) if (invitedSubject(env, email) !== row.subject) throw Error();
+    for (const email of [...row.emails, ...(row.lookupOnly ?? [])])
+      if (invitedSubject(env, email) !== row.subject) throw Error();
   }
   // Rotate even when returning to a previously used list. Stale cookies and
   // pending headset and email challenges must never regain access.

@@ -8,13 +8,13 @@ Try the separate [site capture prototype](explorations/site-reconstruction/READM
 
 ## Public deployment
 
-Open [Landform Planner](https://landform-planner-explorer.patjackson52.workers.dev/).
+Open the [free sample](https://landform-planner-explorer.patjackson52.workers.dev/), [visit the product page](https://sloopworks.com/landform/) or [join the beta waitlist](https://sloopworks.com/landform/#waitlist). The public sample uses bundled data and a completed review. It cannot request live property data or spend hosted AI credits.
 
 [Watch the full video tour](https://landform-planner-explorer.patjackson52.workers.dev/tour/) (1:05) or the [vertical mobile tour](https://landform-planner-explorer.patjackson52.workers.dev/tour/#mobile) (0:30). Both videos have chapter navigation and downloadable MP4s. The planner links to the videos from **Info** and loads no media during map use.
 
 ## Projects and native Quest
 
-Open [Projects](https://landform-planner-explorer.patjackson52.workers.dev/#workspace) to save a property under a GitHub identity, invite other Landform accounts as viewers or editors, and share pins and paths during a planning session. [Projects and headset pairing](docs/workspace.md) explains the controls. Sign-in requires a configured GitHub App. The map and bundled demo remain usable without an account.
+Invited users can [sign in](https://landform-planner-explorer.patjackson52.workers.dev/#workspace) with an email code or a linked GitHub identity. Search other locations, retrieve live data and use **Projects** to save properties and share pins and paths with other beta members. See [Projects and headset pairing](docs/workspace.md). A waitlist confirmation never authorizes the planner.
 
 The [native Quest 3 and 3S app](docs/quest.md) uses OpenXR, Touch or hand input and local rendering. Use the first-run tour or open **Guide** any time. Explore [an aerial tabletop with 3D canopy and buildings](docs/quest-previews/pine-ridge.png), switch between passthrough and VR in place, enter a full-scale view or align eligible survey geometry to two known physical marks. **Ask** supports on-device voice commands with tap or pinch alternatives. Field placement is advisory. Check an independent control mark.
 

@@ -5,6 +5,15 @@
   const U = window.LandformFieldUnits;
   const graphics = window.LandformGraphics;
   const offline = window.LandformLandscape?.offline;
+  // Only the bundled study is available until the account service confirms
+  // live access. The standalone file and downloaded studies have no account.
+  const hosted = !offline && /^https?:$/.test(location.protocol);
+  let demo = hosted;
+  let account = "";
+  // Keep demo work in memory. Never guess which signed-in user owns a
+  // browser's old, unscoped addresses, camera position or field notes.
+  const localKey = key => demo ? "" : account ? key + ":" + account : key;
+  document.body.toggleAttribute("data-demo", demo);
   const imported = window.LandformTransou ?? null;
   const farmSite = imported ? {
     name: "3805 Transou Rd",
@@ -1717,20 +1726,21 @@
     loadTerrain();
   });
 
-  const lastFieldKey = "landform-last-atlas-view";
+  const lastFieldKey = () => localKey("landform-last-atlas-view");
   let restoreController, liveSelection;
   function saveViewport() {
-    if (offline || restoreController || state.setup || state.site.privateProject) return;
+    if (offline || demo || restoreController || state.setup || state.site.privateProject) return;
     const kind = state.site.dataset?.live ? "live" : state.site.dataset === imported ? "farm" : state.isSample ? "sample" : null;
     try {
-      if (!kind) { localStorage.removeItem(lastFieldKey); return; }
-      localStorage.setItem(lastFieldKey, JSON.stringify({kind, input:kind === "live" ? liveSelection : null,
+      if (!kind) { localStorage.removeItem(lastFieldKey()); return; }
+      localStorage.setItem(lastFieldKey(), JSON.stringify({kind, input:kind === "live" ? liveSelection : null,
         boundary:state.site.boundary, name:state.site.name, location:state.site.location,
         zoom:state.zoom, center:state.center}));
     } catch {}
   }
   window.addEventListener("pagehide",saveViewport);
-  function cancelRestore() { restoreController?.abort(); }
+  let interacted = false;
+  function cancelRestore() { interacted = true; restoreController?.abort(); }
   for (const type of ["pointerdown","keydown","wheel"]) document.addEventListener(type,cancelRestore,{capture:true,passive:true});
   const explorerButton = byId("explorer-button");
   if (!window.LandformExplorer) explorerButton.disabled = true;
@@ -1767,14 +1777,31 @@
       if (!restoring && input.landscape) landscape?.open(input.groundwater ? "groundwater" : "land");
       else if (!restoring) window.setTimeout(() => byId("plan-title").focus(), 0);
     }
-  const explorer = window.LandformExplorer?.create({
-    button: explorerButton,
-    initialLocation: { lat: 36.16849, lon: -80.36104, name: "Pfafftown, North Carolina" },
-    onLoad: loadExplorerField
-  });
+  let explorer;
+  function enablePlanner(userId = "") {
+    if (explorer || offline) return;
+    demo = false;
+    account = userId;
+    document.body.removeAttribute("data-demo");
+    explorer = window.LandformExplorer?.create({
+      button: explorerButton,
+      viewKey: localKey("landform-explorer-camera-v1"),
+      initialLocation: { lat: 36.16849, lon: -80.36104, name: "Pfafftown, North Carolina" },
+      onLoad: loadExplorerField
+    });
+    if (hosted) {
+      fieldWorkspace.refreshStorage();
+      landscape.enableLive();
+      // A saved reference checkbox can immediately start a remote request.
+      import("./field-data.mjs")
+        .then(m => fieldWorkspace.field.setReferences(m.referenceLayers, m.referenceImageUrl))
+        .catch(() => {});
+    }
+    if (!interacted && !workspaceLink && !studyLink) void restoreViewport();
+  }
   async function restoreViewport() {
     let saved;
-    try { saved = JSON.parse(localStorage.getItem(lastFieldKey)); } catch {}
+    try { saved = JSON.parse(localStorage.getItem(lastFieldKey())); } catch {}
     if (!saved || !["live","farm","sample"].includes(saved.kind)) return;
     const controller = new AbortController();
     restoreController = controller;
@@ -1876,7 +1903,7 @@
     }
   });
   flowControl = window.LandformLandscape?.mountFlow(updateTerrainView);
-  fieldWorkspace = window.LandformFieldWorkspace.mount({map,designVisible: layers.design,
+  fieldWorkspace = window.LandformFieldWorkspace.mount({map,localKey,designVisible: layers.design,
     onDesignVisibility: visible => {
       layers.design = visible;
       byId("layer-design").checked = visible;
@@ -1885,6 +1912,7 @@
     showMap:()=>setView("map"),show3D:()=>setView("terrain"),update3D:updateTerrainView,
     onPickMode:active=>setTool(active?"field":"")});
   landscape = window.LandformLandscape?.mount({
+    demo, localKey,
     root: byId("landscape-tools"), units: U, ground: terrain.ground, core: window.LandformFieldCore,
     transform: window.LandformIO.transform, bundled: imported, redraw: updateMap,
     regenerate: () => recomputePlan(true), draw: fieldWorkspace.draw,
@@ -1930,7 +1958,8 @@
   recomputePlan(true);
   resetViewport();
   const workspaceLink = /^#(?:project=|pair(?:=|$)|workspace$)/.test(location.hash) || new URLSearchParams(location.search).has("signin");
-  if (!offline && landscape && /^https?:$/.test(location.protocol)) {
+  const studyLink = ["#ar", "#online", "#water", "#subsurface", "#atlas", "#groundwater"].includes(location.hash);
+  if (hosted && landscape) {
     const pointAt = ([x,y]) => {
       const z = terrain.ground(x,y,state.site.dataset);
       if (Number.isFinite(z) && !terrain.inGap(x,y,state.site.dataset)) return [x,y,z];
@@ -1942,6 +1971,7 @@
     });
     let teamSession = false;
     projectWorkspace = window.LandformLandscape.connectWorkspace({
+      enablePlanner,
       site: () => state.site, bundled: imported, transform: window.LandformIO.transform,
       capture(){
         if (state.setup || state.tool) throw Error("Finish drawing or close the active tool before saving.");
@@ -2034,11 +2064,12 @@
   mobile.addEventListener("change", renderProfile);
   if (!offline && location.hash === "#ar" && landscape) {
     document.addEventListener("DOMContentLoaded", () => landscape.ar(), { once: true });
-  } else if (!offline && ["#online", "#water", "#subsurface", "#atlas", "#groundwater"].includes(location.hash) && landscape) {
+  } else if (!offline && studyLink && landscape) {
     // The deferred atlas shell binds the dock tabs after this script.
     document.addEventListener("DOMContentLoaded", () => {
       setView("terrain");
       landscape.open(location.hash.slice(1));
     }, { once: true });
-  } else if (!offline && !workspaceLink) void restoreViewport();
+  }
+  if (!hosted) enablePlanner();
 })();

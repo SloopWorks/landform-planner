@@ -1,4 +1,4 @@
-import type { D1Database } from "@cloudflare/workers-types";
+import type { D1Database, SendEmail } from "@cloudflare/workers-types";
 import type { Profile } from "../../shared/project.ts";
 import type { ZodType } from "zod";
 
@@ -11,6 +11,11 @@ export interface Bindings {
   WRITE_RATE?: Limiter;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
+  LANDFORM_INVITES?: string;
+  LOCAL_TERRAIN?: string;
+  EMAIL_SECRET?: string;
+  EMAIL_FROM?: string;
+  EMAIL?: SendEmail;
 }
 export interface Session extends Profile {
   digest: string;

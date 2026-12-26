@@ -1,6 +1,7 @@
 import type { Profile, ProjectSummary, Room, Point } from "../shared/project.ts";
 
 export interface WorkspaceBridge {
+  enablePlanner?(userId?: string): void;
   name(): string;
   finerImage?(): boolean;
   capture(finer?: boolean): Promise<{ snapshot: unknown; scene: unknown; imageNote?: string }>;
@@ -16,7 +17,12 @@ export interface WorkspaceBridge {
 
 export type Member = Pick<Profile, "id" | "handle" | "name"> & Pick<ProjectSummary, "role">;
 export type Project = { project: ProjectSummary; notes: string };
-export type Me = { user: Profile | null; loginEnabled: boolean };
+export type Me = {
+  user: Profile | null;
+  loginEnabled: boolean;
+  access?: "demo" | "full";
+  emailLoginEnabled?: boolean;
+};
 
 export class WorkspaceError extends Error {
   readonly status: number;

@@ -49,6 +49,20 @@ export function online(v: ViewState) {
     ${btn("vision:atlas", include ? "Remove atlas summaries" : "Include atlas summaries", 'aria-pressed="' + include + '"')}`
     : "";
   const sample = canReplay(site, e) && !v.edits.patches.length;
+  if (v.demo) {
+    const content = progress || v.pending
+      ? `<p role="status">${escape(progress || "Loading the example…")}</p>`
+      : result
+        ? onlineMap(v, result)
+        : sample
+          ? btn("vision:example", "Explore completed review", 'class="ls-primary"')
+          : "<p>The review needs the original study without edited surfaces.</p>";
+    return `<section class="ls-online" aria-label="Saved image analysis">
+      <p>This demo uses a saved AI review. No images are sent and no AI credits are used.</p>
+      ${error ? `<p role="alert" class="ls-caution">${escape(error)}</p>` : ""}
+      ${content}
+    </section>`;
+  }
   const bundled = location.protocol === "file:";
   const exampleAction =
     sample && !result
@@ -112,7 +126,7 @@ function onlineMap(v: ViewState, result: NonNullable<Evidence["online"]>) {
   ${active ? `<p>${escape(c.evidence)}</p><p><b>Check on site</b> · ${escape(c.verify)}</p>` : ""}</div>`;
     })
     .join("");
-  return `<div class="ls-row"><h3>${kind === "example" ? "Transou review" : kind === "file" ? "Imported review" : "Site review"}</h3><span class="ls-badge">AI inference</span>${location.protocol !== "file:" ? btn("vision-new", "New review") : ""}</div>
+  return `<div class="ls-row"><h3>${kind === "example" ? "Transou review" : kind === "file" ? "Imported review" : "Site review"}</h3><span class="ls-badge">AI inference</span>${!v.demo && location.protocol !== "file:" ? btn("vision-new", "New review") : ""}</div>
  <p>${escape(engine)} · ${escape(model)} · ${escape(created.slice(0, 10))}</p>
  <div class="ls-list">${refined.trainedCodes.map((k) => swatch(coverColors[k], imageNames[k])).join("")}</div>
  <p><b>At probe</b> · ${code ? escape(check.name) : "No suggestion"}${agreement != null && code ? " · " + pct(agreement, 1) + " model votes" : ""}</p>

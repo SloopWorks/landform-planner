@@ -1,4 +1,58 @@
 /* Account and project controls stay outside the map and its print sheet. */
+body:not([data-demo]) .demo-only,
+[data-demo] :is(#explorer-button, #atlas-property-menu) {
+  display: none;
+}
+[data-demo] .site-location strong {
+  color: var(--green);
+  font-weight: 750;
+}
+[data-demo] #demo-waitlist {
+  text-decoration: none;
+  color: var(--blue-deep);
+  border-color: transparent;
+  white-space: nowrap;
+  gap: 0.23em;
+}
+[data-demo] #project-workspace {
+  width: auto;
+  color: white;
+  background: var(--blue);
+  border-color: var(--blue);
+}
+[data-demo] #project-workspace:hover {
+  background: var(--blue-deep);
+}
+[data-demo] #project-workspace .wp-caption {
+  display: inline;
+  white-space: nowrap;
+}
+.wp .wp-stack p a {
+  display: inline;
+  padding: 0;
+  border: none;
+  color: var(--blue-deep);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media screen and (max-width: 767px) {
+  #demo-waitlist > span:first-child {
+    display: none;
+  }
+  #demo-waitlist > span:last-child {
+    text-transform: capitalize;
+  }
+  [data-demo] #demo-waitlist, [data-demo] #project-workspace {
+    padding-inline: 6px;
+  }
+  [data-demo] .site-location strong {
+    flex: none;
+  }
+  [data-demo] #area-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
 #project-workspace {
   padding: 4px 10px;
 }

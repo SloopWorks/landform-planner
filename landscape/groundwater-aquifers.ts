@@ -145,7 +145,7 @@ interface Tile {
 async function readTile(x: number, y: number, signal: AbortSignal, fetcher: typeof fetch): Promise<Tile> {
   const response = await fetcher("/api/groundwater/aquifers?x=" + x + "&y=" + y, {
     signal,
-    credentials: "omit",
+    credentials: "same-origin",
     redirect: "error",
     referrerPolicy: "no-referrer",
   });

@@ -2,6 +2,7 @@ import type { Profile, ProjectSummary, Room } from "../shared/project.ts";
 import { projectPath, request, roomLink, WorkspaceError } from "./workspace-client.ts";
 import type { Me, Member, Project, WorkspaceBridge } from "./workspace-client.ts";
 import * as ui from "./workspace-ui.ts";
+import { mountEmailLogin } from "./email-login.ts";
 
 /** Reserved fragments are invitations, never authorization or a request to approve a device. */
 function readIntent() {
@@ -9,17 +10,18 @@ function readIntent() {
   const params = new URLSearchParams(url.hash.slice(1));
   const done = url.searchParams.get("signin") === "done";
   const failed = url.searchParams.get("signin") === "failed";
+  const restricted = url.searchParams.get("signin") === "restricted";
   const candidate = params.get("project") || "";
   const project = /^[a-z0-9-]{1,64}$/i.test(candidate) ? candidate : "";
   // A link must never choose which headset receives access.
   const pair = params.has("pair");
-  const open = done || failed || params.has("workspace") || pair || !!project;
+  const open = done || failed || restricted || params.has("workspace") || pair || !!project;
   if (open) {
     url.searchParams.delete("signin");
     url.hash = "";
     history.replaceState(history.state, "", url);
   }
-  return { open, done, failed, project, pair };
+  return { open, done, failed, restricted, project, pair };
 }
 
 const denied = (error: unknown) => error instanceof WorkspaceError && [401, 403, 404].includes(error.status);
@@ -69,6 +71,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
   bar.innerHTML = `<button type="button" data-wp="session" aria-haspopup="dialog"></button><button type="button" data-wp="leave">Leave</button>`;
   document.querySelector(".site-header")?.append(bar);
 
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
   let me: Me = { user: null, loginEnabled: false };
   let projects: ProjectSummary[] = [];
   let active: Project | undefined;
@@ -110,11 +113,26 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     const goal = intent.pair ? "pair" : intent.project ? "open" : "";
     show(
       "home",
-      "Projects",
+      me.access === "demo" ? "Sign in" : "Projects",
       (goal ? "" : ui.study(bridge.name(), active?.project)) +
-        (me.user ? ui.library(projects, active, !!channel) : ui.signIn(me.loginEnabled, goal)),
+        (me.user ? ui.library(projects, active, !!channel) : ui.signIn(me, goal)),
       "",
     );
+    const host = body.querySelector<HTMLElement>("[data-email-login]");
+    if (host) {
+      // Checking an inbox can blur this window after an abandoned GitHub
+      // sign-in. Preserve the email challenge across the subsequent focus.
+      host.addEventListener("focusin", () => { waiting = false; });
+      mountEmailLogin(host, () => {
+        auth?.postMessage("signed-in");
+        resumePlanner();
+      });
+    }
+  }
+  function resumePlanner() {
+    const target = intent.pair ? "pair" : intent.project ? "project=" + intent.project : "workspace";
+    history.replaceState(history.state, "", "#" + target);
+    location.reload();
   }
   function profile() {
     if (me.user) show("profile", "Profile", ui.profile(me.user));
@@ -123,8 +141,10 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     if (me.user) show("pair", "Pair headset", ui.pairing(me.user), "profile");
   }
   function updateTrigger() {
-    button.innerHTML = ui.launch(me.user);
-    button.title = me.user ? `Projects and account · @${me.user.handle}` : "Projects and account";
+    const demo = document.body.hasAttribute("data-demo");
+    button.innerHTML = demo ? '<span class="wp-caption">Sign in</span>' : ui.launch(me.user);
+    button.title = demo ? "Sign in" : me.user ? `Projects and account · @${me.user.handle}` : "Projects and account";
+    button.setAttribute("aria-label", demo ? "Sign in" : "Projects and account");
     button.hidden = false;
   }
   function leave(notify = true) {
@@ -143,6 +163,8 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     if (reset) bridge.reset();
   }
   function identify(next: Me) {
+    if (next.access === "demo" || (!loopback && (next.access !== "full" || !next.user?.id)))
+      next = { ...next, access: "demo", user: null };
     if (me.user && me.user.id !== next.user?.id) {
       clearProject(true, false);
       projects = [];
@@ -150,10 +172,21 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
       head.replaceChildren();
       body.replaceChildren();
       notice();
+      if (me.access === "full") {
+        location.reload();
+        return false;
+      }
     }
+    if (next.access === "full" && me.access === "demo" && next.user) {
+      if (waiting) auth?.postMessage("resumed");
+      resumePlanner();
+      return false;
+    }
+    if (next.access === "full" || (loopback && !next.access)) bridge.enablePlanner?.(next.user?.id);
     if (next.user && me.user?.units !== next.user.units) bridge.units(next.user.units);
     me = next;
     updateTrigger();
+    return true;
   }
 
   // A study switch or loss of access must invalidate pending captures, fetches and strokes.
@@ -243,10 +276,14 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
       show("loading", "Projects", '<p role="status">Loading projects…</p>', "");
     }
     const response = await api<Me>(current, "/me");
-    identify(response);
+    if (!identify(response)) return;
     if (!me.user) {
+      if (body.querySelector("[data-email-login]") && screen === "home" && !intent.open) return;
       home();
-      if (intent.failed) {
+      if (intent.restricted) {
+        notice("This account doesn’t have an invitation yet. You can still explore the demo or join the waitlist.");
+        intent.restricted = false;
+      } else if (intent.failed) {
         notice("GitHub sign-in did not complete. Retry when you’re ready.", true);
         intent.failed = false;
       }
@@ -265,7 +302,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
       active.project.role = existing.role;
     }
     const target = intent;
-    intent = { open: false, done: false, failed: false, project: "", pair: false };
+    intent = { open: false, done: false, failed: false, restricted: false, project: "", pair: false };
     home();
     if (target.pair) pair();
     else if (target.project) await openProject(current, target.project);
@@ -455,8 +492,8 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
           return;
         leave();
         await api(current, "/logout", "POST", {});
-        identify({ ...me, user: null });
         auth?.postMessage("logout");
+        if (!identify({ ...me, user: null })) return;
         home();
         notice("Signed out.");
         return;
@@ -686,15 +723,13 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     const response = await request<Me>("/me").catch(() => null);
     if (!response || me.user?.id !== previous || response.user?.id === previous) return;
     generation++;
-    identify(response);
-    if (panel.open) home();
+    if (identify(response) && panel.open) home();
   }
   if (auth)
     auth.onmessage = (event) => {
       if (event.data === "logout" && me.user) {
         generation++;
-        identify({ ...me, user: null });
-        if (panel.open) home();
+        if (identify({ ...me, user: null }) && panel.open) home();
       }
       if (event.data === "signed-in") {
         if (waiting) void run(refresh);
@@ -709,6 +744,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     };
   window.addEventListener("focus", () => {
     if (waiting && panel.open) void run(refresh);
+    else if (me.user && !busy) void checkAccount();
   });
   window.addEventListener("hashchange", () => {
     const next = readIntent();
@@ -729,7 +765,9 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
         if (eager) identify(response);
       })
       .catch(() => {
-        /* The map remains usable when the account service is offline. */
+        // A local static preview has no account service. Hosted failures
+        // must never unlock restore, geocoders or live data controls.
+        if (eager && loopback) identify(me);
       });
   }
   return { siteChanged };

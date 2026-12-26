@@ -9,7 +9,7 @@ import { consentPage } from "../../desktop/consent.ts";
 import { productionOrigin, desktopOrigin, visionJob, fingerprint } from "../../landscape/vision-contract.ts";
 import { example } from "../../landscape/study-review.ts";
 
-test("signed-out example, layer comparison, export and explicit consent for a matching result", async (t) => {
+test("invited example, layer comparison, export and explicit consent for a matching result", async (t) => {
   const browser = await chromium.launch({
     args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-accelerated-2d-canvas"],
   });
@@ -38,6 +38,8 @@ test("signed-out example, layer comparison, export and explicit consent for a ma
       });
     }
     if (url.origin !== productionOrigin) return route.abort();
+    if (url.pathname === "/api/v1/me")
+      return route.fulfill({ json: { access: "full", user: { id: "demo", name: "River", handle: "river", units: "imperial" } } });
     const path = url.pathname.slice(1) || "index.html";
     if (!/^(?:assets\/(?:vendor-field\/)?)?[a-zA-Z0-9_.-]+$/.test(path)) return route.abort();
     return route.fulfill({ path: join(root, path) });

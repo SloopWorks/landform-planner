@@ -1,5 +1,5 @@
 import type { Profile, ProjectSummary, Room } from "../shared/project.ts";
-import type { Member, Project } from "./workspace-client.ts";
+import type { Me, Member, Project } from "./workspace-client.ts";
 import { escape as e } from "./markup.ts";
 
 const icons: Record<string, string> = {
@@ -86,21 +86,26 @@ export function preview(canvas: HTMLCanvasElement | null) {
   }
 }
 
-export function signIn(enabled: boolean, goal: string) {
+export function signIn(me: Me, goal: string) {
+  const demo = me.access === "demo";
   const detail =
     goal === "pair"
       ? "Sign in to connect a Quest headset."
       : goal === "open"
         ? "Sign in with the account that has access to this property."
-        : "Save this map, its layers and your notes. Invite people to mark up the terrain together on the web or Quest.";
+        : demo
+          ? "An invitation lets you explore other properties, load live layers and save projects for your team."
+          : "Save this map, its layers and your notes. Invite people to mark up the terrain together on the web or Quest.";
   return `<div class="wp-stack">
-    <h3>${goal === "pair" ? "Pair a headset" : goal === "open" ? "Shared property" : "Keep your fieldwork together"}</h3>
+    <h3>${goal === "pair" ? "Pair a headset" : goal === "open" ? "Shared property" : demo ? "Invited to the beta?" : "Keep your fieldwork together"}</h3>
     <p>${detail}</p>
+    ${demo ? '<p>No invitation yet? <a href="https://sloopworks.com/landform/#waitlist" target="_blank" rel="noopener noreferrer">Join the beta waitlist</a></p>' : ""}
+    ${me.emailLoginEnabled ? '<div data-email-login></div>' : ""}
     ${
-      enabled
-        ? `<a class="wp-primary" data-login href="/api/v1/login?returnTo=%2F%3Fsignin%3Ddone" rel="noopener noreferrer" target="_blank">Sign in with GitHub ${icon("right")}</a>
+      me.loginEnabled
+        ? `<a class="${me.emailLoginEnabled ? "wp-link" : "wp-primary"}" data-login href="/api/v1/login?returnTo=%2F%3Fsignin%3Ddone" rel="noopener noreferrer" target="_blank">Sign in with GitHub ${icon("right")}</a>
     <p class="wp-hint">${icon("lock")}Projects stay private until you share them.</p><p class="wp-fine">GitHub supplies your account ID and username. Landform requests no repository access. <a target="_blank" rel="noopener noreferrer" href="https://github.com/SloopWorks/landform-planner/blob/main/docs/project-service.md">Data and privacy</a></p>`
-        : `<p>Account sign-in is unavailable on this site. You can still work with the map.</p>${action("refresh", "Check again")}`
+        : me.emailLoginEnabled ? "" : `<p>Account sign-in is unavailable on this site. You can still work with the map.</p>${action("refresh", "Check again")}`
     }
     ${action("close", "Keep planning", "wp-link")}</div>`;
 }

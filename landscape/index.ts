@@ -51,6 +51,8 @@ export { createFlowRenderer } from "./flow-gl.ts";
 export { mountFlow, flowTime } from "./flow.ts";
 export const offline = readOffline();
 interface Bridge {
+  demo?: boolean;
+  localKey: (name: string) => string;
   arInputs: () => ARInputs;
   root: HTMLElement;
   units: Units;
@@ -79,6 +81,7 @@ const checked = (name: string, value: boolean) => {
 };
 export function mount(api: Bridge) {
   const { root, units: u, ground } = api;
+  let demo = !!api.demo;
   let fieldAR: ReturnType<typeof openAR>;
   let site: Site, plan: Plan, transform: Transform | null, edits: Edits, storage: string;
   let sub: SubState,
@@ -149,6 +152,7 @@ export function mount(api: Bridge) {
   const vision = new VisionSession();
   let replay = false;
   function review(action: string, file?: File) {
+    if (demo && action !== "example") return;
     if (pending) return;
     if (vision.controller) return;
     if (action === "prepare" || action === "focus") initialize(atlas, siteFrame(state()));
@@ -228,7 +232,7 @@ export function mount(api: Bridge) {
     loading = undefined;
     site = next;
     transform = api.transform(site);
-    storage = locationKey(site, transform);
+    storage = api.localKey(locationKey(site, transform));
     started = enabled = false;
     pending = 0;
     water = checks = surface = undefined;
@@ -237,16 +241,16 @@ export function mount(api: Bridge) {
     kind = "parking";
     const saved = offline?.site === site ? offline : null;
     data = saved?.data ?? emptyEvidence();
-    edits = saved?.edits ?? (site.privateProject ? site.projectEdits ?? emptyEdits() : readEdits(storage, site.boundary));
+    edits = saved?.edits ?? (!storage || site.privateProject ? site.projectEdits ?? emptyEdits() : readEdits(storage, site.boundary));
     maps = saved?.maps ?? defaults();
     rain = saved?.rain ?? 1;
     const address = site.dataset?.address;
     probe = saved?.probe ?? (address && inRing(address, site.boundary) ? address : center(site.boundary));
-    gw = saved?.gw ?? groundDefaults(!!offline);
-    atlas = saved?.atlas ?? defaultsAtlas(!!offline);
+    gw = saved?.gw ?? groundDefaults(!!offline || demo);
+    atlas = saved?.atlas ?? defaultsAtlas(!!offline || demo);
     controls.reset(site);
     sub = saved?.sub ?? subDefaults(site, probe, ground);
-    if (!saved && !site.privateProject) sub.logs = readLogs(logKey(), site.boundary);
+    if (storage && !saved && !site.privateProject) sub.logs = readLogs(logKey(), site.boundary);
     planningArea = workRings(site.boundary, edits);
     root.replaceChildren();
     if (!root.hidden) placeholder();
@@ -281,7 +285,7 @@ export function mount(api: Bridge) {
             data = { ...data, ...d, geology: studyGeology };
           }),
         );
-      } else if (transform && location.protocol !== "file:") {
+      } else if (!demo && transform && location.protocol !== "file:") {
         const frame = { ...bounds(site.boundary), boundary: site.boundary, ...transform };
         jobs.push(
           loadCover(frame, token.signal).then((c) => () => {
@@ -340,6 +344,7 @@ export function mount(api: Bridge) {
       ? "Reading site layers… " + pieces.join(" · ")
       : message || pieces.join(" · ") || "No mapped layers returned. Check sources.";
     return {
+      demo,
       site,
       plan,
       data,
@@ -417,7 +422,7 @@ export function mount(api: Bridge) {
     const material = input<HTMLSelectElement>('[data-choose="material"]');
     if (material) material.value = kind;
     if (input("#ls-note")) input<HTMLInputElement>("#ls-note")!.value = draft;
-    if (offline) {
+    if (offline || demo) {
       for (const el of root.querySelectorAll<HTMLElement>('[data-do="address"],[data-do="retry"]'))
         el.hidden = true;
     }
@@ -497,7 +502,7 @@ export function mount(api: Bridge) {
     message = "";
     checks = surface = undefined;
     try {
-      if (!site.privateProject) localStorage.setItem(storage, JSON.stringify(edits));
+      if (storage && !site.privateProject) localStorage.setItem(storage, JSON.stringify(edits));
     } catch {
       message = "Local storage unavailable. Edits last until closing the page.";
     }
@@ -910,6 +915,17 @@ export function mount(api: Bridge) {
   }).observe(root);
   return {
     setSite,
+    enableLive() {
+      if (offline || !demo) return;
+      demo = gw.offline = atlas.offline = false;
+      storage = api.localKey(locationKey(site, transform));
+      edits = readEdits(storage, site.boundary);
+      sub.logs = readLogs(logKey(), site.boundary);
+      planningArea = workRings(site.boundary, edits);
+      checks = surface = undefined;
+      api.regenerate();
+      if (enabled) refresh();
+    },
     projectInput() {
       const view = state();
       return { view, extras: api.arInputs() };

@@ -1,11 +1,14 @@
 # Project service operations and data inventory
 
-The app is an early collaborative planning tool. Its signed-in service runs in the same Cloudflare Worker as the map, using a D1 database called `landform-projects`. Anonymous maps, file imports and the Quest demo remain available with sign-in turned off. Only use study data you can store and share with your intended collaborators.
+SloopWorks LLC is the data controller. The planner and project API run on a Cloudflare Worker with a dedicated D1 database called `landform-projects`. The public demo includes the bundled study, local calculations, saved review and video tours. Live provider requests and private projects require a current invitation and authenticated session. Your device can still open exported offline studies. Use only data you can store and share with your collaborators.
 
 ## What is saved
 
 | Data | Storage and access | Lifetime |
 | --- | --- | --- |
+| Invitations | Worker secret with verified sign-in aliases for one private subject per person. An email-only account has an opaque ID and a generated public handle. No login address goes in profiles, application logs, public assets or the headset. | Until the operator removes the grant |
+| Confirmation codes | Cloudflare Email Sending delivers the requested code. D1 stores a random challenge, keyed digests, creation time and attempt count. | Valid for ten minutes, up to five tries. An automatic job erases expired proofs and removes reservations older than a day every fifteen minutes. |
+| Beta waitlist | SloopWorks collects verified email, consent version and timestamps in a separate database for beta contact only. Confirmation does not grant a session. | Unconfirmed requests expire within 25 hours. Confirmed addresses stay until removal or beta end. Contact support@sloopworks.com to leave. |
 | GitHub numeric ID and initial username | D1 profile with a random Landform ID and unique handle. The GitHub ID stays server-side. No repository installation or email permission is needed. | Persistent account. Renaming a GitHub account cannot transfer access to someone else. |
 | Display name, color, units | D1. Collaborators see the display name and color. Owners also see member handles. | Until changed. The browser also remembers its unit preference. |
 | Sign-in secrets | Worker secrets for the GitHub client. The Worker exchanges the code, reads the authenticated identity and discards the GitHub token. Session and pairing tokens are hashed in D1. | OAuth cookie 10 minutes, browser session 14 days, pairing code 5 minutes and paired headset 12 hours or until revoked. The headset holds the token in memory. |
@@ -17,13 +20,34 @@ Cloudflare processes network requests. Rate limiting uses the connecting address
 
 Local well records, subsurface logs, local atlas imports, camera images, room meshes and headset transforms are excluded from shared saves. Saving a study explicitly includes its selected survey, including an imported DEM. Live web data layers can be fetched again when opened. The saved scene includes available vector overlays for independent headset toggles. Where available, it also contains modelled canopy samples and building volumes within the property, plus representative soil horizon notes from mapped units. The Quest microphone is opt-in, on-device and separate from the service. No audio, raw speech or command history is uploaded. No server-side permission can recall an already downloaded copy. Do not use this demo to store sensitive locations or regulated information. Account erasure is an operator task. Verify identity and ownership, manage owned projects and any shared annotations before removing the profile. No self-service account deletion is provided in this release.
 
+## Manage beta access
+
+Keep a single private JSON array outside the checkout. Keep subjects stable across changes. A subject is the verified numeric GitHub ID in string form or `email:` followed by a fresh random UUID for an email-only account. Each row has an `emails` array of personally controlled delivery addresses. Use the first entry as the primary mailbox. An optional `lookupOnly` array identifies historical or shared aliases. These can start sign-in, but codes always go to the primary mailbox and count against its limits. Example using a fictional identity and reserved address.
+
+```json
+[{"subject":"email:00000000-0000-4000-8000-000000000001","emails":["member@example.test"]}]
+```
+
+Only include mailboxes still controlled by that person in `emails`. Addresses are trimmed and lowercased. Plus signs and dots stay significant. An alias cannot occur twice. A profile handle, client flag, project link or waitlist row cannot grant access. Project permissions are checked separately.
+
+Use Node 24 with the intended Cloudflare account. After reviewing the entire list, update both Worker secrets together. Do not print the output, paste the addresses into a command or enable shell tracing.
+
+```sh
+set -o pipefail
+node scripts/invitation-secrets.mjs < "$HOME/.config/landform-planner/invitations.json" | npx wrangler secret bulk -c .wrangler.landform.json
+```
+
+This rotates the email key and signs everyone out, including paired headsets. It also expires pending links and codes. Removing a subject leaves its saved projects intact. To close access entirely, remove `LANDFORM_INVITES`. Invalid or absent invitations leave the hosted site in demo mode. Recheck anonymous denial, invited sign-in and headset pairing after changes. Never restore an earlier allowlist when reverting a code release.
+
+Sign-in requests are limited by source and by a single D1 reservation per mailbox per minute, six per mailbox and 25 total per rolling day. Unknown addresses receive the same browser response and no message. Verify the `EMAIL` sender binding against the dedicated sign-in domain. Code delivery and waitlist reservations have separate budgets. The optional desktop companion still uses its operator’s own provider credentials and explicit review. The hosted service holds no model key.
+
 ## Run and deploy
 
 1. Use Node 24, `npm ci`, `npm run db:local` and `npm run dev`. Use `npm run test:projects` for isolated sign-in, ACL, scene, browser and cross-device contract tests. Use separate GitHub credentials and callback URLs for a development environment. Keep them in the ignored `.dev.vars` file.
 2. Choose the correct Cloudflare account. Create the D1 database once with `npx wrangler d1 create landform-projects --no-update-config` or reuse the existing database. Copy `wrangler.jsonc` to the ignored `.wrangler.landform.json` and set `d1_databases[0].database_id` in that copy to the actual database UUID. Refresh the copy after configuration changes. Keep the public configuration free of installation IDs.
 3. Run `npx wrangler d1 migrations apply landform-projects --remote -c .wrangler.landform.json`. Use additive migrations. Confirm the application and database both point to the intended environment.
 4. Register a [GitHub App under the organization](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest). Use the exact site HTTPS origin and append `/api/v1/callback` for the callback. Use no repository or organization permissions and disable webhooks. Configure `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` with `npx wrangler secret put NAME -c .wrangler.landform.json`. Never put secrets into static assets, source files, shell history or the Android package.
-5. Run `npm run check:cloudflare`. After authorization deploy with `npx wrangler deploy -c .wrangler.landform.json`. Verify `GET /api/v1/me` reports the expected login availability and `GET /api/v1/projects` rejects anonymous access. Exercise sign-in, save, a second account, removal, headset unpairing, sign-out and the anonymous map. A successful redirect alone cannot prove an OAuth login. To roll back, restore the prior Worker version while retaining the additive tables.
+5. Configure the invitations and sender as described above. Keep `LOCAL_TERRAIN` off in production. Run `npm run check:cloudflare`. After authorization deploy with `npx wrangler deploy -c .wrangler.landform.json`. Verify `GET /api/v1/me` reports the expected login availability and `GET /api/v1/projects` rejects anonymous access. Exercise sign-in, save, a second account, removal, headset unpairing, sign-out and the anonymous map. A successful redirect alone cannot prove an OAuth login. To roll back, use a version that enforces the same access boundaries and retain the additive tables.
 6. Check [D1 limits](https://developers.cloudflare.com/d1/platform/limits/) and usage. The API caps a save at 16 MiB, scenes at 6 MiB, owned properties at 12 and additional members at 24. Polling is limited to active sessions. Each user writes presence about five times per minute, so measure write and read volume before expanding. No paid model, streaming server or extra object store is required.
 
 ## Verify the shared session
@@ -38,6 +62,7 @@ Requests use JSON under `/api/v1`. Web writes require the site's Origin and a se
 
 | Routes | Purpose |
 | --- | --- |
+| `POST email/start`, `POST email/verify` | Same-origin browser challenge and single-use verification |
 | `GET login`, `GET callback`, `GET/PATCH me`, `POST logout` | GitHub identity with state and PKCE, profile and session lifecycle |
 | `POST pair/start`, `POST pair/approve`, `POST pair/poll`, `POST unpair` | Request a code, confirm on another device, redeem once and revoke all headsets |
 | `GET/POST projects`, `GET/PUT/DELETE projects/{id}` | List, save, reopen or remove. PUT and DELETE require the current revision. |

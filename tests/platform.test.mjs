@@ -1,13 +1,21 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { handlePlatform, expireSessions } from "../worker/platform/api.ts";
+import { invitedSubject, isInvited } from "../worker/platform/access.ts";
+import { issueWebSession } from "../worker/platform/auth.ts";
+import worker from "../worker/index.mjs";
 import { emptyEdits } from "../landscape/model.ts";
 
 const origin = "https://landform.test";
-const migration = readFileSync(new URL("../migrations/0001_landform.sql", import.meta.url), "utf8");
+const directory = new URL("../migrations/", import.meta.url);
+const migration = readdirSync(directory)
+  .filter((name) => name.endsWith(".sql"))
+  .sort()
+  .map((name) => readFileSync(new URL(name, directory), "utf8"))
+  .join("\n");
 
 // Execute the actual migration, queries, triggers and atomic batches. This
 // adapter models the D1 subset in use, not network, quotas or replica latency.
@@ -50,7 +58,12 @@ function localD1(t) {
 }
 
 function service(t) {
-  const env = { DB: localD1(t), GITHUB_CLIENT_ID: "client", GITHUB_CLIENT_SECRET: "fixture" };
+  const env = {
+    DB: localD1(t),
+    GITHUB_CLIENT_ID: "client",
+    GITHUB_CLIENT_SECRET: "fixture",
+    LANDFORM_INVITES: JSON.stringify(["1", "2", "11", "12"].map((subject) => ({ subject, emails: [] }))),
+  };
   let identity, challenge;
   async function provider(url, init) {
     assert.equal(init.redirect, "manual");
@@ -108,7 +121,17 @@ function service(t) {
     assert.ok(!issued.includes("fixture-provider-token"));
     return { cookie: issued.split(";")[0], origin };
   }
-  return { env, db: env.DB.db, request, api, start, login };
+  return {
+    env,
+    db: env.DB.db,
+    request,
+    api,
+    start,
+    login,
+    setProviderIdentity(value) {
+      identity = value;
+    },
+  };
 }
 
 function study(name = "North field") {
@@ -182,7 +205,12 @@ async function project(t) {
 
 test("OAuth rejects invalid state, limits return destinations and keeps grants private", async (t) => {
   const { env, db, request, api, start, login } = service(t);
-  assert.deepEqual(await api("GET me"), { user: null, loginEnabled: true });
+  assert.deepEqual(await api("GET me"), {
+    user: null,
+    loginEnabled: true,
+    emailLoginEnabled: false,
+    access: "demo",
+  });
   const { cookie } = await start();
   const invalid = await request("GET callback?state=invalid&code=mock", { cookie });
   assert.equal(invalid.headers.get("location"), "/?signin=failed#workspace");
@@ -466,4 +494,153 @@ test("inactive projects lose expired pointers and credentials without losing sav
   assert.equal(count("sessions"), 0);
   assert.equal(count("projects"), 1);
   assert.equal(count("profiles"), 2);
+});
+
+test("invitation aliases identify one account and malformed or ambiguous secrets deny every subject", async (t) => {
+  const { api, db, env, login } = service(t);
+  const first = { subject: "1", emails: ["Approved+field@example.test", "alias@example.test"] };
+  const second = { subject: "email:" + crypto.randomUUID(), emails: ["garden@example.test"] };
+  env.LANDFORM_INVITES = JSON.stringify([first, second]);
+  assert.equal(invitedSubject(env, " APPROVED+field@EXAMPLE.test "), "1");
+  assert.equal(invitedSubject(env, "approved@example.test"), null);
+  assert.equal(invitedSubject(env, "a.lias@example.test"), null);
+  const account = await login(1, "farmer");
+  const loginEmail = async (email) => {
+    const cookie = (await issueWebSession(env, invitedSubject(env, email))).split(";")[0];
+    const me = await api("GET me", { cookie });
+    assert.equal(me.access, "full");
+    return me.user;
+  };
+  assert.deepEqual(await loginEmail("alias@example.test"), (await api("GET me", account)).user);
+  const garden = await loginEmail("garden@example.test");
+  assert.match(garden.handle, /^lf-[a-f0-9-]{36}$/);
+  assert.ok(!JSON.stringify(garden).includes("garden"));
+  assert.deepEqual(await loginEmail("garden@example.test"), garden);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM profiles").get().n, 2);
+  for (const config of [
+    undefined,
+    "not JSON",
+    "[]",
+    JSON.stringify([first, first]),
+    JSON.stringify([first, { subject: second.subject, emails: ["ALIAS@example.test"] }]),
+    JSON.stringify([first, { subject: "not-a-github-id", emails: [] }]),
+    JSON.stringify([first, { subject: "2", emails: ["bad mailbox"] }]),
+  ]) {
+    env.LANDFORM_INVITES = config;
+    assert.equal(isInvited(env, "1"), false);
+    assert.equal(invitedSubject(env, "alias@example.test"), null);
+    await assert.rejects(issueWebSession(env, "1"), { status: 403 });
+    assert.deepEqual(await api("GET me", account), {
+      user: null,
+      access: "demo",
+      loginEnabled: false,
+      emailLoginEnabled: false,
+    });
+  }
+});
+
+test("an uninvited OAuth identity cannot claim a known handle or matching public email", async (t) => {
+  const { request, db, env, start, setProviderIdentity } = service(t);
+  env.LANDFORM_INVITES = JSON.stringify([{ subject: "1", emails: ["alice@example.test"] }]);
+  setProviderIdentity({ id: 2, login: "alice", email: "alice@example.test" });
+  const { cookie, state } = await start();
+  const response = await request("GET callback?state=" + state + "&code=test", { cookie });
+  assert.equal(response.headers.get("location"), "/?signin=restricted#workspace");
+  assert.equal(
+    response.headers.getSetCookie().some((line) => line.startsWith("__Host-lf=")),
+    false,
+  );
+  assert.equal(db.prepare("SELECT count(*) AS n FROM profiles").get().n, 0);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM sessions").get().n, 0);
+});
+
+test("removing an invitation disables a browser, an existing headset and an approved pending pairing", async (t) => {
+  const { api, env, owner, db, path } = await project(t);
+  const approve = async () => {
+    const { deviceCode, userCode } = await api("POST pair/start", {}, {});
+    await api("POST pair/approve", owner, { userCode });
+    return { deviceCode };
+  };
+  const issued = await api("POST pair/poll", {}, await approve());
+  const device = { authorization: "Bearer " + issued.accessToken };
+  const pending = await approve();
+  await api("GET " + path + "/scene", device);
+  // Keep every subject but change the cohort. Even an approved pairing
+  // cannot be redeemed across an invitation edit.
+  const grants = JSON.parse(env.LANDFORM_INVITES);
+  grants[0].emails.push("another@example.test");
+  env.LANDFORM_INVITES = JSON.stringify(grants);
+  await api("GET projects", device, undefined, 401);
+  await api("POST pair/poll", {}, pending, 410);
+  env.LANDFORM_INVITES = JSON.stringify([{ subject: "12", emails: [] }]);
+  for (const credentials of [owner, device]) {
+    assert.equal((await api("GET me", credentials)).access, "demo");
+    await api("GET projects", credentials, undefined, 401);
+    await api("GET " + path + "/scene", credentials, undefined, 401);
+  }
+  await api("POST pair/poll", {}, pending, 410);
+  await api("POST pair/approve", owner, { userCode: "ABCD1234" }, 401);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM sessions WHERE kind='quest'").get().n, 1);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM projects").get().n, 1);
+});
+
+test("the hosted demo and revoked sessions stop before all provider calls and cache reads", async (t) => {
+  const { env, login } = service(t);
+  const upstream = t.mock.method(globalThis, "fetch", () => assert.fail("unexpected upstream"));
+  const budget = t.mock.fn(async () => ({ success: true }));
+  env.RASTER_RATE = env.GEOCODER_RATE = { limit: budget };
+  env.ADDRESS_SEARCH = "photon-browser";
+  const dispatch = (path, headers, host = origin) =>
+    worker.fetch(
+      new Request(host + "/api/" + path, {
+        headers,
+        ...(path === "search" ? { method: "POST", body: JSON.stringify({ query: "North field" }) } : {}),
+      }),
+      env,
+      {},
+    );
+  const owner = await login(1, "farmer");
+  assert.deepEqual(await (await dispatch("status", owner)).json(), {
+    terrain: true,
+    addressSearch: true,
+    access: "full",
+  });
+  assert.equal((await dispatch("search", { ...owner, origin: "https://other.test" })).status, 403);
+  const activeSearch = await dispatch("search", owner);
+  assert.equal(activeSearch.status, 200);
+  assert.equal(activeSearch.headers.get("cache-control"), "private, no-store");
+  assert.equal(budget.mock.callCount(), 1);
+  env.LANDFORM_INVITES = JSON.stringify([{ subject: "2", emails: [] }]);
+  for (const headers of [owner, {}, { "x-access": "full", "x-forwarded-host": "localhost" }]) {
+    const status = await dispatch("status", headers);
+    assert.deepEqual(await status.json(), { terrain: false, addressSearch: false, access: "demo" });
+    assert.equal(status.headers.get("cache-control"), "private, no-store");
+    for (const path of [
+      "search",
+      "us/elevation",
+      "us/imagery",
+      "atlas/vectors/water",
+      "atlas/life/birds",
+      "atlas/crops/field",
+      "atlas/climate/rain",
+      "groundwater/wells",
+      "groundwater/aquifers",
+      "reference/roads",
+      "regional/dtm",
+      "global/sentinel/data",
+      "soils/units",
+      "cover/canopy/0123012301",
+      "geology/point",
+      "future/analysis",
+    ]) {
+      assert.equal((await dispatch(path, headers)).status, 401, path);
+    }
+  }
+  assert.equal((await dispatch("search", {}, "http://localhost:8789")).status, 401);
+  env.LOCAL_TERRAIN = "1";
+  assert.equal((await dispatch("search", {})).status, 401);
+  assert.equal((await dispatch("search", {}, "http://127.0.0.1:8789")).status, 200);
+  assert.equal((await dispatch("v1/projects", {}, "http://127.0.0.1:8789")).status, 401);
+  assert.equal(budget.mock.callCount(), 2);
+  assert.equal(upstream.mock.callCount(), 0);
 });

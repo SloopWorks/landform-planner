@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hasGithubInvites, isInvited, localTerrain } from "./access.ts";
 import { check, reply, redirect, throttle, parse, read, handlePattern, colorPattern } from "./http.ts";
 import type { Bindings, Session } from "./http.ts";
 import type { Profile } from "../../shared/project.ts";
@@ -15,6 +16,14 @@ const base64 = (bytes: Uint8Array) =>
 export async function digest(value: string) {
   return base64(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))));
 }
+// The beta cohort is small. Bind all browser, headset and pairing credentials
+// to this exact invitation revision. Removing or moving one alias must retire
+// even an existing session for a subject that still has other valid aliases.
+// Rotate EMAIL_SECRET with the invitation file to prevent restoring old grants
+// if the same set of addresses is later reintroduced.
+const credential = (env: Bindings, value: string) =>
+  digest(JSON.stringify(["landform-session-v1", env.EMAIL_SECRET, env.LANDFORM_INVITES, value]));
+
 function cookie(key: string, value: string, age: number) {
   return `${key}=${value}; Max-Age=${age}; Secure; HttpOnly; SameSite=Lax; Path=/`;
 }
@@ -32,16 +41,20 @@ export async function authenticate(req: Request, env: Bindings) {
   const auth = req.headers.get("Authorization");
   const token = auth !== null ? auth.match(/^Bearer ([\w-]{43})$/)?.[1] : getCookie(req, browserCookie);
   if (!token || token.length !== 43 || !env.DB) return null;
-  return env.DB.prepare(
-    `SELECT id,name,handle,color,units,digest,kind FROM sessions JOIN profiles ON id=person
+  const row = await env.DB.prepare(
+    `SELECT id,name,handle,color,units,digest,kind,github_id FROM sessions JOIN profiles ON id=person
     WHERE digest=? AND kind=? AND expires>?`,
   )
-    .bind(await digest(token), auth ? "quest" : "web", Date.now())
-    .first<Session>();
+    .bind(await credential(env, token), auth ? "quest" : "web", Date.now())
+    .first<Session & { github_id: string }>();
+  // Re-evaluate the current invitation for both browser and Quest sessions.
+  // Never put the identity provider's subject in a profile response.
+  if (!row || !isInvited(env, row.github_id)) return null;
+  return { ...profile(row), kind: row.kind, digest: row.digest };
 }
-const loginEnabled = (env: Bindings) => !!(env.DB && env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET);
-const validTarget = (s: string) =>
-  /^\/(?:\?signin=done|#(?:workspace|project=[a-f0-9-]{36}|pair))?$/.test(s);
+const loginEnabled = (env: Bindings) =>
+  !!(env.DB && env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET && hasGithubInvites(env));
+const validTarget = (s: string) => /^\/(?:\?signin=done|#(?:workspace|project=[a-f0-9-]{36}|pair))?$/.test(s);
 export async function oauth(req: Request, env: Bindings, provider: typeof fetch) {
   const url = new URL(req.url),
     params = url.searchParams,
@@ -106,9 +119,19 @@ export async function oauth(req: Request, env: Bindings, provider: typeof fetch)
   });
   if (!who.ok) return failed();
   const { id, login } = (await who.json()) as { id: number; login: string };
-  if (!Number.isSafeInteger(id) || id < 1 || !handlePattern.test(login)) return failed();
+  if (!Number.isSafeInteger(id) || id < 1 || typeof login !== "string" || !handlePattern.test(login))
+    return failed();
+  if (!isInvited(env, String(id))) return redirect("/?signin=restricted#workspace", reset);
+  return redirect(target, reset, await issueWebSession(env, String(id), login));
+}
+
+// Both verified email and GitHub can identify the same account. Do not use an
+// email address as a public handle or overwrite an existing profile.
+export async function issueWebSession(env: Bindings, subject: string, login?: string) {
+  check(isInvited(env, subject), 403, "This account does not have beta access.");
   const db = env.DB,
     person = crypto.randomUUID(),
+    handle = login ?? "lf-" + person,
     raw = nonce(),
     now = Date.now();
   // Handles belong to a Landform account permanently. GitHub renames or recycled names cannot transfer a grant.
@@ -119,13 +142,13 @@ export async function oauth(req: Request, env: Bindings, provider: typeof fetch)
       VALUES (?,?,CASE WHEN EXISTS(SELECT 1 FROM profiles WHERE handle=?) THEN ? ELSE ? END,?)
       ON CONFLICT(github_id) DO NOTHING`,
       )
-      .bind(person, String(id), login, "lf-" + person, login, login),
+      .bind(person, subject, handle, "lf-" + person, handle, login ?? "Planner"),
     db.prepare("DELETE FROM sessions WHERE expires<=?").bind(now),
     db
       .prepare(`INSERT INTO sessions SELECT ?,id,'web',? FROM profiles WHERE github_id=?`)
-      .bind(await digest(raw), now + seconds.web * 1000, String(id)),
+      .bind(await credential(env, raw), now + seconds.web * 1000, subject),
   ]);
-  return redirect(target, reset, cookie(browserCookie, raw, seconds.web));
+  return cookie(browserCookie, raw, seconds.web);
 }
 
 const codeSchema = z.strictObject({
@@ -140,6 +163,7 @@ export async function identity(
   env: Bindings,
   path: string,
   user: Session | null,
+  emailLoginEnabled: boolean,
 ): Promise<Response | undefined> {
   const db = env.DB,
     now = Date.now(),
@@ -148,9 +172,11 @@ export async function identity(
     return reply({
       user: user ? profile(user) : null,
       loginEnabled: loginEnabled(env),
+      emailLoginEnabled,
+      access: user || localTerrain(req, env) ? "full" : "demo",
     });
   if (path === "POST pair/start") {
-    check(loginEnabled(env), 503, "Headset linking is unavailable.");
+    check(loginEnabled(env) || emailLoginEnabled, 503, "Headset linking is unavailable.");
     await throttle(env.IDENTITY_RATE, "start:" + ip);
     const deviceCode = nonce();
     const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -159,7 +185,7 @@ export async function identity(
       db.prepare("DELETE FROM pairing WHERE expires<=?").bind(now),
       db
         .prepare("INSERT INTO pairing(digest,code,expires) VALUES(?,?,?)")
-        .bind(await digest(deviceCode), await digest(userCode), now + 300000),
+        .bind(await credential(env, deviceCode), await credential(env, userCode), now + 300000),
     ]);
     return reply({
       deviceCode,
@@ -172,15 +198,18 @@ export async function identity(
   if (path === "POST pair/poll") {
     await throttle(env.WRITE_RATE, "poll:" + ip);
     const { deviceCode } = parse(z.strictObject({ deviceCode: z.string().length(43) }), await read(req));
-    const hash = await digest(deviceCode),
+    const hash = await credential(env, deviceCode),
       raw = nonce();
     const record = await db
-      .prepare("SELECT person FROM pairing WHERE digest=? AND expires>?")
+      .prepare(
+        "SELECT person,github_id FROM pairing LEFT JOIN profiles ON person=id WHERE digest=? AND expires>?",
+      )
       .bind(hash, now)
-      .first<{ person: string | null }>();
+      .first<{ person: string | null; github_id: string | null }>();
     check(record, 410, "This pairing has expired.");
     if (!record.person) return reply({ pending: true });
-    const token = await digest(raw);
+    check(record.github_id && isInvited(env, record.github_id), 410, "This pairing has expired.");
+    const token = await credential(env, raw);
     const results = await db.batch([
       db
         .prepare(
@@ -236,7 +265,7 @@ export async function identity(
       const { userCode } = parse(codeSchema, await read(req));
       const outcome = await db
         .prepare("UPDATE pairing SET person=? WHERE code=? AND person IS NULL AND expires>?")
-        .bind(user.id, await digest(userCode), now)
+        .bind(user.id, await credential(env, userCode), now)
         .run();
       check(outcome.meta.changes, 400, "Check the code or request a new one from your headset.");
       return reply({ ok: true });

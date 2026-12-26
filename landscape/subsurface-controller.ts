@@ -53,7 +53,7 @@ export function subControls(api: Controls) {
     const sub = state().sub;
     sub.logs = logs;
     try {
-      if (state().site.privateProject) text += " Export logs before closing this property. They stay on this device.";
+      if (state().site.privateProject || state().demo) text += " Export logs before closing this property. They stay on this device.";
       else localStorage.setItem(api.storage(), JSON.stringify(logs));
     } catch {
       text += " Device storage is unavailable. Export to keep your logs.";
@@ -107,8 +107,8 @@ export function subControls(api: Controls) {
     }
   }
   async function lookup() {
-    const { site, sub, transform } = state();
-    if (!transform || job) return;
+    const { site, sub, transform, demo } = state();
+    if (demo || !transform || job) return;
     const controller = (job = new AbortController());
     const btn = root.querySelector<HTMLButtonElement>('[data-do="ss-wells"]');
     if (btn) btn.disabled = true;

@@ -124,6 +124,9 @@ function access(v: ViewState) {
     s = sources[id],
     l = a.layers[id];
   const pending = a.pending.includes(id);
+  if (v.demo)
+    return `<div class="pa-access"><p>${e(s.use)} ${e(s.caveat)}</p><p>${e(s.scale)} · ${url(id)}</p>
+      <p>${l ? e(l.credit) + " · " + e(l.date) : "No saved data for this source."} Sign in with an invitation to load new data.</p></div>`;
   const file = importIds.includes(id) || id === "alphaearth";
   const online = !a.offline && /^https?:$/.test(location.protocol);
   const guide = id === "alphaearth" ? preparePack(v) : e(importGuide(id));

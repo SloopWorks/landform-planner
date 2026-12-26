@@ -520,7 +520,7 @@ window.LandformEarthworks = (() => {
       if (grade) doGrade();
       if (pond) doPond();
       try {
-        if (!site.privateProject) localStorage.setItem(cacheKey, JSON.stringify(brushes));
+        if (!site.privateProject && cacheKey) localStorage.setItem(cacheKey, JSON.stringify(brushes));
       } catch {}
     }
     function customElevation(g, compute) {
@@ -2241,7 +2241,7 @@ window.LandformEarthworks = (() => {
       brushes = [];
       stateKey = api.storageKey("earthworks");
       try {
-        lastSaved = site.privateProject ? JSON.stringify(site.projectField || {}) : localStorage.getItem(stateKey) || "";
+        lastSaved = site.privateProject ? JSON.stringify(site.projectField || {}) : (stateKey && localStorage.getItem(stateKey)) || "";
       } catch {
         lastSaved = "";
       }
@@ -2297,16 +2297,16 @@ window.LandformEarthworks = (() => {
       seed = point(saved.seed);
       pondSide = Math.sign(saved.pondSide || 0);
       rainPoint = point(saved.rainPoint);
-      cacheKey =
+      cacheKey = api.localKey(
         "landform-sculpt-v1:" +
         JSON.stringify([
           site.dataset?.crs,
           site.dataset?.referenceFrame || site.dataset?.extent,
           site.name,
           site.boundary,
-        ]);
+        ]));
       try {
-        const stored = site.privateProject ? saved.brushes || [] : JSON.parse(localStorage.getItem(cacheKey) || "[]");
+        const stored = site.privateProject ? saved.brushes || [] : JSON.parse((cacheKey && localStorage.getItem(cacheKey)) || "[]");
         brushes = stored
           .filter(
             (b) =>

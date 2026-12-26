@@ -313,14 +313,14 @@ test("saved Transou geometry and center evidence are tied to the registered rect
   assert.ok(studyGeology.sources.some((s) => s.credit.includes("North Carolina Geological Survey")));
 });
 
-test("the Worker rate limit covers both public map routes before contacting the provider", async (t) => {
+test("the Worker rate limit covers both live map routes before contacting the provider", async (t) => {
   const { default: worker } = await import("../worker/index.mjs");
   const upstream = t.mock.method(globalThis, "fetch", () => {
     throw new Error("unexpected upstream");
   });
-  const env = { RASTER_RATE: { limit: async () => ({ success: false }) } };
+  const env = { LOCAL_TERRAIN: "1", RASTER_RATE: { limit: async () => ({ success: false }) } };
   for (const path of [tile, point]) {
-    const result = await worker.fetch(new Request(origin + path), env, {});
+    const result = await worker.fetch(new Request("http://127.0.0.1:8789/api/geology/" + path), env, {});
     assert.equal(result.status, 429);
     assert.equal(result.headers.get("retry-after"), "60");
   }

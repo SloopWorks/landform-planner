@@ -1,6 +1,6 @@
 # Landform explorations
 
-These studies use the public Transou example in North Carolina. They document design choices and early experiments. See the [planner guide](../README.md) for shipped features.
+These studies use synthetic fixtures or the public Transou example in North Carolina. They document design choices and early experiments. See the [planner guide](../README.md) for shipped features.
 
 | Study | What to explore |
 | --- | --- |
@@ -8,9 +8,10 @@ These studies use the public Transou example in North Carolina. They document de
 | [Data source guide](data-sources/field-guide.md) | A comparison of 42 data sources across water, agriculture, geography, environment, flora, fauna and conservation. |
 | [Interactive catalog](data-sources/index.html) · [CSV](data-sources/landform-datasets.csv) | Choose a topic and expand each source to inspect limits and access. |
 | [Soil depth comparison](transou-soil-depth.html) | Move the depth control to compare two representative soil profiles in one map unit. The profiles are estimates from mapped soils. |
+| [Site capture and reconstruction](site-reconstruction/README.md) | Drop photos or video into a local prototype. Check surveyed marks, browse the result on a phone or in WebXR, and compare offline and hosted paths to photographic rendering. |
 | [Quest tabletop exploration](quest-tabletop.md) | What a native headset app could improve, and what to measure before choosing a renderer. |
 
-Open the HTML files in a browser from a local checkout. Keep the folder layout so both pages can read the shared stylesheet. The studies run without signing in or starting the planner.
+For site capture, start the local lab described in its guide. For the catalog and soil study, open the HTML files in a browser from a local checkout. Keep the folder layout so both pages can read the shared stylesheet. The studies run without signing in or starting the planner.
 
 ## Related work
 

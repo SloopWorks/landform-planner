@@ -1,0 +1,525 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Site capture · Landform</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    :root {
+      --ink: #123c3c;
+      --pine: #086961;
+      --mist: #e9f1ef;
+      --water: #112f3d;
+      --gold: #ffd17c;
+      --rule: #bed0cd;
+      font:
+        16px/1.48 "Avenir Next",
+        Trebuchet MS,
+        sans-serif;
+      color: var(--ink);
+      background: var(--mist);
+    }
+    body {
+      margin: 0;
+    }
+    header,
+    main {
+      max-width: 1340px;
+      margin: auto;
+      padding: 0 4vw;
+    }
+    header,
+    .row {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    header {
+      height: 82px;
+      font-size: 18px;
+      font-weight: 650;
+    }
+    .right {
+      margin-left: auto;
+    }
+    header small {
+      font-size: 14px;
+      font-weight: 500;
+    }
+    main {
+      padding-bottom: 32px;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0 0 16px;
+    }
+    h1 {
+      font-size: clamp(40px, 4.5vw, 68px);
+      line-height: 1.06;
+      letter-spacing: -0.055em;
+      font-weight: 550;
+      max-width: 10em;
+    }
+    h2 {
+      font-weight: 600;
+      letter-spacing: -0.03em;
+      line-height: 1.15;
+      font-size: 26px;
+    }
+    button,
+    input,
+    select {
+      font: inherit;
+      color: inherit;
+      min-width: 0;
+    }
+    button,
+    select,
+    input {
+      border: 1px solid var(--rule);
+      border-radius: 7px;
+      padding: 9px 13px;
+      background: #fff;
+    }
+    button {
+      cursor: pointer;
+      font-weight: 600;
+    }
+    button:hover {
+      border-color: var(--pine);
+      background: #dcebe9;
+    }
+    button.main {
+      background: var(--pine);
+      color: white;
+      border: 1px solid transparent;
+    }
+    button.main:hover {
+      background: var(--ink);
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: wait;
+    }
+    :focus-visible {
+      outline: 3px solid #387ed0;
+      outline-offset: 3px;
+    }
+    #entry {
+      display: grid;
+      grid-template-columns: 40% 1fr;
+      gap: 4vw;
+      align-items: center;
+      min-height: 72vh;
+    }
+    #entry p {
+      max-width: 39ch;
+      font-size: 18px;
+      margin: 24px 0 30px;
+    }
+    #drop {
+      display: grid;
+      text-align: center;
+      justify-items: center;
+      background: var(--water);
+      color: #e7f9f8;
+      overflow: hidden;
+      border-radius: 18px;
+      padding: 0 4% 38px;
+      gap: 14px;
+    }
+    #drop.over {
+      outline: 5px dashed var(--pine);
+      outline-offset: 6px;
+    }
+    #diagram {
+      width: 100%;
+      max-height: 48vh;
+      object-fit: contain;
+      pointer-events: none;
+    }
+    #pick {
+      background: var(--gold);
+      font-size: 18px;
+      padding: 14px 24px;
+      border: none;
+      color: var(--water);
+    }
+    #pick:hover {
+      background: #ffe5af;
+    }
+    small,
+    .note {
+      font-size: 14px;
+    }
+    #drop small {
+      color: #c6dedd;
+      max-width: 43ch;
+    }
+    aside {
+      padding-top: 10px;
+    }
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 325px;
+      gap: 26px;
+      align-items: start;
+    }
+    #image-wrap {
+      position: relative;
+      background: var(--water);
+      border-radius: 10px;
+      overflow: auto;
+      max-height: 64vh;
+    }
+    #photo {
+      display: block;
+      width: 100%;
+      cursor: crosshair;
+      touch-action: pan-y pan-x;
+    }
+    #step {
+      flex: 1;
+      padding: 0;
+    }
+    #bar {
+      margin: 14px 0 8px;
+    }
+    #marks {
+      display: flex;
+      gap: 5px;
+      margin: 12px 0;
+      flex-wrap: wrap;
+    }
+    #marks button {
+      flex: 1;
+      border-radius: 6px;
+      font-size: 14px;
+      padding: 7px 6px;
+    }
+    #marks button[aria-pressed="true"] {
+      color: white;
+      background: var(--pine);
+    }
+    label {
+      display: block;
+      font-size: 14px;
+      margin-bottom: 10px;
+    }
+    input:not([type="checkbox"], [type="range"]) {
+      width: 100%;
+      padding: 7px;
+      font-variant-numeric: tabular-nums;
+    }
+    #xyz {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+    #confirm {
+      width: 17px;
+      height: 17px;
+      vertical-align: text-bottom;
+    }
+    #solve {
+      width: 100%;
+    }
+    #status:not(:empty) {
+      padding: 13px 16px;
+      border-radius: 7px;
+      background: #fff0cc;
+      color: #64450d;
+      margin-bottom: 15px;
+    }
+    #status[aria-busy="true"] {
+      background: #d2e6ed;
+      color: var(--ink);
+    }
+    #status[aria-busy="true"]:before {
+      content: "";
+      display: inline-block;
+      vertical-align: middle;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      border: 3px solid var(--rule);
+      border-top-color: var(--pine);
+      animation: spin 0.9s linear infinite;
+      margin-right: 12px;
+    }
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #status:before {
+        animation: none !important;
+      }
+    }
+    summary {
+      cursor: pointer;
+      font-weight: 600;
+    }
+    details {
+      margin: 16px 0;
+    }
+    iframe {
+      width: 100%;
+      border: 0;
+      border-radius: 12px;
+      background: var(--water);
+      height: 74vh;
+    }
+    table {
+      width: 100%;
+      font-size: 14px;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    td,
+    th {
+      padding: 5px 1px;
+      border-bottom: 1px solid var(--rule);
+    }
+    td:first-child,
+    th:first-child {
+      text-align: left;
+    }
+    #summary {
+      margin-bottom: 18px;
+    }
+    #result aside > button {
+      margin-bottom: 10px;
+      width: 100%;
+    }
+    @media (max-width: 860px) {
+      #entry,
+      .workspace {
+        grid-template-columns: 100%;
+        gap: 15px;
+      }
+      #entry p {
+        font-size: 16px;
+        margin: 16px 0;
+      }
+      header {
+        font-size: 15px;
+        height: auto;
+        min-height: 68px;
+        gap: 6px;
+        padding-block: 6px;
+      }
+      header svg {
+        width: 28px;
+      }
+      #clear {
+        font-size: 13px;
+        padding: 8px;
+      }
+      #entry h1 {
+        font-size: 36px;
+        max-width: none;
+      }
+      #drop {
+        padding-bottom: 22px;
+      }
+      #diagram {
+        max-height: 32vh;
+      }
+      iframe {
+        height: 64svh;
+        min-height: 420px;
+      }
+      #bar button {
+        padding: 8px;
+      }
+      aside {
+        padding-top: 0;
+      }
+      #image-wrap {
+        max-height: 50vh;
+      }
+    }
+  </style>
+  <header>
+    <svg
+      aria-hidden="true"
+      width="42"
+      height="34"
+      viewBox="0 0 42 34"
+      fill="none"
+      stroke="#086961"
+      stroke-width="2.3"
+    >
+      <path
+        d="M2 19Q19 -11 37 10Q49 29 18 32Q-2 33 2 19ZM9 19Q21 1 32 13Q41 25 18 26Q5 27 9 19ZM16 19Q22 11 26 16Q30 21 20 21Z"
+      />
+    </svg>
+    Landform / Site capture
+    <small id="local" class="right">Local lab</small>
+    <button id="clear" hidden class="right">Clear batch</button>
+  </header>
+  <main>
+    <div role="status" id="status"></div>
+    <section id="entry">
+      <div>
+        <h1>Your site in 3D</h1>
+        <p>
+          Drop photos, a short video or a Quest capture ZIP. Locate five surveyed landmarks and two
+          independent checks to unlock the tabletop and first-person views.
+        </p>
+        <button id="demo">Try the synthetic garden</button>
+        <details>
+          <summary>How to record a site</summary>
+          <p>
+            For phone capture, walk a short arc with a fixed lens. Include ground and features at different
+            heights. Raise a fit target and an independent check off the ground plane. See each mark from
+            at least three positions. Keep both checks inside the footprint of the
+            other marks. Use one local survey frame in metres. A GPS tag alone cannot place a site.
+          </p>
+          <p>
+            For Quest 3 or 3S, use the separate camera app indoors. Take stationary views, removing the
+            headset before changing stations. Use only a clear, controlled space. Import the original ZIP.
+            Lens data and timestamps alone cannot place a camera on the site.
+          </p>
+          <p>
+            For repeat visits,
+            <a href="/targets" target="_blank" rel="noopener">print these seven targets</a>
+            and survey their centers. Include the saved target JSON in your next batch.
+          </p>
+        </details>
+      </div>
+      <div id="drop">
+        <canvas
+          id="diagram"
+          width="1050"
+          height="650"
+          aria-label="Illustration of overlapping camera views on a hillside"
+        ></canvas>
+        <button id="pick">Choose media or Quest ZIP</button>
+        <input
+          hidden
+          id="files"
+          type="file"
+          accept=".zip,.json,.jpeg,.jpg,.png,.heic,.heif,.mp4,.mov,.m4v"
+          multiple
+        />
+        <small
+          >Drop images, MP4, MOV or a Quest ZIP here with an optional target JSON. Up to 48 views or 24
+          seconds, under 384 MiB. Processing stays on this computer.</small
+        >
+      </div>
+    </section>
+    <section id="editor" hidden class="workspace">
+      <div>
+        <div id="image-wrap">
+          <canvas id="photo" aria-label="Selected frame. Click a visible survey target to mark it."></canvas>
+        </div>
+        <div class="row" id="bar">
+          <button aria-label="Previous frame" id="previous">‹</button>
+          <input type="range" min="0" id="step" value="0" aria-label="Choose frame" />
+          <button aria-label="Next frame" id="next">›</button>
+          <button id="zoom">Zoom in</button>
+        </div>
+        <strong id="caption"></strong>
+        <p id="evidence" class="note"></p>
+      </div>
+      <aside>
+        <h2 id="heading">Locate the landmarks</h2>
+        <p class="note" id="guide"></p>
+        <div id="marks"></div>
+        <div class="row">
+          <strong id="role"></strong><button id="remove" class="right">Remove dot</button>
+        </div>
+        <div id="xyz"></div>
+        <label
+          >Survey frame, origin and height datum
+          <input id="frame" maxlength="200" placeholder="Describe your local survey reference"
+        /></label>
+        <label
+          >Worst reference uncertainty (m)
+          <input id="accuracy" type="number" step="any" min="0" max=".1" placeholder="Up to 0.10 m"
+        /></label>
+        <label
+          ><input id="confirm" type="checkbox" /> I checked the coordinate frame and reserved F and G as
+          independent checks.</label
+        >
+        <button class="main" id="solve">Check location &amp; build 3D</button>
+        <details>
+          <summary>Revisit this site</summary>
+          <p class="note">
+            Store the seven surveyed positions privately. On your next visit drop this file with the new
+            media. Check the same targets remain in place. Image marks are found again for each batch.
+          </p>
+          <button id="targets">Save target JSON</button>
+        </details>
+      </aside>
+    </section>
+    <section id="result" hidden class="workspace">
+      <iframe id="viewer" title="3D site preview" allow="xr-spatial-tracking; fullscreen"></iframe>
+      <aside>
+        <h2 id="verdict"></h2>
+        <div id="summary"></div>
+        <table>
+          <thead>
+            <tr>
+              <th>Worst error</th>
+              <th>Horizontal</th>
+              <th>Vertical</th>
+            </tr>
+          </thead>
+          <tbody id="errors"></tbody>
+        </table>
+        <p class="note">
+          Limit of 0.30 m per axis group. Local display only. Checks cannot detect a shared error in the
+          survey reference.
+        </p>
+        <details>
+          <summary>Residuals by mark</summary>
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>ΔE</th>
+                <th>ΔUp</th>
+                <th>ΔS</th>
+                <th>px</th>
+              </tr>
+            </thead>
+            <tbody id="residuals"></tbody>
+          </table>
+        </details>
+        <button id="save" class="main">Save private 3D view</button>
+        <button id="back">Review marks</button>
+        <p class="note">
+          Open the saved file in the standalone player on a phone or VR browser. It contains recognizable site
+          detail.
+        </p>
+        <div id="appearance" hidden>
+          <button id="render" class="main">Train &amp; save Gaussian viewer</button>
+          <p class="note">
+            Brush runs on this computer. Open the private HTML download in a WebGL 2 browser. The view can
+            reveal details outside the checked area. Use it for appearance only.
+          </p>
+        </div>
+        <details>
+          <summary>Export photographic training data</summary>
+          <p class="note">
+            Private COLMAP archive with images, surveyed coordinates and poses. Includes areas beyond the
+            checked footprint. Review before sharing.
+          </p>
+          <button id="train">Save training ZIP</button>
+        </details>
+      </aside>
+    </section>
+  </main>
+  <script src="/lab.js"></script>
+</html>

@@ -90,11 +90,12 @@ def scene():
     return surfaces, marks
 
 
-def generate(directory: Path):
+def generate(directory: Path, offset=(0, 0, 0)):
     surfaces, marks = scene()
     directory.mkdir(parents=True, exist_ok=True)
     for i, x in enumerate(np.linspace(-4.2, 4.2, 16)):
         center = np.array([x, 2.9 + 0.96 * np.sin(0.47 * i), 8.9 - 0.075 * x * x])
+        center += offset
         forward = [0, 0.9, -0.1] - center
         forward /= np.linalg.norm(forward)
         right = np.cross(forward, [0, 1, 0])

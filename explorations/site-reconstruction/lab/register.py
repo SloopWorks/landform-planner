@@ -119,6 +119,19 @@ def register(spec, cameras, sizes):
         "Spread the fit marks across two directions and at least 3 m.",
     )
     require(np.ptp(target[fit, 1]) >= 0.5, "Include fit marks at different heights (at least 0.50 m).")
+    # A tilted plane can satisfy the height and footprint rules while allowing
+    # a mirrored datum to masquerade as a proper rotation about that plane.
+    centered = target - target[fit].mean(0)
+    _, singular, axes = np.linalg.svd(centered[fit], full_matrices=False)
+    thickness = max(0.04, 2 * spec["accuracy"])
+    require(
+        singular[-1] / np.sqrt(fit.sum()) > thickness,
+        "Avoid a single plane. Raise a fit target above the others and measure it again.",
+    )
+    require(
+        np.abs(centered[~fit] @ axes[-1]).max() > thickness,
+        "Include an independent check away from the fit plane.",
+    )
     require(
         np.linalg.norm(horizontal[~fit] - horizontal[~fit, None], axis=2).max() >= 0.3 * spread,
         "Move independent checks farther apart.",

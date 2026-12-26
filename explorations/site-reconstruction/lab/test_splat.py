@@ -93,6 +93,20 @@ class GaussianArchive(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "checkout"):
             package([study], Path(__file__).with_suffix(".html"))
 
+    def test_paths_share_geometry_but_have_separate_check_cameras(self):
+        study = from_training(self.ply, self.zip)
+        cam = dict(study["cameras"][0], C=[1, 1, 0])
+        with self.assertRaisesRegex(ValueError, "comparison"):
+            package([study, dict(study, tests=[cam])], self.root / "missing.html")
+        cam["original"] = "data:image/jpeg;base64,AA=="
+        path = self.root / "visits.html"
+        package([study, dict(study, tests=[cam])], path)
+        data = json.loads(path.read_text().split("const models=")[1].split(";</script>")[0])
+        self.assertEqual(data[0]["payload"], study["payload"])
+        self.assertNotIn("payload", data[1])
+        self.assertEqual(data[1]["shared"], 0)
+        self.assertEqual(data[1]["tests"][0]["C"], [1, 1, 0])
+
     def test_invalid_models(self):
         for count in (0, 2, 500001):
             self.model(count)

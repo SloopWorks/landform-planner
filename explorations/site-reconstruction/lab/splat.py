@@ -129,15 +129,36 @@ def package(models, destination):
         "Use a private output outside the checkout.",
     )
     check(0 < len(models) <= 6, "Use one to six studies.")
-    for m in models:
+    # Different visits can share one exact trained payload without joining
+    # camera paths or duplicating a large allocation on mobile.
+    unique, paths = {}, []
+    for item in models:
+        m = dict(item)
+        check("shared" not in m, "Supply the complete model for each path.")
+        key = (m["count"], m["payload"])
+        if key in unique:
+            del m["payload"]
+            m["shared"] = unique[key]
+        else:
+            unique[key] = len(paths)
+        paths.append(m)
         check(
-            0 < len(m["cameras"]) <= 1000 and 0 <= m["start"] < len(m["cameras"]), "Invalid path."
+            0 < len(m["cameras"]) <= 1000 and 0 <= m["start"] < len(m["cameras"]),
+            "Invalid path.",
         )
         for camera in m["cameras"]:
             inspect_camera(camera)
+        tests = m.get("tests", [])
+        check(len(tests) <= 100, "Too many comparison cameras.")
+        for camera in tests:
+            inspect_camera(camera)
+            check(
+                camera.get("original", "").startswith("data:image/jpeg;base64,"),
+                "Missing comparison image.",
+            )
     body = (ROOT / "splat.html").read_text()
     code = (ROOT / "splat.js").read_text().replace("</script", "<\\/script")
-    payload = json.dumps(models, allow_nan=False, separators=(",", ":")).replace("<", "\\u003c")
+    payload = json.dumps(paths, allow_nan=False, separators=(",", ":")).replace("<", "\\u003c")
     html = body.replace("/*VIEWER*/", code).replace("/*MODELS*/", payload)
     with Path(destination).open("x", encoding="utf8") as f:
         f.write(html)

@@ -86,6 +86,27 @@ class Registration(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Spread"):
             self.solve()
 
+    def test_reversed_south_on_inclined_plane(self):
+        for m in self.spec["marks"]:
+            x, _, z = m["eus"]
+            m["eus"] = [x, 0.2 * x, -z]
+            for name, c in self.cameras.items():
+                pixel = K @ (c["R"] @ [x, 0.2 * x, z] + c["t"])
+                m["observations"][name] = (pixel[:2] / pixel[2]).tolist()
+        with self.assertRaisesRegex(ValueError, "single plane"):
+            self.solve()
+
+    def test_independent_check_needs_depth(self):
+        marks = self.spec["marks"]
+        fit = np.array([m["eus"] for m in marks[:5]])
+        normal = np.linalg.svd(fit - fit.mean(0), full_matrices=False)[2][-1]
+        for m in marks[5:]:
+            p = np.array(m["eus"], float)
+            p -= normal * ((p - fit.mean(0)) @ normal)
+            m["eus"] = p.tolist()
+        with self.assertRaisesRegex(ValueError, "away from the fit plane"):
+            self.solve()
+
     def test_no_duplicate_or_unmatched_observations(self):
         self.spec["marks"][3]["observations"] = {"-2": [0, 0], "0": [1, 1], "missing": [2, 2]}
         with self.assertRaisesRegex(ValueError, "did not register"):

@@ -20,7 +20,7 @@ MODEL_FILES = {
 }
 
 
-def prepare(archive, src, dataset):
+def read_checked(archive, src):
     """Use only freshly generated local exports. Native COLMAP readers require trusted data."""
     with ZipFile(archive) as pack:
         entries = pack.infolist()
@@ -69,6 +69,12 @@ def prepare(archive, src, dataset):
             and np.isclose(im.camera.params[3], c["radialK1"]),
             "Mismatched registration.",
         )
+    return m, audit
+
+
+def prepare(archive, src, dataset):
+    model, _ = read_checked(archive, src)
+    sparse = src / "sparse/0"
 
     # Preserve the checked, centered frame. Rectify both images and feature observations.
     rect = src / "rectified"
@@ -88,11 +94,14 @@ def prepare(archive, src, dataset):
         pycolmap.logging.minloglevel = level
     fixed = pycolmap.Reconstruction(rect / "sparse")
     check(
-        fixed.num_reg_images() == len(cameras)
+        fixed.num_reg_images() == len(model.images)
         and all(cam.model_name == "PINHOLE" for cam in fixed.cameras.values()),
         "Incomplete rectification.",
     )
-    check(all((rect / "images" / name).is_file() for name in cameras), "Missing rectified images.")
+    check(
+        all((rect / "images" / image.name).is_file() for image in model.images.values()),
+        "Missing rectified images.",
+    )
     (dataset / "sparse").mkdir(parents=True)
     (rect / "sparse").rename(dataset / "sparse/0")
     (rect / "images").rename(dataset / "images")

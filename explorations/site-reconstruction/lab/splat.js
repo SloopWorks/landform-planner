@@ -278,7 +278,13 @@ function render(cam, w, h, lens, target = null, x = 0, y = 0) {
   gl.bindTexture(gl.TEXTURE_2D, screen);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 }
+function activeView() {
+  return check >= 0 ? checks()[check] : samples[Math.round(cursor)];
+}
 function camera() {
+  // A separately localized test pose may differ from the path interpolation
+  // even at exactly the same timestamp. Never substitute one for the other.
+  if (check >= 0) return activeView();
   const i = Math.floor(cursor),
     a = samples[i],
     b = samples[Math.min(i + 1, samples.length - 1)],
@@ -341,7 +347,7 @@ function tick(time) {
     caption();
   }
   last = time;
-  const view = samples[Math.round(cursor)];
+  const view = activeView();
   if (full && frame.dataset.aspect !== String(view.width / view.height)) {
     resize();
     return;
@@ -365,7 +371,7 @@ function tick(time) {
 }
 function resize() {
   if (!ready || xr) return;
-  const a = samples[Math.round(cursor)];
+  const a = activeView();
   let w = Math.max(1, $("stage").clientWidth),
     h = Math.max(1, $("stage").clientHeight);
   frame.dataset.aspect = String(a.width / a.height);
@@ -406,7 +412,7 @@ function caption() {
   $("divide").style.left = split * 100 + "%";
 }
 function checks() {
-  return samples.filter((v) => v.original);
+  return group.tests ?? samples.filter((v) => v.original);
 }
 function resetComparison() {
   check = -1;
@@ -429,7 +435,7 @@ function compare(i) {
   dots = false;
   pressed("dots", false);
   const cam = checks()[check];
-  cursor = samples.indexOf(cam);
+  if (!group.tests) cursor = samples.indexOf(cam);
   split = 0.5;
   $("step").max = 1;
   $("step").step = 0.002;
@@ -454,11 +460,16 @@ function home() {
   pressed("dots", false);
   resetComparison();
 }
+let loaded;
 function choose(i) {
   current = i;
   group = models[i];
   samples = group.cameras;
-  unpack(group);
+  const source = group.shared === undefined ? group : models[group.shared];
+  if (loaded !== source) {
+    unpack(source);
+    loaded = source;
+  }
   Array.from($("tabs").children).forEach((b, k) => b.setAttribute("aria-pressed", String(k === i)));
   $("compare").hidden = $("checks").hidden = !checks().length;
   ready = true;

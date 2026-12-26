@@ -86,6 +86,11 @@ def reconstruct(images: Path, work: Path, manifest=()) -> tuple[dict, np.ndarray
     if not models:
         raise ValueError("No reconstruction. Move sideways and include textured landmarks.")
     model = next(iter(models.values()))
+    return components(model, count)
+
+
+def components(model, count):
+    """Read supported views and points from either a fresh or an exported reconstruction."""
     model.update_point_3d_errors()
 
     xyz, rgb = [], []

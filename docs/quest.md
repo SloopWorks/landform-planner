@@ -4,18 +4,26 @@ The native Android app opens the public Transou terrain offline. The first view 
 
 ![Quest renderer showing the aerial terrain, tree clusters and buildings against Pine ridge](quest-previews/pine-ridge.png)
 
-The image above is a fixed-camera render of the public sample on a Quest 3S GPU. The forest skyline is a decorative VR background. Only the survey model and its overlays describe the study. [Welcome panel](quest-previews/guide.png) · [Soil details](quest-previews/soil.png) · [Ask panel](quest-previews/ask.png) · [Phone guide](quest-previews/phone-guide.png)
+The image above and the hand control examples use fixed camera views and simulated pointing on a Quest 3S GPU with the public sample. The forest skyline is a decorative VR background. Only the survey model and its overlays describe the study. [Welcome panel](quest-previews/guide.png) · [Soil details](quest-previews/soil.png) · [Ask panel](quest-previews/ask.png) · [Phone guide](quest-previews/phone-guide.png)
 
 ## First session
 
 Use the headset in a clear, stationary space with tracking and the system boundary enabled. The nine-part guide opens on first use. Select **Continue** to walk through it, try a linked control or **Close** to skip. Reopen **Guide** at any time. The headset remembers dismissal locally.
 
-Aim at the strip below the model. **Menu** opens the controls, **Home** brings the study back in front of you, and **VR** or **AR** switches the room on or off at the table. All three work with an index pinch or either trigger. Look around freely. The open panel returns in front if you turn away or move out of reach. Press **A** or pinch thumb to middle finger for a shortcut.
+### Selecting controls by hand
+
+1. Keep your hand in view with your elbow relaxed. Point from where you are. A small ring marks where your ray meets the panel. When the intended button turns **gold**, pinch thumb and index finger together, then release.
+2. To open the panel without targeting **Menu**, briefly pinch thumb to middle finger and release. The panel opens about 1.85 m ahead. You can turn to read the buttons without moving them. It comes back into view if you turn away or lean too close.
+3. **If your hand ray misses**, hold thumb to middle finger for just over half a second, then release. **HEAD AIM** appears on the panel. Turn your head to move the ring, then pinch thumb to index finger to select. Keep your hand visible. Close the panel to resume hand pointing. Head aim only operates the panel.
+4. Use **Home** on the panel or strip to bring the study back. **AR** and **VR** on the strip switch the room on or off without moving the table.
+
+![A hand ray ends in a ring on the gold Layers button](quest-previews/hand-aim.png)
 
 | Action | Touch Plus | Hands when hand tracking is active |
 | --- | --- | --- |
 | Select or inspect | Trigger on either controller | Aim and pinch index to thumb |
-| Open or close panel | A | Middle pinch |
+| Open or close panel | A | Brief middle pinch and release |
+| Aim the panel with your head | Either trigger confirms | Hold a middle pinch, release, then index pinch to confirm |
 | Cancel, undo last draft vertex or return from field | B | Ring pinch |
 | Save a multi-vertex sketch | X or Edit → Save path | Middle pinch, then select Save path |
 | Recenter and reset to a table | Y | Little finger pinch |
@@ -95,6 +103,8 @@ Check for **OpenXR stereo**, **First stereo frame submitted** with GL error zero
 A sideloaded debug build with the native sources in `3e31f63` ran the public demo on a Quest 3S. After the system boundary prompt, OpenXR reached focused state, reported a tracked stage and hand aim support, and submitted two layers at 1680 × 1760 per eye. The first submitted frame reported GL error zero. The renderer then confirmed the aerial texture upload. The headset reported about 72 frames per second in a short steady sample at a 72 Hz target. There were stale frames during startup. This is a single launch check, with no sustained performance guarantee.
 
 The later guide and 3D cover build also reached focused state on a Quest 3S and submitted two layers with zero initial GL errors. The app reported aerial, canopy and building buffers present. A separate, offscreen device test rendered the public study with its real GLES shaders, fixed viewpoints and no camera input. The bundled model produced 1,730 canopy clusters and 14 buildings. These checks do not evaluate human comfort or speech recognition quality.
+
+The hand control regression suite uses offset hand positions, seated and standing eye heights, both controller triggers, simultaneous input sources, pinch drift, interrupted tracking, missed targets and head aim. The offscreen checks exercise the production shaders and hit tests with synthetic input. For a physical check, point at both ends of the strip and at Layers with each hand, try with an idle Touch controller present, then select a tab with head aim. A debug build reports the first tracked hand pointer, index pinch and accepted hand selection separately in the local Landform log. No button identities, poses or images are logged.
 
 The automated desktop, mobile and Java client journey covers pairing, access grants, shared edits and revocation. It runs on a host computer. Hardware tests still need to cover the Quest 3, physical alignment at independent landmarks, interaction comfort and multiple headsets in the same space.
 

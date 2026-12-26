@@ -1,5 +1,5 @@
 #pragma once
-#include "Spatial.hpp"
+#include "Pointing.hpp"
 #include "CoverModel.hpp"
 #include "FieldGuide.hpp"
 #include <nlohmann/json.hpp>
@@ -36,6 +36,18 @@ inline void flag(Lines& dst, V p, V color, float size) {
     dst.push_back({top, top + V{size * .46f, -size * .13f, 0}, color, 7});
     dst.push_back({top, top + V{0, -size * .13f, size * .46f}, color, 7});
 }
+// Draw at the real intersection in both eyes, with a dark rim that remains
+// visible over a gold button or bright imagery.
+inline void cursor(Lines& lines, V center, V right, V top, float radius, V tint) {
+    V a = center + right * radius;
+    for (int i = 1; i <= 16; ++i) {
+        float angle = i * pi / 8.f;
+        V b = center + (right * std::cos(angle) + top * std::sin(angle)) * radius;
+        lines.push_back({a, b, {.01f, .04f, .05f}, 6});
+        lines.push_back({a, b, tint, 3});
+        a = b;
+    }
+}
 struct Layer {
     string title;
     uint32_t color;
@@ -56,12 +68,6 @@ struct Person {
     string name;
     uint32_t color;
     optional<V> point;
-};
-struct Inputs {
-    V head, forward;
-    optional<Ray> ray;
-    float turn{}, zoom{}, east{}, north{};
-    bool click{}, menu{}, back{}, reset{}, finish{}, hands{};
 };
 struct Label {
     string text;
@@ -89,7 +95,10 @@ class World {
     V realA;
     Json state = Json::object();
     V forward{0, 0, -1}, head;
-    bool needsReset = true, menuOpen = false, useHands = false;
+    bool needsReset = true, menuOpen = false, useHands = false, headAim = false;
+    int activePointer = RightHand;
+    V dockOrigin, dockForward;
+    Quad strip;
     Mode mode;
     Tool tool = Tool::Look;
     bool table() const { return mode == Mode::Table || mode == Mode::Studio; }
@@ -165,9 +174,23 @@ class World {
                      std::atan2(forward.x, -forward.z), 2.f};
         menuOpen = false;
         needsReset = false;
+        positionDock();
+    }
+    void positionDock() {
+        dockOrigin = head;
+        dockForward = forward;
+        // Stay still while the user looks from one end to the other.
+        // Below the default map. With a tracked floor, adjust for a seated
+        // user's eye height without changing the apparent size of the targets.
+        float scale = hasStage ? std::clamp((head.y - .20f) / 1.20f, .78f, 1.f) : 1.f;
+        V center = head + (forward * 1.72f - up * 1.20f) * scale;
+        V right = cross(forward, up);
+        strip = {center, right * (1.74f * scale), cross(right, center - head).unit() * (.19f * scale)};
+        dockHover = -1;
     }
     void positionPanel() {
-        menuQuad = {head + forward * 1.28f - up * .06f, cross(forward, up) * 1.24f, up * .758f};
+        // Leave space beyond an extended hand and preserve angular text size.
+        menuQuad = {head + forward * 1.85f - up * .20f, cross(forward, up) * 1.86f, up * 1.137f};
         hover = -1;
     }
     void section(int destination, int start = 0) {
@@ -182,7 +205,11 @@ class World {
             section(View);
         menuOpen = !menuOpen;
         pendingDelete.clear();
-        positionPanel();
+        headAim = false;
+        if (menuOpen)
+            positionPanel();
+        else
+            positionDock();
     }
     void inspectPanel(int target) {
         if (!menuOpen)
@@ -505,6 +532,19 @@ class World {
                 return &*it;
         return nullptr;
     }
+    bool enabled(int key) const {
+        if (!menuOpen)
+            return (key == 0 && !aligning()) || key == 1 || (key == 2 && table() && hasMR && ready());
+        if (key == 26 || key == 27)
+            return pages() > 1;
+        if (key >= 20 && key <= 25) {
+            if (!hud.contains("cells"))
+                return false;
+            const auto& cell = hud.at("cells").at(key - 20);
+            return cell.is_object() && cell.value("enabled", true);
+        }
+        return key >= 0;
+    }
     void button(int key) {
         if (key == 30) {
             panel();
@@ -538,8 +578,7 @@ class World {
             return;
         }
         int i = key - 20;
-        if (!hud.contains("cells") || i < 0 || i >= 6 || !hud["cells"][i].is_object() ||
-            !hud["cells"][i].value("enabled", true))
+        if (i < 0 || i >= 6 || !enabled(key))
             return;
         if (tab == Guide) {
             const auto& card = guideCards[page];
@@ -854,9 +893,10 @@ class World {
         }
         while (cells.size() < 6)
             cells.push_back(nullptr);
-        hud = {{"mode", modeName()},   {"tab", tab},           {"title", title}, {"hover", hover},
-               {"cells", cells},       {"pages", pages() > 1}, {"note", note},   {"sub", sub},
-               {"headline", headline}, {"story", story},       {"page", page},   {"total", pages()}};
+        hud = {{"mode", modeName()}, {"headAim", headAim}, {"hands", useHands},    {"tab", tab},
+               {"title", title},     {"hover", hover},     {"cells", cells},       {"pages", pages() > 1},
+               {"note", note},       {"sub", sub},         {"headline", headline}, {"story", story},
+               {"page", page},       {"total", pages()}};
     }
     void hint() {
         string info = modeName() + "   ·   " + title, help = "A   Menu      B   Cancel      Y   Recenter";
@@ -900,7 +940,7 @@ class World {
         if (noticeDuration > 0)
             info = notice;
         if (tool == Tool::Look && !aligning() && mode != Mode::Field)
-            help = useHands ? "Index selects · Middle menu · Ring back"
+            help = useHands ? "Middle pinch for menu · Hold for head aim"
                             : "A menu · B back · Y fit · Select for details";
         const string switchLabel = table() && hasMR && ready() ? (mode == Mode::Table ? "VR" : "AR") : "";
         if (hud.value("hint", "") != info || hud.value("help", "") != help ||
@@ -920,6 +960,7 @@ class World {
     CoverModel cover;
     int backdrop = 0;
     bool guideRequested = false, guideDismissed = false, startVoice = false;
+    bool handControlPressed = false;
     void receiveVoice(const string& event) { voiceEvent(event); }
     bool asking() const { return menuOpen && tab == Ask; }
     bool canShowGuide() const { return ready() && !menuOpen && !aligning(); }
@@ -1034,12 +1075,7 @@ class World {
         if (notice.rfind("Saving", 0) == 0)
             notify(state.value("status", ""));
     }
-    Quad display() const {
-        if (menuOpen)
-            return menuQuad;
-        return {head + forward * 1.48f - up * 1.04f, cross(forward, up) * 1.46f,
-                (up * .82f + forward * .574f) * .149f};
-    }
+    Quad display() const { return menuOpen ? menuQuad : strip; }
     vector<Label> labels() const {
         vector<Label> list;
         if (!showVectors() || menuOpen)
@@ -1065,9 +1101,8 @@ class World {
         return list;
     }
     void step(const Inputs& in, float dt) {
+        handControlPressed = false;
         head = in.head;
-        if (in.ray)
-            useHands = in.hands;
         if (in.forward.planar() > .04f)
             forward = in.forward.flat();
         if (needsReset || in.reset)
@@ -1079,10 +1114,12 @@ class World {
         }
         if (menuOpen) {
             V toPanel = menuQuad.center - head;
-            if (dot(toPanel.unit(), forward) < .52f || toPanel.length() < .6f || toPanel.length() > 2.1f)
+            V normal = cross(menuQuad.right, menuQuad.top).unit();
+            if (dot(toPanel.flat(), forward) < .71f || dot(head - menuQuad.center, normal) < 1.38f ||
+                toPanel.length() > 2.55f || std::abs(toPanel.y + .20f) > .45f)
                 positionPanel();
-        }
-        dockHover = -1;
+        } else if (dot(dockForward, forward) < .78f || (head - dockOrigin).length() > .32f)
+            positionDock();
         dynamic.clear();
         noticeDuration -= dt;
         if (in.back) {
@@ -1096,10 +1133,15 @@ class World {
             else
                 select(Tool::Look);
         }
-        if (in.menu && aligning())
+        if ((in.menu || in.headAim) && aligning())
             recenter();
-        else if (in.menu) {
-            panel();
+        else if (in.menu || in.headAim) {
+            if (!in.headAim || !menuOpen)
+                panel();
+            if (in.headAim) {
+                headAim = true;
+                positionPanel();
+            }
             page = std::min(page, pages() - 1);
             if (menuOpen && tool == Tool::Path) {
                 section(Edit);
@@ -1120,23 +1162,40 @@ class World {
             if (offset.planar() > 3.0f)
                 placement.anchor = head + offset.flat() * 3.0f + up * offset.y;
         }
-        hover = -1;
-        if (in.ray) {
-            auto ray = *in.ray;
-            V end = ray.at(.82f);
-            bool hit = false;
-            auto dock = display().target(ray);
-            if (dock && !menuOpen) {
-                dockHover = dockAt(*dock);
-                if (dockHover == 2 && (!table() || !hasMR || !ready()))
-                    dockHover = -1;
-                if (dockHover == 0 && aligning())
-                    dockHover = -1;
+        const Quad surface = display();
+        int source = in.pointingAt(surface, menuOpen, activePointer, [&](int key) { return enabled(key); });
+        bool looking = menuOpen && headAim;
+        bool hand = source >= LeftHand;
+        bool sameHand = hand && source == activePointer && !looking;
+        const int prior = menuOpen ? hover : dockHover;
+        hover = dockHover = -1;
+        if (source >= 0) {
+            activePointer = source;
+            useHands = hand;
+        }
+        if (source >= 0 || looking) {
+            Ray ray = looking ? Ray{head, in.forward.unit()} : *in.pointers[source].ray;
+            bool click = source >= 0 && in.pointers[source].click && !in.menu && !in.headAim && !in.back &&
+                         !in.reset;
+            auto uv = surface.target(ray);
+            bool ui = menuOpen || uv.has_value();
+            int key = uv ? (menuOpen ? buttonAt(*uv) : dockAt(*uv)) : -1;
+            // A closing pinch may drift a few pixels into the gutter. Never
+            // jump to another hand or override a different button under it.
+            if (click && sameHand && uv && key < 0 && prior >= 0) {
+                Rect box = menuOpen ? control(prior) : dockControl(prior);
+                int x = int(uv->x * (menuOpen ? 1152 : 1408)), y = int(uv->y * (menuOpen ? 704 : 144));
+                if (x >= box.x - 12 && x < box.x + box.w + 12 && y >= box.y - 12 && y < box.y + box.h + 12)
+                    key = prior;
             }
-            if (dockHover >= 0) {
-                hit = true;
-                end = ray.at(dock->z);
-                if (in.click) {
+            V end = ray.at(1.85f);
+            bool hit = false;
+            if (uv && !menuOpen) {
+                dockHover = enabled(key) ? key : -1;
+                hit = dockHover >= 0;
+                end = ray.at(uv->z);
+                if (click && hit) {
+                    handControlPressed = hand;
                     if (dockHover == 0) {
                         panel();
                         if (tool == Tool::Path)
@@ -1147,12 +1206,15 @@ class World {
                         switchTable(!passthrough());
                 }
             } else if (menuOpen) {
-                if (auto uv = menuQuad.target(ray)) {
-                    hover = buttonAt(*uv);
-                    end = ray.at(uv->z);
-                    hit = true;
-                    if (in.click) {
+                if (auto plane = surface.project(ray))
+                    end = ray.at(std::min(plane->z, 4.f));
+                if (uv) {
+                    if (click)
                         menu();
+                    hover = enabled(key) ? key : -1;
+                    hit = hover >= 0;
+                    if (click && hit) {
+                        handControlPressed = hand;
                         button(hover);
                     }
                 }
@@ -1161,22 +1223,28 @@ class World {
                 if (auto p = ray.plane(y, 26.f)) {
                     end = *p;
                     hit = true;
-                    if (in.click)
+                    if (click)
                         calibrate(*p);
                 }
             } else if (ready()) {
                 if (auto p = terrain.intersect(placement.local(ray))) {
                     end = placement.world(*p);
                     hit = true;
-                    if (in.click)
+                    if (click)
                         choose(*p);
                     if (!draft.empty())
                         dynamic.push_back({placement.world(draft.back()), end, white, 2});
                 }
             }
-            dynamic.push_back({ray.start, end, hit ? aqua : white, 1.8f});
-            V right = cross(forward, up) * (.005f * (end - ray.start).length());
-            dynamic.push_back({end - right, end + right, hit ? gold : white, 7});
+            if (!looking)
+                dynamic.push_back({ray.start, end, hit ? aqua : white, 2.4f});
+            if (ui)
+                cursor(dynamic, end, surface.right.unit(), surface.top.unit(),
+                       (end - head).length() * .009f, hit ? aqua : white);
+            else {
+                V right = cross(forward, up) * (.005f * (end - ray.start).length());
+                dynamic.push_back({end - right, end + right, hit ? gold : white, 7});
+            }
         }
         if (mode == Mode::AlignB)
             flag(dynamic, realA, gold, .3f);
@@ -1213,8 +1281,10 @@ class World {
         }
         if (menuOpen)
             menu();
-        else
+        else {
+            headAim = false;
             hint();
+        }
         if (!asking()) {
             speechPending = false;
             startVoice = false;

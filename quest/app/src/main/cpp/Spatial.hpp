@@ -177,7 +177,8 @@ struct Terrain {
 };
 struct Quad {
     V center, right, top;
-    optional<V> target(Ray r) const {
+    // Include off-panel coordinates so a missed ray ends at the same depth.
+    optional<V> project(Ray r) const {
         auto n = cross(right, top).unit();
         float d = dot(n, r.dir);
         if (d >= -.01f)
@@ -187,9 +188,13 @@ struct Quad {
             return {};
         V p = r.at(t) - center;
         float u = .5f + dot(p, right) / dot(right, right), v = .5f - dot(p, top) / dot(top, top);
-        if (u < 0 || u > 1 || v < 0 || v > 1)
-            return {};
         return V{u, v, t};
+    }
+    optional<V> target(Ray r) const {
+        auto p = project(r);
+        if (!p || p->x < 0 || p->x > 1 || p->y < 0 || p->y > 1)
+            return {};
+        return p;
     }
 };
 // Logical pixels, also sent to Android for painting. A single layout keeps

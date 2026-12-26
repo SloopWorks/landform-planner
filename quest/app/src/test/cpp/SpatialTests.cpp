@@ -63,8 +63,7 @@ static void menu(World& w) {
 }
 static void aim(World& w, V target) {
     auto i = home();
-    i.click = true;
-    i.ray = Ray{i.head, (target - i.head).unit()};
+    i.pointers[RightTouch] = {Ray{i.head, (target - i.head).unit()}, true};
     w.step(i, .01f);
 }
 static void button(World& w, int key) {
@@ -179,11 +178,157 @@ static void dock(World& w, int key) {
     auto q = w.display();
     auto box = dockControl(key);
     auto in = home();
-    in.hands = true;
-    in.click = true;
+    V hand = in.head + V{-.18f, -.30f, -.51f};
     V target = q.center + q.right * ((box.x + box.w / 2.f) / 1408 - .5f);
-    in.ray = Ray{in.head, (target - in.head).unit()};
+    in.pointers[LeftHand] = {Ray{hand, (target - hand).unit()}, true};
     w.step(in, .01f);
+}
+static V onPanel(const Quad& q, int key) {
+    auto box = control(key);
+    return q.center + q.right * ((box.x + box.w * .5f) / 1152 - .5f) +
+           q.top * (.5f - (box.y + box.h * .5f) / 704);
+}
+static void reach() {
+    World w(true, true);
+    w.load(sample());
+    w.snapshot(session());
+    w.step(home(), .01f);
+    auto strip = w.display();
+    auto seated = home();
+    seated.head.y = 1.12f;
+    w.step(seated, .014f);
+    auto low = w.display();
+    assert(low.center.y > .15f && (low.center - seated.head).planar() > 1.3f);
+    assert(std::abs(low.right.length() / (low.center - seated.head).length() -
+                    strip.right.length() / (strip.center - home().head).length()) < .001f);
+    w.step(home(), .014f);
+    auto glance = home();
+    glance.forward = glance.forward.spin(-.32f);
+    w.step(glance, .01f);
+    // Looking toward Menu must not slide the strip away from the pointing hand.
+    assert((strip.center - w.display().center).length() < .001f);
+    menu(w);
+    auto panel = w.display();
+    assert((panel.center - home().head).planar() >= 1.7f);
+    for (float side : {-1.f, 1.f}) {
+        for (float reach : {.28f, .68f, .86f}) {
+            auto hand = home().head + V{side * .24f, -.34f, -reach};
+            for (int key : {10, 11, 15, 20, 25, 26, 27, 28, 29, 30}) {
+                auto hit = panel.target({hand, (onPanel(panel, key) - hand).unit()});
+                assert(hit && buttonAt(*hit) == key);
+            }
+        }
+    }
+    auto lean = home();
+    lean.head.z -= .66f;
+    w.step(lean, .01f);
+    assert((w.display().center - lean.head).planar() > 1.38f);
+}
+static void handInput() {
+    World w(true, true);
+    w.load(sample());
+    w.snapshot(session());
+    w.step(home(), .014f);
+    menu(w);
+    auto q = w.display();
+    auto in = home();
+    // A hand on Layers beats an idle controller and a resting hand.
+    V hand = in.head + V{-.22f, -.33f, -.57f};
+    auto toward = [&](V p) { return Ray{hand, (p - hand).unit()}; };
+    auto miss = toward(q.center + q.right);
+    in.pointers[RightHand] = {miss};
+    in.pointers[LeftHand] = {toward(onPanel(q, 11))};
+    in.pointers[RightTouch] = {toward(onPanel(q, 10))};
+    w.step(in, .014f);
+    assert(w.hud["hover"] == 11 && w.hud["hands"] == true);
+    assert((w.dynamic.front().end - onPanel(q, 11)).length() < .0001f);
+    // An unavailable record must not steal aim from the other hand.
+    in.pointers[LeftHand] = {toward(onPanel(q, 24))};
+    in.pointers[RightHand] = {toward(onPanel(q, 11))};
+    w.step(in, .014f);
+    assert(w.hud["hover"] == 11);
+    in.pointers[LeftHand] = {toward(onPanel(q, 11))};
+    in.pointers[RightHand] = {miss};
+    w.step(in, .014f);
+    // Close the pinch in the small gap below the highlighted tab.
+    auto edge = onPanel(q, 11) - q.top * (44.f / 704);
+    in.pointers[LeftHand] = {toward(edge), true};
+    w.step(in, .014f);
+    assert(w.hud["tab"] == Layers && w.handControlPressed);
+    in.pointers[LeftHand] = {toward(onPanel(q, 10))};
+    in.pointers[RightHand] = {toward(onPanel(q, 14)), true};
+    w.step(in, .014f);
+    assert(w.hud["tab"] == Details && w.handControlPressed);
+    in.pointers[RightHand].click = false;
+    // Explicit action wins on each controller, even with both hands present.
+    for (auto side : {LeftTouch, RightTouch}) {
+        in.pointers[side] = {toward(onPanel(q, side == LeftTouch ? 11 : 15)), true};
+        w.step(in, .014f);
+        assert(w.hud["tab"] == (side == LeftTouch ? Layers : Ask) && !w.handControlPressed);
+        in.pointers[side].click = false;
+    }
+    // Misses end on the extended panel plane. Neither a miss nor a controller
+    // over a different target can convert a missed pinch into a click.
+    in.pointers[LeftHand] = {miss, true};
+    w.step(in, .014f);
+    assert(w.hud["tab"] == Ask && w.hud["hover"] == -1 && !w.handControlPressed);
+    assert(std::abs(w.dynamic.front().end.z - q.center.z) < .0001f);
+    button(w, 12);
+    button(w, 20);
+    auto strip = w.display();
+    in = home();
+    in.pointers[RightHand] = {toward(strip.center), true};
+    w.step(in, .014f);
+    assert(w.outbox.empty()); // The instruction strip shields the map under it.
+}
+static void headControl() {
+    World w(true, true);
+    w.load(sample());
+    w.snapshot(session());
+    w.step(home(), .014f);
+    HandGestures gestures;
+    // A tracked but badly aimed hand can still open and operate the panel.
+    auto sampleHand = [&](Pinches pinch, V forward = {0, 0, -1}) {
+        auto in = home();
+        in.forward = forward;
+        in.pointers[RightHand].ray = Ray{{.3f, 1, -.55f}, {0, -1, 0}};
+        gestures.sample(in, RightHand, pinch, .02f);
+        w.step(in, .02f);
+    };
+    sampleHand({});
+    sampleHand({.middle = true});
+    sampleHand({});
+    assert(w.hud["tab"] == View && !w.hud["headAim"]);
+    for (int i = 0; i < 35; ++i)
+        sampleHand({.middle = true});
+    sampleHand({});
+    assert(w.hud["headAim"] == true);
+    auto lookAt = [&](int key) { return (onPanel(w.display(), key) - home().head).unit(); };
+    sampleHand({}, lookAt(11));
+    assert(w.hud["hover"] == 11);
+    sampleHand({.index = true}, lookAt(11));
+    assert(w.hud["tab"] == Layers && w.handControlPressed);
+    sampleHand({.index = true}, lookAt(15));
+    assert(w.hud["tab"] == Layers && !w.handControlPressed);
+    gestures.cancel();
+    sampleHand({.index = true}, lookAt(15));
+    assert(w.hud["tab"] == Layers && !w.handControlPressed);
+    sampleHand({});
+    sampleHand({.index = true}, lookAt(30));
+    assert(w.hud.contains("hint"));
+    sampleHand({});
+    for (int i = 0; i < 35; ++i)
+        sampleHand({.middle = true});
+    sampleHand({});
+    assert(w.hud["headAim"] == true && w.hud["tab"] == Layers);
+    sampleHand({.middle = true});
+    gestures.cancel();
+    sampleHand({});
+    assert(w.hud["headAim"] == true);
+    sampleHand({.ring = true});
+    assert(w.hud.contains("hint"));
+    menu(w);
+    assert(w.hud["headAim"] == false);
 }
 static void navigation() {
     World w(true, true);
@@ -298,6 +443,9 @@ int main(int argc, char** argv) {
     assert(argc == 2);
     geometry();
     transitions();
+    reach();
+    handInput();
+    headControl();
     navigation();
     demo(argv[1]);
     std::cout << "Spatial checks passed\n";

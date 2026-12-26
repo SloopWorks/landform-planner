@@ -155,9 +155,12 @@ struct Controls {
     XrActionSet set{};
     XrInstance instance{};
     XrSession session{};
-    int active = 1;
     XrHandTrackerEXT trackers[2]{};
-    XrHandTrackingAimFlagsFB previous[2]{};
+    HandGestures gestures[2];
+    void cancelGestures() {
+        for (auto& hand : gestures)
+            hand.cancel();
+    }
     PFN_xrLocateHandJointsEXT locateHand{};
     PFN_xrDestroyHandTrackerEXT destroyHand{};
     void setupHands() {
@@ -173,8 +176,7 @@ struct Controls {
         }
         LFLOG("Hand aim available: %d", trackers[0] != nullptr && trackers[1] != nullptr);
     }
-    void sampleHands(Inputs& input, XrSpace origin, XrTime time) {
-        optional<Ray> rays[2];
+    void sampleHands(Inputs& input, XrSpace origin, XrTime time, float dt) {
         for (int i = 0; i < 2; i++) {
             if (!trackers[i])
                 continue;
@@ -186,26 +188,24 @@ struct Controls {
             XrHandJointLocationsEXT positions{XR_TYPE_HAND_JOINT_LOCATIONS_EXT, &aim};
             positions.jointCount = XR_HAND_JOINT_COUNT_EXT;
             positions.jointLocations = joints;
+            constexpr auto system =
+                XR_HAND_TRACKING_AIM_SYSTEM_GESTURE_BIT_FB | XR_HAND_TRACKING_AIM_MENU_PRESSED_BIT_FB;
             if (XR_FAILED(locateHand(trackers[i], &info, &positions)) || !positions.isActive ||
-                !(aim.status & XR_HAND_TRACKING_AIM_VALID_BIT_FB) ||
-                (aim.status & XR_HAND_TRACKING_AIM_SYSTEM_GESTURE_BIT_FB))
+                !(aim.status & XR_HAND_TRACKING_AIM_VALID_BIT_FB) || (aim.status & system)) {
+                gestures[i].cancel();
                 continue;
-            input.hands = true;
-            auto pressed = (~previous[i]) & aim.status;
-            previous[i] = aim.status;
-            rays[i] = Ray{point(aim.aimPose.position), rotate(aim.aimPose.orientation, {0, 0, -1})};
-            if (pressed & XR_HAND_TRACKING_AIM_INDEX_PINCHING_BIT_FB) {
-                active = i;
-                input.click = true;
-            } else if (pressed & XR_HAND_TRACKING_AIM_MIDDLE_PINCHING_BIT_FB) {
-                active = i;
-                input.menu = true;
-            } else if (pressed & XR_HAND_TRACKING_AIM_RING_PINCHING_BIT_FB)
-                input.back = true;
-            else if (pressed & XR_HAND_TRACKING_AIM_LITTLE_PINCHING_BIT_FB)
-                input.reset = true;
+            }
+            Source side = i ? RightHand : LeftHand;
+            input.pointers[side].ray =
+                Ray{point(aim.aimPose.position), rotate(aim.aimPose.orientation, {0, 0, -1})};
+            auto held = [&](XrHandTrackingAimFlagsFB bit) { return (aim.status & bit) != 0; };
+            gestures[i].sample(input, side,
+                               {held(XR_HAND_TRACKING_AIM_INDEX_PINCHING_BIT_FB),
+                                held(XR_HAND_TRACKING_AIM_MIDDLE_PINCHING_BIT_FB),
+                                held(XR_HAND_TRACKING_AIM_RING_PINCHING_BIT_FB),
+                                held(XR_HAND_TRACKING_AIM_LITTLE_PINCHING_BIT_FB)},
+                               dt);
         }
-        input.ray = rays[active] ? rays[active] : rays[1 - active];
     }
     vector<XrActionSuggestedBinding> bindings;
     XrPath path(const string& name) {
@@ -256,13 +256,15 @@ struct Controls {
             CHECK(xrCreateActionSpace(session, &info, &h.space));
         }
     }
-    void sample(Inputs& input, XrSpace origin, XrTime time) {
+    void sample(Inputs& input, XrSpace origin, XrTime time, float dt) {
         XrActiveActionSet activeSet{set, XR_NULL_PATH};
         XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
         sync.countActiveActionSets = 1;
         sync.activeActionSets = &activeSet;
-        if (xrSyncActions(session, &sync) != XR_SUCCESS)
+        if (xrSyncActions(session, &sync) != XR_SUCCESS) {
+            cancelGestures();
             return;
+        }
         auto button = [&](XrAction action) {
             XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};
             get.action = action;
@@ -274,8 +276,8 @@ struct Controls {
         input.back = button(hands[1].secondary);
         input.finish = button(hands[0].primary);
         input.reset = button(hands[0].secondary);
-        optional<Ray> rays[2];
         for (int i = 0; i < 2; i++) {
+            auto& pointer = input.pointers[i ? RightTouch : LeftTouch];
             auto& h = hands[i];
             XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};
             get.action = h.stick;
@@ -300,7 +302,7 @@ struct Controls {
                                        XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
                 if (xrLocateSpace(h.space, origin, time, &loc) == XR_SUCCESS &&
                     (loc.locationFlags & valid) == valid)
-                    rays[i] = Ray{point(loc.pose.position), rotate(loc.pose.orientation, {0, 0, -1})};
+                    pointer.ray = Ray{point(loc.pose.position), rotate(loc.pose.orientation, {0, 0, -1})};
             }
             get.action = h.trigger;
             XrActionStateFloat t{XR_TYPE_ACTION_STATE_FLOAT};
@@ -309,15 +311,11 @@ struct Controls {
                 h.down = false;
             else if (!h.down && t.currentState > .65f) {
                 h.down = true;
-                if (rays[i]) {
-                    active = i;
-                    input.click = true;
-                }
+                pointer.click = pointer.ray.has_value();
             }
         }
-        input.ray = rays[active] ? rays[active] : rays[1 - active];
-        if (!input.ray && locateHand)
-            sampleHands(input, origin, time);
+        if (locateHand)
+            sampleHands(input, origin, time, dt);
     }
     void close() {
         for (auto tracker : trackers)
@@ -339,6 +337,9 @@ struct Runtime {
     XrPassthroughFB camera{};
     XrPassthroughLayerFB layer{};
     bool stage = false, srgb = false, running = false, focused = false, exiting = false, first = true;
+#ifndef NDEBUG
+    bool handSeen = false, pinchSeen = false, handSelected = false;
+#endif
     PFN_xrDestroyPassthroughFB destroyCamera{};
     PFN_xrDestroyPassthroughLayerFB destroyLayer{};
     PFN_xrPassthroughStartFB start{};
@@ -455,6 +456,7 @@ struct Runtime {
                 LFLOG("Session state %d", state);
                 if (focused && state != XR_SESSION_STATE_FOCUSED) {
                     bridge.cancelVoice();
+                    controls.cancelGestures();
                     world.interrupt();
                 }
                 focused = state == XR_SESSION_STATE_FOCUSED;
@@ -522,10 +524,30 @@ struct Runtime {
             if (n == 2 && (tracking.viewStateFlags & valid) == valid) {
                 Inputs input{};
                 input.head = (point(views[0].pose.position) + point(views[1].pose.position)) * .5f;
-                input.forward = rotate(views[0].pose.orientation, {0, 0, -1});
+                input.forward = (rotate(views[0].pose.orientation, {0, 0, -1}) +
+                                 rotate(views[1].pose.orientation, {0, 0, -1}))
+                                    .unit();
+                float dt = std::clamp(state.predictedDisplayPeriod * 1e-9f, .005f, .05f);
                 if (focused)
-                    controls.sample(input, origin, time);
-                renderer.step(input, std::clamp(state.predictedDisplayPeriod * 1e-9f, .005f, .05f));
+                    controls.sample(input, origin, time, dt);
+                else
+                    controls.cancelGestures();
+                renderer.step(input, dt);
+#ifndef NDEBUG
+                // Local one-time diagnostics only. No poses, button IDs or study data.
+                if (!handSeen && (input.pointers[LeftHand].ray || input.pointers[RightHand].ray)) {
+                    LFLOG("Hand pointer tracked");
+                    handSeen = true;
+                }
+                if (!pinchSeen && (input.pointers[LeftHand].click || input.pointers[RightHand].click)) {
+                    LFLOG("Index pinch detected");
+                    pinchSeen = true;
+                }
+                if (!handSelected && world.handControlPressed) {
+                    LFLOG("Hand selected a UI control");
+                    handSelected = true;
+                }
+#endif
                 if (layer && world.passthrough() != cameraActive) {
                     if (world.passthrough()) {
                         cameraActive = XR_SUCCEEDED(start(camera));
@@ -546,9 +568,12 @@ struct Runtime {
                 for (int i = 0; i < 2; i++)
                     eyes[i].paint(renderer, views[i], projected[i]);
                 stack[count++] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&projection);
-            } else
+            } else {
+                controls.cancelGestures();
                 world.interrupt();
+            }
         } else {
+            controls.cancelGestures();
             pauseCamera();
             world.interrupt();
         }

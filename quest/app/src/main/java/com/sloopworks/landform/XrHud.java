@@ -110,7 +110,10 @@ final class XrHud {
             pen.setBitmap(large);
             hover = data.optInt("hover", -1);
             fill(0, 0, 1152, 704, 41, INK);
-            text("LANDFORM   /   " + data.optString("mode"), 34, 51, 606, 26, ACQUA, true);
+            String aim = data.optBoolean("headAim") ? "HEAD AIM   /   Pinch index to select"
+                    : data.optBoolean("hands") ? data.optString("mode") + "   /   Hold middle pinch for head aim"
+                    : "LANDFORM   /   " + data.optString("mode");
+            text(aim, 34, 51, 606, 26, ACQUA, true);
             text(data.optString("title"), 32, 107, 606, 41, FG, true);
             button(28, "Guide", data.optInt("tab") == 6, true, 0);
             button(29, "Home", false, true, 0);

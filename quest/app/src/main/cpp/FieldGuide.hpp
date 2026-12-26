@@ -9,7 +9,7 @@ inline constexpr const char* tabs[] = {"View", "Layers", "Edit", "Team", "Detail
 // Append a card to register it. Target a real panel, so "Try" always uses the
 // same actions and availability checks as normal navigation. Advance the
 // edition only for a material change to first-use controls or safety.
-inline constexpr int guideEdition = 1;
+inline constexpr int guideEdition = 2;
 struct Card {
     const char *title, *description, *action;
     Section destination;
@@ -17,12 +17,12 @@ struct Card {
 };
 inline constexpr Card guideCards[] = {
     {"Welcome to Landform",
-     "Explore a property in miniature. Aim and pinch index to thumb or press a trigger. Try Home any time "
-     "to bring the table back.",
+     "Aim the ring. When the button turns gold, pinch index to thumb or press a trigger. "
+     "For head aim, hold a middle finger pinch, then release.",
      "Open view", View},
     {"Keep the map in reach",
-     "Pinch your middle finger or press A for controls. Ring finger or B goes back. The strip below the "
-     "model works with just an index pinch.",
+     "Tap thumb to middle finger or press A for controls. Ring finger or B goes back. "
+     "Home brings the map back. Close exits head aim.",
      "Move the table", View, 1},
     {"A room or a horizon",
      "Switch AR and VR without moving the table. Try a black studio or a forest skyline. The scenery is "

@@ -64,6 +64,12 @@ adb -s "$QUEST_SERIAL" logcat -s Landform
 
 Check for **OpenXR stereo**, **First stereo frame submitted** with GL error zero, and **Scene uploaded**. A successful install or cached activity launch alone does not establish rendering. On each target model, inspect both eyes, aerial orientation, contrast, table manipulation, Touch and hands, VR teleport, tracked floor placement, rejected flag mismatch, recentering, pause and resume. Pair a second client, check pointer position and saved annotations in each direction, then verify viewer restrictions, owner revocation and logout. Check actual frame timing on hardware before making performance claims.
 
+## Quest 3S device check
+
+A sideloaded debug build with the native sources in `3e31f63` ran the public demo on a Quest 3S. After the system boundary prompt, OpenXR reached focused state, reported a tracked stage and hand aim support, and submitted two layers at 1680 × 1760 per eye. The first submitted frame reported GL error zero. The renderer then confirmed the aerial texture upload. The headset reported about 72 frames per second in a short steady sample at a 72 Hz target. There were stale frames during startup. This is a single launch check, with no sustained performance guarantee.
+
+The automated desktop, mobile and Java client journey covers pairing, access grants, shared edits and revocation. It runs on a host computer. Hardware tests still need to cover the Quest 3, physical alignment at independent landmarks, interaction comfort and multiple headsets in the same space.
+
 ## Implementation references
 
 The Android activity delegates networking to one Java worker. The native render thread receives immutable versions, parses updated data and prepares the terrain on a background task, then uploads changed buffers and textures. The [platform plan](platform-plan.md) describes the shared property contract. OpenXR owns the two eye projections and swapchains. GLES 3 draws the indexed elevation surface, textured panels and instanced line strips. See Meta’s [manifest requirements](https://developers.meta.com/vr/documentation/native/android/mobile-native-manifest/?device=QUEST), [passthrough API](https://developers.meta.com/vr/documentation/native/android/mobile-passthrough/), [hand tracking declarations](https://developers.meta.com/vr/essentials/app-compatibility/) and [hand ray guidance](https://developers.meta.com/vr/design/indirect_interactions_bp/).

@@ -31,13 +31,14 @@ export async function request<T>(
   body?: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
+  const timeout = AbortSignal.timeout(25000);
   const response = await fetch("/api/v1" + path, {
     method,
     mode: "same-origin",
     credentials: "same-origin",
     redirect: "error",
     cache: "no-store",
-    signal: signal ?? AbortSignal.timeout(25000),
+    signal: signal && AbortSignal.any ? AbortSignal.any([signal, timeout]) : signal ?? timeout,
     headers: body === undefined ? {} : { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });

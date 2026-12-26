@@ -79,6 +79,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
   let screen = "";
   let shareBack = "home";
   let busy = false;
+  let loading: AbortController | undefined;
   let waiting = false;
   let changed = false;
   let drawing = false;
@@ -191,8 +192,12 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     } catch (error) {
       if (current !== generation || (error instanceof DOMException && error.name === "AbortError")) return;
       if (error instanceof WorkspaceError && error.status === 401) expired(error);
-      else if (panel.open) notice(message(error), true);
+      else if (panel.open) {
+        if (screen === "loading") show("offline", "Projects", ui.action("refresh", "Retry", "wp-link"), "");
+        notice(message(error), true);
+      }
     } finally {
+      loading = undefined;
       busy = false;
       panel.removeAttribute("aria-busy");
     }
@@ -200,7 +205,8 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
   async function api<T>(current: number, path: string, method = "GET", data?: unknown): Promise<T> {
     check(current);
     try {
-      const result = await request<T>(path, method, data);
+      const signal = loading && screen === "loading" && method === "GET" ? loading.signal : undefined;
+      const result = await request<T>(path, method, data, signal);
       check(current);
       return result;
     } catch (error) {
@@ -232,8 +238,9 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
 
   async function refresh(current: number) {
     eager = false;
-    if (!panel.open) {
-      show("home", "Projects", "<p>Loading projects…</p>" + ui.action("refresh", "Retry", "wp-link"), "");
+    if (!panel.open || screen === "offline") {
+      loading = new AbortController();
+      show("loading", "Projects", '<p role="status">Loading projects…</p>', "");
     }
     const response = await api<Me>(current, "/me");
     identify(response);
@@ -621,6 +628,17 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     }
   }
 
+  function closePanel() {
+    // Only the initial library read can be cancelled. Saves keep their normal confirmation flow.
+    if (screen === "loading" && loading) {
+      generation++;
+      loading.abort();
+      panel.close();
+      return;
+    }
+    void run((current) => action(current, "close", ""));
+  }
+
   function onClick(event: MouseEvent) {
     const node = event.target as Element;
     if (node.closest("[data-login]")) {
@@ -630,6 +648,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     const element = node.closest<HTMLElement>("[data-wp]");
     if (!element) return;
     const key = element.dataset.wp!;
+    if (key === "close") return closePanel();
     if (key === "leave" && drawing) {
       leave();
       return;
@@ -643,7 +662,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
   };
   panel.oncancel = (event) => {
     event.preventDefault();
-    void run((current) => action(current, "close", ""));
+    closePanel();
   };
   panel.onsubmit = (event) => {
     event.preventDefault();

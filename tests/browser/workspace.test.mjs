@@ -117,7 +117,24 @@ test("project lifecycle, headset consent, permissions and shared marks across ph
   const ready = () =>
     page.waitForFunction(() => !document.querySelector(".wp-drawer").hasAttribute("aria-busy"));
 
+  // Simulate a slow mobile connection, a failed request and a successful retry.
+  const slow = Promise.withResolvers();
+  await page.route("**/api/v1/me", async (route) => {
+    await slow.promise;
+    await route.abort().catch(() => {});
+  }, { times: 1 });
   await page.goto(origin + "/?signin=failed#workspace");
+  await wait("Loading projects…");
+  assert.equal(await drawer.getByText("Retry").count(), 0);
+  await page.keyboard.press("Escape");
+  await drawer.waitFor({ state: "hidden", timeout: 2000 });
+  await ready();
+  slow.resolve();
+  await page.route("**/api/v1/me", (route) => route.abort(), { times: 1 });
+  await trigger();
+  await wait(/Unable to reach the project service/);
+  assert.equal(await drawer.getByText("Loading projects…").count(), 0);
+  await click("refresh");
   await wait(/GitHub sign-in did not complete/);
   assert.match(await drawer.locator("[data-login]").getAttribute("href"), /^\/api\/v1\/login/);
   await page.evaluate(() => (location.hash = "#pair=ABCD-EFGH"));

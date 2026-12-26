@@ -24,6 +24,10 @@ inline constexpr Card guideCards[] = {
      "Tap thumb to middle finger or press A for controls. Ring finger or B goes back. "
      "Home brings the map back. Close exits head aim.",
      "Move the table", View, 1},
+    {"Zoom with both hands",
+     "Close this panel. Pinch each index finger to its thumb. Spread your hands to enlarge the table or "
+     "bring them together to shrink it. Release both.",
+     "Zoom controls", View, 1},
     {"A room or a horizon",
      "Switch AR and VR without moving the table. Try a black studio or a forest skyline. The scenery is "
      "decorative and stays outside your survey.",

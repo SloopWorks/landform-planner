@@ -8,7 +8,7 @@ The image above and the hand control examples use fixed camera views and simulat
 
 ## First session
 
-Use the headset in a clear, stationary space with tracking and the system boundary enabled. The nine-part guide opens on first use. Select **Continue** to walk through it, try a linked control or **Close** to skip. Reopen **Guide** at any time. The headset remembers dismissal locally.
+Use the headset in a clear, stationary space with tracking and the system boundary enabled. The ten-part guide opens on first use. Select **Continue** to walk through it, try a linked control or **Close** to skip. Reopen **Guide** at any time. The headset remembers dismissal locally.
 
 ### Selecting controls by hand
 
@@ -16,6 +16,10 @@ Use the headset in a clear, stationary space with tracking and the system bounda
 2. To open the panel without targeting **Menu**, briefly pinch thumb to middle finger and release. The panel opens about 1.85 m ahead. You can turn to read the buttons without moving them. It comes back into view if you turn away or lean too close.
 3. **If your hand ray misses**, hold thumb to middle finger for just over half a second, then release. **HEAD AIM** appears on the panel. Turn your head to move the ring, then pinch thumb to index finger to select. Keep your hand visible. Close the panel to resume hand pointing. Head aim only operates the panel.
 4. Use **Home** on the panel or strip to bring the study back. **AR** and **VR** on the strip switch the room on or off without moving the table.
+
+### Zoom with both hands
+
+Close the panel and finish or cancel any active tool. Hold both hands in view above the tabletop with relaxed elbows. Each hand has a ray. Pinch each index finger to its thumb and hold. A gold line connects the pinches. Spread your hands to enlarge the model or bring them together to shrink it. Release both before starting another zoom. The study stays centered. This works at the AR and VR tables. Field alignment, editing, the panel and full-scale walking keep their own controls.
 
 ![A hand ray ends in a ring on the gold Layers button](quest-previews/hand-aim.png)
 
@@ -28,7 +32,7 @@ Use the headset in a clear, stationary space with tracking and the system bounda
 | Save a multi-vertex sketch | X or Edit → Save path | Middle pinch, then select Save path |
 | Recenter and reset to a table | Y | Little finger pinch |
 | Pan table | Left stick | View → third page |
-| Zoom or rotate | Right stick | View → next page |
+| Zoom or rotate | Right stick | Spread both pinches to zoom, or use View → next page for zoom and rotation |
 | Raise or lower | View → next page | View → next page |
 
 - **View** switches between the passthrough tabletop and VR studio without losing placement, rotation, zoom, layer switches, a draft path or the team session. Use the footer arrows to position the table or choose **Pine ridge**, **Black**, **Spruce**, **Slate** or **Dusk** on page four. **Walk here in VR** lets you select a surface point and teleport at full scale. Select again to move. Back returns to the previous tabletop. **Aerial** compares the image with elevation shading. Relief exaggeration only affects the table. Field alignment keeps passthrough on.
@@ -104,7 +108,7 @@ A sideloaded debug build with the native sources in `3e31f63` ran the public dem
 
 The later guide and 3D cover build also reached focused state on a Quest 3S and submitted two layers with zero initial GL errors. The app reported aerial, canopy and building buffers present. A separate, offscreen device test rendered the public study with its real GLES shaders, fixed viewpoints and no camera input. The bundled model produced 1,730 canopy clusters and 14 buildings. These checks do not evaluate human comfort or speech recognition quality.
 
-The hand control regression suite uses offset hand positions, seated and standing eye heights, both controller triggers, simultaneous input sources, pinch drift, interrupted tracking, missed targets and head aim. The offscreen checks exercise the production shaders and hit tests with synthetic input. For a physical check, point at both ends of the strip and at Layers with each hand, try with an idle Touch controller present, then select a tab with head aim. A debug build reports the first tracked hand pointer, index pinch and accepted hand selection separately in the local Landform log. No button identities, poses or images are logged.
+The hand control regression suite uses offset hand positions, seated and standing eye heights, both controller triggers, simultaneous input sources, pinch drift, interrupted tracking, missed targets and head aim. The offscreen checks exercise the production shaders and hit tests with synthetic input. For a physical check, point at both ends of the strip and at Layers with each hand, try with an idle Touch controller present, then select a tab with head aim. Close the panel, confirm both pointers and test spread, shrink, release and tracking recovery. A debug build reports the first tracked hand pointer, index pinch and accepted hand selection, paired pointers and two-hand zoom separately in the local Landform log. No button identities, poses or images are logged.
 
 The automated desktop, mobile and Java client journey covers pairing, access grants, shared edits and revocation. It runs on a host computer. Hardware tests still need to cover the Quest 3, physical alignment at independent landmarks, interaction comfort and multiple headsets in the same space.
 

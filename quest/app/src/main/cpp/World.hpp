@@ -97,6 +97,9 @@ class World {
     V forward{0, 0, -1}, head;
     bool needsReset = true, menuOpen = false, useHands = false, headAim = false;
     int activePointer = RightHand;
+    HandZoom handZoom;
+    optional<V> inspectOnRelease;
+    int inspectionHand = RightHand;
     V dockOrigin, dockForward;
     Quad strip;
     Mode mode;
@@ -160,6 +163,8 @@ class World {
         noticeDuration = 0;
     }
     void recenter() {
+        handZoom.stop();
+        inspectOnRelease.reset();
         if (tool != Tool::Path)
             clearTool();
         priorTable.reset();
@@ -898,7 +903,7 @@ class World {
                {"note", note},       {"sub", sub},         {"headline", headline}, {"story", story},
                {"page", page},       {"total", pages()}};
     }
-    void hint() {
+    void hint(bool inBothHands) {
         string info = modeName() + "   ·   " + title, help = "A   Menu      B   Cancel      Y   Recenter";
         if (!ready())
             info = state.value("status", "Loading terrain…");
@@ -942,6 +947,14 @@ class World {
         if (tool == Tool::Look && !aligning() && mode != Mode::Field)
             help = useHands ? "Middle pinch for menu · Hold for head aim"
                             : "A menu · B back · Y fit · Select for details";
+        if (table() && useHands && tool == Tool::Look && ready()) {
+            if (zooming()) {
+                info = "Zoom   " +
+                       to_string(int(std::round(100 * placement.scale * terrain.span / 1.35f))) + "%";
+                help = "Spread to enlarge · Release both to finish";
+            } else if (inBothHands && noticeDuration <= 0)
+                help = "Pinch both index fingers · Spread to zoom";
+        }
         const string switchLabel = table() && hasMR && ready() ? (mode == Mode::Table ? "VR" : "AR") : "";
         if (hud.value("hint", "") != info || hud.value("help", "") != help ||
             hud.value("dock", -1) != dockHover || hud.value("switch", "") != switchLabel)
@@ -961,6 +974,7 @@ class World {
     int backdrop = 0;
     bool guideRequested = false, guideDismissed = false, startVoice = false;
     bool handControlPressed = false;
+    bool zooming() const { return handZoom.active(); }
     void receiveVoice(const string& event) { voiceEvent(event); }
     bool asking() const { return menuOpen && tab == Ask; }
     bool canShowGuide() const { return ready() && !menuOpen && !aligning(); }
@@ -979,6 +993,8 @@ class World {
     // A compositor interruption invalidates field placement. Do not throw away
     // a tabletop, edit or guide just because a permission dialog appeared.
     void interrupt() {
+        handZoom.stop();
+        inspectOnRelease.reset();
         if (!table())
             reset();
         speechPending = false;
@@ -1149,7 +1165,17 @@ class World {
         }
         if (in.finish && tool == Tool::Path && draft.size() > 1)
             save();
-        if (table() && !menuOpen) {
+        const bool allowZoom = table() && ready() && !menuOpen && tool == Tool::Look && !in.menu &&
+                               !in.headAim && !in.back && !in.reset && !in.pointers[LeftTouch].click &&
+                               !in.pointers[RightTouch].click;
+        bool spreading = handZoom.update(in, allowZoom, dt, terrain.span, placement.scale);
+        if (!allowZoom || spreading || !in.pointers[inspectionHand].ray)
+            inspectOnRelease.reset();
+        else if (inspectOnRelease && !in.pointers[inspectionHand].grip) {
+            choose(*inspectOnRelease);
+            inspectOnRelease.reset();
+        }
+        if (table() && !menuOpen && !spreading) {
             auto axis = [](float s) { return std::abs(s) < .16f ? 0.f : s; };
             placement.yaw += axis(in.turn) * dt;
             placement.scale = std::clamp(placement.scale * std::exp(axis(in.zoom) * dt), .3f / terrain.span,
@@ -1175,8 +1201,8 @@ class World {
         }
         if (source >= 0 || looking) {
             Ray ray = looking ? Ray{head, in.forward.unit()} : *in.pointers[source].ray;
-            bool click = source >= 0 && in.pointers[source].click && !in.menu && !in.headAim && !in.back &&
-                         !in.reset;
+            bool click = !(allowZoom && hand && handZoom.untilRelease()) && source >= 0 &&
+                         in.pointers[source].click && !in.menu && !in.headAim && !in.back && !in.reset;
             auto uv = surface.target(ray);
             bool ui = menuOpen || uv.has_value();
             int key = uv ? (menuOpen ? buttonAt(*uv) : dockAt(*uv)) : -1;
@@ -1196,6 +1222,7 @@ class World {
                 end = ray.at(uv->z);
                 if (click && hit) {
                     handControlPressed = hand;
+                    handZoom.stop();
                     if (dockHover == 0) {
                         panel();
                         if (tool == Tool::Path)
@@ -1230,7 +1257,12 @@ class World {
                 if (auto p = terrain.intersect(placement.local(ray))) {
                     end = placement.world(*p);
                     hit = true;
-                    if (click)
+                    if (click && allowZoom && hand && in.pointers[source].grip) {
+                        // Either hand can start a spread. An ordinary pinch still
+                        // inspects the original point when the finger opens.
+                        inspectOnRelease = *p;
+                        inspectionHand = source;
+                    } else if (click)
                         choose(*p);
                     if (!draft.empty())
                         dynamic.push_back({placement.world(draft.back()), end, white, 2});
@@ -1245,6 +1277,38 @@ class World {
                 V right = cross(forward, up) * (.005f * (end - ray.start).length());
                 dynamic.push_back({end - right, end + right, hit ? gold : white, 7});
             }
+        }
+        if (!looking && hand) {
+            // Both pointers stay visible. Only the pinching hand dispatches an
+            // action. The second ray cannot edit, calibrate or send a team cursor.
+            auto& other = in.pointers[source == LeftHand ? RightHand : LeftHand];
+            if (other.ray) {
+                Ray ray = *other.ray;
+                V end = ray.at(1.85f);
+                if (auto uv = surface.target(ray))
+                    end = ray.at(uv->z);
+                else if (menuOpen) {
+                    if (auto plane = surface.project(ray))
+                        end = ray.at(std::min(plane->z, 4.f));
+                } else if (aligning()) {
+                    float y = mode == Mode::AlignA ? 0 : (flagB->y - flagA->y) * metres;
+                    end = ray.plane(y, 26.f).value_or(end);
+                } else if (ready()) {
+                    if (auto p = terrain.intersect(placement.local(ray)))
+                        end = placement.world(*p);
+                }
+                V color = other.grip ? gold : V{.58f, .81f, 1};
+                dynamic.push_back({ray.start, end, color, 2});
+                cursor(dynamic, end, cross(forward, up), up, (end - head).length() * .008f, color);
+            }
+        }
+        if (spreading) {
+            V a = *in.pointers[LeftHand].grip, b = *in.pointers[RightHand].grip;
+            dynamic.push_back({a, b, gold, 3});
+            for (V point : {a, b})
+                cursor(dynamic, point, cross(forward, up), up, .012f, gold);
+            dockHover = -1;
+            noticeDuration = 0;
         }
         if (mode == Mode::AlignB)
             flag(dynamic, realA, gold, .3f);
@@ -1283,7 +1347,7 @@ class World {
             menu();
         else {
             headAim = false;
-            hint();
+            hint(in.pointers[LeftHand].ray && in.pointers[RightHand].ray);
         }
         if (!asking()) {
             speechPending = false;

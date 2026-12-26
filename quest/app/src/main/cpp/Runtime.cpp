@@ -199,12 +199,22 @@ struct Controls {
             input.pointers[side].ray =
                 Ray{point(aim.aimPose.position), rotate(aim.aimPose.orientation, {0, 0, -1})};
             auto held = [&](XrHandTrackingAimFlagsFB bit) { return (aim.status & bit) != 0; };
+            // Measure the fingers themselves, not the moving projection on the terrain.
+            const auto& tip = joints[XR_HAND_JOINT_INDEX_TIP_EXT];
+            const auto& thumb = joints[XR_HAND_JOINT_THUMB_TIP_EXT];
+            // Fingertips can occlude each other in a pinch. Use their valid
+            // joint estimates only while this hand has a tracked position.
+            auto palm = joints[XR_HAND_JOINT_PALM_EXT].locationFlags;
+            optional<V> grip;
+            if ((tip.locationFlags & thumb.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) &&
+                ((palm | tip.locationFlags | thumb.locationFlags) & XR_SPACE_LOCATION_POSITION_TRACKED_BIT))
+                grip = (point(tip.pose.position) + point(thumb.pose.position)) * .5f;
             gestures[i].sample(input, side,
                                {held(XR_HAND_TRACKING_AIM_INDEX_PINCHING_BIT_FB),
                                 held(XR_HAND_TRACKING_AIM_MIDDLE_PINCHING_BIT_FB),
                                 held(XR_HAND_TRACKING_AIM_RING_PINCHING_BIT_FB),
                                 held(XR_HAND_TRACKING_AIM_LITTLE_PINCHING_BIT_FB)},
-                               dt);
+                               dt, grip);
         }
     }
     vector<XrActionSuggestedBinding> bindings;
@@ -339,6 +349,7 @@ struct Runtime {
     bool stage = false, srgb = false, running = false, focused = false, exiting = false, first = true;
 #ifndef NDEBUG
     bool handSeen = false, pinchSeen = false, handSelected = false;
+    bool pairSeen = false, zoomSeen = false;
 #endif
     PFN_xrDestroyPassthroughFB destroyCamera{};
     PFN_xrDestroyPassthroughLayerFB destroyLayer{};
@@ -542,6 +553,14 @@ struct Runtime {
                 if (!pinchSeen && (input.pointers[LeftHand].click || input.pointers[RightHand].click)) {
                     LFLOG("Index pinch detected");
                     pinchSeen = true;
+                }
+                if (!pairSeen && input.pointers[LeftHand].ray && input.pointers[RightHand].ray) {
+                    LFLOG("Both hand pointers tracked");
+                    pairSeen = true;
+                }
+                if (!zoomSeen && world.zooming()) {
+                    LFLOG("Two-hand zoom engaged");
+                    zoomSeen = true;
                 }
                 if (!handSelected && world.handControlPressed) {
                     LFLOG("Hand selected a UI control");

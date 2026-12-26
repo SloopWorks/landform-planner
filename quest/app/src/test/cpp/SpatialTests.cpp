@@ -330,6 +330,71 @@ static void headControl() {
     menu(w);
     assert(w.hud["headAim"] == false);
 }
+static void twoHands() {
+    World w(true, true);
+    w.load(sample());
+    w.snapshot(session());
+    w.step(home(), .014f);
+    auto start = w.placement;
+    HandGestures hands[2];
+    auto frame = [&](float span, bool left, bool right, bool loseLeft = false) {
+        auto in = home();
+        for (int i : {0, 1}) {
+            auto side = i ? RightHand : LeftHand;
+            if (!i && loseLeft) {
+                hands[i].cancel();
+                continue;
+            }
+            V tip = in.head + V{(i ? 1 : -1) * span / 2, -.30f, -.45f};
+            in.pointers[side].ray = Ray{tip, (start.anchor - tip).unit()};
+            hands[i].sample(in, side, {.index = i ? right : left}, .014f, tip);
+        }
+        w.step(in, .014f);
+    };
+    frame(.3f, false, false);
+    // Distinct hand origins cast two visible rays before either pinch.
+    int rays = 0;
+    for (auto& line : w.dynamic)
+        if ((line.end - line.start).length() > .5f && std::abs(line.start.z + .45f) < .001f)
+            rays++;
+    assert(rays == 2);
+    frame(.3f, true, false);
+    assert(!w.zooming() && w.placement.scale == start.scale);
+    frame(.3f, true, true);
+    assert(w.zooming() && w.placement.scale == start.scale);
+    for (int i = 0; i < 30; ++i)
+        frame(.6f, true, true);
+    assert(std::abs(w.placement.scale / start.scale - 2) < .001f);
+    assert(w.hud["hint"].get<string>().find("200%") != string::npos);
+    assert((w.placement.anchor - start.anchor).length() < .0001f);
+    for (int i = 0; i < 30; ++i)
+        frame(.15f, true, true);
+    assert(std::abs(w.placement.scale / start.scale - .5f) < .001f);
+    float last = w.placement.scale;
+    frame(.5f, true, false);
+    frame(.5f, true, true);
+    assert(w.placement.scale == last && !w.zooming());
+    frame(.2f, false, false);
+    frame(.2f, true, true);
+    frame(.3f, true, true);
+    assert(w.placement.scale > last);
+    last = w.placement.scale;
+    frame(.4f, true, true, true);
+    frame(.5f, true, true);
+    assert(!w.zooming() && w.placement.scale == last && w.outbox.empty());
+    frame(.3f, false, false);
+    menu(w);
+    assert(w.hud["tab"] == View); // No stray inspection from either first pinch.
+    frame(.3f, true, true);
+    frame(.6f, true, true);
+    assert(w.placement.scale == last && !w.zooming());
+    frame(.3f, false, false);
+    menu(w);
+    frame(.3f, true, false);
+    frame(.3f, false, false);
+    menu(w);
+    assert(w.hud["tab"] == Details);
+}
 static void navigation() {
     World w(true, true);
     auto scene = sample();
@@ -446,6 +511,7 @@ int main(int argc, char** argv) {
     reach();
     handInput();
     headControl();
+    twoHands();
     navigation();
     demo(argv[1]);
     std::cout << "Spatial checks passed\n";

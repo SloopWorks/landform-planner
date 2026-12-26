@@ -8,6 +8,7 @@ enum Source { LeftTouch, RightTouch, LeftHand, RightHand, SourceCount };
 struct Pointer {
     optional<Ray> ray;
     bool click{};
+    optional<V> grip;
 };
 struct Inputs {
     V head, forward;
@@ -48,23 +49,30 @@ struct Pinches {
 // One gesture per pinch. Wait for release after a tracking gap or a system
 // gesture so a held finger cannot select a control on return.
 class HandGestures {
-    enum Phase { Blocked, Ready, Timing, Held };
+    enum Phase { Blocked, Ready, Timing, Held, HoldingIndex };
     Phase phase = Blocked;
     float elapsed = 0;
 
   public:
     void cancel() { phase = Blocked; }
-    void sample(Inputs& in, Source side, Pinches pinch, float dt) {
+    void sample(Inputs& in, Source side, Pinches pinch, float dt, optional<V> grip = {}) {
         if (!pinch.index && !pinch.middle && !pinch.ring && !pinch.little) {
             if (phase == Timing)
                 in.menu = true;
             phase = Ready;
             return;
         }
+        if (pinch.index && (phase == Ready || phase == HoldingIndex)) {
+            auto& pointer = in.pointers[side];
+            pointer.click = phase == Ready;
+            pointer.grip = grip;
+            phase = HoldingIndex;
+            return;
+        }
+        if (phase == HoldingIndex)
+            phase = Held;
         if (phase == Ready) {
-            if (pinch.index)
-                in.pointers[side].click = true;
-            else if (pinch.middle) {
+            if (pinch.middle) {
                 phase = Timing;
                 elapsed = 0;
                 return;
@@ -81,6 +89,47 @@ class HandGestures {
                 phase = Held;
             }
         }
+    }
+};
+
+// Absolute distance ratio avoids integrating hand jitter. Require both releases
+// after UI use, loss of focus or the end of a spread before starting another.
+class HandZoom {
+    float baseline = 0, startScale = 0;
+    bool blocked = false;
+
+  public:
+    bool active() const { return baseline > 0; }
+    bool untilRelease() const { return active() || blocked; }
+    void stop() {
+        baseline = 0;
+        blocked = true;
+    }
+    bool update(const Inputs& input, bool allowed, float dt, float span, float& scale) {
+        auto& left = input.pointers[LeftHand];
+        auto& right = input.pointers[RightHand];
+        if (!left.grip && !right.grip) {
+            baseline = 0;
+            blocked = false;
+            return false;
+        }
+        if (!allowed || blocked || !left.ray || !right.ray || !left.grip || !right.grip) {
+            if (!allowed || active())
+                stop();
+            return false;
+        }
+        float distance = (*left.grip - *right.grip).length();
+        if (!std::isfinite(distance) || distance < .065f || distance > 1.9f) {
+            stop();
+            return false;
+        }
+        if (!active()) {
+            baseline = distance;
+            startScale = scale;
+        }
+        float target = std::clamp(startScale * distance / baseline, .3f / span, 7.5f / span);
+        scale += (target - scale) * (1.f - std::exp(-dt * 24.f));
+        return true;
     }
 };
 } // namespace land

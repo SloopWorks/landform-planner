@@ -28,7 +28,11 @@ async function worker(t) {
       script: entry.outputFiles[0].text,
       modules: true,
       compatibilityDate: "2026-12-11",
-      bindings: { GITHUB_CLIENT_ID: "fixture", GITHUB_CLIENT_SECRET: "fixture" },
+      bindings: {
+        GITHUB_CLIENT_ID: "fixture",
+        GITHUB_CLIENT_SECRET: "fixture",
+        LANDFORM_INVITES: JSON.stringify([{ subject: "1", emails: [] }, { subject: "2", emails: [] }]),
+      },
       d1Databases: ["DB"],
       outboundService: async (req) => {
         if (req.url === "https://github.com/login/oauth/access_token") {

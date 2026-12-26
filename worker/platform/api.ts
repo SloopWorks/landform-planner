@@ -1,9 +1,15 @@
 import { authenticate, identity, oauth } from "./auth.ts";
+import { cleanupEmail, emailEnabled, emailRoute } from "./email.ts";
 import { projects } from "./projects.ts";
 import { Problem, check, reply, throttle } from "./http.ts";
 import type { Bindings } from "./http.ts";
 
-export async function handlePlatform(req: Request, env: Bindings, provider: typeof fetch = fetch) {
+export async function handlePlatform(
+  req: Request,
+  env: Bindings,
+  provider: typeof fetch = fetch,
+  ctx?: { waitUntil(work: Promise<unknown>): void },
+) {
   try {
     const url = new URL(req.url),
       path = url.pathname.slice("/api/v1/".length);
@@ -24,9 +30,15 @@ export async function handlePlatform(req: Request, env: Bindings, provider: type
         "Expected JSON.",
       );
     }
+    if (route === "POST email/start" || route === "POST email/verify") {
+      check(origin === url.origin && !bearer, 403, "Sign in from the planner.");
+      await throttle(env.IDENTITY_RATE, "email:" + (req.headers.get("CF-Connecting-IP") || "local"));
+      return await emailRoute(req, env, route, ctx);
+    }
     const session = device ? null : await authenticate(req, env);
     if (session && req.method !== "GET") await throttle(env.WRITE_RATE, "write:" + session.id);
-    const response = await identity(req, env, route, session);
+    const emailLoginEnabled = (route === "GET me" || route === "POST pair/start") && emailEnabled(env);
+    const response = await identity(req, env, route, session, emailLoginEnabled);
     if (response) return response;
     check(session, 401, "Sign in to open a project.");
     return await projects(req, env.DB, session, path.split("/"));
@@ -44,4 +56,5 @@ export async function expireSessions(env: Bindings, now = Date.now()) {
     env.DB.prepare("DELETE FROM pairing WHERE expires<=?").bind(now),
     env.DB.prepare("DELETE FROM sessions WHERE expires<=?").bind(now),
   ]);
+  await cleanupEmail(env, now);
 }

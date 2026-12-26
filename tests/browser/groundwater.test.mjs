@@ -15,7 +15,7 @@ before(async () => {
   });
 });
 after(() => browser?.close());
-async function open(t, mobile = false) {
+async function open(t, mobile = false, invited = false) {
   const page = await browser.newPage({
     viewport: mobile ? { width: 360, height: 800 } : { width: 1350, height: 830 },
     hasTouch: mobile,
@@ -31,6 +31,11 @@ async function open(t, mobile = false) {
     await page.close();
     assert.deepEqual(errors, []);
   });
+  // These two scenarios mock the providers and exercise the invited controls.
+  // Anonymous users can inspect the saved records without starting lookups.
+  if (invited) await page.route("**/api/v1/me", (route) =>
+    route.fulfill({ json: { access: "full", user: { id: "demo", name: "River", handle: "river", units: "imperial" } } }),
+  );
   await page.goto(source.href);
   await page.waitForSelector("#ls-save:enabled");
   const panel = page.locator(".gw"),
@@ -133,7 +138,7 @@ test(
   "hosted · preserve saved data through outages and reopen local records offline",
   { skip: source.protocol === "file:" },
   async (t) => {
-    const { page, click, panel, requests } = await open(t);
+    const { page, click, panel, requests } = await open(t, false, true);
     await page.route("**/api/groundwater/**", (route) => route.fulfill({ status: 503, body: "Unavailable" }));
     await field(page);
     await click("refresh");
@@ -162,7 +167,7 @@ test(
   "hosted · date selection updates the comparison, 3D label, quality note and export together",
   { skip: source.protocol === "file:" },
   async (t) => {
-    const { page, click, at, panel } = await open(t);
+    const { page, click, at, panel } = await open(t, false, true);
     const id = "USGS-123456789";
     const readings = [
       { date: "2020-07-08", depthFt: 55, method: "Test", quality: "Provisional" },

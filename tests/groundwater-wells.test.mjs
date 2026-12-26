@@ -88,7 +88,7 @@ test("live study sends only rounded extents to fixed USGS collections and filter
   assert.equal(calls.mock.callCount(), 1);
   const [path, options] = calls.mock.calls[0].arguments;
   assert.equal(path, "/api/groundwater/wells?bbox=" + box);
-  assert.equal(options.credentials, "omit");
+  assert.equal(options.credentials, "same-origin");
   assert.equal(options.referrerPolicy, "no-referrer");
   assert.equal(options.redirect, "error");
   assert.equal(requests.length, 2);

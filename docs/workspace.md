@@ -1,10 +1,10 @@
 # Projects and shared planning
 
-Use **Projects** in the top right of the web planner. On a phone, look for a folder or your initials. The map remains available without an account. Account tools need the online planner and a configured GitHub sign-in.
+Explore the sample without an account. [Join the waitlist](https://sloopworks.com/landform/#waitlist) to request an invitation. Enter the confirmation code on the SloopWorks page. This only verifies your interest. A separate invitation enables the live planner.
 
 ## Save a study
 
-1. Finish drawing on the map. Open **Projects → Sign in with GitHub**. Authorization opens in a second tab so your current map stays in place. Return to the first tab if the browser leaves both open.
+1. Select **Sign in**. Enter an invited email address, choose **Email me a code** and enter the eight digits in the same window within ten minutes. If your GitHub identity is linked, you can use **Sign in with GitHub** instead. Once signed in, search for your property, complete the outline and open **Projects**.
 2. Choose **Profile** to set a display name, avatar color and default units. Give collaborators the Landform handle shown here. It can differ from your current GitHub username.
 3. Choose **Save current property**. Check the study name and outline, name the project, add notes and choose **Save project**. The new property is private. Signing in alone does not upload a study.
 4. To reopen a project, select its row under **Saved & shared** or **Other projects**. Confirm only after saving anything you need from the current map. Close the panel to use the map.

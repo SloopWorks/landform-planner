@@ -112,7 +112,7 @@ export function atlasControls(api: {
       a = v.atlas,
       f = siteFrame(v),
       { signal } = task;
-    if (!f || a.pending.includes(id)) return;
+    if (v.demo || !f || a.pending.includes(id)) return;
     a.pending.push(id);
     delete a.errors[id];
     api.render();

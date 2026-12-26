@@ -4,6 +4,7 @@ window.LandformFieldWorkspace = (() => {
   const NS = "http://www.w3.org/2000/svg";
   function mount({
     map,
+    localKey = key => key,
     root,
     getSite,
     showMap,
@@ -277,7 +278,8 @@ window.LandformFieldWorkspace = (() => {
     const api = {
       timeline,
       showDesign: () => setDesignVisible(true),
-      storageKey: (name) => site?.privateProject ? null : "landform-field-v1:" + name + ":" + storageIdentity,
+      localKey,
+      storageKey: (name) => site?.privateProject ? null : localKey("landform-field-v1:" + name + ":" + storageIdentity),
       getSite,
       getRawGrid: () => (grid ??= window.LandformFieldCore.grid(getSite())),
       getGrid: () => analysis?.baseGrid() ?? api.getRawGrid(),
@@ -558,14 +560,12 @@ window.LandformFieldWorkspace = (() => {
         { enableHighAccuracy: true, timeout: 12000 },
       );
     };
-    if (location.protocol !== "file:")
-      import("./field-data.mjs")
-        .then((m) =>
-          field.setReferences(m.referenceLayers, m.referenceImageUrl),
-        )
-        .catch(() => {});
     return {
       field,
+      refreshStorage() {
+        analysis.refresh();
+        irrigation.refresh();
+      },
       setDesignVisible,
       setDrainageContext,
       draw: api.draw,

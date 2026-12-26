@@ -15,8 +15,10 @@
     "html_handling": "auto-trailing-slash"
   },
   "vars": {
-    "ADDRESS_SEARCH": "photon-browser"
+    "ADDRESS_SEARCH": "photon-browser",
+    "EMAIL_FROM": "codes@signin.sloopworks.com"
   },
+  "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["codes@signin.sloopworks.com"] }],
   "d1_databases": [
     { "binding": "DB", "database_name": "landform-projects", "migrations_dir": "migrations" }
   ],

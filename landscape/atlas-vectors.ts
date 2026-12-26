@@ -379,7 +379,7 @@ export const loadVector: AtlasProvider = async (id, frame, signal) => {
   const response = await fetch("/api/atlas/vectors/" + id + "?" + params, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(16500)]),
     redirect: "error",
-    credentials: "omit",
+    credentials: "same-origin",
     referrerPolicy: "no-referrer",
   });
   if (!response.ok)

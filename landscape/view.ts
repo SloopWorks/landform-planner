@@ -36,6 +36,7 @@ export interface Units {
   symbol(unit: string): string;
 }
 export interface ViewState {
+  demo?: boolean;
   site: Site;
   plan: Plan;
   ground: Ground;

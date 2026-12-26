@@ -99,7 +99,7 @@
 <script src="app.js" defer></script>
 <script src="atlas-shell.js" defer></script>
 </head>
-<body>
+<body data-demo>
 <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
   <defs>
     <symbol id="i-brand" viewBox="0 0 24 24"><path d="M2 17c4-1 5-5 8-6s5 3 12-2M2 12c4-1 5-5 8-6s5 3 12-2M2 22c4-1 5-5 8-6s5 3 12-2"/></symbol>
@@ -134,7 +134,7 @@
       <div>
         <p class="heading-kicker" id="site-type">LiDAR study area</p>
         <h1 id="site-title">3805 Transou Rd</h1>
-        <p class="site-location od-row" id="site-location"><svg class="od-icon" aria-hidden="true"><use href="#i-pin"/></svg><span id="location-name">Pfafftown, North Carolina</span><span class="location-divider"></span><span id="area-label">Study area</span></p>
+        <p class="site-location od-row" id="site-location"><strong class="demo-only">Demo</strong><svg class="od-icon" aria-hidden="true"><use href="#i-pin"/></svg><span id="location-name">Pfafftown, North Carolina</span><span class="location-divider"></span><span id="area-label">Study area</span></p>
       </div>
     </div>
     <nav class="entry-actions od-cluster" aria-label="Property actions">
@@ -148,6 +148,7 @@
         </div>
       </details>
       <div class="heading-actions"><button class="button primary heading-print" id="print-button" type="button" aria-label="Field map" title="Field map"><svg class="od-icon" aria-hidden="true"><use href="#i-print"/></svg><span>Field map</span></button></div>
+      <a class="button demo-only" id="demo-waitlist" href="https://sloopworks.com/landform/#waitlist" target="_blank" rel="noopener noreferrer" aria-label="Join beta waitlist"><span>Join beta</span> <span>waitlist</span></a>
       <button class="button" type="button" id="project-workspace" aria-label="Projects and account" aria-haspopup="dialog" title="Projects and account" hidden></button>
     </nav>
   </div>
@@ -284,6 +285,7 @@
       <section class="plan-panel" id="plan-panel" aria-labelledby="plan-title">
         <div class="plan-intro">
           <h2 id="plan-title" tabindex="-1">Property plan</h2>
+          <p class="demo-only">Try this example in 3D. Sign in with an invitation to map and save your own property.</p>
           <p id="plan-overview">Scan the study area and compare candidate cultivation layouts.</p>
           <dl class="plan-metrics">
             <div><dt>Transects</dt><dd id="total-transects">—</dd></div>

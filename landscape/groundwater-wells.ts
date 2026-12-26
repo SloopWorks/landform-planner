@@ -31,7 +31,7 @@ export const loadWells: GroundLoader<WellData> = async (frame, signal) => {
   signal.throwIfAborted();
   const response = await fetch("/api/groundwater/wells?bbox=" + envelope(frame), {
     signal: AbortSignal.any([signal, AbortSignal.timeout(16500)]),
-    credentials: "omit",
+    credentials: "same-origin",
     redirect: "error",
     referrerPolicy: "no-referrer",
   });

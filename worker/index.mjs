@@ -1,4 +1,7 @@
 import { handlePlatform, expireSessions } from "./platform/api.ts";
+import { authenticate } from "./platform/auth.ts";
+import { localTerrain } from "./platform/access.ts";
+import { reply } from "./platform/http.ts";
 import videoSizes from "./tour-sizes.json" with { type: "json" };
 import { tourVideo } from "./tour.mjs";
 import { searchLocation } from "./geocode.mjs";
@@ -17,7 +20,7 @@ import { handleGeology } from "./geology.ts";
 import { handleSoils } from "./soils.ts";
 
 function json(message, status, extra = {}) {
-  return Response.json({ message }, { status, headers: { "Cache-Control": "no-store", ...extra } });
+  return Response.json({ message }, { status, headers: { "Cache-Control": "private, no-store", ...extra } });
 }
 
 function frameFrom(params, minimumCell) {
@@ -46,13 +49,36 @@ function frameFrom(params, minimumCell) {
 async function serve(request, env, ctx) {
   const url = new URL(request.url);
   const path = url.pathname;
-  if (path.startsWith("/api/v1/")) return handlePlatform(request, env);
+  if (path.startsWith("/api/v1/")) return handlePlatform(request, env, fetch, ctx);
   if (Object.hasOwn(videoSizes, path) && (request.method === "GET" || request.method === "HEAD")) {
     return tourVideo(request, env.ASSETS, videoSizes[path]);
   }
-  if (path === "/api/status" && request.method === "GET") {
-    return Response.json({ terrain: true, addressSearch: env.ADDRESS_SEARCH !== "off" });
+  if (path.startsWith("/api/")) {
+    const origin = request.headers.get("Origin");
+    const site = request.headers.get("Sec-Fetch-Site");
+    if ((origin && origin !== url.origin) || (site && site !== "same-origin" && site !== "none")) {
+      return reply({ message: "Open the planner directly." }, 403);
+    }
+    const full = localTerrain(request, env) || !!(await authenticate(request, env));
+    if (path === "/api/status" && request.method === "GET") {
+      return reply({ terrain: full, addressSearch: full && env.ADDRESS_SEARCH !== "off", access: full ? "full" : "demo" });
+    }
+    // Authenticate before every cache read, provider call and rate-limit charge.
+    if (!full) return reply({ message: "Sign in with an invited account to use live data." }, 401);
+    const response = await serveProvider(request, env, ctx, url);
+    // Keep the Worker's internal public-source cache, never a shared browser
+    // or intermediary copy that would skip the invitation check on a later hit.
+    const headers = new Headers(response.headers);
+    headers.set("Cache-Control", "private, no-store");
+    headers.set("Cross-Origin-Resource-Policy", "same-origin");
+    return new Response(response.body, { status: response.status, headers });
   }
+  if (path === "/") return env.ASSETS.fetch(new Request(new URL("/index.html", url), request));
+  return env.ASSETS.fetch(request);
+}
+
+async function serveProvider(request, env, ctx, url) {
+  const path = url.pathname;
   if (path === "/api/search" && request.method === "POST") return searchLocation(request, env, ctx);
   if (path.startsWith("/api/groundwater/") || path.startsWith("/api/atlas/") || path.startsWith("/api/geology/") || path.startsWith("/api/cover/") || path.startsWith("/api/soils/") || path.startsWith("/api/us/") || path.startsWith("/api/global/") || path.startsWith("/api/reference/") || path.startsWith("/api/regional/")) {
     if (request.method !== "GET") return json("Use GET for raster data.", 405, { Allow: "GET" });
@@ -87,9 +113,7 @@ async function serve(request, env, ctx) {
     if (raster.ok) ctx.waitUntil(caches.default.put(cacheKey, raster.clone()).catch(() => {}));
     return raster;
   }
-  if (path.startsWith("/api/")) return json("This API path is unavailable.", 404);
-  if (path === "/") return env.ASSETS.fetch(new Request(new URL("/index.html", url), request));
-  return env.ASSETS.fetch(request);
+  return json("This API path is unavailable.", 404);
 }
 
 export default {

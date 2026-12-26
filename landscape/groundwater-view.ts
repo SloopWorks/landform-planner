@@ -411,7 +411,7 @@ export function groundPanel(v: ViewState) {
   return `<div class="gw">
  <div class="gw-head gw-line">${btn("mode:land", "‹ Landscape")}
  ${canLoad && v.transform ? button("refresh", g.pending ? "Updating…" : "↻ Refresh", g.pending ? "disabled" : "") : ""}</div>
- <div class="gw-line"><h2>Groundwater</h2><small>${g.offline ? "Offline" : g.wellOrigin === "snapshot" ? "Saved extract" : ""}</small></div>
+ <div class="gw-line"><h2>Groundwater</h2><small>${v.demo ? "Demo" : g.offline ? "Offline" : g.wellOrigin === "snapshot" ? "Saved extract" : ""}</small></div>
  ${
    v.transform
      ? `<div class="gw-nav" role="group" aria-label="Groundwater views">${Object.entries(tabs)

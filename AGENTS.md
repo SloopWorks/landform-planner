@@ -12,6 +12,12 @@ Read README.md and [the platform plan](docs/platform-plan.md) first. For evidenc
 
 Use Node 24, `npm ci`, `npm run typecheck`, `npm test`, `npm run check:cloudflare`, `npm run test:browser` and `git diff --check`. Test private projects with isolated local D1, including nonmember, viewer, editor, stale revision and revocation cases. Run `npm run schema` after changing scene or annotation validators. Run `npm run test:projects` for shared-client and Worker changes. With JDK 17, the Android SDK and Playwright available, run `npm run test:collaboration` when the Worker or either client changes the shared protocol. Use [the service guide](docs/project-service.md) for D1 migrations and retention. Run the native checks in [the Quest guide](docs/quest.md) for headset changes. Verify actual hardware separately from host tests. Report missing coverage explicitly. Only publish, deploy, or install with task authorization.
 
+## Protect the hosted demo
+
+Default to the packaged example. Gate every live provider and project operation on the Worker before using caches, quotas or provider services. Client hints and stored preferences never authorize a request. Scope browser drafts and viewports by signed-in profile. Keep downloaded studies and the packaged Quest scene usable offline. Do not give the marketing waitlist access to project data.
+
+Never commit invitation files, mail logs or email codes. See [project operations](docs/project-service.md). Run `node --test tests/email-login.test.mjs tests/platform.test.mjs tests/browser/demo-access.test.mjs` after a build, including guest, revoked, alias rotation, account switch and headset cases. The SloopWorks hub owns the product page, captions and separate verified waitlist. Keep those in sync with shipped access and video changes.
+
 ## Keep the field and Quest guides current
 
 - Treat onboarding as part of any change to navigation, layers, permissions, field alignment, voice or sharing. Update the registered lessons, controls, availability rules, help text, tests and corresponding docs in the same change. Reuse live study labels and capabilities. Never request a sensor from a tour step.

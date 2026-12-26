@@ -250,7 +250,7 @@ window.LandformExplorer = (() => {
     return dialog;
   }
 
-  function create({ button, onLoad, apiBase, initialLocation } = {}) {
+  function create({ button, onLoad, apiBase, initialLocation, viewKey = "landform-explorer-camera-v1" } = {}) {
     if (!button || typeof onLoad !== "function") return;
     const dialog = makeDialog();
     const elements = Object.fromEntries(Array.from(dialog.querySelectorAll("[data-ui]"), el => [el.dataset.ui, el]));
@@ -268,7 +268,6 @@ window.LandformExplorer = (() => {
     let locationVersion=0,locating=false;
     let importedChoices=[];
     let importVersion=0, importing=false, rejectedName="";
-    const viewKey="landform-explorer-camera-v1";
     let savedView;
     try {
       const v=JSON.parse(localStorage.getItem(viewKey));

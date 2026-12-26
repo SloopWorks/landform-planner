@@ -205,7 +205,7 @@ export function subPanel(v: ViewState, places: [string, string][], sources: stri
  ${centerEstimates(v)}${context(v)}`
       : tab === "water"
         ? waterPanel(v, c, s.water, localDepth(v) ?? -1)
-        : recordsPanel(v, location.protocol === "file:", transcriptPanel(v));
+        : recordsPanel(v, !!v.demo || location.protocol === "file:", v.demo ? "" : transcriptPanel(v));
   return `<div class="ss">
  <div class="ls-head"><h2>Subsurface</h2>${btn("mode:land", "‹ Landscape")}</div>
  <div class="ss-tabs">${radio("ss-tab:soil", "Soil", tab === "soil") + radio("ss-tab:water", "Water", tab === "water") + radio("ss-tab:records", "Logs & wells", tab === "records")}</div>

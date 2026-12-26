@@ -1,5 +1,7 @@
 # Quest tabletop exploration
 
+The [native Quest implementation](../docs/quest.md) now complements the web prototype. The [platform plan](../docs/platform-plan.md) identifies shared scene, permission and annotation contracts. The following comparison is a research plan. Headset performance and physical accuracy still need measurement.
+
 ## What to try today
 
 Open [Field AR](https://landform-planner-explorer.patjackson52.workers.dev/#ar) on a compatible device. Select keylines, drainage or another layer combination before entering **Spatial AR → Place model**. Aim at a horizontal surface and select when the placement ring stabilizes. Check the shape of a valley from above and then at eye level. The longest side spans 1.2 m and vertical and horizontal scales match. See [placement and tracking limits](../docs/field-ar-xr.md).

@@ -1,0 +1,20 @@
+// Source the same public demo used by the browser and re-run when it changes.
+def repo = rootProject.projectDir.parentFile
+def data = layout.buildDirectory.dir('generated/landformAssets')
+def generateDemo = tasks.register('generateLandformDemo', Exec) {
+    workingDir repo
+    commandLine 'node', 'scripts/quest-demo.mjs', data.get().asFile.absolutePath
+    inputs.files(fileTree(repo) {
+        include 'scripts/quest-demo.mjs', 'scripts/atlas-crops-frame.mjs',
+            'field-core.js', 'field-io.mjs', 'terrain.js', 'planning.js',
+            'landscape/*.ts', 'landscape/*.json', 'shared/**/*.ts',
+            'assets/transou-*.js', 'assets/transou-aerial.jpg', 'package-lock.json'
+    })
+    outputs.dir data
+}
+android.sourceSets.main.assets.srcDir(data)
+tasks.named('preBuild').configure { dependsOn generateDemo }
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+}

@@ -1,0 +1,212 @@
+#pragma once
+#include <algorithm>
+#include <cstdint>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <optional>
+#include <vector>
+
+namespace land {
+constexpr float metres = 0.3048f;
+constexpr float pi = 3.14159265f;
+using std::optional;
+
+// Scene space is east, up, south in feet. Only the transport uses east, south, elevation.
+// OpenXR and every interaction use right-handed metres with Y up.
+struct V {
+    float x{}, y{}, z{};
+    V operator+(V b) const { return {x + b.x, y + b.y, z + b.z}; }
+    V operator-(V b) const { return {x - b.x, y - b.y, z - b.z}; }
+    V operator*(float f) const { return {x * f, y * f, z * f}; }
+    float length() const { return std::sqrt(x * x + y * y + z * z); }
+    float planar() const { return std::hypot(x, z); }
+    V unit() const {
+        float len = length();
+        return len > 1e-7f ? *this * (1.f / len) : V{};
+    }
+    V flat() const { return V{x, 0, z}.unit(); }
+    V spin(float a) const {
+        auto c = std::cos(a), s = std::sin(a);
+        return {x * c - z * s, y, x * s + z * c};
+    }
+};
+inline V cross(V a, V b) {
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+inline float dot(V a, V b) {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+constexpr V up{0, 1, 0};
+struct Ray {
+    V start, dir;
+    V at(float t) const { return start + dir * t; }
+    optional<V> plane(float y, float reach = 15.f) const {
+        if (dir.y >= -0.05f)
+            return {};
+        float t = (y - start.y) / dir.y;
+        if (t < .1f || t > reach)
+            return {};
+        return at(t);
+    }
+};
+
+struct Matrix {
+    std::array<float, 16> m{};
+    Matrix operator*(const Matrix& b) const {
+        Matrix c;
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++)
+                for (int k = 0; k < 4; k++)
+                    c.m[i + j * 4] += m[i + k * 4] * b.m[k + j * 4];
+        return c;
+    }
+    static Matrix view(V eye, V right, V top, V back) {
+        return {{right.x, top.x, back.x, 0, right.y, top.y, back.y, 0, right.z, top.z, back.z, 0,
+                 -dot(right, eye), -dot(top, eye), -dot(back, eye), 1}};
+    }
+    static Matrix projection(float left, float right, float down, float top, float near = .046f,
+                             float far = 2000.f) {
+        float l = std::tan(left), r = std::tan(right), d = std::tan(down), u = std::tan(top);
+        return {{2 / (r - l), 0, 0, 0, 0, 2 / (u - d), 0, 0, (r + l) / (r - l), (u + d) / (u - d),
+                 -(far + near) / (far - near), -1, 0, 0, -2 * far * near / (far - near), 0}};
+    }
+};
+struct Placement {
+    V origin, anchor;
+    float scale = 1.f, yaw = 0.f, exaggeration = 1.f;
+    V offset(V p) const {
+        p.y *= exaggeration;
+        return p.spin(yaw) * scale;
+    }
+    V world(V p) const { return anchor + offset(p - origin); }
+    V local(V p) const {
+        auto q = (p - anchor).spin(-yaw) * (1 / scale);
+        q.y /= exaggeration;
+        return origin + q;
+    }
+    Ray local(Ray ray) const {
+        V d = ray.dir.spin(-yaw) * (1 / scale);
+        d.y /= exaggeration;
+        return {local(ray.start), d};
+    }
+    Matrix transform() const {
+        auto x = offset({1, 0, 0}), y = offset(up), z = offset({0, 0, 1}), o = world({});
+        return {{x.x, x.y, x.z, 0, y.x, y.y, y.z, 0, z.x, z.y, z.z, 0, o.x, o.y, o.z, 1}};
+    }
+};
+
+inline optional<Placement> align(V a, V b, V realA, V realB) {
+    auto v = b - a, u = realB - realA;
+    // B's vertical coordinate comes from the DEM. Only horizontal spacing is independently checked.
+    float len = v.planar() * metres;
+    if (len < 3 || std::abs(u.planar() - len) > std::clamp(len * .03f, .25f, .65f))
+        return {};
+    return Placement{a, realA, metres, std::atan2(u.z, u.x) - std::atan2(v.z, v.x)};
+}
+
+struct TerrainVertex {
+    V point;
+    float u, v, light;
+};
+struct Terrain {
+    std::vector<TerrainVertex> vertices;
+    std::vector<uint16_t> indices;
+    V center;
+    float span = 1.f;
+    // Misses stay empty. A single missing corner breaks a cell and leaves a visible hole.
+    void build(const std::vector<float>& heights, int cols, int rows, float width, float height) {
+        if (cols < 2 || rows < 2 || cols > 253 || rows > 253 || !(width > 0 && height > 0) ||
+            heights.size() != size_t(cols * rows))
+            return;
+        span = std::max(width, height);
+        vertices.clear();
+        indices.clear();
+        vertices.reserve(heights.size());
+        indices.reserve(6 * heights.size());
+        const float dx = width / (cols - 1), dz = height / (rows - 1);
+        float minY = INFINITY, maxY = -INFINITY;
+        for (int row = 0; row < rows; row++)
+            for (int col = 0; col < cols; col++) {
+                const int n = col + row * cols;
+                const V point{col * dx, heights[n], row * dz};
+                vertices.push_back({point, point.x / width, point.z / height, 1.f});
+                if (!std::isfinite(point.y))
+                    continue;
+                minY = std::min(minY, point.y);
+                maxY = std::max(maxY, point.y);
+                if (col == 0 || row == 0 || !std::isfinite(heights[n - 1]) ||
+                    !std::isfinite(heights[n - cols]) || !std::isfinite(heights[n - cols - 1]))
+                    continue;
+                float slope =
+                    .85f * (point.y - heights[n - 1]) / dx + .62f * (point.y - heights[n - cols]) / dz;
+                vertices.back().light = std::clamp(.93f + slope, .53f, 1.34f);
+                for (int i : {n - cols - 1, n - 1, n, n - cols - 1, n, n - cols})
+                    indices.push_back(uint16_t(i));
+            }
+        if (!indices.empty())
+            center = {width / 2, (minY + maxY) * .5f, height / 2};
+    }
+
+    // Test precisely the triangles we draw, so a controller edit stays on the displayed DEM.
+    optional<V> intersect(Ray ray) const {
+        float best = INFINITY;
+        for (size_t i = 0; i < indices.size(); i += 3) {
+            V a = vertices[indices[i]].point;
+            V edge1 = vertices[indices[i + 1]].point - a, edge2 = vertices[indices[i + 2]].point - a;
+            V h = cross(ray.dir, edge2);
+            float det = dot(edge1, h);
+            if (std::abs(det) < 1e-8f)
+                continue;
+            V s = ray.start - a;
+            float u = dot(s, h) / det;
+            if (u < 0 || u > 1)
+                continue;
+            V q = cross(s, edge1);
+            float v = dot(ray.dir, q) / det;
+            if (v < 0 || u + v > 1)
+                continue;
+            float t = dot(edge2, q) / det;
+            if (t > 0 && t < best)
+                best = t;
+        }
+        if (std::isfinite(best))
+            return ray.at(best);
+        return {};
+    }
+};
+struct Quad {
+    V center, right, top;
+    optional<V> target(Ray r) const {
+        auto n = cross(right, top).unit();
+        float d = dot(n, r.dir);
+        if (d >= -.01f)
+            return {};
+        float t = dot(n, center - r.start) / d;
+        if (t < .04f)
+            return {};
+        V p = r.at(t) - center;
+        float u = .5f + dot(p, right) / dot(right, right), v = .5f - dot(p, top) / dot(top, top);
+        if (u < 0 || u > 1 || v < 0 || v > 1)
+            return {};
+        return V{u, v, t};
+    }
+};
+inline int buttonAt(V uv) {
+    int x = int(uv.x * 1152), y = int(uv.y * 704);
+    auto inside = [&](int l, int t, int w, int h) { return x >= l && x < l + w && y >= t && y < t + h; };
+    if (inside(936, 35, 184, 78))
+        return 30;
+    for (int i = 0; i < 4; i++)
+        if (inside(32 + 274 * i, 148, 266, 78))
+            return 10 + i;
+    for (int i = 0; i < 6; i++)
+        if (inside(32 + 548 * (i % 2), 251 + 103 * (i / 2), 540, 92))
+            return 20 + i;
+    if (inside(871, 581, 116, 90))
+        return 26;
+    if (inside(1004, 581, 116, 90))
+        return 27;
+    return -1;
+}
+} // namespace land

@@ -31,6 +31,7 @@ final class LandformSync implements AutoCloseable, LandformRoom.Sink {
     private volatile long displayFrom;
     private volatile Frame published;
     private LandformRoom room;
+    private LandformScene example;
     private SharedPreferences demo;
     // Renderer calls scene, optionally image, then snapshot in each frame. A
     // network completion between those JNI calls cannot mix project versions.
@@ -60,7 +61,7 @@ final class LandformSync implements AutoCloseable, LandformRoom.Sink {
         try {
             byte[] data = LandformApi.read(context.getAssets().open("demo.json"), LandformApi.MAX_SCENE);
             byte[] jpeg = LandformApi.read(context.getAssets().open("demo.jpg"), 2 * 1024 * 1024);
-            LandformScene example = new LandformScene(
+            example = new LandformScene(
                 new JSONObject(new String(data, StandardCharsets.UTF_8)), jpeg);
             demo = context.getSharedPreferences("landform", Context.MODE_PRIVATE);
             JSONArray saved;
@@ -88,6 +89,7 @@ final class LandformSync implements AutoCloseable, LandformRoom.Sink {
             published = new Frame(version, state, sceneVersion, last.scene, last.image);
         } else {
             Bitmap image = decode(scene.image);
+            if (scene == example) image = DemoAerial.assemble(context.getAssets(), image);
             published = new Frame(version, state, sceneVersion, scene.json(sceneVersion), image);
         }
     }

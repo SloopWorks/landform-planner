@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Compare aerial detail · Landform Planner</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#071e21;color:#f5fbf6;font:16px/1.55 system-ui,sans-serif}
+main{max-width:1140px;margin:auto;padding:clamp(16px,4vw,48px)}
+header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{font-weight:600;letter-spacing:.03em}
+a{color:#95efce;text-underline-offset:4px}
+h1{font-size:clamp(1.8rem,4vw,3.2rem);line-height:1.12;margin:30px 0 10px;letter-spacing:-.035em}
+p{max-width:74ch;color:#c3deda;margin:8px 0 18px}
+figure{margin:0}
+#comparison{position:relative;isolation:isolate;overflow:hidden;border-radius:16px;background:#11373b;--split:50%}
+img{display:block;width:100%;height:auto}
+#old{position:absolute;inset:0;clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+#divider{position:absolute;top:0;bottom:0;left:var(--split);width:2px;background:white;box-shadow:0 0 5px #123}
+#divider::after{content:"↔";position:absolute;top:50%;transform:translate(-50%,-50%);width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:24px;font-weight:600;background:#f5fbf6;color:#071e21;box-shadow:0 1px 12px #071e2199}
+input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:ew-resize;touch-action:pan-y}
+#comparison:focus-within{outline:3px solid #ffd266;outline-offset:4px}
+.row{font-size:clamp(.82rem,1.8vw,1rem);margin:0 0 9px}
+.row strong:last-child{color:#95efce}
+figcaption{margin:14px 0;color:#c3deda;font-size:.95rem}
+</style>
+<main>
+  <header><a href="/#ar">Landform Planner</a><span>Quest 3S · Transou, NC</span></header>
+  <h1>How much detail survives zoom?</h1>
+  <p id="help">Drag the divider or use the arrow keys. Compare the tree edges, road markings and roof lines at the same 3.7× table scale.</p>
+  <figure>
+    <div class="row"><strong>Overview · 2.67 ft/px</strong><strong>New mosaic · 1 ft/px</strong></div>
+    <div id="comparison">
+      <img src="detail.png" width="1536" height="1200" alt="The sharper view uses 40 aerial tiles across the study.">
+      <img id="old" src="overview.png" width="1536" height="1200" alt="The original single overview blurs the edges of trees and buildings.">
+      <span id="divider" aria-hidden="true"></span>
+      <input type="range" min="0" max="100" value="50" aria-label="Percent showing the original overview" aria-describedby="help">
+    </div>
+    <figcaption>Fixed-camera renders from the Quest 3S GPU. Both use the same <a href="/assets/credits.json">NC OneMap photography</a> from February 2026, terrain and viewpoint. The texture grew from 1,500 × 900 to 4,000 × 2,400 pixels. Elevations are unchanged.</figcaption>
+  </figure>
+  <a href="spread.png">See two-hand zoom at 170%</a>
+</main>
+<script>
+const slider = document.querySelector("input");
+function update() {
+  document.getElementById("comparison").style.setProperty("--split", slider.value + "%");
+  slider.setAttribute("aria-valuetext", slider.value + "% original, " + (100 - slider.value) + "% new");
+}
+slider.addEventListener("input", update);
+update();
+</script>
+</html>

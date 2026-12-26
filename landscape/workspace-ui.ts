@@ -129,12 +129,18 @@ export function library(projects: ProjectSummary[], active?: Project, live = fal
   ${list || `<p>${current ? "No other properties saved." : "Your saved properties and projects shared with you will appear here."}</p>`}`;
 }
 
-export function editor(name: string, notes: string, role?: ProjectSummary["role"]) {
+export function editor(name: string, notes: string, role?: ProjectSummary["role"], finer = false) {
   if (role === "viewer")
     return `<div class="wp-stack"><h3>${e(name)}</h3><p class="wp-notes">${e(notes || "No notes yet.")}</p><p>You have view access. Ask the owner for edit access to make changes.</p></div>`;
   return `<form class="wp-stack" data-form="save">
     <label>Project name<input name="name" required maxlength="100" value="${e(name)}" autocomplete="off"></label>
     <label>Project notes<textarea name="notes" maxlength="8000" rows="6" placeholder="Observations, questions or next steps…">${e(notes)}</textarea></label>
+    ${
+      finer
+        ? `<label class="wp-finer"><input type="checkbox" name="finer"><span>Save a sharper aerial if available
+    <small>Request the full study bounds from the imagery provider for this project and Quest. If unavailable, keep the overview.</small></span></label>`
+        : ""
+    }
     <p>${role ? "Everyone with access gets your changes." : "Only you can access a new project."} Saves the outline, terrain, available imagery, layers, plan, field designs and landscape edits.</p>
     <p class="wp-fine">Soil logs and camera data stay on this device. Shared marks are saved separately and stay with the original project.</p>
     <button class="wp-primary" type="submit">${role ? "Save changes" : "Save project"}</button>

@@ -10,6 +10,7 @@ import { snapshotSchema, type Snapshot } from "../shared/schema.ts";
 import { loadStudy } from "./study.ts";
 import { studyGeology } from "./geology-study.ts";
 import { buildScene } from "./project-scene.ts";
+import { canRefine, projectImage } from "./project-imagery.ts";
 
 type Inputs = Pick<
   Snapshot,
@@ -26,26 +27,6 @@ interface Host extends Omit<WorkspaceBridge, "capture" | "restore" | "name" | "s
   capture(): Inputs & { view: ViewState; extras: ARExtras };
   apply(site: ProjectSite, data: Snapshot): void;
   display(features: ReturnType<typeof routes>, active: boolean): void;
-}
-
-async function jpeg(source?: string) {
-  if (!source) return;
-  try {
-    const image = new Image();
-    image.crossOrigin = "anonymous";
-    image.src = source;
-    await image.decode();
-    const ratio = Math.min(1, 1536 / Math.max(image.width, image.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(image.width * ratio));
-    canvas.height = Math.max(1, Math.round(image.height * ratio));
-    const ctx = canvas.getContext("2d")!;
-    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const url = canvas.toDataURL("image/jpeg", 0.82);
-    if (url.startsWith("data:image/jpeg") && url.length <= 2400000) return url;
-  } catch {
-    /* A provider may restrict cross-origin pixels. Preserve the survey. */
-  }
 }
 
 function encodeGrid(dataset: Dataset, aerial?: string) {
@@ -156,14 +137,15 @@ export function connectWorkspace(host: Host) {
     ...host,
     name: () => host.site().name,
     showRoom: (room) => host.display(routes(room), !!room),
-    async capture() {
+    finerImage: () => canRefine(host.site().dataset),
+    async capture(finer = false) {
       const { view, extras, ...inputs } = host.capture();
       const { dataset, name, boundary, center } = view.site;
       const kind = !dataset ? "sample" : dataset === host.bundled ? "transou" : "grid";
       // The bundled map can be saved directly from Plan before Landscape has
       // mounted. Reuse its local survey asset without starting remote lookups.
-      const [image, study] = await Promise.all([
-        jpeg(dataset?.aerial),
+      const [{ image, refined }, study] = await Promise.all([
+        projectImage(dataset, finer),
         kind === "transou" && !view.data.lidar ? loadStudy().catch(() => undefined) : undefined,
       ]);
       const source = study ? { ...view, data: { ...view.data, ...study, geology: studyGeology } } : view;
@@ -187,6 +169,13 @@ export function connectWorkspace(host: Host) {
       return {
         snapshot: result.data,
         scene: buildScene(source, extras, image, preferred),
+        imageNote: finer
+          ? refined
+            ? "Finer image saved."
+            : image
+              ? "Overview saved. Finer image unavailable."
+              : "No image available."
+          : "",
       };
     },
     async restore(raw) {

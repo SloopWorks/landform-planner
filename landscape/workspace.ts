@@ -279,8 +279,9 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     if (/[<>]/.test(name)) throw new Error("Remove angle brackets from the project name.");
     const previous = copy ? undefined : active?.project;
     if (previous?.role === "viewer") return;
-    notice("Preparing terrain and layers…");
-    const capture = await bridge.capture();
+    const finer = new FormData(form).has("finer");
+    notice(finer ? "Checking for finer imagery…" : "Preparing terrain and layers…");
+    const { imageNote, ...capture } = await bridge.capture(finer);
     check(current);
     notice("Saving project…");
     try {
@@ -295,7 +296,8 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
       bridge.saved?.();
       projects = [project, ...projects.filter((p) => p.id !== project.id)];
       home();
-      notice(previous ? "Project updated." : "Project saved. Only you have access.");
+      const message = previous ? "Project updated." : "Project saved. Only you have access.";
+      notice(imageNote ? message + " " + imageNote : message);
     } catch (error) {
       if (error instanceof WorkspaceError && error.status === 409 && previous) {
         notice(error.message, true);
@@ -478,7 +480,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
       case "create": {
         if (project?.role === "viewer") return;
         const name = project ? project.name.slice(0, 93) + " (copy)" : bridge.name().slice(0, 100);
-        show("create", "New project", ui.editor(name, active?.notes || ""));
+        show("create", "New project", ui.editor(name, active?.notes || "", undefined, bridge.finerImage?.()));
         return;
       }
       case "session":
@@ -521,7 +523,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
         return show(
           "edit",
           project.role === "viewer" ? "Project notes" : "Save changes",
-          ui.editor(project.name, active.notes, project.role),
+          ui.editor(project.name, active.notes, project.role, bridge.finerImage?.()),
         );
       case "copyDraft":
         return save(current, body.querySelector("form")!, true);

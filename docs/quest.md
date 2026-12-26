@@ -21,6 +21,8 @@ Use the headset in a clear, stationary space with tracking and the system bounda
 
 Close the panel and finish or cancel any active tool. Hold both hands in view above the tabletop with relaxed elbows. Each hand has a ray. Pinch each index finger to its thumb and hold. A gold line connects the pinches. Spread your hands to enlarge the model or bring them together to shrink it. Release both before starting another zoom. The study stays centered. This works at the AR and VR tables. Field alignment, editing, the panel and full-scale walking keep their own controls.
 
+[See a simulated two-hand spread at 170%](quest-previews/spread.png) · [Compare the old and new zoomed textures](https://landform-planner-explorer.patjackson52.workers.dev/docs/quest-previews/compare.html)
+
 ![A hand ray ends in a ring on the gold Layers button](quest-previews/hand-aim.png)
 
 | Action | Touch Plus | Hands when hand tracking is active |
@@ -57,6 +59,8 @@ Select **Ask → Listen once**. If Android requests microphone permission, choos
 Only supported intents change the display. Voice cannot save, delete or share data. It cannot calibrate field placement.
 
 ## Bring the 3D model to Quest
+
+The offline demo stitches 40 registered JPEGs into a 4,000 × 2,400 texture on the sync thread. It keeps the same photography at 1 foot per pixel, with the 1,500 × 900 overview underneath any unavailable tile. Mipmaps let the GPU use smaller versions when the table is distant. Shared projects use their own saved images. Eligible live projects can request a sharper full-frame image on save in the browser.
 
 The offline demo includes LiDAR-derived canopy clusters, building footprints with estimated roof heights, terrain, imagery and soil profiles. Crowns illustrate vegetation height and distribution. They are not counted individual trees. For a live study, open **Landscape** on the web, let available survey layers load and save the project. Older projects can be opened without the new model. Save a new revision on the web to include it. The headset skips unsupported cover at missing terrain cells. Display geometry and representative soil notes have size limits. For detailed profiles and evidence review use the full browser study.
 

@@ -288,6 +288,26 @@
   min-width: 0;
   width: 100%;
 }
+.wp label.wp-finer {
+  display: grid;
+  align-items: start;
+  grid-template-columns: 20px 1fr;
+  gap: 10px;
+  cursor: pointer;
+}
+.wp .wp-finer input {
+  width: 19px;
+  min-height: 19px;
+  margin: 1px 0;
+  accent-color: #186354;
+}
+.wp .wp-finer small {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.4;
+}
 .wp input[type="color"] {
   padding: 4px;
   cursor: pointer;

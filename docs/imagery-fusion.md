@@ -2,6 +2,23 @@
 
 Start with the whole study for context. To inspect a small feature such as a driveway meeting a field, move the probe there and prepare a focused image. Check the reported source and pixel spacing before interpreting a boundary. A finer image may reveal a driveway edge, while the underlying elevation grid may still miss a ditch alongside it.
 
+## What changes when you zoom?
+
+The display and analysis paths serve different purposes. The 2D map and 3D terrain request registered windows up to 1,024 pixels on the long edge. The badge reports the sampling of the displayed window in your chosen units. A smaller number means more image samples per unit of ground. Positional accuracy still depends on the acquisition and its registration.
+
+- **Public example.** The 4,000 × 2,400 ft study has a 1,500 × 900 overview and a pyramid at 2, 1 and 0.5 ft per pixel. All are from the same [NC OneMap acquisition](https://services.nconemap.gov/secure/rest/services/Imagery/Orthoimagery_20242027/ImageServer). If a tile fails, the viewer crops its exact quadrant from the next coarser level. If that also fails, the overview shows through. **Mixed detail** means individual patches can have different sampling. Detailed neighbors remain sharp.
+- **Live imagery.** NAIP window requests retain the provider, source order, known date and native spacing. A failed crop leaves the overview in place. Where the global satellite path is used, the browser ranks recent Sentinel-2 scenes by cloud cover and age and tries up to four. It uses the scene classification mask to fill only unobserved cells, stops once covered and keeps unresolved gaps transparent on the live map. The study report lists clear coverage and how much each acquisition contributed. This is a composite across time. A crop change, flood or construction project may appear differently across a seam. Source spacing for [Sentinel-2 visible bands](https://documentation.dataspace.copernicus.eu/Data/SentinelMissions/Sentinel2.html) is 10 m.
+- **Quest.** [Compare the two demo textures](https://landform-planner-explorer.patjackson52.workers.dev/docs/quest-previews/compare.html) at a fixed camera position. The offline example uses a 4,000 × 2,400 mosaic from the 1 ft level. It costs about 37 MiB for the decoded RGBA image plus GPU storage. A shared property carries a bounded JPEG. The [optional project refinement](workspace.md) only accepts an opaque, correctly registered improvement over the complete frame. A JPEG by itself cannot retain a satellite transparency mask. Use the live source for coverage checks.
+- **Analysis.** The registered analysis crop, user labels and terrain stay separate from display fallback pixels. Model-assisted interpretation continues to use the workflow below. No synthetic imagery is included in the viewer, saved project or terrain.
+
+## Where AI could help next
+
+For a blurred driveway or field edge, first look for a more recent, better resolved orthophoto or an owner-supplied georeferenced drone mosaic. Verify license, acquisition, footprint, alignment against stable landmarks, and visibility. Keep separate dates available for inspection. A model could prioritize which confusing areas need another image or a visit.
+
+Where several clear satellite passes exist, a candidate experiment is multi-image super-resolution. Subpixel shifts between aligned acquisitions may preserve information that a single crop lacks. Start with small stable areas, reject changes and cloud shadows, and keep a per-pixel source and uncertainty mask. Compare interpolation, registered image stacks and learned reconstruction against independent high-resolution references, following the [MuS2 benchmark](https://arxiv.org/abs/2210.02745) and [OpenSR evaluation tools](https://github.com/ESAOpenSR/opensr-test). Measure alignment, edge displacement and invented or missing paths, buildings and water boundaries. Include seasonal and geographic holdouts.
+
+Any future reconstruction belongs in an optional **Estimated image** comparison with the original one action away. Exclude it from measured elevations, drainage, soil and permeability models, automatic training labels and field placement. For an area with no supporting observations, retain the gap. This experiment is unimplemented. Automatic paid inference would also need a cost limit and location-sharing consent.
+
 ## Which pixels are available?
 
 | Study | Imagery used for analysis | Limits |

@@ -433,6 +433,7 @@ export async function loadGlobalImagery({ frame, signal, onProgress, scenes: sou
   const rgba = new Uint8ClampedArray(columns * rows * 4);
   const dates = new Set();
   const contributing = [];
+  const contributions = [];
   const budget = { remaining: 40 * 1024 * 1024 };
   let covered = 0;
   let firstError;
@@ -444,6 +445,7 @@ export async function loadGlobalImagery({ frame, signal, onProgress, scenes: sou
         covered += count;
         dates.add(scene.date);
         contributing.push(scene);
+        contributions.push({ date: scene.date, pixels: count });
       }
       if (covered >= columns * rows) break;
     } catch (error) {
@@ -470,6 +472,7 @@ export async function loadGlobalImagery({ frame, signal, onProgress, scenes: sou
   return {
     ...(textureOnly ? { image: canvas } : { url: canvas.toDataURL("image/png") }),
     credit: `Contains modified Copernicus Sentinel data ${years}`, scenes: contributing,
+    contributions, totalPixels: columns * rows,
     date, nativeSpacing: 10, sampleSpacing: Math.max(width / columns, height / rows),
     coveragePercent, coverage: `${Math.round(coveragePercent)}%`, class: "satellite",
   };

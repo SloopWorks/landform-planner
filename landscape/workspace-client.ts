@@ -2,7 +2,8 @@ import type { Profile, ProjectSummary, Room, Point } from "../shared/project.ts"
 
 export interface WorkspaceBridge {
   name(): string;
-  capture(): Promise<{ snapshot: unknown; scene: unknown }>;
+  finerImage?(): boolean;
+  capture(finer?: boolean): Promise<{ snapshot: unknown; scene: unknown; imageNote?: string }>;
   saved?(): void;
   restore(snapshot: unknown): Promise<void>;
   units(value: Profile["units"]): void;

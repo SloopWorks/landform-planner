@@ -95,6 +95,8 @@ Zoom in on the 3D terrain to refine the visible ground mesh. Shift-drag, use Con
 
 The bundled Transou property uses the original 3.125-foot elevation grid and a 0.5-foot NC OneMap image pyramid. The overview and detail tiles share the same February 2026 orthophotos. Run the app through the Worker preview to use these tiles locally. Opening the HTML file directly provides the bundled overview and native elevation. Live properties request finer windows from the original terrain and imagery sources where available. The overview stays visible while requests load. [NC imagery credits](assets/credits.json)
 
+[Compare the original and sharper Quest demo](https://landform-planner-explorer.patjackson52.workers.dev/docs/quest-previews/compare.html). The browser reports zoomed image sampling and marks mixed detail. Eligible live projects can request a sharper full-frame image when saving. Read [how imagery gaps, dates and model estimates are handled](docs/imagery-fusion.md).
+
 Run `npm run test:terrain-detail` after installing Playwright Chromium to verify the camera, aerial registration, no-data handling and map transitions. Set `LANDFORM_URL` to run the atlas journeys against a served build.
 
 - **United States.** USGS 3DEP and USDA NAIP provide numeric elevation and true-color orthophotos. The planner selects the contributing catalog footprints and requests matched projected extents. Where available, the property report identifies the survey and imagery dates. [3DEP](https://www.usgs.gov/3d-elevation-program/about-3dep-products-services) · [USGS NAIP](https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer) · [USDA NAIP fallback](https://apps.geo.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer)

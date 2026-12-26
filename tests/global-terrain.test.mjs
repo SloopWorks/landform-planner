@@ -87,6 +87,8 @@ test("elevation combines Copernicus products across the antimeridian", async t =
 
 test("Sentinel texture keeps clear RGB pixels aligned and masks cloud and NoData cells", async t => {
   const classes = [4, 9, 4, 0];
+  const secondMask = tiff(Uint8Array.from(Array(4).fill([4, 5, 9, 0]).flat()), 0, 40, 10);
+  const secondColor = tiff(Uint8Array.from(Array(16).fill([160, 148, 132]).flat()), 0, 40, 10, 3);
   const mask = tiff(Uint8Array.from(Array(4).fill(classes).flat()), 0, 40, 10);
   const rgb = tiff(Uint8Array.from(Array.from({ length: 16 }, (_, index) => [20 + index, 100, 140]).flat()), 0, 40, 10, 3);
   let catalogQueries = 0;
@@ -99,8 +101,9 @@ test("Sentinel texture keeps clear RGB pixels aligned and masks cloud and NoData
       assets: { visual: { href: sentinel + "/TCI.tif" }, scl: { href: sentinel + "/SCL.tif" } },
       }] });
     }
+    const second = String(source).includes("20240617");
     return handleGlobalMedia(new Request(origin + source, options), (url, request) =>
-      rangeResponse(url.endsWith("TCI.tif") ? rgb : mask, request.headers.Range));
+      rangeResponse(url.endsWith("TCI.tif") ? (second ? secondColor : rgb) : (second ? secondMask : mask), request.headers.Range));
   });
 
   // Node has no Canvas. Verify exact RGBA and intercept only the browser's final PNG encoding.
@@ -137,4 +140,17 @@ test("Sentinel texture keeps clear RGB pixels aligned and masks cloud and NoData
   assert.deepEqual([detail.image.width, detail.image.height], [2, 2]);
   assert.equal(detail.coveragePercent, 50);
   assert.deepEqual(Array.from(output.data.slice(0, 8)), [20, 100, 140, 255, 0, 0, 0, 0]);
+  // The older view can fill clear gaps only. Count original and new pixels
+  // separately and keep unsupported cells transparent.
+  const first = image.scenes[0];
+  const older = { ...first, date: "2024-06-17", rgb: first.rgb.replace("20240627", "20240617"),
+    mask: first.mask.replace("20240627", "20240617") };
+  const filled = await loadGlobalImagery({frame, scenes: [first, older]});
+  assert.equal(filled.totalPixels, 16);
+  assert.equal(filled.coveragePercent, 75);
+  assert.deepEqual(filled.contributions, [
+    {date:"2024-06-27", pixels:8}, {date:"2024-06-17", pixels:4}
+  ]);
+  assert.deepEqual(Array.from(output.data.slice(0, 16)),
+    [20, 100, 140, 255, 160, 148, 132, 255, 22, 100, 140, 255, 0, 0, 0, 0]);
 });

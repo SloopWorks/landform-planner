@@ -438,7 +438,10 @@ export async function loadLiveProperty({ lat, lon, name, boundary, signal, onPro
     dataPercent: values.coverage * 100, minimumInterval, crs: "EPSG:" + frame.epsg,
     aerial: imagery?.blob ? URL.createObjectURL(imagery.blob) : imagery?.url,
     aerialCredit: imagery?.credit, aerialDate: imagery?.date, aerialNativeSpacing: imagery?.nativeSpacing, aerialType: imagery?.type,
-    imageryCoverage: imagery?.coverage, aerialPartial: true
+    imageryCoverage: imagery?.coverage, aerialPartial: true,
+    imageryContributions: imagery?.contributions?.map(({date, pixels}) => ({
+      date, percent: 100 * pixels / imagery.totalPixels
+    }))
   };
   registerDetail(dataset, frame, terrain, imagery);
   return {

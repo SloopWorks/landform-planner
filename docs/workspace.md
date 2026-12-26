@@ -13,6 +13,10 @@ Save explicitly after editing. **Save changes** updates the shared project, incl
 
 A saved project contains the outline, survey, available aerial imagery, visible layer choices, plan, trace settings, field designs and landscape edits. Some imagery providers restrict image capture. Camera frames, local soil logs and headset room alignment stay on the device. Shared marks are stored separately. Previously downloaded exports and earlier browser-local studies are separate copies. Signing out does not erase them.
 
+### Save a sharper view for Quest
+
+When the live provider has finer pixels covering the full frame, the save form can offer **Save a sharper aerial if available**. Checking it requests the projected extent from that provider. The app checks registration, spacing and coverage within a seven-second budget. If the image is incomplete or the provider fails, the save uses the existing overview when available. The status reports the outcome. The current study can reuse a successful refinement on later saves without another request. A reopened project uses its saved photograph. Saving a project does not invoke a vision model.
+
 ## Share with another account
 
 The owner opens **Projects → Share**, enters a registered Landform handle, chooses a role and selects **Grant access**. Then use **Copy project link** and send the link to that person. The link identifies the project. The service checks account access for each request. It does not send an invitation message.

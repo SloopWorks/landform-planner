@@ -1061,6 +1061,10 @@ window.LandformTerrain3D = (() => {
         lodImageWidth: recordBounds ? uploadedDetail.width : 0,
         lodImageHeight: recordBounds ? uploadedDetail.height : 0,
         lodImageBounds: recordBounds ? JSON.stringify(recordBounds) : "",
+        imagePitch: !recordBounds ? "" : activeRecord.degraded ? "mixed" : String(Math.max(
+          (recordBounds[2] - recordBounds[0]) / uploadedDetail.width,
+          (recordBounds[3] - recordBounds[1]) / uploadedDetail.height,
+          meshDataset?.detailSource?.imagerySpacing || 0)),
         lodZoom: camera.zoom,
         lodCenter: JSON.stringify([view.x, view.y]),
         lodElevation: activeRecord?.elevation ? "source" : detailBounds ? "native" : "overview",
@@ -1456,7 +1460,8 @@ window.LandformTerrain3D = (() => {
         }
         return;
       }
-      const pixels = Math.max(canvas.width, canvas.height) > 700 ? 768 : 512;
+      const screen = Math.max(canvas.width, canvas.height);
+      const pixels = screen >= 1024 && settings.layers.aerial ? 1024 : screen > 700 ? 768 : 512;
       const info = meshDataset?.detailSource;
       const span = Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1]);
       const elevation = Boolean(
@@ -1481,7 +1486,7 @@ window.LandformTerrain3D = (() => {
       debounce = setTimeout(async () => {
         debounce = null;
         if (generation !== detailGeneration || stopped || !visible || canvas.hidden) return;
-        const status = entry => ((!elevation || entry.elevation) && (!imagery || entry.image) ? "ready" : "partial");
+        const status = entry => (!entry.degraded && (!elevation || entry.elevation) && (!imagery || entry.image) ? "ready" : "partial");
         let record = cache.get(key);
         if (remote) {
           const cachedKey = [key, windowKey + ":true:true"].find(k => cache.has(k) && status(cache.get(k)) === "ready");

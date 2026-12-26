@@ -71,4 +71,16 @@ const json = JSON.stringify(scene);
 await mkdir(target, { recursive: true });
 await writeFile(join(target, "demo.json"), json);
 await copyFile(new URL("../assets/transou-aerial.jpg", import.meta.url), join(target, "demo.jpg"));
+// This is the same north-up 1 ft level used on the web. Copy exact JPEGs
+// instead of recompressing the source or embedding a larger project snapshot.
+assert.equal(scene.width, 4000);
+assert.equal(scene.height, 2400);
+const tiles = join(target, "aerial");
+await mkdir(tiles, { recursive: true });
+for (let y = 0; y < scene.height; y += 512) {
+  for (let x = 0; x < scene.width; x += 512) {
+    const name = (x / 512) + "-" + (y / 512) + ".jpg";
+    await copyFile(new URL("../assets/transou-detail/1/" + name, import.meta.url), join(tiles, name));
+  }
+}
 console.log("Quest public demo", { cols, rows, segments, pins, layers: layers.map((l) => l.id) });

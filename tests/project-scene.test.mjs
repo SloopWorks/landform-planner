@@ -30,6 +30,11 @@ test("the APK demo and portable aerial both pass the server scene validator", as
   sceneSchema.parse(data);
   const jpeg = await readFile(join(dir, "demo.jpg"));
   sceneSchema.parse({ ...data, image: "data:image/jpeg;base64," + jpeg.toString("base64") });
+  for (let col = 0; col < 8; col++) for (let row = 0; row < 5; row++) {
+    const tile = col + "-" + row + ".jpg";
+    assert.deepEqual(await readFile(join(dir, "aerial", tile)),
+      await readFile(new URL("../assets/transou-detail/1/" + tile, import.meta.url)));
+  }
   assert.equal(data.cols, 193);
   assert.ok(data.cover.source === "lidar" && data.cover.crowns.length > 500);
   assert.ok(data.cover.buildings.length > 0 && data.cover.buildings.every((b) => b.estimated));

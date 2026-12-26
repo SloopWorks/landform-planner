@@ -372,6 +372,50 @@ test("a rapid camera reset and changing properties discard stale tile requests",
   assert.equal(await canvas.evaluate(element => element.toDataURL()), before);
 });
 
+test("one missing tile retains its sharp neighbor and uses only the matching parent quadrant", async t => {
+  const page = await newPage(t);
+  await page.route("**/transou-detail/0.5/1-0.jpg", route => route.fulfill({status:404}));
+  await page.goto(url);
+  const result = await page.evaluate(async () => {
+    const detail = await window.LandformDetail.request(window.LandformTransou,
+      {bounds:[0,0,512,256], pixels:1024, imagery:true}, new AbortController().signal);
+    const ctx = detail.image.getContext("2d");
+    const expected = document.createElement("canvas");
+    expected.width = 1024;
+    expected.height = 512;
+    const reference = expected.getContext("2d");
+    for (const step of ["0.5", "1"]) {
+      const tile = await createImageBitmap(await (await fetch("assets/transou-detail/" + step + "/0-0.jpg")).blob());
+      if (step === "0.5") reference.drawImage(tile, 0, 0);
+      else reference.drawImage(tile, 256, 0, 256, 256, 512, 0, 512, 512);
+      tile.close();
+    }
+    const pixels = ctx.getImageData(0, 0, 1024, 512).data;
+    const wanted = reference.getImageData(0, 0, 1024, 512).data;
+    const matches = pixels.every((v,i) => Math.abs(v - wanted[i]) <= 1);
+    detail.close();
+    return {matches, degraded: detail.degraded, closed: !detail.image.width};
+  });
+  assert.deepEqual(result, { matches: true, degraded: true, closed: true });
+});
+
+test("missing tile and parent leave the overview visible through a clipped edge", async t => {
+  const page = await newPage(t);
+  for (const path of ["0.5/15-9.jpg","1/7-4.jpg"])
+    await page.route("**/transou-detail/" + path, route => route.fulfill({status:404}));
+  await page.goto(url);
+  const result = await page.evaluate(async () => {
+    const detail = await window.LandformDetail.request(window.LandformTransou,
+      {bounds:[3584,2304,4000,2400], pixels:832, imagery:true}, new AbortController().signal);
+    const ctx = detail.image.getContext("2d");
+    const alpha = x => ctx.getImageData(x, 50, 1, 1).data[3];
+    const checks = [detail.degraded, alpha(0), alpha(510), alpha(514), alpha(831)];
+    detail.close();
+    return checks;
+  });
+  assert.deepEqual(result, [true, 255, 255, 0, 0]);
+});
+
 test("missing detail imagery leaves the usable base aerial and adaptive LiDAR mesh", async t => {
   const page = await newPage(t, { width: 390, height: 844 });
   const gate = new TileGate();

@@ -53,46 +53,66 @@ window.LandformDetail = (() => {
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round((right - left) / pitch));
     canvas.height = Math.max(1, Math.round((bottom - top) / pitch));
-    const ctx = canvas.getContext("2d", {alpha:false});
+    const ctx = canvas.getContext("2d");
     // Join on integer source-pixel boundaries before resampling once. Scaling
     // each tile separately would blend its edges against the empty background.
     const sx = Math.floor(left / spacing), sy = Math.floor(top / spacing);
     const mosaic = document.createElement("canvas");
     mosaic.width = Math.ceil(right / spacing) - sx;
     mosaic.height = Math.ceil(bottom / spacing) - sy;
-    const source = mosaic.getContext("2d", {alpha:false});
+    const source = mosaic.getContext("2d");
     const jobs = [];
     for (let row = Math.floor(top / tileFeet); row < Math.ceil(bottom / tileFeet); row++) {
       for (let col = Math.floor(left / tileFeet); col < Math.ceil(right / tileFeet); col++) jobs.push([col, row]);
     }
-    const batch = new AbortController();
-    const tileSignal = AbortSignal.any([signal, batch.signal]);
-    let next = 0;
-    async function paintTiles() {
-      while (next < jobs.length) {
-        tileSignal.throwIfAborted();
-        const [col, row] = jobs[next++];
-        const path = "assets/transou-detail/" + spacing + "/" + col + "-" + row + ".jpg";
-        const bitmap = await createImageBitmap(await tileBlob(path, tileSignal));
-        try {
-          tileSignal.throwIfAborted();
-          source.drawImage(bitmap, col * tileSize - sx, row * tileSize - sy);
-        } finally {
-          bitmap.close();
-        }
+    // Each tile gets the best available pixels at exactly its geographic
+    // footprint. Never let a single missing tile erase its sharp neighbours.
+    let next = 0, painted = 0, degraded = false;
+    async function paint(col, row, step) {
+      const factor = step / spacing;
+      const i = Math.floor(col / factor), j = Math.floor(row / factor);
+      const path = "assets/transou-detail/" + step + "/" + i + "-" + j + ".jpg";
+      let tile;
+      try {
+        tile = await createImageBitmap(await tileBlob(path, signal));
+        signal.throwIfAborted();
+        // The last column/row may be clipped. Never stretch an incorrect tile.
+        if (tile.width !== Math.min(tileSize, dataset.width / step - i * tileSize)
+          || tile.height !== Math.min(tileSize, dataset.height / step - j * tileSize)) return false;
+        const x = col * tileSize, y = row * tileSize;
+        const w = Math.min(tileSize, dataset.width / spacing - x);
+        const h = Math.min(tileSize, dataset.height / spacing - y);
+        source.drawImage(tile, x / factor - i * tileSize, y / factor - j * tileSize,
+          w / factor, h / factor, x - sx, y - sy, w, h);
+        return true;
+      } catch {
+        signal.throwIfAborted();
+        return false;
+      } finally {
+        tile?.close();
       }
     }
-    try {
-      await Promise.all(Array.from({length: Math.min(4, jobs.length)}, paintTiles));
-    } catch (error) {
-      batch.abort();
-      throw error;
+    async function paintTiles() {
+      while (next < jobs.length) {
+        signal.throwIfAborted();
+        const [col, row] = jobs[next++];
+        if (await paint(col, row, spacing)) {
+          painted++;
+          continue;
+        }
+        degraded = true;
+        // Try one registered parent, then leave a transparent hole so the
+        // existing overview shows through. The tile workers stay bounded.
+        if (spacing < levels[0] && await paint(col, row, spacing * 2)) painted++;
+      }
     }
+    await Promise.all(Array.from({length: Math.min(4, jobs.length)}, paintTiles));
     signal.throwIfAborted();
+    if (!painted) return {bounds};
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(mosaic, left / spacing - sx, top / spacing - sy, (right - left) / spacing,
       (bottom - top) / spacing, 0, 0, canvas.width, canvas.height);
-    return {bounds, image:canvas, close() { canvas.width = canvas.height = 0; }};
+    return {bounds, image:canvas, degraded, close() { canvas.width = canvas.height = 0; }};
   }
 
   async function request(dataset, options, signal) {
@@ -128,6 +148,10 @@ window.LandformDetail = (() => {
       removeImage();
       owner = null;
       key = "";
+      if (svg.dataset.imagePitch) {
+        delete svg.dataset.imagePitch;
+        svg.dispatchEvent(new Event("aerialdetailchange"));
+      }
     }
     async function install(dataset, bounds, pixels, controller) {
       let frame;
@@ -150,6 +174,9 @@ window.LandformDetail = (() => {
         installedUrl = url;
         installed = image;
         layer.append(image);
+        svg.dataset.imagePitch = frame.degraded ? "mixed" :
+          String(Math.max((east - x) / drawing.width, (south - y) / drawing.height, dataset.detailSource.imagerySpacing));
+        svg.dispatchEvent(new Event("aerialdetailchange"));
       } catch {
         // The overview continues covering the complete map if its provider is unavailable.
       } finally {

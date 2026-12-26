@@ -605,6 +605,11 @@
       if (dataset.aerial) rows.push([dataset.aerialType, (dataset.aerialCredit || "Provider imagery") +
         (dataset.aerialDate ? " · " + dataset.aerialDate : "") +
         (dataset.aerialNativeSpacing ? " · " + dataset.aerialNativeSpacing + " m at source" : "")]);
+      if (dataset.aerial && dataset.imageryContributions?.length) {
+        const shares = dataset.imageryContributions.map(({date, percent}) => date + " · " + percent.toFixed(1) + "%");
+        rows.push(["Clear satellite coverage", dataset.imageryCoverage + " of the image frame"],
+          ["Pixels by acquisition", shares.join(" / ")]);
+      }
       return rows;
     }
     if (dataset.localImport) return [
@@ -963,9 +968,16 @@
       else if (aerialStatus === "unavailable") label = "Aerial imagery unavailable";
       else label = "Loading aerial imagery…";
     }
+    const pitch = (in3D ? canvas : map).dataset.imagePitch;
+    if (aerial && aerialStatus === "ready" && pitch) {
+      const kind = dataset?.aerialType === "Satellite imagery" ? "Satellite" : "Aerial";
+      if (pitch === "mixed") label = kind + " · Mixed detail";
+      else if (Number(pitch) > 0) label = kind + " · " + U.format(Number(pitch), "ft", 2) + "/px";
+    }
     const mode = byId("map-mode-label");
     if (mode.textContent !== label) mode.textContent = label;
-    byId("map-credit").textContent = dataset?.aerialCredit ?? terrain.aerialCredit;
+    const credit = dataset?.aerialCredit ?? terrain.aerialCredit;
+    if (byId("map-credit").textContent !== credit) byId("map-credit").textContent = credit;
     byId("map-credit").hidden = !aerial || aerialStatus !== "ready";
   }
 
@@ -1285,6 +1297,8 @@
     refreshLayerControls();
   });
   canvas.addEventListener("aerialstatuschange", refreshSurfaceLabel);
+  canvas.addEventListener("terraindetailchange", refreshSurfaceLabel);
+  map.addEventListener("aerialdetailchange", refreshSurfaceLabel);
   byId("exaggeration").addEventListener("change", updateTerrainView);
   byId("back-to-plan").addEventListener("click", () => {
     setTool("");

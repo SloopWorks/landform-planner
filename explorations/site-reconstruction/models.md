@@ -4,6 +4,10 @@ Research and proposed experiments, 26 December 2026. Prices below are public USD
 
 **Start with a local camera solve. Spend GPU time on the appearance of places people actually photographed.** For a showcase, prioritize a well-covered path and several viewpoints with sharp photos from both sides. Keep the original survey, independently checked camera positions and coverage mask in control of where a viewer can go. A convincing image cannot validate a location.
 
+## Local implementation
+
+The [lab training path](README.md#train-an-offline-gaussian-viewer) runs Brush after landmark checks and uses an offline renderer. This preview uses degree-zero color, one recorded component and a fixed training budget. It cannot reconstruct the back of a building from a single visible wall. Preserve a separate measured model for distances, collisions, clearance and ground contact. The alternatives below are research options.
+
 ## What to run
 
 | Stage | First choice | When to change it |

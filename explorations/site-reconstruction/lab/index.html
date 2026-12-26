@@ -373,21 +373,26 @@
       <div>
         <h1>Your site in 3D</h1>
         <p>
-          Drop overlapping photos or a short video. Locate five surveyed landmarks and two independent checks
-          to unlock the tabletop and first-person views.
+          Drop photos, a short video or a Quest capture ZIP. Locate five surveyed landmarks and two
+          independent checks to unlock the tabletop and first-person views.
         </p>
         <button id="demo">Try the synthetic garden</button>
         <details>
           <summary>How to record a site</summary>
           <p>
-            Walk a short arc with a fixed lens. Include ground and features at different heights. See each
-            surveyed mark from at least three positions. Keep independent checks inside the other marks. Use
-            one local survey frame in metres. A GPS tag alone cannot place a site.
+            For phone capture, walk a short arc with a fixed lens. Include ground and features at different
+            heights. See each surveyed mark from at least three positions. Keep independent checks inside the
+            other marks. Use one local survey frame in metres. A GPS tag alone cannot place a site.
+          </p>
+          <p>
+            For Quest 3 or 3S, use the separate camera app indoors. Take stationary views, removing the
+            headset before changing stations. Use only a clear, controlled space. Import the original ZIP.
+            Lens data and timestamps alone cannot place a camera on the site.
           </p>
           <p>
             For repeat visits,
-            <a href="/targets" target="_blank" rel="noopener">print these seven targets</a> and survey their
-            centers. Include the saved target JSON in your next batch.
+            <a href="/targets" target="_blank" rel="noopener">print these seven targets</a>
+            and survey their centers. Include the saved target JSON in your next batch.
           </p>
         </details>
       </div>
@@ -398,16 +403,16 @@
           height="650"
           aria-label="Illustration of overlapping camera views on a hillside"
         ></canvas>
-        <button id="pick">Choose photos or video</button>
+        <button id="pick">Choose media or Quest ZIP</button>
         <input
           hidden
           id="files"
           type="file"
-          accept=".json,.jpeg,.jpg,.png,.heic,.heif,.mp4,.mov,.m4v"
+          accept=".zip,.json,.jpeg,.jpg,.png,.heic,.heif,.mp4,.mov,.m4v"
           multiple
         />
         <small
-          >Drop JPEG, PNG, HEIC, MP4 or MOV files here with an optional target JSON. Up to 48 views or 24
+          >Drop images, MP4, MOV or a Quest ZIP here with an optional target JSON. Up to 48 views or 24
           seconds, under 384 MiB. Processing stays on this computer.</small
         >
       </div>
@@ -497,8 +502,15 @@
           Open the saved file in the standalone player on a phone or VR browser. It contains recognizable site
           detail.
         </p>
+        <div id="appearance" hidden>
+          <button id="render" class="main">Train &amp; save Gaussian viewer</button>
+          <p class="note">
+            Brush runs on this computer. Open the private HTML download in a WebGL 2 browser. The view can
+            reveal details outside the checked area. Use it for appearance only.
+          </p>
+        </div>
         <details>
-          <summary>Train a photographic model</summary>
+          <summary>Export photographic training data</summary>
           <p class="note">
             Private COLMAP archive with images, surveyed coordinates and poses. Includes areas beyond the
             checked footprint. Review before sharing.

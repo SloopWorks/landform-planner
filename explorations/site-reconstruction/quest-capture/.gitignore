@@ -1,0 +1,11 @@
+/build/
+/.gradle/
+*.jpg
+*.jpeg
+*.zip
+*.apk
+*.aab
+*.jks
+*.keystore
+*.log
+local.properties

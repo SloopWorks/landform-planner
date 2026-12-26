@@ -1,9 +1,12 @@
 """Single-user, loopback-only workbench. Run in the foreground. No project integration."""
 
+import argparse
 import base64
 import io
 import json
 import logging
+import os
+import subprocess
 from pathlib import Path
 from secrets import token_urlsafe
 from tempfile import TemporaryDirectory
@@ -21,6 +24,7 @@ from reconstruct import reconstruct
 from register import register, require
 from surface import surface
 from targets import locate, sheet
+from train import train
 
 ROOT = Path(__file__).resolve().parent
 HOST = "127.0.0.1"
@@ -62,6 +66,18 @@ def training_bundle(work, images, registration, spec, manifest, demo):
     # Trainer gets a centered transform. Keep the inverse offset in the private audit.
     center = np.mean([m["eus"] for m in spec["marks"] if m["role"] == "fit"], axis=0)
     model.transform(pycolmap.Sim3d(scale, pycolmap.Rotation3d(rotation), offset - center))
+    poses = []
+    for image in sorted(model.images.values(), key=lambda i: i.name):
+        pose = image.cam_from_world()
+        poses.append(
+            {
+                "name": image.name,
+                "eyeEUS": (image.projection_center() + center).tolist(),
+                "cameraToEUS": pose.rotation.matrix().T.tolist(),
+                "pixelK": image.camera.calibration_matrix().tolist(),
+                "radialK1": float(image.camera.params[3]),
+            }
+        )
     out = io.BytesIO()
     with ZipFile(out, "w") as archive, TemporaryDirectory() as scratch:
         model.write_binary(scratch)
@@ -80,6 +96,14 @@ def training_bundle(work, images, registration, spec, manifest, demo):
                     "fitHullEastSouth": hull.tolist(),
                     "observations": spec,
                     "frames": manifest,
+                    "cameraConvention": (
+                        "Recovered from images after registration. Camera axes right, down, forward. "
+                        "eyeEUS is in the supplied frame in metres. cameraToEUS is row-major. "
+                        "pixelK uses COLMAP pixel-edge coordinates on the prepared JPEG. "
+                        "Quest timestampNs is device time within one export. Static sensor calibration "
+                        "is supplied separately and has no site position."
+                    ),
+                    "recoveredCameras": poses,
                     "residuals": stats,
                     "scope": "Private training input. Includes views and points outside the checked footprint.",
                 },
@@ -94,7 +118,7 @@ def training_bundle(work, images, registration, spec, manifest, demo):
     )
 
 
-def create_app():
+def create_app(brush=None):
     app = Flask(__name__, static_folder=None)
     app.config.update(MAX_CONTENT_LENGTH=384 * 1024**2, MAX_FORM_PARTS=50)
     active = {}
@@ -183,6 +207,7 @@ def create_app():
                 "key": active["key"],
                 "frames": manifest,
                 "skipped": skipped,
+                "canTrain": brush is not None,
                 "spec": spec,
                 "detected": detected,
             }
@@ -215,7 +240,7 @@ def create_app():
         spec = request.get_json()
         if "model" not in j:
             with TemporaryDirectory(dir=j["temp"].name) as scratch:
-                j["model"] = reconstruct(j["images"], Path(scratch))
+                j["model"] = reconstruct(j["images"], Path(scratch), j["manifest"])
                 Path(scratch).rename(j["images"].parent / "work")
         sizes = {f["name"]: f["size"] for f in j["manifest"]}
         registration = register(spec, j["model"][0], sizes)
@@ -232,6 +257,33 @@ def create_app():
             j["images"].parent / "work", j["images"], *j["accepted"], j["manifest"], j["demo"]
         )
 
+    @app.post("/splats")
+    def splats():
+        # Only server-generated, checked data reaches the trainer. The client
+        # cannot supply an archive, executable, options, output path or URL.
+        if brush is None:
+            abort(404)
+        if request.args or request.stream.read(1):
+            abort(400)
+        j = job()
+        if "accepted" not in j:
+            abort(409)
+        try:
+            with TemporaryDirectory(dir=j["temp"].name) as folder:
+                src = Path(folder, "training.zip")
+                src.write_bytes(training().get_data())
+                output = Path(folder, "output")
+                train(src, output, brush, quiet=True)
+                return Response(
+                    (output / "view.html").read_bytes(),
+                    mimetype="application/octet-stream",
+                    headers={"Content-Disposition": "attachment; filename=private-splats.html"},
+                )
+        except (ValueError, RuntimeError, OSError, subprocess.SubprocessError):
+            return {
+                "error": "Local training failed. Check Brush, GPU support and free disk space. The point model is still available."
+            }, 422
+
     @app.post("/clear")
     def clear():
         job()["temp"].cleanup()
@@ -242,7 +294,17 @@ def create_app():
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--brush", type=Path, help="Enable local training with a trusted Brush v0.3.0 executable"
+    )
+    args = parser.parse_args()
+    if args.brush is not None:
+        args.brush = args.brush.resolve()
+        if not args.brush.is_file() or not os.access(args.brush, os.X_OK):
+            parser.error("Provide a local Brush executable.")
+    os.umask(0o077)
     print(f"Open http://{HOST}:{PORT} in a browser. Press Ctrl+C to stop.", flush=True)
     logging.getLogger("werkzeug").disabled = True
     cv2.setNumThreads(3)
-    create_app().run(host=HOST, port=PORT, threaded=False, use_reloader=False)
+    create_app(args.brush).run(host=HOST, port=PORT, threaded=False, use_reloader=False)

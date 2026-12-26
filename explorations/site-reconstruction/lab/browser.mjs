@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { readFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 const browser = await chromium.launch({ args: ["--enable-unsafe-swiftshader"] });
 const page = await browser.newPage({ viewport: { width: 1230, height: 800 } });
 const errors = [];
@@ -41,6 +42,51 @@ try {
   await page.locator("#solve").click();
   await player.locator("#table").waitFor({ timeout: 30000 });
   await shot("result");
+  if (process.env.TEST_BRUSH === "1") {
+    // Optional local GPU journey. The server chooses its executable at startup.
+    const saved = page.waitForEvent("download", { timeout: 1850000 });
+    await page.locator("#render").click();
+    const file = await saved;
+    assert.equal(file.suggestedFilename(), "private-splats.html");
+    const source = await file.path();
+    const html = await readFile(source, "utf8");
+    assert.ok(!/eyeEUS|timestampNs|addToTrainingCoordinates|observations/.test(html));
+    const viewer = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    viewer.on("pageerror", (e) => errors.push(e.message));
+    viewer.on("request", (r) => {
+      if (/^https?:/.test(r.url())) errors.push("Unexpected viewer network request");
+    });
+    // Playwright stores downloads under an extensionless ID. Use the actual HTML extension.
+    const { mkdtemp, rm } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = await mkdtemp(join(tmpdir(), "synthetic-viewer-"));
+    try {
+      const target = join(dir, "synthetic.html");
+      await file.saveAs(target);
+      await viewer.goto(pathToFileURL(target).href);
+      await viewer.locator("#loading").waitFor({ state: "hidden" });
+      assert.equal(await viewer.evaluate(() => document.documentElement.scrollWidth), 390);
+      assert.ok(await viewer.locator("#compare").isHidden());
+      const visible = await viewer.locator("canvas").evaluate((canvas) => {
+        const gl = canvas.getContext("webgl2");
+        const rgb = new Uint8Array(64 * 64 * 4);
+        gl.readPixels(50, 60, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, rgb);
+        return gl.getError() === 0 && rgb.filter((x, i) => i % 4 === 0 && x > 24).length > 500;
+      });
+      assert.ok(visible);
+      await viewer.locator("#fit").click();
+      await viewer.locator("#dots").click();
+      await viewer.locator("#step").press("End");
+      await viewer.locator("#reset").click();
+      await viewer.locator("#info").click();
+      await viewer.locator("#exit").click();
+      console.log("Local Brush training, download and offline phone-sized viewer passed");
+    } finally {
+      await viewer.close();
+      await rm(dir, { force: true, recursive: true });
+    }
+  }
   const dl = page.waitForEvent("download");
   await page.locator("#save").click();
   const buffer = await readFile(await (await dl).path());

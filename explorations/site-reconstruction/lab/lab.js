@@ -182,6 +182,7 @@ async function loadFrame() {
     batch.frames.length +
     " · File " +
     f.source +
+    (f.quest ? " · Quest " + f.quest.eye + " · " + f.quest.timestampNs + " ns (device)" : "") +
     (f.pts == null ? "" : " · " + f.seconds.toFixed(3) + " s (PTS " + f.pts + " × " + f.timeBase + ")");
   choose(selected);
 }
@@ -276,7 +277,9 @@ function start(files) {
       ? "The lab detected printed targets in the synthetic photos. Edit a check to test rejection or build the garden now."
       : "Check detected dots or click each target in three views from different angles. Enter surveyed metres. Use A–E to fit and F–G to check.";
     const tags = batch.frames.filter((f) => f.tag).length;
+    const headset = batch.frames.filter((f) => f.quest).length;
     $("evidence").textContent =
+      (headset ? headset + " Quest views. Lens metadata and device time are local to the capture. " : "") +
       batch.skipped +
       " near duplicates skipped. " +
       tags +
@@ -339,6 +342,7 @@ $("solve").onclick = () =>
       ]);
     for (const mark of report.errors)
       row("residuals", [mark.id, ...mark.delta.map((v) => v.toFixed(3)), mark.px.toFixed(1)]);
+    $("appearance").hidden = !batch.canTrain;
     show("result");
     $("viewer").onload = () => $("viewer").contentWindow.postMessage(view, location.origin);
     $("viewer").src = "/player.html";
@@ -356,6 +360,10 @@ $("save").onclick = () =>
 $("train").onclick = () =>
   task("Packaging the private training set…", async () => {
     download(await (await post("/training")).blob(), "private-training.zip");
+  });
+$("render").onclick = () =>
+  task("Training Gaussian splats locally. This can take several minutes. Keep this tab open…", async () => {
+    download(await (await post("/splats")).blob(), "private-splats.html");
   });
 $("back").onclick = () => {
   view = null;

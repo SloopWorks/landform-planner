@@ -50,17 +50,21 @@ def _map(images: Path, work: Path, groups: dict):
     return colmap.incremental_mapping(database, images, models, options)
 
 
-def reconstruct(images: Path, work: Path) -> tuple[dict, np.ndarray, np.ndarray]:
+def reconstruct(images: Path, work: Path, manifest=()) -> tuple[dict, np.ndarray, np.ndarray]:
     """Return cameras by filename, relative XYZ, and corresponding uint8 RGB.
 
     Pass a fresh empty private work directory per job. R @ xyz + t maps into
     OpenCV camera space (right, down, forward). No site coordinates or scale
     are implied. Callers must independently locate and validate each solution.
     """
+    # A headset export never shares a lens solve with phone frames, even at equal sizes.
+    # Solve each recording independently for intrinsics. The sensor array and the
+    # exported JPEG may have different crops, stabilization or rectification.
+    lens = {f["name"]: f["source"] for f in manifest if "quest" in f}
     groups = defaultdict(list)
     for path in sorted(images.iterdir()):
         with Image.open(path) as image:
-            groups[image.size].append(path.name)
+            groups[image.size, lens.get(path.name)].append(path.name)
     count = sum(map(len, groups.values()))
     if count < 5:
         raise ValueError("Provide at least five overlapping views from distinct positions.")

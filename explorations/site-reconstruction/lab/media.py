@@ -10,6 +10,8 @@ import numpy as np
 from PIL import Image, ImageOps
 from pillow_heif import register_heif_opener
 
+from headset import quest_frames
+
 
 def require(condition, message):
     if not condition:
@@ -44,7 +46,7 @@ def still(stream):
     with Image.open(stream, formats=["JPEG", "PNG", "HEIF"]) as image:
         require(image.width * image.height <= 55_000_000, "Use stills of at most 55 megapixels.")
         gps = image.getexif().get_ifd(34853)
-        yield ImageOps.exif_transpose(image).convert("RGB"), {"tag": 2 in gps and 4 in gps}
+        yield (ImageOps.exif_transpose(image).convert("RGB"), {"tag": 2 in gps and 4 in gps})
 
 
 def prepare(files, directory: Path):
@@ -54,7 +56,8 @@ def prepare(files, directory: Path):
     for number, item in enumerate(files, start=1):
         suffix = Path(item.filename).suffix.lower()
         decode = movie if suffix in (".mov", ".m4v", ".mp4") else still
-        for image, meta in decode(item.stream):
+        frames = quest_frames(item.stream, MAX_VIEWS) if suffix == ".zip" else decode(item.stream)
+        for image, meta in frames:
             image.thumbnail((MAX_EDGE, MAX_EDGE), Image.Resampling.LANCZOS)
             require(min(image.size) >= 200, "Use frames with at least 200 px on the short side.")
             thumb = np.asarray(image.resize((48, 32)).convert("L"), dtype=np.int16)

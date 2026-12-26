@@ -1,1 +1,13 @@
 __pycache__/
+*.ply
+*.jpg
+*.jpeg
+*.heic
+*.heif
+*.mp4
+*.mov
+*.m4v
+*.db
+*.bin
+private-*
+view.html

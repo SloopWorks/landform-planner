@@ -1,0 +1,7848 @@
+{
+  "CmC2": {
+    "key": "2433478",
+    "components": [
+      {
+        "key": "28120319",
+        "name": "Clifford",
+        "share": 90,
+        "hsg": "B",
+        "drainage": "Well drained",
+        "waterTableCm": null,
+        "horizons": [
+          {
+            "name": "Ap",
+            "topCm": 0,
+            "bottomCm": 15,
+            "texture": "Sandy clay loam",
+            "ksat": 9,
+            "sandPct": 55.4,
+            "siltPct": 17.6,
+            "clayPct": 27,
+            "fragmentsPct": 10,
+            "omPct": 0.75,
+            "ph": 5.5,
+            "bulkDensity": 1.4,
+            "awc": 0.14,
+            "fieldCapacityPct": 22.3,
+            "wiltingPointPct": 15.1,
+            "saturationPct": 40,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                18,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                19
+              ],
+              "omPct": [
+                0.5,
+                1
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.13,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                16.7,
+                27.9
+              ],
+              "wiltingPointPct": [
+                9.1,
+                21.8
+              ],
+              "saturationPct": [
+                33,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Bt",
+            "topCm": 15,
+            "bottomCm": 132,
+            "texture": "Clay",
+            "ksat": 9,
+            "sandPct": 37,
+            "siltPct": 10.5,
+            "clayPct": 52.5,
+            "fragmentsPct": 5,
+            "omPct": 0.25,
+            "ph": 5.6,
+            "bulkDensity": 1.4,
+            "awc": 0.14,
+            "fieldCapacityPct": 37.4,
+            "wiltingPointPct": 27.2,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                35,
+                70
+              ],
+              "fragmentsPct": [
+                0,
+                9
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.13,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                26.2,
+                42.2
+              ],
+              "wiltingPointPct": [
+                17.2,
+                38.3
+              ],
+              "saturationPct": [
+                37,
+                48
+              ]
+            }
+          },
+          {
+            "name": "BC",
+            "topCm": 132,
+            "bottomCm": 203,
+            "texture": "Clay loam",
+            "ksat": 9,
+            "sandPct": 44,
+            "siltPct": 26,
+            "clayPct": 30,
+            "fragmentsPct": 5,
+            "omPct": 0.25,
+            "ph": 4.8,
+            "bulkDensity": 1.4,
+            "awc": 0.14,
+            "fieldCapacityPct": 30.1,
+            "wiltingPointPct": 17,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                18,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                11
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                5.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.13,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                23.4,
+                33.6
+              ],
+              "wiltingPointPct": [
+                9.4,
+                21.2
+              ],
+              "saturationPct": [
+                37,
+                48
+              ]
+            }
+          }
+        ],
+        "restrictions": []
+      },
+      {
+        "key": "28120317",
+        "name": "Westfield",
+        "share": 4,
+        "hsg": "B",
+        "drainage": "Well drained",
+        "waterTableCm": null,
+        "horizons": [
+          {
+            "name": "Ap",
+            "topCm": 0,
+            "bottomCm": 23,
+            "texture": "Gravelly sandy clay loam",
+            "ksat": 9,
+            "sandPct": 59.9,
+            "siltPct": 18.1,
+            "clayPct": 22,
+            "fragmentsPct": 20,
+            "omPct": 1,
+            "ph": 6,
+            "bulkDensity": 1.4,
+            "awc": 0.15,
+            "fieldCapacityPct": 18.4,
+            "wiltingPointPct": 11.4,
+            "saturationPct": 35,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                12,
+                34
+              ],
+              "fragmentsPct": [
+                0,
+                82
+              ],
+              "omPct": [
+                1,
+                2
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.11,
+                0.17
+              ],
+              "fieldCapacityPct": [
+                3.3,
+                28.3
+              ],
+              "wiltingPointPct": [
+                1.5,
+                22.4
+              ],
+              "saturationPct": [
+                7,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Bt",
+            "topCm": 23,
+            "bottomCm": 71,
+            "texture": "Clay",
+            "ksat": 9,
+            "sandPct": 23.5,
+            "siltPct": 29.5,
+            "clayPct": 47,
+            "fragmentsPct": 10,
+            "omPct": 0.25,
+            "ph": 5.5,
+            "bulkDensity": 1.35,
+            "awc": 0.09,
+            "fieldCapacityPct": 35.5,
+            "wiltingPointPct": 22.8,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                35,
+                60
+              ],
+              "fragmentsPct": [
+                0,
+                82
+              ],
+              "omPct": [
+                0.25,
+                1
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.08,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                5.2,
+                41.7
+              ],
+              "wiltingPointPct": [
+                3.4,
+                33
+              ],
+              "saturationPct": [
+                7,
+                48
+              ]
+            }
+          },
+          {
+            "name": "BC",
+            "topCm": 71,
+            "bottomCm": 89,
+            "texture": "Gravelly sandy clay loam",
+            "ksat": 9,
+            "sandPct": 53.9,
+            "siltPct": 17.1,
+            "clayPct": 29,
+            "fragmentsPct": 15,
+            "omPct": 0.25,
+            "ph": 5.5,
+            "bulkDensity": 1.45,
+            "awc": 0.14,
+            "fieldCapacityPct": 21.7,
+            "wiltingPointPct": 15.3,
+            "saturationPct": 36,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                15,
+                34
+              ],
+              "fragmentsPct": [
+                0,
+                82
+              ],
+              "omPct": [
+                0.1,
+                0.5
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.08,
+                0.21
+              ],
+              "fieldCapacityPct": [
+                3.4,
+                27.6
+              ],
+              "wiltingPointPct": [
+                1.7,
+                21.3
+              ],
+              "saturationPct": [
+                7,
+                48
+              ]
+            }
+          },
+          {
+            "name": "C",
+            "topCm": 89,
+            "bottomCm": 122,
+            "texture": "Gravelly loam",
+            "ksat": 18,
+            "sandPct": 50,
+            "siltPct": 32,
+            "clayPct": 18,
+            "fragmentsPct": 20,
+            "omPct": 0.25,
+            "ph": 5.5,
+            "bulkDensity": 1.45,
+            "awc": 0.15,
+            "fieldCapacityPct": 21.2,
+            "wiltingPointPct": 8.6,
+            "saturationPct": 34,
+            "ranges": {
+              "ksat": [
+                4,
+                42
+              ],
+              "clayPct": [
+                12,
+                34
+              ],
+              "fragmentsPct": [
+                0,
+                82
+              ],
+              "omPct": [
+                0.1,
+                0.5
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.35,
+                1.6
+              ],
+              "awc": [
+                0.1,
+                0.16
+              ],
+              "fieldCapacityPct": [
+                4.1,
+                33.1
+              ],
+              "wiltingPointPct": [
+                1.3,
+                20.3
+              ],
+              "saturationPct": [
+                7,
+                46
+              ]
+            }
+          },
+          {
+            "name": "Cr",
+            "topCm": 122,
+            "bottomCm": 203,
+            "texture": "Weathered bedrock",
+            "ksat": 0.03,
+            "sandPct": null,
+            "siltPct": null,
+            "clayPct": null,
+            "fragmentsPct": null,
+            "omPct": null,
+            "ph": null,
+            "bulkDensity": null,
+            "awc": 0.01,
+            "fieldCapacityPct": null,
+            "wiltingPointPct": null,
+            "saturationPct": null,
+            "ranges": {
+              "ksat": [
+                0.01,
+                0.06
+              ],
+              "awc": [
+                0,
+                0.01
+              ]
+            }
+          }
+        ],
+        "restrictions": [
+          {
+            "kind": "Paralithic bedrock",
+            "depthCm": 122,
+            "lowCm": 102,
+            "highCm": 152
+          }
+        ]
+      },
+      {
+        "key": "28120318",
+        "name": "Woolwine",
+        "share": 1,
+        "hsg": "B",
+        "drainage": "Well drained",
+        "waterTableCm": null,
+        "horizons": [
+          {
+            "name": "Ap",
+            "topCm": 0,
+            "bottomCm": 20,
+            "texture": "Gravelly sandy clay loam",
+            "ksat": 9,
+            "sandPct": 59.9,
+            "siltPct": 18.1,
+            "clayPct": 22,
+            "fragmentsPct": 20,
+            "omPct": 1,
+            "ph": 6,
+            "bulkDensity": 1.4,
+            "awc": 0.15,
+            "fieldCapacityPct": 18.4,
+            "wiltingPointPct": 11.4,
+            "saturationPct": 35,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                12,
+                34
+              ],
+              "fragmentsPct": [
+                0,
+                82
+              ],
+              "omPct": [
+                1,
+                2
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.11,
+                0.17
+              ],
+              "fieldCapacityPct": [
+                3.3,
+                28.3
+              ],
+              "wiltingPointPct": [
+                1.5,
+                22.4
+              ],
+              "saturationPct": [
+                7,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Bt",
+            "topCm": 20,
+            "bottomCm": 76,
+            "texture": "Gravelly clay",
+            "ksat": 9,
+            "sandPct": 26.9,
+            "siltPct": 29.1,
+            "clayPct": 44,
+            "fragmentsPct": 15,
+            "omPct": 0.25,
+            "ph": 5,
+            "bulkDensity": 1.35,
+            "awc": 0.09,
+            "fieldCapacityPct": 33,
+            "wiltingPointPct": 20.2,
+            "saturationPct": 39,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                35,
+                60
+              ],
+              "fragmentsPct": [
+                0,
+                82
+              ],
+              "omPct": [
+                0.1,
+                1
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.08,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                5.2,
+                41.7
+              ],
+              "wiltingPointPct": [
+                3.4,
+                33
+              ],
+              "saturationPct": [
+                7,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Cr",
+            "topCm": 76,
+            "bottomCm": 203,
+            "texture": "Weathered bedrock",
+            "ksat": 0.03,
+            "sandPct": null,
+            "siltPct": null,
+            "clayPct": null,
+            "fragmentsPct": null,
+            "omPct": null,
+            "ph": null,
+            "bulkDensity": null,
+            "awc": 0.01,
+            "fieldCapacityPct": null,
+            "wiltingPointPct": null,
+            "saturationPct": null,
+            "ranges": {
+              "ksat": [
+                0.01,
+                0.06
+              ],
+              "awc": [
+                0,
+                0.01
+              ]
+            }
+          }
+        ],
+        "restrictions": [
+          {
+            "kind": "Paralithic bedrock",
+            "depthCm": 76,
+            "lowCm": 51,
+            "highCm": 102
+          }
+        ]
+      }
+    ]
+  },
+  "ClD": {
+    "key": "2433480",
+    "components": [
+      {
+        "key": "28120320",
+        "name": "Clifford",
+        "share": 85,
+        "hsg": "A",
+        "drainage": "Well drained",
+        "waterTableCm": null,
+        "horizons": [
+          {
+            "name": "Ap",
+            "topCm": 0,
+            "bottomCm": 15,
+            "texture": "Sandy loam",
+            "ksat": 28,
+            "sandPct": 67.9,
+            "siltPct": 19.6,
+            "clayPct": 12.5,
+            "fragmentsPct": 13,
+            "omPct": 1,
+            "ph": 4.5,
+            "bulkDensity": 1.4,
+            "awc": 0.13,
+            "fieldCapacityPct": 16,
+            "wiltingPointPct": 7.5,
+            "saturationPct": 38,
+            "ranges": {
+              "ksat": [
+                14,
+                42
+              ],
+              "clayPct": [
+                5,
+                25
+              ],
+              "fragmentsPct": [
+                0,
+                23
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                4.2,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.12,
+                0.14
+              ],
+              "fieldCapacityPct": [
+                9.5,
+                25.1
+              ],
+              "wiltingPointPct": [
+                2.8,
+                17.2
+              ],
+              "saturationPct": [
+                31,
+                48
+              ]
+            }
+          },
+          {
+            "name": "BA",
+            "topCm": 15,
+            "bottomCm": 25,
+            "texture": "Sandy loam",
+            "ksat": 14,
+            "sandPct": 55.1,
+            "siltPct": 26.9,
+            "clayPct": 18,
+            "fragmentsPct": 5,
+            "omPct": 0.5,
+            "ph": 4.9,
+            "bulkDensity": 1.4,
+            "awc": 0.14,
+            "fieldCapacityPct": 19.6,
+            "wiltingPointPct": 10.7,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                28
+              ],
+              "clayPct": [
+                15,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                9
+              ],
+              "omPct": [
+                0.25,
+                1
+              ],
+              "ph": [
+                4.5,
+                5.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.13,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                17.1,
+                27.9
+              ],
+              "wiltingPointPct": [
+                8.3,
+                21.8
+              ],
+              "saturationPct": [
+                37,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Bt",
+            "topCm": 25,
+            "bottomCm": 119,
+            "texture": "Clay",
+            "ksat": 12,
+            "sandPct": 37,
+            "siltPct": 10.5,
+            "clayPct": 52.5,
+            "fragmentsPct": 5,
+            "omPct": 0.25,
+            "ph": 5,
+            "bulkDensity": 1.4,
+            "awc": 0.14,
+            "fieldCapacityPct": 37.4,
+            "wiltingPointPct": 27.2,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                35,
+                70
+              ],
+              "fragmentsPct": [
+                0,
+                9
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                5.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.13,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                26.2,
+                42.2
+              ],
+              "wiltingPointPct": [
+                17.2,
+                38.3
+              ],
+              "saturationPct": [
+                37,
+                48
+              ]
+            }
+          },
+          {
+            "name": "BC",
+            "topCm": 119,
+            "bottomCm": 145,
+            "texture": "Clay loam",
+            "ksat": 6,
+            "sandPct": 44,
+            "siltPct": 26,
+            "clayPct": 30,
+            "fragmentsPct": 5,
+            "omPct": 0.25,
+            "ph": 4.5,
+            "bulkDensity": 1.4,
+            "awc": 0.14,
+            "fieldCapacityPct": 30.1,
+            "wiltingPointPct": 17,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                18,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                11
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                5.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.13,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                23.4,
+                33.6
+              ],
+              "wiltingPointPct": [
+                9.4,
+                21.2
+              ],
+              "saturationPct": [
+                37,
+                48
+              ]
+            }
+          },
+          {
+            "name": "CB",
+            "topCm": 145,
+            "bottomCm": 203,
+            "texture": "Loam",
+            "ksat": 9,
+            "sandPct": 50,
+            "siltPct": 32.5,
+            "clayPct": 17.5,
+            "fragmentsPct": 10,
+            "omPct": 0.25,
+            "ph": 4.5,
+            "bulkDensity": 1.35,
+            "awc": 0.12,
+            "fieldCapacityPct": 23,
+            "wiltingPointPct": 8.8,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                42
+              ],
+              "clayPct": [
+                10,
+                25
+              ],
+              "fragmentsPct": [
+                0,
+                19
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                5.5
+              ],
+              "bulkDensity": [
+                1.2,
+                1.5
+              ],
+              "awc": [
+                0.08,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                16.8,
+                29.1
+              ],
+              "wiltingPointPct": [
+                4.4,
+                14.1
+              ],
+              "saturationPct": [
+                33,
+                52
+              ]
+            }
+          }
+        ],
+        "restrictions": []
+      }
+    ]
+  },
+  "ClB": {
+    "key": "2433507",
+    "components": [
+      {
+        "key": "28120322",
+        "name": "Clifford",
+        "share": 90,
+        "hsg": "A",
+        "drainage": "Well drained",
+        "waterTableCm": null,
+        "horizons": [
+          {
+            "name": "Ap",
+            "topCm": 0,
+            "bottomCm": 15,
+            "texture": "Sandy loam",
+            "ksat": 28,
+            "sandPct": 67.9,
+            "siltPct": 19.6,
+            "clayPct": 12.5,
+            "fragmentsPct": 13,
+            "omPct": 1,
+            "ph": 4.5,
+            "bulkDensity": 1.4,
+            "awc": 0.13,
+            "fieldCapacityPct": 16,
+            "wiltingPointPct": 7.5,
+            "saturationPct": 38,
+            "ranges": {
+              "ksat": [
+                14,
+                42
+              ],
+              "clayPct": [
+                5,
+                25
+              ],
+              "fragmentsPct": [
+                0,
+                23
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                4.2,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.12,
+                0.14
+              ],
+              "fieldCapacityPct": [
+                9.5,
+                25.1
+              ],
+              "wiltingPointPct": [
+                2.8,
+                17.2
+              ],
+              "saturationPct": [
+                31,
+                48
+              ]
+            }
+          },
+          {
+            "name": "BA",
+            "topCm": 15,
+            "bottomCm": 25,
+            "texture": "Sandy loam",
+            "ksat": 14,
+            "sandPct": 55.1,
+            "siltPct": 26.9,
+            "clayPct": 18,
+            "fragmentsPct": 5,
+            "omPct": 0.5,
+            "ph": 4.9,
+            "bulkDensity": 1.4,
+            "awc": 0.14,
+            "fieldCapacityPct": 19.6,
+            "wiltingPointPct": 10.7,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                28
+              ],
+              "clayPct": [
+                15,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                9
+              ],
+              "omPct": [
+                0.25,
+                1
+              ],
+              "ph": [
+                4.5,
+                5.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.13,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                17.1,
+                27.9
+              ],
+              "wiltingPointPct": [
+                8.3,
+                21.8
+              ],
+              "saturationPct": [
+                37,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Bt",
+            "topCm": 25,
+            "bottomCm": 119,
+            "texture": "Clay",
+            "ksat": 12,
+            "sandPct": 37,
+            "siltPct": 10.5,
+            "clayPct": 52.5,
+            "fragmentsPct": 5,
+            "omPct": 0.25,
+            "ph": 5,
+            "bulkDensity": 1.4,
+            "awc": 0.14,
+            "fieldCapacityPct": 37.4,
+            "wiltingPointPct": 27.2,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                35,
+                70
+              ],
+              "fragmentsPct": [
+                0,
+                9
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                5.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.13,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                26.2,
+                42.2
+              ],
+              "wiltingPointPct": [
+                17.2,
+                38.3
+              ],
+              "saturationPct": [
+                37,
+                48
+              ]
+            }
+          },
+          {
+            "name": "BC",
+            "topCm": 119,
+            "bottomCm": 145,
+            "texture": "Clay loam",
+            "ksat": 6,
+            "sandPct": 44,
+            "siltPct": 26,
+            "clayPct": 30,
+            "fragmentsPct": 5,
+            "omPct": 0.25,
+            "ph": 4.5,
+            "bulkDensity": 1.4,
+            "awc": 0.14,
+            "fieldCapacityPct": 30.1,
+            "wiltingPointPct": 17,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                18,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                11
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                5.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.13,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                23.4,
+                33.6
+              ],
+              "wiltingPointPct": [
+                9.4,
+                21.2
+              ],
+              "saturationPct": [
+                37,
+                48
+              ]
+            }
+          },
+          {
+            "name": "CB",
+            "topCm": 145,
+            "bottomCm": 203,
+            "texture": "Loam",
+            "ksat": 9,
+            "sandPct": 50,
+            "siltPct": 32.5,
+            "clayPct": 17.5,
+            "fragmentsPct": 10,
+            "omPct": 0.25,
+            "ph": 4.5,
+            "bulkDensity": 1.35,
+            "awc": 0.12,
+            "fieldCapacityPct": 23,
+            "wiltingPointPct": 8.8,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                42
+              ],
+              "clayPct": [
+                10,
+                25
+              ],
+              "fragmentsPct": [
+                0,
+                19
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                5.5
+              ],
+              "bulkDensity": [
+                1.2,
+                1.5
+              ],
+              "awc": [
+                0.08,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                16.8,
+                29.1
+              ],
+              "wiltingPointPct": [
+                4.4,
+                14.1
+              ],
+              "saturationPct": [
+                33,
+                52
+              ]
+            }
+          }
+        ],
+        "restrictions": []
+      },
+      {
+        "key": "28120321",
+        "name": "Westfield",
+        "share": 3,
+        "hsg": "B",
+        "drainage": "Well drained",
+        "waterTableCm": null,
+        "horizons": [
+          {
+            "name": "Ap",
+            "topCm": 0,
+            "bottomCm": 15,
+            "texture": "Sandy loam",
+            "ksat": 28,
+            "sandPct": 67.9,
+            "siltPct": 19.6,
+            "clayPct": 12.5,
+            "fragmentsPct": 13,
+            "omPct": 1,
+            "ph": 4.8,
+            "bulkDensity": 1.4,
+            "awc": 0.13,
+            "fieldCapacityPct": 16,
+            "wiltingPointPct": 7.5,
+            "saturationPct": 38,
+            "ranges": {
+              "ksat": [
+                14,
+                42
+              ],
+              "clayPct": [
+                5,
+                25
+              ],
+              "fragmentsPct": [
+                0,
+                23
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.12,
+                0.14
+              ],
+              "fieldCapacityPct": [
+                9.5,
+                25.1
+              ],
+              "wiltingPointPct": [
+                2.8,
+                17.2
+              ],
+              "saturationPct": [
+                31,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Bt",
+            "topCm": 15,
+            "bottomCm": 71,
+            "texture": "Clay",
+            "ksat": 9,
+            "sandPct": 23.5,
+            "siltPct": 29.5,
+            "clayPct": 47,
+            "fragmentsPct": 10,
+            "omPct": 0.25,
+            "ph": 5.5,
+            "bulkDensity": 1.35,
+            "awc": 0.09,
+            "fieldCapacityPct": 35.5,
+            "wiltingPointPct": 22.8,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                35,
+                60
+              ],
+              "fragmentsPct": [
+                0,
+                82
+              ],
+              "omPct": [
+                0.25,
+                1
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.08,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                5.2,
+                41.7
+              ],
+              "wiltingPointPct": [
+                3.4,
+                33
+              ],
+              "saturationPct": [
+                7,
+                48
+              ]
+            }
+          },
+          {
+            "name": "BC",
+            "topCm": 71,
+            "bottomCm": 89,
+            "texture": "Gravelly sandy clay loam",
+            "ksat": 9,
+            "sandPct": 53.9,
+            "siltPct": 17.1,
+            "clayPct": 29,
+            "fragmentsPct": 15,
+            "omPct": 0.25,
+            "ph": 5.5,
+            "bulkDensity": 1.45,
+            "awc": 0.14,
+            "fieldCapacityPct": 21.7,
+            "wiltingPointPct": 15.3,
+            "saturationPct": 36,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                15,
+                34
+              ],
+              "fragmentsPct": [
+                0,
+                82
+              ],
+              "omPct": [
+                0.1,
+                0.5
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.08,
+                0.21
+              ],
+              "fieldCapacityPct": [
+                3.4,
+                27.6
+              ],
+              "wiltingPointPct": [
+                1.7,
+                21.3
+              ],
+              "saturationPct": [
+                7,
+                48
+              ]
+            }
+          },
+          {
+            "name": "C",
+            "topCm": 89,
+            "bottomCm": 122,
+            "texture": "Gravelly loam",
+            "ksat": 18,
+            "sandPct": 50,
+            "siltPct": 32,
+            "clayPct": 18,
+            "fragmentsPct": 20,
+            "omPct": 0.25,
+            "ph": 5.5,
+            "bulkDensity": 1.45,
+            "awc": 0.15,
+            "fieldCapacityPct": 21.2,
+            "wiltingPointPct": 8.6,
+            "saturationPct": 34,
+            "ranges": {
+              "ksat": [
+                4,
+                42
+              ],
+              "clayPct": [
+                12,
+                34
+              ],
+              "fragmentsPct": [
+                0,
+                82
+              ],
+              "omPct": [
+                0.1,
+                0.5
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.35,
+                1.6
+              ],
+              "awc": [
+                0.1,
+                0.16
+              ],
+              "fieldCapacityPct": [
+                4.1,
+                33.1
+              ],
+              "wiltingPointPct": [
+                1.3,
+                20.3
+              ],
+              "saturationPct": [
+                7,
+                46
+              ]
+            }
+          },
+          {
+            "name": "Cr",
+            "topCm": 122,
+            "bottomCm": 203,
+            "texture": "Weathered bedrock",
+            "ksat": 0.03,
+            "sandPct": null,
+            "siltPct": null,
+            "clayPct": null,
+            "fragmentsPct": null,
+            "omPct": null,
+            "ph": null,
+            "bulkDensity": null,
+            "awc": 0.01,
+            "fieldCapacityPct": null,
+            "wiltingPointPct": null,
+            "saturationPct": null,
+            "ranges": {
+              "ksat": [
+                0.01,
+                0.06
+              ],
+              "awc": [
+                0,
+                0.01
+              ]
+            }
+          }
+        ],
+        "restrictions": [
+          {
+            "kind": "Paralithic bedrock",
+            "depthCm": 122,
+            "lowCm": 102,
+            "highCm": 152
+          }
+        ]
+      }
+    ]
+  },
+  "ClC": {
+    "key": "2433512",
+    "components": [
+      {
+        "key": "28120325",
+        "name": "Clifford",
+        "share": 90,
+        "hsg": "A",
+        "drainage": "Well drained",
+        "waterTableCm": null,
+        "horizons": [
+          {
+            "name": "Ap",
+            "topCm": 0,
+            "bottomCm": 15,
+            "texture": "Sandy loam",
+            "ksat": 28,
+            "sandPct": 67.9,
+            "siltPct": 19.6,
+            "clayPct": 12.5,
+            "fragmentsPct": 13,
+            "omPct": 1,
+            "ph": 4.5,
+            "bulkDensity": 1.4,
+            "awc": 0.13,
+            "fieldCapacityPct": 16,
+            "wiltingPointPct": 7.5,
+            "saturationPct": 38,
+            "ranges": {
+              "ksat": [
+                14,
+                42
+              ],
+              "clayPct": [
+                5,
+                25
+              ],
+              "fragmentsPct": [
+                0,
+                23
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                4.2,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.12,
+                0.14
+              ],
+              "fieldCapacityPct": [
+                9.5,
+                25.1
+              ],
+              "wiltingPointPct": [
+                2.8,
+                17.2
+              ],
+              "saturationPct": [
+                31,
+                48
+              ]
+            }
+          },
+          {
+            "name": "BA",
+            "topCm": 15,
+            "bottomCm": 25,
+            "texture": "Sandy loam",
+            "ksat": 14,
+            "sandPct": 55.1,
+            "siltPct": 26.9,
+            "clayPct": 18,
+            "fragmentsPct": 5,
+            "omPct": 0.5,
+            "ph": 4.9,
+            "bulkDensity": 1.4,
+            "awc": 0.14,
+            "fieldCapacityPct": 19.6,
+            "wiltingPointPct": 10.7,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                28
+              ],
+              "clayPct": [
+                15,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                9
+              ],
+              "omPct": [
+                0.25,
+                1
+              ],
+              "ph": [
+                4.5,
+                5.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.13,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                17.1,
+                27.9
+              ],
+              "wiltingPointPct": [
+                8.3,
+                21.8
+              ],
+              "saturationPct": [
+                37,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Bt",
+            "topCm": 25,
+            "bottomCm": 119,
+            "texture": "Clay",
+            "ksat": 12,
+            "sandPct": 37,
+            "siltPct": 10.5,
+            "clayPct": 52.5,
+            "fragmentsPct": 5,
+            "omPct": 0.25,
+            "ph": 5,
+            "bulkDensity": 1.4,
+            "awc": 0.14,
+            "fieldCapacityPct": 37.4,
+            "wiltingPointPct": 27.2,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                35,
+                70
+              ],
+              "fragmentsPct": [
+                0,
+                9
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                5.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.13,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                26.2,
+                42.2
+              ],
+              "wiltingPointPct": [
+                17.2,
+                38.3
+              ],
+              "saturationPct": [
+                37,
+                48
+              ]
+            }
+          },
+          {
+            "name": "BC",
+            "topCm": 119,
+            "bottomCm": 145,
+            "texture": "Clay loam",
+            "ksat": 6,
+            "sandPct": 44,
+            "siltPct": 26,
+            "clayPct": 30,
+            "fragmentsPct": 5,
+            "omPct": 0.25,
+            "ph": 4.5,
+            "bulkDensity": 1.4,
+            "awc": 0.14,
+            "fieldCapacityPct": 30.1,
+            "wiltingPointPct": 17,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                18,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                11
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                5.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.13,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                23.4,
+                33.6
+              ],
+              "wiltingPointPct": [
+                9.4,
+                21.2
+              ],
+              "saturationPct": [
+                37,
+                48
+              ]
+            }
+          },
+          {
+            "name": "CB",
+            "topCm": 145,
+            "bottomCm": 203,
+            "texture": "Loam",
+            "ksat": 9,
+            "sandPct": 50,
+            "siltPct": 32.5,
+            "clayPct": 17.5,
+            "fragmentsPct": 10,
+            "omPct": 0.25,
+            "ph": 4.5,
+            "bulkDensity": 1.35,
+            "awc": 0.12,
+            "fieldCapacityPct": 23,
+            "wiltingPointPct": 8.8,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                42
+              ],
+              "clayPct": [
+                10,
+                25
+              ],
+              "fragmentsPct": [
+                0,
+                19
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                5.5
+              ],
+              "bulkDensity": [
+                1.2,
+                1.5
+              ],
+              "awc": [
+                0.08,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                16.8,
+                29.1
+              ],
+              "wiltingPointPct": [
+                4.4,
+                14.1
+              ],
+              "saturationPct": [
+                33,
+                52
+              ]
+            }
+          }
+        ],
+        "restrictions": []
+      },
+      {
+        "key": "28120323",
+        "name": "Westfield",
+        "share": 3,
+        "hsg": "B",
+        "drainage": "Well drained",
+        "waterTableCm": null,
+        "horizons": [
+          {
+            "name": "Ap",
+            "topCm": 0,
+            "bottomCm": 15,
+            "texture": "Sandy loam",
+            "ksat": 28,
+            "sandPct": 67.9,
+            "siltPct": 19.6,
+            "clayPct": 12.5,
+            "fragmentsPct": 13,
+            "omPct": 1,
+            "ph": 4.8,
+            "bulkDensity": 1.4,
+            "awc": 0.13,
+            "fieldCapacityPct": 16,
+            "wiltingPointPct": 7.5,
+            "saturationPct": 38,
+            "ranges": {
+              "ksat": [
+                14,
+                42
+              ],
+              "clayPct": [
+                5,
+                25
+              ],
+              "fragmentsPct": [
+                0,
+                23
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.12,
+                0.14
+              ],
+              "fieldCapacityPct": [
+                9.5,
+                25.1
+              ],
+              "wiltingPointPct": [
+                2.8,
+                17.2
+              ],
+              "saturationPct": [
+                31,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Bt",
+            "topCm": 15,
+            "bottomCm": 71,
+            "texture": "Clay",
+            "ksat": 9,
+            "sandPct": 23.5,
+            "siltPct": 29.5,
+            "clayPct": 47,
+            "fragmentsPct": 10,
+            "omPct": 0.25,
+            "ph": 5.5,
+            "bulkDensity": 1.35,
+            "awc": 0.09,
+            "fieldCapacityPct": 35.5,
+            "wiltingPointPct": 22.8,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                35,
+                60
+              ],
+              "fragmentsPct": [
+                0,
+                82
+              ],
+              "omPct": [
+                0.25,
+                1
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.08,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                5.2,
+                41.7
+              ],
+              "wiltingPointPct": [
+                3.4,
+                33
+              ],
+              "saturationPct": [
+                7,
+                48
+              ]
+            }
+          },
+          {
+            "name": "BC",
+            "topCm": 71,
+            "bottomCm": 89,
+            "texture": "Gravelly sandy clay loam",
+            "ksat": 9,
+            "sandPct": 53.9,
+            "siltPct": 17.1,
+            "clayPct": 29,
+            "fragmentsPct": 15,
+            "omPct": 0.25,
+            "ph": 5.5,
+            "bulkDensity": 1.45,
+            "awc": 0.14,
+            "fieldCapacityPct": 21.7,
+            "wiltingPointPct": 15.3,
+            "saturationPct": 36,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                15,
+                34
+              ],
+              "fragmentsPct": [
+                0,
+                82
+              ],
+              "omPct": [
+                0.1,
+                0.5
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.08,
+                0.21
+              ],
+              "fieldCapacityPct": [
+                3.4,
+                27.6
+              ],
+              "wiltingPointPct": [
+                1.7,
+                21.3
+              ],
+              "saturationPct": [
+                7,
+                48
+              ]
+            }
+          },
+          {
+            "name": "C",
+            "topCm": 89,
+            "bottomCm": 122,
+            "texture": "Gravelly loam",
+            "ksat": 18,
+            "sandPct": 50,
+            "siltPct": 32,
+            "clayPct": 18,
+            "fragmentsPct": 20,
+            "omPct": 0.25,
+            "ph": 5.5,
+            "bulkDensity": 1.45,
+            "awc": 0.15,
+            "fieldCapacityPct": 21.2,
+            "wiltingPointPct": 8.6,
+            "saturationPct": 34,
+            "ranges": {
+              "ksat": [
+                4,
+                42
+              ],
+              "clayPct": [
+                12,
+                34
+              ],
+              "fragmentsPct": [
+                0,
+                82
+              ],
+              "omPct": [
+                0.1,
+                0.5
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.35,
+                1.6
+              ],
+              "awc": [
+                0.1,
+                0.16
+              ],
+              "fieldCapacityPct": [
+                4.1,
+                33.1
+              ],
+              "wiltingPointPct": [
+                1.3,
+                20.3
+              ],
+              "saturationPct": [
+                7,
+                46
+              ]
+            }
+          },
+          {
+            "name": "Cr",
+            "topCm": 122,
+            "bottomCm": 203,
+            "texture": "Weathered bedrock",
+            "ksat": 0.03,
+            "sandPct": null,
+            "siltPct": null,
+            "clayPct": null,
+            "fragmentsPct": null,
+            "omPct": null,
+            "ph": null,
+            "bulkDensity": null,
+            "awc": 0.01,
+            "fieldCapacityPct": null,
+            "wiltingPointPct": null,
+            "saturationPct": null,
+            "ranges": {
+              "ksat": [
+                0.01,
+                0.06
+              ],
+              "awc": [
+                0,
+                0.01
+              ]
+            }
+          }
+        ],
+        "restrictions": [
+          {
+            "kind": "Paralithic bedrock",
+            "depthCm": 122,
+            "lowCm": 102,
+            "highCm": 152
+          }
+        ]
+      },
+      {
+        "key": "28120324",
+        "name": "Woolwine",
+        "share": 1,
+        "hsg": "B",
+        "drainage": "Well drained",
+        "waterTableCm": null,
+        "horizons": [
+          {
+            "name": "Ap",
+            "topCm": 0,
+            "bottomCm": 15,
+            "texture": "Sandy loam",
+            "ksat": 28,
+            "sandPct": 67.9,
+            "siltPct": 19.6,
+            "clayPct": 12.5,
+            "fragmentsPct": 13,
+            "omPct": 1,
+            "ph": 4.8,
+            "bulkDensity": 1.4,
+            "awc": 0.13,
+            "fieldCapacityPct": 16,
+            "wiltingPointPct": 7.5,
+            "saturationPct": 38,
+            "ranges": {
+              "ksat": [
+                14,
+                42
+              ],
+              "clayPct": [
+                5,
+                25
+              ],
+              "fragmentsPct": [
+                0,
+                23
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.12,
+                0.14
+              ],
+              "fieldCapacityPct": [
+                9.5,
+                25.1
+              ],
+              "wiltingPointPct": [
+                2.8,
+                17.2
+              ],
+              "saturationPct": [
+                31,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Bt",
+            "topCm": 15,
+            "bottomCm": 76,
+            "texture": "Gravelly clay",
+            "ksat": 9,
+            "sandPct": 26.9,
+            "siltPct": 29.1,
+            "clayPct": 44,
+            "fragmentsPct": 15,
+            "omPct": 0.25,
+            "ph": 5,
+            "bulkDensity": 1.35,
+            "awc": 0.09,
+            "fieldCapacityPct": 33,
+            "wiltingPointPct": 20.2,
+            "saturationPct": 39,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                35,
+                60
+              ],
+              "fragmentsPct": [
+                0,
+                82
+              ],
+              "omPct": [
+                0.1,
+                1
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.08,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                5.2,
+                41.7
+              ],
+              "wiltingPointPct": [
+                3.4,
+                33
+              ],
+              "saturationPct": [
+                7,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Cr",
+            "topCm": 76,
+            "bottomCm": 203,
+            "texture": "Weathered bedrock",
+            "ksat": 0.03,
+            "sandPct": null,
+            "siltPct": null,
+            "clayPct": null,
+            "fragmentsPct": null,
+            "omPct": null,
+            "ph": null,
+            "bulkDensity": null,
+            "awc": 0.01,
+            "fieldCapacityPct": null,
+            "wiltingPointPct": null,
+            "saturationPct": null,
+            "ranges": {
+              "ksat": [
+                0.01,
+                0.06
+              ],
+              "awc": [
+                0,
+                0.01
+              ]
+            }
+          }
+        ],
+        "restrictions": [
+          {
+            "kind": "Paralithic bedrock",
+            "depthCm": 76,
+            "lowCm": 51,
+            "highCm": 102
+          }
+        ]
+      }
+    ]
+  },
+  "CoA": {
+    "key": "2433518",
+    "components": [
+      {
+        "key": "28120335",
+        "name": "Codorus",
+        "share": 85,
+        "hsg": "B/D",
+        "drainage": "Somewhat poorly drained",
+        "waterTableCm": 38,
+        "waterRangeCm": [
+          15,
+          61
+        ],
+        "horizons": [
+          {
+            "name": "A",
+            "topCm": 0,
+            "bottomCm": 20,
+            "texture": "Loam",
+            "ksat": 9,
+            "sandPct": 39.8,
+            "siltPct": 37.7,
+            "clayPct": 22.5,
+            "fragmentsPct": 3,
+            "omPct": 2.5,
+            "ph": 6.4,
+            "bulkDensity": 1.45,
+            "awc": 0.2,
+            "fieldCapacityPct": 29.7,
+            "wiltingPointPct": 15.9,
+            "saturationPct": 40,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                10,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                4
+              ],
+              "omPct": [
+                1,
+                4
+              ],
+              "ph": [
+                4.5,
+                7.3
+              ],
+              "bulkDensity": [
+                1.3,
+                1.6
+              ],
+              "awc": [
+                0.15,
+                0.24
+              ],
+              "fieldCapacityPct": [
+                22,
+                35.8
+              ],
+              "wiltingPointPct": [
+                6.9,
+                25.3
+              ],
+              "saturationPct": [
+                34,
+                47
+              ]
+            }
+          },
+          {
+            "name": "Bw1",
+            "topCm": 20,
+            "bottomCm": 46,
+            "texture": "Silty clay loam",
+            "ksat": 9,
+            "sandPct": 17.4,
+            "siltPct": 52.6,
+            "clayPct": 30,
+            "fragmentsPct": 3,
+            "omPct": 1.25,
+            "ph": 5.4,
+            "bulkDensity": 1.4,
+            "awc": 0.2,
+            "fieldCapacityPct": 31,
+            "wiltingPointPct": 17.8,
+            "saturationPct": 43,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                18,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                5
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.15,
+                0.24
+              ],
+              "fieldCapacityPct": [
+                25.1,
+                34.1
+              ],
+              "wiltingPointPct": [
+                10.2,
+                22
+              ],
+              "saturationPct": [
+                38,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Bw2",
+            "topCm": 46,
+            "bottomCm": 76,
+            "texture": "Loam",
+            "ksat": 9,
+            "sandPct": 42.7,
+            "siltPct": 38.3,
+            "clayPct": 19,
+            "fragmentsPct": 3,
+            "omPct": 1.25,
+            "ph": 5.4,
+            "bulkDensity": 1.45,
+            "awc": 0.16,
+            "fieldCapacityPct": 27.2,
+            "wiltingPointPct": 12.3,
+            "saturationPct": 41,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                12,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                5
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.6
+              ],
+              "awc": [
+                0.12,
+                0.2
+              ],
+              "fieldCapacityPct": [
+                22.3,
+                34.5
+              ],
+              "wiltingPointPct": [
+                7.3,
+                22.8
+              ],
+              "saturationPct": [
+                35,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Bw3",
+            "topCm": 76,
+            "bottomCm": 97,
+            "texture": "Silt loam",
+            "ksat": 9,
+            "sandPct": 20.5,
+            "siltPct": 54.5,
+            "clayPct": 25,
+            "fragmentsPct": 11,
+            "omPct": 1.25,
+            "ph": 4.8,
+            "bulkDensity": 1.4,
+            "awc": 0.2,
+            "fieldCapacityPct": 26.8,
+            "wiltingPointPct": 13.9,
+            "saturationPct": 39,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                12,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                22
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.15,
+                0.24
+              ],
+              "fieldCapacityPct": [
+                18.1,
+                34.1
+              ],
+              "wiltingPointPct": [
+                5.8,
+                22
+              ],
+              "saturationPct": [
+                31,
+                48
+              ]
+            }
+          },
+          {
+            "name": "BCg",
+            "topCm": 97,
+            "bottomCm": 127,
+            "texture": "Silt loam",
+            "ksat": 9,
+            "sandPct": 20.5,
+            "siltPct": 61.5,
+            "clayPct": 18,
+            "fragmentsPct": 11,
+            "omPct": 1.25,
+            "ph": 5.6,
+            "bulkDensity": 1.4,
+            "awc": 0.2,
+            "fieldCapacityPct": 24.3,
+            "wiltingPointPct": 10.4,
+            "saturationPct": 39,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                7,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                22
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                4.5,
+                7.3
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.15,
+                0.24
+              ],
+              "fieldCapacityPct": [
+                15.3,
+                34.1
+              ],
+              "wiltingPointPct": [
+                3.6,
+                22
+              ],
+              "saturationPct": [
+                31,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Cg",
+            "topCm": 127,
+            "bottomCm": 203,
+            "texture": "Silt loam",
+            "ksat": 23,
+            "sandPct": 26,
+            "siltPct": 56,
+            "clayPct": 18,
+            "fragmentsPct": 2,
+            "omPct": 2,
+            "ph": 5.6,
+            "bulkDensity": 1.4,
+            "awc": 0.12,
+            "fieldCapacityPct": 27.5,
+            "wiltingPointPct": 12.4,
+            "saturationPct": 43,
+            "ranges": {
+              "ksat": [
+                4,
+                42
+              ],
+              "clayPct": [
+                5,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                30
+              ],
+              "omPct": [
+                1,
+                3
+              ],
+              "ph": [
+                4.5,
+                7.3
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.11,
+                0.13
+              ],
+              "fieldCapacityPct": [
+                13.3,
+                34.7
+              ],
+              "wiltingPointPct": [
+                2.9,
+                23.2
+              ],
+              "saturationPct": [
+                28,
+                47
+              ]
+            }
+          }
+        ],
+        "restrictions": []
+      },
+      {
+        "key": "28120341",
+        "name": "Hatboro",
+        "share": 5,
+        "hsg": "B/D",
+        "drainage": "Poorly drained",
+        "waterTableCm": 15,
+        "waterRangeCm": [
+          0,
+          30
+        ],
+        "horizons": [
+          {
+            "name": "A",
+            "topCm": 0,
+            "bottomCm": 20,
+            "texture": "Loam",
+            "ksat": 28,
+            "sandPct": 43.8,
+            "siltPct": 40.2,
+            "clayPct": 16,
+            "fragmentsPct": 2,
+            "omPct": 3.5,
+            "ph": 5.5,
+            "bulkDensity": 1.48,
+            "awc": 0.13,
+            "fieldCapacityPct": 28.7,
+            "wiltingPointPct": 14,
+            "saturationPct": 39,
+            "ranges": {
+              "ksat": [
+                14,
+                42
+              ],
+              "clayPct": [
+                5,
+                27
+              ],
+              "fragmentsPct": [
+                0,
+                3
+              ],
+              "omPct": [
+                2,
+                5
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.35,
+                1.6
+              ],
+              "awc": [
+                0.1,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                20.7,
+                34.4
+              ],
+              "wiltingPointPct": [
+                5.7,
+                22.6
+              ],
+              "saturationPct": [
+                34,
+                44
+              ]
+            }
+          },
+          {
+            "name": "Bg",
+            "topCm": 20,
+            "bottomCm": 109,
+            "texture": "Sandy clay loam",
+            "ksat": 9,
+            "sandPct": 55.8,
+            "siltPct": 17.7,
+            "clayPct": 26.5,
+            "fragmentsPct": 1,
+            "omPct": 0.5,
+            "ph": 5.5,
+            "bulkDensity": 1.4,
+            "awc": 0.18,
+            "fieldCapacityPct": 24.2,
+            "wiltingPointPct": 16,
+            "saturationPct": 44,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                18,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                1
+              ],
+              "omPct": [
+                0,
+                1
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.16,
+                0.2
+              ],
+              "fieldCapacityPct": [
+                19.9,
+                27.9
+              ],
+              "wiltingPointPct": [
+                10.5,
+                21.8
+              ],
+              "saturationPct": [
+                40,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Cg",
+            "topCm": 109,
+            "bottomCm": 203,
+            "texture": "Sandy loam",
+            "ksat": 23,
+            "sandPct": 67.2,
+            "siltPct": 15.3,
+            "clayPct": 17.5,
+            "fragmentsPct": 3,
+            "omPct": 0.25,
+            "ph": 5.5,
+            "bulkDensity": 1.48,
+            "awc": 0.15,
+            "fieldCapacityPct": 20,
+            "wiltingPointPct": 10.9,
+            "saturationPct": 41,
+            "ranges": {
+              "ksat": [
+                4,
+                42
+              ],
+              "clayPct": [
+                5,
+                30
+              ],
+              "fragmentsPct": [
+                0,
+                5
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.35,
+                1.6
+              ],
+              "awc": [
+                0.1,
+                0.2
+              ],
+              "fieldCapacityPct": [
+                11,
+                26.4
+              ],
+              "wiltingPointPct": [
+                3,
+                19.3
+              ],
+              "saturationPct": [
+                36,
+                46
+              ]
+            }
+          }
+        ],
+        "restrictions": []
+      },
+      {
+        "key": "28120336",
+        "name": "Dan River",
+        "share": 2,
+        "hsg": "C",
+        "drainage": "Well drained",
+        "waterTableCm": 99,
+        "waterRangeCm": [
+          76,
+          152
+        ],
+        "horizons": [
+          {
+            "name": "Ap",
+            "topCm": 0,
+            "bottomCm": 20,
+            "texture": "Loam",
+            "ksat": 9,
+            "sandPct": 43,
+            "siltPct": 38.5,
+            "clayPct": 18.5,
+            "fragmentsPct": 1,
+            "omPct": 2,
+            "ph": 5.4,
+            "bulkDensity": 1.45,
+            "awc": 0.2,
+            "fieldCapacityPct": 28.3,
+            "wiltingPointPct": 13.3,
+            "saturationPct": 41,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                10,
+                27
+              ],
+              "fragmentsPct": [
+                0,
+                6
+              ],
+              "omPct": [
+                0.5,
+                4
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.6
+              ],
+              "awc": [
+                0.16,
+                0.24
+              ],
+              "fieldCapacityPct": [
+                20.8,
+                33.4
+              ],
+              "wiltingPointPct": [
+                6.1,
+                20.8
+              ],
+              "saturationPct": [
+                34,
+                47
+              ]
+            }
+          },
+          {
+            "name": "Bw",
+            "topCm": 20,
+            "bottomCm": 117,
+            "texture": "Loam",
+            "ksat": 9,
+            "sandPct": 37.9,
+            "siltPct": 35.6,
+            "clayPct": 26.5,
+            "fragmentsPct": 1,
+            "omPct": 1,
+            "ph": 5.5,
+            "bulkDensity": 1.3,
+            "awc": 0.19,
+            "fieldCapacityPct": 29.4,
+            "wiltingPointPct": 14.8,
+            "saturationPct": 47,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                18,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                6
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                4.5,
+                6
+              ],
+              "bulkDensity": [
+                1.2,
+                1.4
+              ],
+              "awc": [
+                0.15,
+                0.22
+              ],
+              "fieldCapacityPct": [
+                24.2,
+                33.2
+              ],
+              "wiltingPointPct": [
+                9.4,
+                20.4
+              ],
+              "saturationPct": [
+                41,
+                51
+              ]
+            }
+          },
+          {
+            "name": "C",
+            "topCm": 117,
+            "bottomCm": 203,
+            "texture": "Loam",
+            "ksat": 9,
+            "sandPct": 43,
+            "siltPct": 39.5,
+            "clayPct": 17.5,
+            "fragmentsPct": 5,
+            "omPct": 1,
+            "ph": 5.2,
+            "bulkDensity": 1.35,
+            "awc": 0.12,
+            "fieldCapacityPct": 25.1,
+            "wiltingPointPct": 10.2,
+            "saturationPct": 44,
+            "ranges": {
+              "ksat": [
+                4,
+                42
+              ],
+              "clayPct": [
+                4,
+                25
+              ],
+              "fragmentsPct": [
+                0,
+                8
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                4.5,
+                6
+              ],
+              "bulkDensity": [
+                1.2,
+                1.5
+              ],
+              "awc": [
+                0.07,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                15.2,
+                30.4
+              ],
+              "wiltingPointPct": [
+                2.6,
+                15.9
+              ],
+              "saturationPct": [
+                37,
+                51
+              ]
+            }
+          }
+        ],
+        "restrictions": []
+      },
+      {
+        "key": "28120337",
+        "name": "Comus",
+        "share": 2,
+        "hsg": "B",
+        "drainage": "Well drained",
+        "waterTableCm": 99,
+        "waterRangeCm": [
+          76,
+          152
+        ],
+        "horizons": [
+          {
+            "name": "Ap",
+            "topCm": 0,
+            "bottomCm": 20,
+            "texture": "Sandy loam",
+            "ksat": 28,
+            "sandPct": 68,
+            "siltPct": 23.5,
+            "clayPct": 8.5,
+            "fragmentsPct": 4,
+            "omPct": 2,
+            "ph": 5.4,
+            "bulkDensity": 1.48,
+            "awc": 0.11,
+            "fieldCapacityPct": 17.2,
+            "wiltingPointPct": 7.8,
+            "saturationPct": 39,
+            "ranges": {
+              "ksat": [
+                14,
+                42
+              ],
+              "clayPct": [
+                2,
+                15
+              ],
+              "fragmentsPct": [
+                0,
+                6
+              ],
+              "omPct": [
+                1,
+                4
+              ],
+              "ph": [
+                5.1,
+                6.5
+              ],
+              "bulkDensity": [
+                1.4,
+                1.55
+              ],
+              "awc": [
+                0.09,
+                0.12
+              ],
+              "fieldCapacityPct": [
+                10.2,
+                23.5
+              ],
+              "wiltingPointPct": [
+                2.5,
+                14.9
+              ],
+              "saturationPct": [
+                36,
+                43
+              ]
+            }
+          },
+          {
+            "name": "C1",
+            "topCm": 20,
+            "bottomCm": 140,
+            "texture": "Sandy loam",
+            "ksat": 28,
+            "sandPct": 66.3,
+            "siltPct": 23.2,
+            "clayPct": 10.5,
+            "fragmentsPct": 5,
+            "omPct": 1,
+            "ph": 5.8,
+            "bulkDensity": 1.45,
+            "awc": 0.11,
+            "fieldCapacityPct": 16.6,
+            "wiltingPointPct": 7.4,
+            "saturationPct": 40,
+            "ranges": {
+              "ksat": [
+                14,
+                42
+              ],
+              "clayPct": [
+                2,
+                19
+              ],
+              "fragmentsPct": [
+                0,
+                9
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                5.1,
+                6.5
+              ],
+              "bulkDensity": [
+                1.4,
+                1.5
+              ],
+              "awc": [
+                0.09,
+                0.12
+              ],
+              "fieldCapacityPct": [
+                8.5,
+                23
+              ],
+              "wiltingPointPct": [
+                1.8,
+                14.2
+              ],
+              "saturationPct": [
+                37,
+                44
+              ]
+            }
+          },
+          {
+            "name": "C2",
+            "topCm": 140,
+            "bottomCm": 203,
+            "texture": "Loamy sand",
+            "ksat": 40,
+            "sandPct": 77.7,
+            "siltPct": 16.3,
+            "clayPct": 6,
+            "fragmentsPct": 5,
+            "omPct": 1,
+            "ph": 6.2,
+            "bulkDensity": 1.55,
+            "awc": 0.08,
+            "fieldCapacityPct": 14.4,
+            "wiltingPointPct": 5.4,
+            "saturationPct": 37,
+            "ranges": {
+              "ksat": [
+                14,
+                141
+              ],
+              "clayPct": [
+                2,
+                22
+              ],
+              "fragmentsPct": [
+                0,
+                12
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                5.1,
+                6.5
+              ],
+              "bulkDensity": [
+                1.45,
+                1.65
+              ],
+              "awc": [
+                0.05,
+                0.1
+              ],
+              "fieldCapacityPct": [
+                8.6,
+                25.7
+              ],
+              "wiltingPointPct": [
+                1.9,
+                18.1
+              ],
+              "saturationPct": [
+                31,
+                42
+              ]
+            }
+          }
+        ],
+        "restrictions": []
+      },
+      {
+        "key": "28120338",
+        "name": "Ronda",
+        "share": 2,
+        "hsg": "A",
+        "drainage": "Excessively drained",
+        "waterTableCm": null,
+        "horizons": [
+          {
+            "name": "Ap",
+            "topCm": 0,
+            "bottomCm": 20,
+            "texture": "Loamy sand",
+            "ksat": 92,
+            "sandPct": 83.5,
+            "siltPct": 9,
+            "clayPct": 7.5,
+            "fragmentsPct": 2,
+            "omPct": 1,
+            "ph": 6.2,
+            "bulkDensity": 1.68,
+            "awc": 0.08,
+            "fieldCapacityPct": 16.7,
+            "wiltingPointPct": 7.1,
+            "saturationPct": 33,
+            "ranges": {
+              "ksat": [
+                42,
+                141
+              ],
+              "clayPct": [
+                3,
+                12
+              ],
+              "fragmentsPct": [
+                0,
+                2
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.6,
+                1.75
+              ],
+              "awc": [
+                0.06,
+                0.1
+              ],
+              "fieldCapacityPct": [
+                11.3,
+                21.5
+              ],
+              "wiltingPointPct": [
+                3,
+                12.3
+              ],
+              "saturationPct": [
+                31,
+                37
+              ]
+            }
+          },
+          {
+            "name": "C1",
+            "topCm": 20,
+            "bottomCm": 46,
+            "texture": "Sand",
+            "ksat": 92,
+            "sandPct": 90.7,
+            "siltPct": 1.8,
+            "clayPct": 7.5,
+            "fragmentsPct": 2,
+            "omPct": 0.5,
+            "ph": 5.4,
+            "bulkDensity": 1.68,
+            "awc": 0.05,
+            "fieldCapacityPct": 12.9,
+            "wiltingPointPct": 6.2,
+            "saturationPct": 34,
+            "ranges": {
+              "ksat": [
+                42,
+                141
+              ],
+              "clayPct": [
+                3,
+                12
+              ],
+              "fragmentsPct": [
+                0,
+                2
+              ],
+              "omPct": [
+                0,
+                1
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.6,
+                1.75
+              ],
+              "awc": [
+                0.03,
+                0.07
+              ],
+              "fieldCapacityPct": [
+                8.1,
+                16.3
+              ],
+              "wiltingPointPct": [
+                2.2,
+                10.5
+              ],
+              "saturationPct": [
+                31,
+                37
+              ]
+            }
+          },
+          {
+            "name": "C2",
+            "topCm": 46,
+            "bottomCm": 203,
+            "texture": "Sand",
+            "ksat": 92,
+            "sandPct": 90.1,
+            "siltPct": 1.9,
+            "clayPct": 8,
+            "fragmentsPct": 5,
+            "omPct": 0.25,
+            "ph": 5.8,
+            "bulkDensity": 1.68,
+            "awc": 0.05,
+            "fieldCapacityPct": 12.4,
+            "wiltingPointPct": 6,
+            "saturationPct": 33,
+            "ranges": {
+              "ksat": [
+                14,
+                141
+              ],
+              "clayPct": [
+                2,
+                25
+              ],
+              "fragmentsPct": [
+                0,
+                30
+              ],
+              "omPct": [
+                0,
+                1
+              ],
+              "ph": [
+                4.5,
+                7.8
+              ],
+              "bulkDensity": [
+                1.35,
+                1.75
+              ],
+              "awc": [
+                0.02,
+                0.1
+              ],
+              "fieldCapacityPct": [
+                4.9,
+                31
+              ],
+              "wiltingPointPct": [
+                1,
+                20
+              ],
+              "saturationPct": [
+                22,
+                46
+              ]
+            }
+          }
+        ],
+        "restrictions": []
+      },
+      {
+        "key": "28120339",
+        "name": "Banister",
+        "share": 2,
+        "hsg": "C",
+        "drainage": "Moderately well drained",
+        "waterTableCm": 61,
+        "waterRangeCm": [
+          46,
+          91
+        ],
+        "horizons": [
+          {
+            "name": "Ap",
+            "topCm": 0,
+            "bottomCm": 5,
+            "texture": "Fine sandy loam",
+            "ksat": 28,
+            "sandPct": 71.3,
+            "siltPct": 16.7,
+            "clayPct": 12,
+            "fragmentsPct": 8,
+            "omPct": 0.75,
+            "ph": 5.5,
+            "bulkDensity": 1.43,
+            "awc": 0.12,
+            "fieldCapacityPct": 17,
+            "wiltingPointPct": 8,
+            "saturationPct": 40,
+            "ranges": {
+              "ksat": [
+                14,
+                42
+              ],
+              "clayPct": [
+                5,
+                20
+              ],
+              "fragmentsPct": [
+                0,
+                15
+              ],
+              "omPct": [
+                0.5,
+                1
+              ],
+              "ph": [
+                3.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.35,
+                1.5
+              ],
+              "awc": [
+                0.08,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                10.9,
+                23
+              ],
+              "wiltingPointPct": [
+                3.3,
+                14.2
+              ],
+              "saturationPct": [
+                35,
+                46
+              ]
+            }
+          },
+          {
+            "name": "E",
+            "topCm": 5,
+            "bottomCm": 20,
+            "texture": "Fine sandy loam",
+            "ksat": 28,
+            "sandPct": 71.3,
+            "siltPct": 16.7,
+            "clayPct": 12,
+            "fragmentsPct": 8,
+            "omPct": 0.5,
+            "ph": 4.5,
+            "bulkDensity": 1.43,
+            "awc": 0.12,
+            "fieldCapacityPct": 16.7,
+            "wiltingPointPct": 7.7,
+            "saturationPct": 40,
+            "ranges": {
+              "ksat": [
+                14,
+                42
+              ],
+              "clayPct": [
+                5,
+                20
+              ],
+              "fragmentsPct": [
+                0,
+                15
+              ],
+              "omPct": [
+                0.25,
+                0.75
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.35,
+                1.5
+              ],
+              "awc": [
+                0.08,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                10.5,
+                22.7
+              ],
+              "wiltingPointPct": [
+                3,
+                13.8
+              ],
+              "saturationPct": [
+                35,
+                46
+              ]
+            }
+          },
+          {
+            "name": "Bt1",
+            "topCm": 20,
+            "bottomCm": 56,
+            "texture": "Clay loam",
+            "ksat": 9,
+            "sandPct": 34.8,
+            "siltPct": 36.2,
+            "clayPct": 29,
+            "fragmentsPct": 8,
+            "omPct": 0.25,
+            "ph": 4.5,
+            "bulkDensity": 1.43,
+            "awc": 0.14,
+            "fieldCapacityPct": 29,
+            "wiltingPointPct": 16.3,
+            "saturationPct": 40,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                20,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                15
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.35,
+                1.5
+              ],
+              "awc": [
+                0.12,
+                0.17
+              ],
+              "fieldCapacityPct": [
+                23.4,
+                33.9
+              ],
+              "wiltingPointPct": [
+                10.2,
+                21.6
+              ],
+              "saturationPct": [
+                35,
+                46
+              ]
+            }
+          },
+          {
+            "name": "Bt2",
+            "topCm": 56,
+            "bottomCm": 94,
+            "texture": "Clay",
+            "ksat": 2.7,
+            "sandPct": 23.1,
+            "siltPct": 28.9,
+            "clayPct": 48,
+            "fragmentsPct": 8,
+            "omPct": 0.25,
+            "ph": 4.5,
+            "bulkDensity": 1.53,
+            "awc": 0.16,
+            "fieldCapacityPct": 32.9,
+            "wiltingPointPct": 24.7,
+            "saturationPct": 37,
+            "ranges": {
+              "ksat": [
+                1.4,
+                4
+              ],
+              "clayPct": [
+                35,
+                59
+              ],
+              "fragmentsPct": [
+                0,
+                15
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.45,
+                1.6
+              ],
+              "awc": [
+                0.12,
+                0.19
+              ],
+              "fieldCapacityPct": [
+                24.7,
+                37.6
+              ],
+              "wiltingPointPct": [
+                16.4,
+                33.2
+              ],
+              "saturationPct": [
+                32,
+                43
+              ]
+            }
+          },
+          {
+            "name": "Btg",
+            "topCm": 94,
+            "bottomCm": 114,
+            "texture": "Clay",
+            "ksat": 2.7,
+            "sandPct": 23.1,
+            "siltPct": 28.9,
+            "clayPct": 48,
+            "fragmentsPct": 8,
+            "omPct": 0.25,
+            "ph": 4.5,
+            "bulkDensity": 1.53,
+            "awc": 0.16,
+            "fieldCapacityPct": 32.9,
+            "wiltingPointPct": 24.7,
+            "saturationPct": 37,
+            "ranges": {
+              "ksat": [
+                1.4,
+                4
+              ],
+              "clayPct": [
+                35,
+                59
+              ],
+              "fragmentsPct": [
+                0,
+                15
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.45,
+                1.6
+              ],
+              "awc": [
+                0.12,
+                0.19
+              ],
+              "fieldCapacityPct": [
+                24.7,
+                37.6
+              ],
+              "wiltingPointPct": [
+                16.4,
+                33.2
+              ],
+              "saturationPct": [
+                32,
+                43
+              ]
+            }
+          },
+          {
+            "name": "BCg",
+            "topCm": 114,
+            "bottomCm": 132,
+            "texture": "Clay loam",
+            "ksat": 9,
+            "sandPct": 34.8,
+            "siltPct": 36.2,
+            "clayPct": 29,
+            "fragmentsPct": 8,
+            "omPct": 0.25,
+            "ph": 4.5,
+            "bulkDensity": 1.43,
+            "awc": 0.14,
+            "fieldCapacityPct": 29,
+            "wiltingPointPct": 16.3,
+            "saturationPct": 40,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                20,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                15
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.35,
+                1.5
+              ],
+              "awc": [
+                0.12,
+                0.17
+              ],
+              "fieldCapacityPct": [
+                23.4,
+                33.9
+              ],
+              "wiltingPointPct": [
+                10.2,
+                21.6
+              ],
+              "saturationPct": [
+                35,
+                46
+              ]
+            }
+          },
+          {
+            "name": "C",
+            "topCm": 132,
+            "bottomCm": 203,
+            "texture": "Sandy clay loam",
+            "ksat": 23,
+            "sandPct": 57,
+            "siltPct": 18,
+            "clayPct": 25,
+            "fragmentsPct": 13,
+            "omPct": 0.25,
+            "ph": 4.5,
+            "bulkDensity": 1.4,
+            "awc": 0.1,
+            "fieldCapacityPct": 20.5,
+            "wiltingPointPct": 13.1,
+            "saturationPct": 39,
+            "ranges": {
+              "ksat": [
+                4,
+                42
+              ],
+              "clayPct": [
+                5,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                27
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.05,
+                0.14
+              ],
+              "fieldCapacityPct": [
+                8.2,
+                26.2
+              ],
+              "wiltingPointPct": [
+                2.1,
+                20.1
+              ],
+              "saturationPct": [
+                30,
+                46
+              ]
+            }
+          }
+        ],
+        "restrictions": []
+      },
+      {
+        "key": "28120340",
+        "name": "Pfafftown",
+        "share": 2,
+        "hsg": "B",
+        "drainage": "Well drained",
+        "waterTableCm": 122,
+        "waterRangeCm": [
+          122,
+          183
+        ],
+        "horizons": [
+          {
+            "name": "Ap",
+            "topCm": 0,
+            "bottomCm": 25,
+            "texture": "Fine sandy loam",
+            "ksat": 28,
+            "sandPct": 55,
+            "siltPct": 31,
+            "clayPct": 14,
+            "fragmentsPct": 4,
+            "omPct": 0.75,
+            "ph": 4.6,
+            "bulkDensity": 1.55,
+            "awc": 0.16,
+            "fieldCapacityPct": 19.5,
+            "wiltingPointPct": 10.4,
+            "saturationPct": 37,
+            "ranges": {
+              "ksat": [
+                14,
+                42
+              ],
+              "clayPct": [
+                10,
+                18
+              ],
+              "fragmentsPct": [
+                0,
+                6
+              ],
+              "omPct": [
+                0.5,
+                1.5
+              ],
+              "ph": [
+                3.5,
+                5.5
+              ],
+              "bulkDensity": [
+                1.45,
+                1.65
+              ],
+              "awc": [
+                0.12,
+                0.19
+              ],
+              "fieldCapacityPct": [
+                16.4,
+                23.3
+              ],
+              "wiltingPointPct": [
+                7.3,
+                14.7
+              ],
+              "saturationPct": [
+                33,
+                42
+              ]
+            }
+          },
+          {
+            "name": "BA",
+            "topCm": 25,
+            "bottomCm": 51,
+            "texture": "Fine sandy loam",
+            "ksat": 28,
+            "sandPct": 55,
+            "siltPct": 30,
+            "clayPct": 15,
+            "fragmentsPct": 4,
+            "omPct": 0.25,
+            "ph": 4.6,
+            "bulkDensity": 1.55,
+            "awc": 0.15,
+            "fieldCapacityPct": 19.5,
+            "wiltingPointPct": 10.4,
+            "saturationPct": 38,
+            "ranges": {
+              "ksat": [
+                14,
+                42
+              ],
+              "clayPct": [
+                11,
+                20
+              ],
+              "fragmentsPct": [
+                0,
+                6
+              ],
+              "omPct": [
+                0.1,
+                0.5
+              ],
+              "ph": [
+                3.5,
+                5.5
+              ],
+              "bulkDensity": [
+                1.45,
+                1.65
+              ],
+              "awc": [
+                0.12,
+                0.17
+              ],
+              "fieldCapacityPct": [
+                16.5,
+                23.3
+              ],
+              "wiltingPointPct": [
+                7.4,
+                14.7
+              ],
+              "saturationPct": [
+                34,
+                43
+              ]
+            }
+          },
+          {
+            "name": "Bt",
+            "topCm": 51,
+            "bottomCm": 97,
+            "texture": "Sandy clay loam",
+            "ksat": 9,
+            "sandPct": 50,
+            "siltPct": 20,
+            "clayPct": 30,
+            "fragmentsPct": 4,
+            "omPct": 0.25,
+            "ph": 4.6,
+            "bulkDensity": 1.45,
+            "awc": 0.17,
+            "fieldCapacityPct": 24.9,
+            "wiltingPointPct": 17.8,
+            "saturationPct": 41,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                18,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                6
+              ],
+              "omPct": [
+                0.1,
+                0.5
+              ],
+              "ph": [
+                3.5,
+                5.5
+              ],
+              "bulkDensity": [
+                1.35,
+                1.55
+              ],
+              "awc": [
+                0.14,
+                0.19
+              ],
+              "fieldCapacityPct": [
+                19.3,
+                28
+              ],
+              "wiltingPointPct": [
+                10.4,
+                21.9
+              ],
+              "saturationPct": [
+                37,
+                46
+              ]
+            }
+          },
+          {
+            "name": "BC",
+            "topCm": 97,
+            "bottomCm": 147,
+            "texture": "Fine sandy loam",
+            "ksat": 28,
+            "sandPct": 55,
+            "siltPct": 31,
+            "clayPct": 14,
+            "fragmentsPct": 4,
+            "omPct": 0.2,
+            "ph": 4.6,
+            "bulkDensity": 1.55,
+            "awc": 0.15,
+            "fieldCapacityPct": 18.9,
+            "wiltingPointPct": 9.7,
+            "saturationPct": 38,
+            "ranges": {
+              "ksat": [
+                14,
+                42
+              ],
+              "clayPct": [
+                10,
+                18
+              ],
+              "fragmentsPct": [
+                0,
+                6
+              ],
+              "omPct": [
+                0.1,
+                0.25
+              ],
+              "ph": [
+                3.5,
+                5.5
+              ],
+              "bulkDensity": [
+                1.45,
+                1.65
+              ],
+              "awc": [
+                0.12,
+                0.17
+              ],
+              "fieldCapacityPct": [
+                15.8,
+                22
+              ],
+              "wiltingPointPct": [
+                6.7,
+                12.9
+              ],
+              "saturationPct": [
+                34,
+                43
+              ]
+            }
+          },
+          {
+            "name": "C",
+            "topCm": 147,
+            "bottomCm": 203,
+            "texture": "Loamy sand",
+            "ksat": 78,
+            "sandPct": 81,
+            "siltPct": 10.5,
+            "clayPct": 8.5,
+            "fragmentsPct": 14,
+            "omPct": 0.1,
+            "ph": 5.1,
+            "bulkDensity": 1.6,
+            "awc": 0.06,
+            "fieldCapacityPct": 13.7,
+            "wiltingPointPct": 5.4,
+            "saturationPct": 32,
+            "ranges": {
+              "ksat": [
+                14,
+                141
+              ],
+              "clayPct": [
+                2,
+                15
+              ],
+              "fragmentsPct": [
+                0,
+                22
+              ],
+              "omPct": [
+                0,
+                0.25
+              ],
+              "ph": [
+                3.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.5,
+                1.7
+              ],
+              "awc": [
+                0.02,
+                0.1
+              ],
+              "fieldCapacityPct": [
+                6.4,
+                20.6
+              ],
+              "wiltingPointPct": [
+                1.1,
+                11.2
+              ],
+              "saturationPct": [
+                26,
+                41
+              ]
+            }
+          }
+        ],
+        "restrictions": []
+      }
+    ]
+  },
+  "TmB": {
+    "key": "2433526",
+    "components": [
+      {
+        "key": "28120354",
+        "name": "Tomlin",
+        "share": 90,
+        "hsg": "B",
+        "drainage": "Well drained",
+        "waterTableCm": null,
+        "horizons": [
+          {
+            "name": "Ap1",
+            "topCm": 0,
+            "bottomCm": 10,
+            "texture": "Loam",
+            "ksat": 10,
+            "sandPct": 41.8,
+            "siltPct": 37.5,
+            "clayPct": 20.7,
+            "fragmentsPct": 10,
+            "omPct": 1.25,
+            "ph": 4.9,
+            "bulkDensity": 1.45,
+            "awc": 0.14,
+            "fieldCapacityPct": 25.9,
+            "wiltingPointPct": 12.3,
+            "saturationPct": 38,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                10,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                21
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.35,
+                1.55
+              ],
+              "awc": [
+                0.12,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                17.5,
+                34.5
+              ],
+              "wiltingPointPct": [
+                5.1,
+                22.8
+              ],
+              "saturationPct": [
+                30,
+                46
+              ]
+            }
+          },
+          {
+            "name": "Ap2",
+            "topCm": 10,
+            "bottomCm": 21,
+            "texture": "Clay loam",
+            "ksat": 10,
+            "sandPct": 33.8,
+            "siltPct": 36.9,
+            "clayPct": 29.3,
+            "fragmentsPct": 8,
+            "omPct": 1.25,
+            "ph": 5.2,
+            "bulkDensity": 1.45,
+            "awc": 0.14,
+            "fieldCapacityPct": 30,
+            "wiltingPointPct": 17.9,
+            "saturationPct": 39,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                10,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                21
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.35,
+                1.55
+              ],
+              "awc": [
+                0.12,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                17.8,
+                35
+              ],
+              "wiltingPointPct": [
+                5.4,
+                23.8
+              ],
+              "saturationPct": [
+                30,
+                46
+              ]
+            }
+          },
+          {
+            "name": "Bt1",
+            "topCm": 21,
+            "bottomCm": 77,
+            "texture": "Clay",
+            "ksat": 12,
+            "sandPct": 10.1,
+            "siltPct": 23.6,
+            "clayPct": 66.3,
+            "fragmentsPct": 1,
+            "omPct": 0.25,
+            "ph": 5.5,
+            "bulkDensity": 1.38,
+            "awc": 0.14,
+            "fieldCapacityPct": 41.6,
+            "wiltingPointPct": 35.5,
+            "saturationPct": 45,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                35,
+                70
+              ],
+              "fragmentsPct": [
+                0,
+                6
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.45
+              ],
+              "awc": [
+                0.12,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                27,
+                42.6
+              ],
+              "wiltingPointPct": [
+                17.7,
+                38.1
+              ],
+              "saturationPct": [
+                40,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Bt2",
+            "topCm": 77,
+            "bottomCm": 95,
+            "texture": "Silty clay",
+            "ksat": 9,
+            "sandPct": 3,
+            "siltPct": 42.7,
+            "clayPct": 54.3,
+            "fragmentsPct": 1,
+            "omPct": 0.25,
+            "ph": 5.6,
+            "bulkDensity": 1.38,
+            "awc": 0.14,
+            "fieldCapacityPct": 34.2,
+            "wiltingPointPct": 29.1,
+            "saturationPct": 45,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                35,
+                60
+              ],
+              "fragmentsPct": [
+                0,
+                6
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.45
+              ],
+              "awc": [
+                0.12,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                27,
+                36
+              ],
+              "wiltingPointPct": [
+                17.7,
+                32.8
+              ],
+              "saturationPct": [
+                40,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Bt3",
+            "topCm": 95,
+            "bottomCm": 125,
+            "texture": "Silty clay loam",
+            "ksat": 9,
+            "sandPct": 17.8,
+            "siltPct": 50,
+            "clayPct": 32.2,
+            "fragmentsPct": 1,
+            "omPct": 0.25,
+            "ph": 5.6,
+            "bulkDensity": 1.38,
+            "awc": 0.14,
+            "fieldCapacityPct": 31.5,
+            "wiltingPointPct": 17.9,
+            "saturationPct": 45,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                30,
+                60
+              ],
+              "fragmentsPct": [
+                0,
+                6
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.45
+              ],
+              "awc": [
+                0.12,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                29,
+                39.6
+              ],
+              "wiltingPointPct": [
+                15.6,
+                33.6
+              ],
+              "saturationPct": [
+                40,
+                48
+              ]
+            }
+          },
+          {
+            "name": "BCt",
+            "topCm": 125,
+            "bottomCm": 145,
+            "texture": "Silt loam",
+            "ksat": 6,
+            "sandPct": 18.9,
+            "siltPct": 54.2,
+            "clayPct": 26.9,
+            "fragmentsPct": 1,
+            "omPct": 0.25,
+            "ph": 5.6,
+            "bulkDensity": 1.55,
+            "awc": 0.12,
+            "fieldCapacityPct": 30.8,
+            "wiltingPointPct": 16.9,
+            "saturationPct": 39,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                7,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                6
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.45,
+                1.65
+              ],
+              "awc": [
+                0.1,
+                0.14
+              ],
+              "fieldCapacityPct": [
+                18.1,
+                34.3
+              ],
+              "wiltingPointPct": [
+                4.1,
+                22.4
+              ],
+              "saturationPct": [
+                34,
+                43
+              ]
+            }
+          },
+          {
+            "name": "C",
+            "topCm": 145,
+            "bottomCm": 206,
+            "texture": "Loam",
+            "ksat": 9,
+            "sandPct": 47.6,
+            "siltPct": 45.4,
+            "clayPct": 7,
+            "fragmentsPct": 1,
+            "omPct": 0.25,
+            "ph": 5.7,
+            "bulkDensity": 1.55,
+            "awc": 0.12,
+            "fieldCapacityPct": 19.6,
+            "wiltingPointPct": 4.7,
+            "saturationPct": 39,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                5,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                10
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.45,
+                1.65
+              ],
+              "awc": [
+                0.1,
+                0.14
+              ],
+              "fieldCapacityPct": [
+                15.3,
+                34.3
+              ],
+              "wiltingPointPct": [
+                2.8,
+                22.4
+              ],
+              "saturationPct": [
+                32,
+                43
+              ]
+            }
+          }
+        ],
+        "restrictions": []
+      }
+    ]
+  },
+  "TmC": {
+    "key": "2433527",
+    "components": [
+      {
+        "key": "28120355",
+        "name": "Tomlin",
+        "share": 90,
+        "hsg": "B",
+        "drainage": "Well drained",
+        "waterTableCm": null,
+        "horizons": [
+          {
+            "name": "Ap1",
+            "topCm": 0,
+            "bottomCm": 10,
+            "texture": "Loam",
+            "ksat": 10,
+            "sandPct": 41.8,
+            "siltPct": 37.5,
+            "clayPct": 20.7,
+            "fragmentsPct": 10,
+            "omPct": 1.25,
+            "ph": 4.9,
+            "bulkDensity": 1.45,
+            "awc": 0.14,
+            "fieldCapacityPct": 25.9,
+            "wiltingPointPct": 12.3,
+            "saturationPct": 38,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                10,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                21
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.35,
+                1.55
+              ],
+              "awc": [
+                0.12,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                17.5,
+                34.5
+              ],
+              "wiltingPointPct": [
+                5.1,
+                22.8
+              ],
+              "saturationPct": [
+                30,
+                46
+              ]
+            }
+          },
+          {
+            "name": "Ap2",
+            "topCm": 10,
+            "bottomCm": 21,
+            "texture": "Clay loam",
+            "ksat": 10,
+            "sandPct": 33.8,
+            "siltPct": 36.9,
+            "clayPct": 29.3,
+            "fragmentsPct": 8,
+            "omPct": 1.25,
+            "ph": 5.2,
+            "bulkDensity": 1.45,
+            "awc": 0.14,
+            "fieldCapacityPct": 30,
+            "wiltingPointPct": 17.9,
+            "saturationPct": 39,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                10,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                21
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.35,
+                1.55
+              ],
+              "awc": [
+                0.12,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                17.8,
+                35
+              ],
+              "wiltingPointPct": [
+                5.4,
+                23.8
+              ],
+              "saturationPct": [
+                30,
+                46
+              ]
+            }
+          },
+          {
+            "name": "Bt1",
+            "topCm": 21,
+            "bottomCm": 77,
+            "texture": "Clay",
+            "ksat": 12,
+            "sandPct": 10.1,
+            "siltPct": 23.6,
+            "clayPct": 66.3,
+            "fragmentsPct": 1,
+            "omPct": 0.25,
+            "ph": 5.5,
+            "bulkDensity": 1.38,
+            "awc": 0.14,
+            "fieldCapacityPct": 41.6,
+            "wiltingPointPct": 35.5,
+            "saturationPct": 45,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                35,
+                70
+              ],
+              "fragmentsPct": [
+                0,
+                6
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.45
+              ],
+              "awc": [
+                0.12,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                27,
+                42.6
+              ],
+              "wiltingPointPct": [
+                17.7,
+                38.1
+              ],
+              "saturationPct": [
+                40,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Bt2",
+            "topCm": 77,
+            "bottomCm": 95,
+            "texture": "Silty clay",
+            "ksat": 9,
+            "sandPct": 3,
+            "siltPct": 42.7,
+            "clayPct": 54.3,
+            "fragmentsPct": 1,
+            "omPct": 0.25,
+            "ph": 5.6,
+            "bulkDensity": 1.38,
+            "awc": 0.14,
+            "fieldCapacityPct": 34.2,
+            "wiltingPointPct": 29.1,
+            "saturationPct": 45,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                35,
+                60
+              ],
+              "fragmentsPct": [
+                0,
+                6
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.45
+              ],
+              "awc": [
+                0.12,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                27,
+                36
+              ],
+              "wiltingPointPct": [
+                17.7,
+                32.8
+              ],
+              "saturationPct": [
+                40,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Bt3",
+            "topCm": 95,
+            "bottomCm": 125,
+            "texture": "Silty clay loam",
+            "ksat": 9,
+            "sandPct": 17.8,
+            "siltPct": 50,
+            "clayPct": 32.2,
+            "fragmentsPct": 1,
+            "omPct": 0.25,
+            "ph": 5.6,
+            "bulkDensity": 1.38,
+            "awc": 0.14,
+            "fieldCapacityPct": 31.5,
+            "wiltingPointPct": 17.9,
+            "saturationPct": 45,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                30,
+                60
+              ],
+              "fragmentsPct": [
+                0,
+                6
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.45
+              ],
+              "awc": [
+                0.12,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                29,
+                39.6
+              ],
+              "wiltingPointPct": [
+                15.6,
+                33.6
+              ],
+              "saturationPct": [
+                40,
+                48
+              ]
+            }
+          },
+          {
+            "name": "BCt",
+            "topCm": 125,
+            "bottomCm": 145,
+            "texture": "Silt loam",
+            "ksat": 6,
+            "sandPct": 18.9,
+            "siltPct": 54.2,
+            "clayPct": 26.9,
+            "fragmentsPct": 1,
+            "omPct": 0.25,
+            "ph": 5.6,
+            "bulkDensity": 1.55,
+            "awc": 0.12,
+            "fieldCapacityPct": 30.8,
+            "wiltingPointPct": 16.9,
+            "saturationPct": 39,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                7,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                6
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.45,
+                1.65
+              ],
+              "awc": [
+                0.1,
+                0.14
+              ],
+              "fieldCapacityPct": [
+                18.1,
+                34.3
+              ],
+              "wiltingPointPct": [
+                4.1,
+                22.4
+              ],
+              "saturationPct": [
+                34,
+                43
+              ]
+            }
+          },
+          {
+            "name": "C",
+            "topCm": 145,
+            "bottomCm": 206,
+            "texture": "Loam",
+            "ksat": 9,
+            "sandPct": 47.6,
+            "siltPct": 45.4,
+            "clayPct": 7,
+            "fragmentsPct": 1,
+            "omPct": 0.25,
+            "ph": 5.7,
+            "bulkDensity": 1.55,
+            "awc": 0.12,
+            "fieldCapacityPct": 19.6,
+            "wiltingPointPct": 4.7,
+            "saturationPct": 39,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                5,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                10
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.45,
+                1.65
+              ],
+              "awc": [
+                0.1,
+                0.14
+              ],
+              "fieldCapacityPct": [
+                15.3,
+                34.3
+              ],
+              "wiltingPointPct": [
+                2.8,
+                22.4
+              ],
+              "saturationPct": [
+                32,
+                43
+              ]
+            }
+          }
+        ],
+        "restrictions": []
+      }
+    ]
+  },
+  "TmD": {
+    "key": "2433528",
+    "components": [
+      {
+        "key": "28120356",
+        "name": "Tomlin",
+        "share": 90,
+        "hsg": "B",
+        "drainage": "Well drained",
+        "waterTableCm": null,
+        "horizons": [
+          {
+            "name": "Ap1",
+            "topCm": 0,
+            "bottomCm": 10,
+            "texture": "Loam",
+            "ksat": 10,
+            "sandPct": 41.8,
+            "siltPct": 37.5,
+            "clayPct": 20.7,
+            "fragmentsPct": 10,
+            "omPct": 1.25,
+            "ph": 4.9,
+            "bulkDensity": 1.45,
+            "awc": 0.14,
+            "fieldCapacityPct": 25.9,
+            "wiltingPointPct": 12.3,
+            "saturationPct": 38,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                10,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                21
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.35,
+                1.55
+              ],
+              "awc": [
+                0.12,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                17.5,
+                34.5
+              ],
+              "wiltingPointPct": [
+                5.1,
+                22.8
+              ],
+              "saturationPct": [
+                30,
+                46
+              ]
+            }
+          },
+          {
+            "name": "Ap2",
+            "topCm": 10,
+            "bottomCm": 21,
+            "texture": "Clay loam",
+            "ksat": 10,
+            "sandPct": 33.8,
+            "siltPct": 36.9,
+            "clayPct": 29.3,
+            "fragmentsPct": 8,
+            "omPct": 1.25,
+            "ph": 5.2,
+            "bulkDensity": 1.45,
+            "awc": 0.14,
+            "fieldCapacityPct": 30,
+            "wiltingPointPct": 17.9,
+            "saturationPct": 39,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                10,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                21
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.35,
+                1.55
+              ],
+              "awc": [
+                0.12,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                17.8,
+                35
+              ],
+              "wiltingPointPct": [
+                5.4,
+                23.8
+              ],
+              "saturationPct": [
+                30,
+                46
+              ]
+            }
+          },
+          {
+            "name": "Bt1",
+            "topCm": 21,
+            "bottomCm": 77,
+            "texture": "Clay",
+            "ksat": 12,
+            "sandPct": 10.1,
+            "siltPct": 23.6,
+            "clayPct": 66.3,
+            "fragmentsPct": 1,
+            "omPct": 0.25,
+            "ph": 5.5,
+            "bulkDensity": 1.38,
+            "awc": 0.14,
+            "fieldCapacityPct": 41.6,
+            "wiltingPointPct": 35.5,
+            "saturationPct": 45,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                35,
+                70
+              ],
+              "fragmentsPct": [
+                0,
+                6
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.45
+              ],
+              "awc": [
+                0.12,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                27,
+                42.6
+              ],
+              "wiltingPointPct": [
+                17.7,
+                38.1
+              ],
+              "saturationPct": [
+                40,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Bt2",
+            "topCm": 77,
+            "bottomCm": 95,
+            "texture": "Silty clay",
+            "ksat": 9,
+            "sandPct": 3,
+            "siltPct": 42.7,
+            "clayPct": 54.3,
+            "fragmentsPct": 1,
+            "omPct": 0.25,
+            "ph": 5.6,
+            "bulkDensity": 1.38,
+            "awc": 0.14,
+            "fieldCapacityPct": 34.2,
+            "wiltingPointPct": 29.1,
+            "saturationPct": 45,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                35,
+                60
+              ],
+              "fragmentsPct": [
+                0,
+                6
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.45
+              ],
+              "awc": [
+                0.12,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                27,
+                36
+              ],
+              "wiltingPointPct": [
+                17.7,
+                32.8
+              ],
+              "saturationPct": [
+                40,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Bt3",
+            "topCm": 95,
+            "bottomCm": 125,
+            "texture": "Silty clay loam",
+            "ksat": 9,
+            "sandPct": 17.8,
+            "siltPct": 50,
+            "clayPct": 32.2,
+            "fragmentsPct": 1,
+            "omPct": 0.25,
+            "ph": 5.6,
+            "bulkDensity": 1.38,
+            "awc": 0.14,
+            "fieldCapacityPct": 31.5,
+            "wiltingPointPct": 17.9,
+            "saturationPct": 45,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                30,
+                60
+              ],
+              "fragmentsPct": [
+                0,
+                6
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.45
+              ],
+              "awc": [
+                0.12,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                29,
+                39.6
+              ],
+              "wiltingPointPct": [
+                15.6,
+                33.6
+              ],
+              "saturationPct": [
+                40,
+                48
+              ]
+            }
+          },
+          {
+            "name": "BCt",
+            "topCm": 125,
+            "bottomCm": 145,
+            "texture": "Silt loam",
+            "ksat": 6,
+            "sandPct": 18.9,
+            "siltPct": 54.2,
+            "clayPct": 26.9,
+            "fragmentsPct": 1,
+            "omPct": 0.25,
+            "ph": 5.6,
+            "bulkDensity": 1.55,
+            "awc": 0.12,
+            "fieldCapacityPct": 30.8,
+            "wiltingPointPct": 16.9,
+            "saturationPct": 39,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                7,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                6
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.45,
+                1.65
+              ],
+              "awc": [
+                0.1,
+                0.14
+              ],
+              "fieldCapacityPct": [
+                18.1,
+                34.3
+              ],
+              "wiltingPointPct": [
+                4.1,
+                22.4
+              ],
+              "saturationPct": [
+                34,
+                43
+              ]
+            }
+          },
+          {
+            "name": "C",
+            "topCm": 145,
+            "bottomCm": 206,
+            "texture": "Loam",
+            "ksat": 9,
+            "sandPct": 47.6,
+            "siltPct": 45.4,
+            "clayPct": 7,
+            "fragmentsPct": 1,
+            "omPct": 0.25,
+            "ph": 5.7,
+            "bulkDensity": 1.55,
+            "awc": 0.12,
+            "fieldCapacityPct": 19.6,
+            "wiltingPointPct": 4.7,
+            "saturationPct": 39,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                5,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                10
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.45,
+                1.65
+              ],
+              "awc": [
+                0.1,
+                0.14
+              ],
+              "fieldCapacityPct": [
+                15.3,
+                34.3
+              ],
+              "wiltingPointPct": [
+                2.8,
+                22.4
+              ],
+              "saturationPct": [
+                32,
+                43
+              ]
+            }
+          }
+        ],
+        "restrictions": []
+      }
+    ]
+  },
+  "ToC2": {
+    "key": "2433531",
+    "components": [
+      {
+        "key": "28120361",
+        "name": "Tomlin",
+        "share": 90,
+        "hsg": "B",
+        "drainage": "Well drained",
+        "waterTableCm": null,
+        "horizons": [
+          {
+            "name": "Ap",
+            "topCm": 0,
+            "bottomCm": 25,
+            "texture": "Sandy clay loam",
+            "ksat": 9,
+            "sandPct": 55.1,
+            "siltPct": 14.9,
+            "clayPct": 30,
+            "fragmentsPct": 7,
+            "omPct": 1.25,
+            "ph": 5.5,
+            "bulkDensity": 1.43,
+            "awc": 0.16,
+            "fieldCapacityPct": 24.7,
+            "wiltingPointPct": 18.2,
+            "saturationPct": 40,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                18,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                12
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.55
+              ],
+              "awc": [
+                0.14,
+                0.18
+              ],
+              "fieldCapacityPct": [
+                18.4,
+                28.9
+              ],
+              "wiltingPointPct": [
+                10.1,
+                23.5
+              ],
+              "saturationPct": [
+                34,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Bt1",
+            "topCm": 25,
+            "bottomCm": 71,
+            "texture": "Clay",
+            "ksat": 9,
+            "sandPct": 17.1,
+            "siltPct": 27.9,
+            "clayPct": 55,
+            "fragmentsPct": 3,
+            "omPct": 0.25,
+            "ph": 5.8,
+            "bulkDensity": 1.38,
+            "awc": 0.14,
+            "fieldCapacityPct": 39,
+            "wiltingPointPct": 28.9,
+            "saturationPct": 44,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                35,
+                60
+              ],
+              "fragmentsPct": [
+                0,
+                5
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.45
+              ],
+              "awc": [
+                0.12,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                27.3,
+                41.1
+              ],
+              "wiltingPointPct": [
+                17.9,
+                32.8
+              ],
+              "saturationPct": [
+                41,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Bt2",
+            "topCm": 71,
+            "bottomCm": 122,
+            "texture": "Clay loam",
+            "ksat": 9,
+            "sandPct": 33.3,
+            "siltPct": 31.7,
+            "clayPct": 35,
+            "fragmentsPct": 5,
+            "omPct": 0.25,
+            "ph": 4.8,
+            "bulkDensity": 1.55,
+            "awc": 0.12,
+            "fieldCapacityPct": 32.9,
+            "wiltingPointPct": 22,
+            "saturationPct": 37,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                25,
+                60
+              ],
+              "fragmentsPct": [
+                0,
+                9
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.45,
+                1.65
+              ],
+              "awc": [
+                0.1,
+                0.14
+              ],
+              "fieldCapacityPct": [
+                27.9,
+                41.9
+              ],
+              "wiltingPointPct": [
+                14.8,
+                39.6
+              ],
+              "saturationPct": [
+                32,
+                43
+              ]
+            }
+          },
+          {
+            "name": "CB",
+            "topCm": 122,
+            "bottomCm": 170,
+            "texture": "Loam",
+            "ksat": 9,
+            "sandPct": 46,
+            "siltPct": 44,
+            "clayPct": 10,
+            "fragmentsPct": 1,
+            "omPct": 0.25,
+            "ph": 5.4,
+            "bulkDensity": 1.55,
+            "awc": 0.12,
+            "fieldCapacityPct": 22,
+            "wiltingPointPct": 6.5,
+            "saturationPct": 39,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                5,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                10
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.45,
+                1.65
+              ],
+              "awc": [
+                0.1,
+                0.14
+              ],
+              "fieldCapacityPct": [
+                15.3,
+                34.3
+              ],
+              "wiltingPointPct": [
+                2.8,
+                22.4
+              ],
+              "saturationPct": [
+                32,
+                43
+              ]
+            }
+          },
+          {
+            "name": "C",
+            "topCm": 170,
+            "bottomCm": 203,
+            "texture": "Loam",
+            "ksat": 9,
+            "sandPct": 38.5,
+            "siltPct": 36.5,
+            "clayPct": 25,
+            "fragmentsPct": 5,
+            "omPct": 0.25,
+            "ph": 4.8,
+            "bulkDensity": 1.55,
+            "awc": 0.12,
+            "fieldCapacityPct": 28.8,
+            "wiltingPointPct": 15.1,
+            "saturationPct": 37,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                7,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                9
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.45,
+                1.65
+              ],
+              "awc": [
+                0.1,
+                0.14
+              ],
+              "fieldCapacityPct": [
+                17.5,
+                34.3
+              ],
+              "wiltingPointPct": [
+                3.9,
+                22.4
+              ],
+              "saturationPct": [
+                32,
+                43
+              ]
+            }
+          }
+        ],
+        "restrictions": []
+      },
+      {
+        "key": "28120360",
+        "name": "Poplar forest",
+        "share": 8,
+        "hsg": "B",
+        "drainage": "Well drained",
+        "waterTableCm": null,
+        "horizons": [
+          {
+            "name": "Ap",
+            "topCm": 0,
+            "bottomCm": 15,
+            "texture": "Sandy clay loam",
+            "ksat": 9,
+            "sandPct": 54.7,
+            "siltPct": 17.3,
+            "clayPct": 28,
+            "fragmentsPct": 5,
+            "omPct": 1.25,
+            "ph": 5.5,
+            "bulkDensity": 1.35,
+            "awc": 0.14,
+            "fieldCapacityPct": 23.9,
+            "wiltingPointPct": 16.5,
+            "saturationPct": 44,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                25,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                16
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.4
+              ],
+              "awc": [
+                0.12,
+                0.16
+              ],
+              "fieldCapacityPct": [
+                19.7,
+                28.1
+              ],
+              "wiltingPointPct": [
+                12.4,
+                22.1
+              ],
+              "saturationPct": [
+                37,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Bt",
+            "topCm": 15,
+            "bottomCm": 66,
+            "texture": "Clay",
+            "ksat": 9,
+            "sandPct": 30,
+            "siltPct": 30,
+            "clayPct": 40,
+            "fragmentsPct": 9,
+            "omPct": 0.25,
+            "ph": 5,
+            "bulkDensity": 1.3,
+            "awc": 0.16,
+            "fieldCapacityPct": 27.5,
+            "wiltingPointPct": 19.4,
+            "saturationPct": 44,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                30,
+                50
+              ],
+              "fragmentsPct": [
+                0,
+                17
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                5.5
+              ],
+              "bulkDensity": [
+                1.2,
+                1.4
+              ],
+              "awc": [
+                0.13,
+                0.18
+              ],
+              "fieldCapacityPct": [
+                22.2,
+                41
+              ],
+              "wiltingPointPct": [
+                13.1,
+                26.8
+              ],
+              "saturationPct": [
+                37,
+                52
+              ]
+            }
+          },
+          {
+            "name": "BC",
+            "topCm": 66,
+            "bottomCm": 86,
+            "texture": "Sandy clay loam",
+            "ksat": 9,
+            "sandPct": 55.1,
+            "siltPct": 17.4,
+            "clayPct": 27.5,
+            "fragmentsPct": 9,
+            "omPct": 0.25,
+            "ph": 5,
+            "bulkDensity": 1.35,
+            "awc": 0.14,
+            "fieldCapacityPct": 22,
+            "wiltingPointPct": 14.5,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                15,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                17
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                5.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.4
+              ],
+              "awc": [
+                0.12,
+                0.16
+              ],
+              "fieldCapacityPct": [
+                15.1,
+                27.1
+              ],
+              "wiltingPointPct": [
+                7.1,
+                20.4
+              ],
+              "saturationPct": [
+                37,
+                48
+              ]
+            }
+          },
+          {
+            "name": "C",
+            "topCm": 86,
+            "bottomCm": 203,
+            "texture": "Loam",
+            "ksat": 18,
+            "sandPct": 51.1,
+            "siltPct": 36.4,
+            "clayPct": 12.5,
+            "fragmentsPct": 13,
+            "omPct": 0.25,
+            "ph": 5,
+            "bulkDensity": 1.4,
+            "awc": 0.12,
+            "fieldCapacityPct": 20.1,
+            "wiltingPointPct": 6.4,
+            "saturationPct": 39,
+            "ranges": {
+              "ksat": [
+                4,
+                42
+              ],
+              "clayPct": [
+                5,
+                20
+              ],
+              "fragmentsPct": [
+                0,
+                23
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                5.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.1,
+                0.14
+              ],
+              "fieldCapacityPct": [
+                12.7,
+                27.4
+              ],
+              "wiltingPointPct": [
+                2.2,
+                11.8
+              ],
+              "saturationPct": [
+                32,
+                48
+              ]
+            }
+          }
+        ],
+        "restrictions": []
+      }
+    ]
+  },
+  "FaF": {
+    "key": "2433772",
+    "components": [
+      {
+        "key": "28120415",
+        "name": "Fairview",
+        "share": 85,
+        "hsg": "B",
+        "drainage": "Well drained",
+        "waterTableCm": null,
+        "horizons": [
+          {
+            "name": "Ap",
+            "topCm": 0,
+            "bottomCm": 20,
+            "texture": "Sandy loam",
+            "ksat": 28,
+            "sandPct": 66.9,
+            "siltPct": 23.1,
+            "clayPct": 10,
+            "fragmentsPct": 12,
+            "omPct": 1.25,
+            "ph": 5.5,
+            "bulkDensity": 1.25,
+            "awc": 0.1,
+            "fieldCapacityPct": 14.4,
+            "wiltingPointPct": 5.9,
+            "saturationPct": 44,
+            "ranges": {
+              "ksat": [
+                14,
+                42
+              ],
+              "clayPct": [
+                0,
+                20
+              ],
+              "fragmentsPct": [
+                0,
+                21
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1,
+                1.5
+              ],
+              "awc": [
+                0.08,
+                0.12
+              ],
+              "fieldCapacityPct": [
+                4.6,
+                21.9
+              ],
+              "wiltingPointPct": [
+                0.5,
+                12.8
+              ],
+              "saturationPct": [
+                32,
+                59
+              ]
+            }
+          },
+          {
+            "name": "Bt",
+            "topCm": 20,
+            "bottomCm": 69,
+            "texture": "Clay",
+            "ksat": 9,
+            "sandPct": 32,
+            "siltPct": 18,
+            "clayPct": 50,
+            "fragmentsPct": 14,
+            "omPct": 0.25,
+            "ph": 5.3,
+            "bulkDensity": 1.4,
+            "awc": 0.14,
+            "fieldCapacityPct": 33.5,
+            "wiltingPointPct": 23.4,
+            "saturationPct": 38,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                35,
+                65
+              ],
+              "fragmentsPct": [
+                0,
+                24
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.12,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                21.9,
+                41.4
+              ],
+              "wiltingPointPct": [
+                14.4,
+                35.6
+              ],
+              "saturationPct": [
+                31,
+                48
+              ]
+            }
+          },
+          {
+            "name": "BC",
+            "topCm": 69,
+            "bottomCm": 89,
+            "texture": "Sandy clay loam",
+            "ksat": 9,
+            "sandPct": 59.6,
+            "siltPct": 17.9,
+            "clayPct": 22.5,
+            "fragmentsPct": 14,
+            "omPct": 0.25,
+            "ph": 5.3,
+            "bulkDensity": 1.35,
+            "awc": 0.12,
+            "fieldCapacityPct": 19,
+            "wiltingPointPct": 11.2,
+            "saturationPct": 40,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                15,
+                30
+              ],
+              "fragmentsPct": [
+                0,
+                26
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6
+              ],
+              "bulkDensity": [
+                1.2,
+                1.5
+              ],
+              "awc": [
+                0.08,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                13.5,
+                25.3
+              ],
+              "wiltingPointPct": [
+                6.3,
+                17.6
+              ],
+              "saturationPct": [
+                30,
+                52
+              ]
+            }
+          },
+          {
+            "name": "C",
+            "topCm": 89,
+            "bottomCm": 203,
+            "texture": "Sandy loam",
+            "ksat": 9,
+            "sandPct": 67.2,
+            "siltPct": 15.3,
+            "clayPct": 17.5,
+            "fragmentsPct": 14,
+            "omPct": 0.25,
+            "ph": 5.3,
+            "bulkDensity": 1.35,
+            "awc": 0.12,
+            "fieldCapacityPct": 17,
+            "wiltingPointPct": 8.8,
+            "saturationPct": 40,
+            "ranges": {
+              "ksat": [
+                4,
+                42
+              ],
+              "clayPct": [
+                10,
+                30
+              ],
+              "fragmentsPct": [
+                0,
+                26
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6
+              ],
+              "bulkDensity": [
+                1.2,
+                1.5
+              ],
+              "awc": [
+                0.08,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                11.2,
+                25.3
+              ],
+              "wiltingPointPct": [
+                4.2,
+                17.6
+              ],
+              "saturationPct": [
+                30,
+                52
+              ]
+            }
+          }
+        ],
+        "restrictions": []
+      }
+    ]
+  },
+  "FcD2": {
+    "key": "2433793",
+    "components": [
+      {
+        "key": "28120441",
+        "name": "Fairview",
+        "share": 78,
+        "hsg": "C",
+        "drainage": "Well drained",
+        "waterTableCm": null,
+        "horizons": [
+          {
+            "name": "Ap",
+            "topCm": 0,
+            "bottomCm": 23,
+            "texture": "Sandy clay loam",
+            "ksat": 9,
+            "sandPct": 55.1,
+            "siltPct": 17.4,
+            "clayPct": 27.5,
+            "fragmentsPct": 5,
+            "omPct": 0.75,
+            "ph": 6.2,
+            "bulkDensity": 1.4,
+            "awc": 0.12,
+            "fieldCapacityPct": 23.8,
+            "wiltingPointPct": 16.2,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                18,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                11
+              ],
+              "omPct": [
+                0.5,
+                1
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.1,
+                0.14
+              ],
+              "fieldCapacityPct": [
+                18.4,
+                27.9
+              ],
+              "wiltingPointPct": [
+                10,
+                21.8
+              ],
+              "saturationPct": [
+                36,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Bt",
+            "topCm": 23,
+            "bottomCm": 61,
+            "texture": "Clay",
+            "ksat": 9,
+            "sandPct": 22.1,
+            "siltPct": 27.9,
+            "clayPct": 50,
+            "fragmentsPct": 7,
+            "omPct": 0.25,
+            "ph": 5.7,
+            "bulkDensity": 1.4,
+            "awc": 0.14,
+            "fieldCapacityPct": 36.2,
+            "wiltingPointPct": 25.4,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                35,
+                65
+              ],
+              "fragmentsPct": [
+                0,
+                22
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.12,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                22.5,
+                41.4
+              ],
+              "wiltingPointPct": [
+                14.7,
+                35.6
+              ],
+              "saturationPct": [
+                32,
+                48
+              ]
+            }
+          },
+          {
+            "name": "BC",
+            "topCm": 61,
+            "bottomCm": 74,
+            "texture": "Clay loam",
+            "ksat": 4,
+            "sandPct": 34.4,
+            "siltPct": 37.6,
+            "clayPct": 28,
+            "fragmentsPct": 10,
+            "omPct": 0.25,
+            "ph": 5.2,
+            "bulkDensity": 1.35,
+            "awc": 0.12,
+            "fieldCapacityPct": 27.5,
+            "wiltingPointPct": 14.6,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                15,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                30
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6
+              ],
+              "bulkDensity": [
+                1.2,
+                1.5
+              ],
+              "awc": [
+                0.08,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                17,
+                33.2
+              ],
+              "wiltingPointPct": [
+                6,
+                20.4
+              ],
+              "saturationPct": [
+                29,
+                52
+              ]
+            }
+          },
+          {
+            "name": "C",
+            "topCm": 74,
+            "bottomCm": 203,
+            "texture": "Loam",
+            "ksat": 9,
+            "sandPct": 43.8,
+            "siltPct": 40.2,
+            "clayPct": 16,
+            "fragmentsPct": 11,
+            "omPct": 0.25,
+            "ph": 5.2,
+            "bulkDensity": 1.35,
+            "awc": 0.12,
+            "fieldCapacityPct": 22.1,
+            "wiltingPointPct": 8,
+            "saturationPct": 41,
+            "ranges": {
+              "ksat": [
+                4,
+                42
+              ],
+              "clayPct": [
+                10,
+                28
+              ],
+              "fragmentsPct": [
+                0,
+                30
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6
+              ],
+              "bulkDensity": [
+                1.2,
+                1.5
+              ],
+              "awc": [
+                0.08,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                14.5,
+                30.2
+              ],
+              "wiltingPointPct": [
+                3.8,
+                15.7
+              ],
+              "saturationPct": [
+                29,
+                52
+              ]
+            }
+          }
+        ],
+        "restrictions": []
+      },
+      {
+        "key": "28120439",
+        "name": "Westfield",
+        "share": 4,
+        "hsg": "B",
+        "drainage": "Well drained",
+        "waterTableCm": null,
+        "horizons": [
+          {
+            "name": "Ap",
+            "topCm": 0,
+            "bottomCm": 23,
+            "texture": "Sandy clay loam",
+            "ksat": 9,
+            "sandPct": 59.9,
+            "siltPct": 18.1,
+            "clayPct": 22,
+            "fragmentsPct": 5,
+            "omPct": 1,
+            "ph": 6,
+            "bulkDensity": 1.4,
+            "awc": 0.17,
+            "fieldCapacityPct": 21.8,
+            "wiltingPointPct": 13.5,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                12,
+                34
+              ],
+              "fragmentsPct": [
+                0,
+                42
+              ],
+              "omPct": [
+                1,
+                2
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.2,
+                1.6
+              ],
+              "awc": [
+                0.16,
+                0.17
+              ],
+              "fieldCapacityPct": [
+                10.5,
+                28.3
+              ],
+              "wiltingPointPct": [
+                4.9,
+                22.4
+              ],
+              "saturationPct": [
+                21,
+                51
+              ]
+            }
+          },
+          {
+            "name": "Bt",
+            "topCm": 23,
+            "bottomCm": 71,
+            "texture": "Clay",
+            "ksat": 9,
+            "sandPct": 23.5,
+            "siltPct": 29.5,
+            "clayPct": 47,
+            "fragmentsPct": 10,
+            "omPct": 0.25,
+            "ph": 5.5,
+            "bulkDensity": 1.35,
+            "awc": 0.09,
+            "fieldCapacityPct": 35.5,
+            "wiltingPointPct": 22.8,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                35,
+                60
+              ],
+              "fragmentsPct": [
+                0,
+                82
+              ],
+              "omPct": [
+                0.25,
+                1
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.08,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                5.2,
+                41.7
+              ],
+              "wiltingPointPct": [
+                3.4,
+                33
+              ],
+              "saturationPct": [
+                7,
+                48
+              ]
+            }
+          },
+          {
+            "name": "BC",
+            "topCm": 71,
+            "bottomCm": 89,
+            "texture": "Gravelly sandy clay loam",
+            "ksat": 9,
+            "sandPct": 53.9,
+            "siltPct": 17.1,
+            "clayPct": 29,
+            "fragmentsPct": 15,
+            "omPct": 0.25,
+            "ph": 5.5,
+            "bulkDensity": 1.45,
+            "awc": 0.14,
+            "fieldCapacityPct": 21.7,
+            "wiltingPointPct": 15.3,
+            "saturationPct": 36,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                15,
+                34
+              ],
+              "fragmentsPct": [
+                0,
+                82
+              ],
+              "omPct": [
+                0.1,
+                0.5
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.08,
+                0.21
+              ],
+              "fieldCapacityPct": [
+                3.4,
+                27.6
+              ],
+              "wiltingPointPct": [
+                1.7,
+                21.3
+              ],
+              "saturationPct": [
+                7,
+                48
+              ]
+            }
+          },
+          {
+            "name": "C",
+            "topCm": 89,
+            "bottomCm": 122,
+            "texture": "Gravelly loam",
+            "ksat": 18,
+            "sandPct": 50,
+            "siltPct": 32,
+            "clayPct": 18,
+            "fragmentsPct": 20,
+            "omPct": 0.25,
+            "ph": 5.5,
+            "bulkDensity": 1.45,
+            "awc": 0.15,
+            "fieldCapacityPct": 21.2,
+            "wiltingPointPct": 8.6,
+            "saturationPct": 34,
+            "ranges": {
+              "ksat": [
+                4,
+                42
+              ],
+              "clayPct": [
+                12,
+                34
+              ],
+              "fragmentsPct": [
+                0,
+                82
+              ],
+              "omPct": [
+                0.1,
+                0.5
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.35,
+                1.6
+              ],
+              "awc": [
+                0.1,
+                0.16
+              ],
+              "fieldCapacityPct": [
+                4.1,
+                33.1
+              ],
+              "wiltingPointPct": [
+                1.3,
+                20.3
+              ],
+              "saturationPct": [
+                7,
+                46
+              ]
+            }
+          },
+          {
+            "name": "Cr",
+            "topCm": 122,
+            "bottomCm": 203,
+            "texture": "Weathered bedrock",
+            "ksat": 0.03,
+            "sandPct": null,
+            "siltPct": null,
+            "clayPct": null,
+            "fragmentsPct": null,
+            "omPct": null,
+            "ph": null,
+            "bulkDensity": null,
+            "awc": 0.01,
+            "fieldCapacityPct": null,
+            "wiltingPointPct": null,
+            "saturationPct": null,
+            "ranges": {
+              "ksat": [
+                0.01,
+                0.06
+              ],
+              "awc": [
+                0,
+                0.01
+              ]
+            }
+          }
+        ],
+        "restrictions": [
+          {
+            "kind": "Paralithic bedrock",
+            "depthCm": 122,
+            "lowCm": 102,
+            "highCm": 152
+          }
+        ]
+      },
+      {
+        "key": "28120440",
+        "name": "Woolwine",
+        "share": 1,
+        "hsg": "B",
+        "drainage": "Well drained",
+        "waterTableCm": null,
+        "horizons": [
+          {
+            "name": "Ap",
+            "topCm": 0,
+            "bottomCm": 20,
+            "texture": "Sandy clay loam",
+            "ksat": 9,
+            "sandPct": 59.9,
+            "siltPct": 18.1,
+            "clayPct": 22,
+            "fragmentsPct": 5,
+            "omPct": 1,
+            "ph": 6,
+            "bulkDensity": 1.4,
+            "awc": 0.17,
+            "fieldCapacityPct": 21.8,
+            "wiltingPointPct": 13.5,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                12,
+                34
+              ],
+              "fragmentsPct": [
+                0,
+                42
+              ],
+              "omPct": [
+                1,
+                2
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.2,
+                1.6
+              ],
+              "awc": [
+                0.16,
+                0.17
+              ],
+              "fieldCapacityPct": [
+                10.5,
+                28.3
+              ],
+              "wiltingPointPct": [
+                4.9,
+                22.4
+              ],
+              "saturationPct": [
+                21,
+                51
+              ]
+            }
+          },
+          {
+            "name": "Bt",
+            "topCm": 20,
+            "bottomCm": 76,
+            "texture": "Gravelly clay",
+            "ksat": 9,
+            "sandPct": 26.9,
+            "siltPct": 29.1,
+            "clayPct": 44,
+            "fragmentsPct": 15,
+            "omPct": 0.25,
+            "ph": 5,
+            "bulkDensity": 1.35,
+            "awc": 0.09,
+            "fieldCapacityPct": 33,
+            "wiltingPointPct": 20.2,
+            "saturationPct": 39,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                35,
+                60
+              ],
+              "fragmentsPct": [
+                0,
+                82
+              ],
+              "omPct": [
+                0.1,
+                1
+              ],
+              "ph": [
+                3.5,
+                6
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.08,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                5.2,
+                41.7
+              ],
+              "wiltingPointPct": [
+                3.4,
+                33
+              ],
+              "saturationPct": [
+                7,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Cr",
+            "topCm": 76,
+            "bottomCm": 203,
+            "texture": "Weathered bedrock",
+            "ksat": 0.03,
+            "sandPct": null,
+            "siltPct": null,
+            "clayPct": null,
+            "fragmentsPct": null,
+            "omPct": null,
+            "ph": null,
+            "bulkDensity": null,
+            "awc": 0.01,
+            "fieldCapacityPct": null,
+            "wiltingPointPct": null,
+            "saturationPct": null,
+            "ranges": {
+              "ksat": [
+                0.01,
+                0.06
+              ],
+              "awc": [
+                0,
+                0.01
+              ]
+            }
+          }
+        ],
+        "restrictions": [
+          {
+            "kind": "Paralithic bedrock",
+            "depthCm": 76,
+            "lowCm": 51,
+            "highCm": 102
+          }
+        ]
+      }
+    ]
+  },
+  "PcF2": {
+    "key": "2434020",
+    "components": [
+      {
+        "key": "28120492",
+        "name": "Pacolet",
+        "share": 85,
+        "hsg": "B",
+        "drainage": "Well drained",
+        "waterTableCm": null,
+        "horizons": [
+          {
+            "name": "Ap",
+            "topCm": 0,
+            "bottomCm": 18,
+            "texture": "Sandy clay loam",
+            "ksat": 9,
+            "sandPct": 55.1,
+            "siltPct": 17.4,
+            "clayPct": 27.5,
+            "fragmentsPct": 5,
+            "omPct": 0.75,
+            "ph": 6.2,
+            "bulkDensity": 1.4,
+            "awc": 0.12,
+            "fieldCapacityPct": 23.8,
+            "wiltingPointPct": 16.2,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                18,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                11
+              ],
+              "omPct": [
+                0.5,
+                1
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.1,
+                0.14
+              ],
+              "fieldCapacityPct": [
+                18.4,
+                27.9
+              ],
+              "wiltingPointPct": [
+                10,
+                21.8
+              ],
+              "saturationPct": [
+                36,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Bt",
+            "topCm": 18,
+            "bottomCm": 71,
+            "texture": "Clay",
+            "ksat": 9,
+            "sandPct": 22.1,
+            "siltPct": 27.9,
+            "clayPct": 50,
+            "fragmentsPct": 7,
+            "omPct": 0.25,
+            "ph": 5.7,
+            "bulkDensity": 1.4,
+            "awc": 0.14,
+            "fieldCapacityPct": 36.2,
+            "wiltingPointPct": 25.4,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                35,
+                65
+              ],
+              "fragmentsPct": [
+                0,
+                22
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.12,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                22.5,
+                41.4
+              ],
+              "wiltingPointPct": [
+                14.7,
+                35.6
+              ],
+              "saturationPct": [
+                32,
+                48
+              ]
+            }
+          },
+          {
+            "name": "BC",
+            "topCm": 71,
+            "bottomCm": 112,
+            "texture": "Sandy clay loam",
+            "ksat": 7,
+            "sandPct": 54.7,
+            "siltPct": 17.3,
+            "clayPct": 28,
+            "fragmentsPct": 10,
+            "omPct": 0.25,
+            "ph": 5.2,
+            "bulkDensity": 1.35,
+            "awc": 0.12,
+            "fieldCapacityPct": 21.9,
+            "wiltingPointPct": 14.6,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                15,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                30
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6
+              ],
+              "bulkDensity": [
+                1.2,
+                1.5
+              ],
+              "awc": [
+                0.08,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                12.8,
+                27.1
+              ],
+              "wiltingPointPct": [
+                6,
+                20.4
+              ],
+              "saturationPct": [
+                29,
+                52
+              ]
+            }
+          },
+          {
+            "name": "C",
+            "topCm": 112,
+            "bottomCm": 203,
+            "texture": "Sandy loam",
+            "ksat": 9,
+            "sandPct": 65.1,
+            "siltPct": 18.9,
+            "clayPct": 16,
+            "fragmentsPct": 11,
+            "omPct": 0.25,
+            "ph": 5.2,
+            "bulkDensity": 1.35,
+            "awc": 0.12,
+            "fieldCapacityPct": 17,
+            "wiltingPointPct": 8.4,
+            "saturationPct": 41,
+            "ranges": {
+              "ksat": [
+                4,
+                42
+              ],
+              "clayPct": [
+                10,
+                25
+              ],
+              "fragmentsPct": [
+                0,
+                30
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6
+              ],
+              "bulkDensity": [
+                1.2,
+                1.5
+              ],
+              "awc": [
+                0.08,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                10.6,
+                23.4
+              ],
+              "wiltingPointPct": [
+                4,
+                14.8
+              ],
+              "saturationPct": [
+                29,
+                52
+              ]
+            }
+          }
+        ],
+        "restrictions": []
+      },
+      {
+        "key": "28120494",
+        "name": "Madison",
+        "share": 10,
+        "hsg": "B",
+        "drainage": "Well drained",
+        "waterTableCm": null,
+        "horizons": [
+          {
+            "name": "Ap",
+            "topCm": 0,
+            "bottomCm": 15,
+            "texture": "Sandy clay loam",
+            "ksat": 9,
+            "sandPct": 55.1,
+            "siltPct": 17.4,
+            "clayPct": 27.5,
+            "fragmentsPct": 5,
+            "omPct": 1.25,
+            "ph": 5.5,
+            "bulkDensity": 1.35,
+            "awc": 0.14,
+            "fieldCapacityPct": 23.7,
+            "wiltingPointPct": 16.2,
+            "saturationPct": 44,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                18,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                16
+              ],
+              "omPct": [
+                0.5,
+                2
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.4
+              ],
+              "awc": [
+                0.12,
+                0.16
+              ],
+              "fieldCapacityPct": [
+                17.1,
+                28.1
+              ],
+              "wiltingPointPct": [
+                9.1,
+                22.1
+              ],
+              "saturationPct": [
+                37,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Bt",
+            "topCm": 15,
+            "bottomCm": 66,
+            "texture": "Clay",
+            "ksat": 9,
+            "sandPct": 30,
+            "siltPct": 30,
+            "clayPct": 40,
+            "fragmentsPct": 9,
+            "omPct": 0.25,
+            "ph": 5,
+            "bulkDensity": 1.3,
+            "awc": 0.16,
+            "fieldCapacityPct": 27.5,
+            "wiltingPointPct": 19.4,
+            "saturationPct": 44,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                30,
+                50
+              ],
+              "fragmentsPct": [
+                0,
+                17
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                5.5
+              ],
+              "bulkDensity": [
+                1.2,
+                1.4
+              ],
+              "awc": [
+                0.13,
+                0.18
+              ],
+              "fieldCapacityPct": [
+                22.2,
+                41
+              ],
+              "wiltingPointPct": [
+                13.1,
+                26.8
+              ],
+              "saturationPct": [
+                37,
+                52
+              ]
+            }
+          },
+          {
+            "name": "BC",
+            "topCm": 66,
+            "bottomCm": 94,
+            "texture": "Clay loam",
+            "ksat": 9,
+            "sandPct": 33.5,
+            "siltPct": 36.5,
+            "clayPct": 30,
+            "fragmentsPct": 9,
+            "omPct": 0.25,
+            "ph": 5.3,
+            "bulkDensity": 1.35,
+            "awc": 0.14,
+            "fieldCapacityPct": 28.5,
+            "wiltingPointPct": 15.7,
+            "saturationPct": 42,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                18,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                17
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6
+              ],
+              "bulkDensity": [
+                1.3,
+                1.4
+              ],
+              "awc": [
+                0.12,
+                0.16
+              ],
+              "fieldCapacityPct": [
+                21.6,
+                33.2
+              ],
+              "wiltingPointPct": [
+                8.5,
+                20.4
+              ],
+              "saturationPct": [
+                37,
+                48
+              ]
+            }
+          },
+          {
+            "name": "C",
+            "topCm": 94,
+            "bottomCm": 203,
+            "texture": "Loam",
+            "ksat": 18,
+            "sandPct": 51.1,
+            "siltPct": 36.4,
+            "clayPct": 12.5,
+            "fragmentsPct": 13,
+            "omPct": 0.25,
+            "ph": 5.3,
+            "bulkDensity": 1.4,
+            "awc": 0.12,
+            "fieldCapacityPct": 20.1,
+            "wiltingPointPct": 6.4,
+            "saturationPct": 39,
+            "ranges": {
+              "ksat": [
+                4,
+                42
+              ],
+              "clayPct": [
+                5,
+                20
+              ],
+              "fragmentsPct": [
+                0,
+                23
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                6
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.1,
+                0.14
+              ],
+              "fieldCapacityPct": [
+                12.7,
+                27.4
+              ],
+              "wiltingPointPct": [
+                2.2,
+                11.8
+              ],
+              "saturationPct": [
+                32,
+                48
+              ]
+            }
+          }
+        ],
+        "restrictions": []
+      },
+      {
+        "key": "28120493",
+        "name": "Spartanburg",
+        "share": 3,
+        "hsg": "B",
+        "drainage": "Well drained",
+        "waterTableCm": null,
+        "horizons": [
+          {
+            "name": "Ap",
+            "topCm": 0,
+            "bottomCm": 15,
+            "texture": "Sandy clay loam",
+            "ksat": 9,
+            "sandPct": 55.4,
+            "siltPct": 17.6,
+            "clayPct": 27,
+            "fragmentsPct": 10,
+            "omPct": 0.75,
+            "ph": 5.5,
+            "bulkDensity": 1.4,
+            "awc": 0.14,
+            "fieldCapacityPct": 22.3,
+            "wiltingPointPct": 15.1,
+            "saturationPct": 40,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                18,
+                35
+              ],
+              "fragmentsPct": [
+                0,
+                19
+              ],
+              "omPct": [
+                0.5,
+                1
+              ],
+              "ph": [
+                4.5,
+                6.5
+              ],
+              "bulkDensity": [
+                1.3,
+                1.5
+              ],
+              "awc": [
+                0.13,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                16.7,
+                27.9
+              ],
+              "wiltingPointPct": [
+                9.1,
+                21.8
+              ],
+              "saturationPct": [
+                33,
+                48
+              ]
+            }
+          },
+          {
+            "name": "Bt",
+            "topCm": 15,
+            "bottomCm": 91,
+            "texture": "Clay",
+            "ksat": 9,
+            "sandPct": 23.3,
+            "siltPct": 29.2,
+            "clayPct": 47.5,
+            "fragmentsPct": 14,
+            "omPct": 0.25,
+            "ph": 5.1,
+            "bulkDensity": 1.38,
+            "awc": 0.14,
+            "fieldCapacityPct": 33.4,
+            "wiltingPointPct": 22.2,
+            "saturationPct": 39,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                30,
+                60
+              ],
+              "fragmentsPct": [
+                0,
+                28
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                5.5
+              ],
+              "bulkDensity": [
+                1.25,
+                1.5
+              ],
+              "awc": [
+                0.12,
+                0.15
+              ],
+              "fieldCapacityPct": [
+                19.4,
+                41.1
+              ],
+              "wiltingPointPct": [
+                11.6,
+                32.8
+              ],
+              "saturationPct": [
+                30,
+                50
+              ]
+            }
+          },
+          {
+            "name": "BC",
+            "topCm": 91,
+            "bottomCm": 112,
+            "texture": "Sandy clay loam",
+            "ksat": 9,
+            "sandPct": 55.1,
+            "siltPct": 17.4,
+            "clayPct": 27.5,
+            "fragmentsPct": 14,
+            "omPct": 0.25,
+            "ph": 5.1,
+            "bulkDensity": 1.5,
+            "awc": 0.1,
+            "fieldCapacityPct": 21.8,
+            "wiltingPointPct": 15.2,
+            "saturationPct": 35,
+            "ranges": {
+              "ksat": [
+                4,
+                14
+              ],
+              "clayPct": [
+                20,
+                35
+              ],
+              "fragmentsPct": [
+                1,
+                32
+              ],
+              "omPct": [
+                0,
+                0.5
+              ],
+              "ph": [
+                4.5,
+                5.5
+              ],
+              "bulkDensity": [
+                1.4,
+                1.6
+              ],
+              "awc": [
+                0.08,
+                0.12
+              ],
+              "fieldCapacityPct": [
+                14.8,
+                28.1
+              ],
+              "wiltingPointPct": [
+                8.6,
+                22.5
+              ],
+              "saturationPct": [
+                25,
+                44
+              ]
+            }
+          },
+          {
+            "name": "Cr",
+            "topCm": 112,
+            "bottomCm": 183,
+            "texture": "Weathered bedrock",
+            "ksat": 7,
+            "sandPct": null,
+            "siltPct": null,
+            "clayPct": null,
+            "fragmentsPct": null,
+            "omPct": null,
+            "ph": null,
+            "bulkDensity": null,
+            "awc": 0.01,
+            "fieldCapacityPct": null,
+            "wiltingPointPct": null,
+            "saturationPct": null,
+            "ranges": {
+              "ksat": [
+                0,
+                14
+              ],
+              "awc": [
+                0,
+                0.01
+              ]
+            }
+          },
+          {
+            "name": "R",
+            "topCm": 183,
+            "bottomCm": 203,
+            "texture": "Unweathered bedrock",
+            "ksat": 0.035,
+            "sandPct": null,
+            "siltPct": null,
+            "clayPct": null,
+            "fragmentsPct": null,
+            "omPct": null,
+            "ph": null,
+            "bulkDensity": null,
+            "awc": 0,
+            "fieldCapacityPct": null,
+            "wiltingPointPct": null,
+            "saturationPct": null,
+            "ranges": {
+              "ksat": [
+                0,
+                0.07
+              ],
+              "awc": [
+                0,
+                0.01
+              ]
+            }
+          }
+        ],
+        "restrictions": [
+          {
+            "kind": "Paralithic bedrock",
+            "depthCm": 112,
+            "lowCm": 102,
+            "highCm": 152
+          },
+          {
+            "kind": "Lithic bedrock",
+            "depthCm": 183,
+            "lowCm": 152,
+            "highCm": 203
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,987 @@
+import { openAR, type ARInputs } from "./ar.ts";
+import { groundControls } from "./groundwater-controller.ts";
+import { groundDefaults, groundPainter, groundScene } from "./groundwater.ts";
+import { groundCaption } from "./groundwater-view.ts";
+import { atlasControls } from "./atlas-controller.ts";
+import { defaultsAtlas, proposed, initialize, siteFrame } from "./atlas.ts";
+import { atlasCaption } from "./atlas-view.ts";
+import { atlasPainter } from "./atlas-paint.ts";
+import { subBadge } from "./subsurface-view.ts";
+import { across, nearest, subDefaults, subScene, type SubState } from "./subsurface.ts";
+import { subControls } from "./subsurface-controller.ts";
+import { readLogs } from "./subsurface-records.ts";
+import { drawSection, slicePainter } from "./subsurface-section.ts";
+import { inspectPixels, reviewTexture } from "./vision-inspect.ts";
+import { exportTerrain } from "./terrain-export.ts";
+import { VisionSession } from "./vision.ts";
+import { loadGeology } from "./geology.ts";
+import { studyGeology } from "./geology-study.ts";
+import { buildTerrainModel } from "./terrain-model.ts";
+import { infer } from "./inference.ts";
+import { loadCover } from "./cover.ts";
+import { loadSoils } from "./soils.ts";
+import { loadStudy } from "./study.ts";
+import { evaluate, coverage, routeWater } from "./analysis.ts";
+import type { FieldCore, Water, Assessment } from "./analysis.ts";
+import { imageCrossings } from "./review.ts";
+import { canopy, displayCanopy, defaults, surfaceLayer } from "./paint.ts";
+import type { Mode } from "./paint.ts";
+import {
+  bounds,
+  center,
+  emptyEvidence,
+  inRing,
+  labels,
+  locationKey,
+  readEdits,
+  validPolygon,
+  workRings,
+} from "./model.ts";
+import type { Dataset, Plan, Site, Transform, Edits, Kind, Evidence } from "./model.ts";
+import type { XY, Ring, Scene } from "./types.ts";
+import { markup, rainfall } from "./view.ts";
+import type { Ground, Units, ViewState } from "./view.ts";
+import { section } from "./profile.ts";
+import { exportReview } from "./export.ts";
+import { readOffline, saveOffline } from "./offline.ts";
+
+export * as scene from "./scene.ts";
+export { createFlowRenderer } from "./flow-gl.ts";
+export { mountFlow, flowTime } from "./flow.ts";
+export const offline = readOffline();
+interface Bridge {
+  arInputs: () => ARInputs;
+  root: HTMLElement;
+  units: Units;
+  ground: Ground;
+  core: FieldCore;
+  transform: (s: Site) => Transform | null;
+  bundled?: Dataset;
+  redraw: () => void;
+  regenerate: () => void;
+  draw: (spec: {
+    label: string;
+    min: number;
+    max: number;
+    initialPoints?: Ring;
+    onDone: (points: Ring) => void;
+  }) => void;
+  restorePlan: () => void;
+  preset: (lines: boolean, scene: boolean) => void;
+  exploreWell: (at: { lon: number; lat: number; name: string }) => void;
+  focus: (point: XY) => void;
+}
+const id = (name: string) => document.getElementById(name)!;
+const click = (name: string) => id(name).click();
+const checked = (name: string, value: boolean) => {
+  (id(name) as HTMLInputElement).checked = value;
+};
+export function mount(api: Bridge) {
+  const { root, units: u, ground } = api;
+  let fieldAR: ReturnType<typeof openAR>;
+  let site: Site, plan: Plan, transform: Transform | null, edits: Edits, storage: string;
+  let sub: SubState,
+    atlas = defaultsAtlas(!!offline);
+  let gw = groundDefaults(!!offline);
+  const groundUI = groundControls({
+    root,
+    state,
+    active: () => active() && maps.mode === "groundwater",
+    explore: api.exploreWell,
+    setProbe: (p) => {
+      probe = p;
+    },
+    render: () => {
+      surface = undefined;
+      if (enabled) refresh();
+    },
+  });
+  const atlasUI = atlasControls({
+    root,
+    state,
+    visit,
+    pick,
+    draw: api.draw,
+    active: () => active() && maps.mode === "atlas",
+    render: (rebuild = true) => {
+      surface = undefined;
+      refresh(rebuild);
+    },
+    storm: (amount, hours) => {
+      rain = amount;
+      sub.tab = "water";
+      sub.layer = "storage";
+      sub.mode = "surface";
+      sub.water = { ...sub.water, durationHours: hours, elapsedMinutes: hours * 60 };
+      if (sub.cut === "off") sub.cut = "left";
+      if (nearest(sub.section, probe).distance > 1) sub.section = across(site, probe);
+      chooseMode("subsurface");
+    },
+  });
+  const logKey = () => "landform-soil-logs-v1:" + storage;
+  const controls = subControls({
+    root,
+    state,
+    pick,
+    draw: api.draw,
+    storage: logKey,
+    setRain: (n) => {
+      rain = n;
+    },
+    render: (redraw = true) => {
+      surface = undefined;
+      refresh(redraw);
+    },
+  });
+  let probe: XY, water: Water | undefined, checks: Assessment | undefined;
+  let data: Evidence = emptyEvidence(),
+    maps = defaults(),
+    rain = 1;
+  let shares: ReturnType<typeof coverage> = [],
+    surface: ReturnType<typeof surfaceLayer> | undefined;
+  let loading: AbortController | undefined,
+    pending = 0,
+    started = false,
+    enabled = false,
+    saving = false,
+    exporting = false;
+  const vision = new VisionSession();
+  let replay = false;
+  function review(action: string, file?: File) {
+    if (pending) return;
+    if (vision.controller) return;
+    if (action === "prepare" || action === "focus") initialize(atlas, siteFrame(state()));
+    const request = vision.handle(
+      action,
+      site,
+      data,
+      edits,
+      probe,
+      (result) => {
+        if (result) {
+          data = { ...data, online: result };
+          surface = undefined;
+          maps.match = false;
+          maps.suggestions = true;
+          maps.analysisPhoto = result.kind !== "example";
+        }
+        if (enabled) refresh();
+      },
+      file,
+      Object.values(atlas.layers).filter(
+        (l) => ["sample", "live"].includes(atlas.origin[l.id]) && !(l.id === "alphaearth" && atlas.anchor),
+      ),
+    );
+    if (maps.mode === "online") input<HTMLElement>(".ls-online")?.scrollIntoView({ block: "start" });
+    return request;
+  }
+  let modelJob: AbortController | undefined,
+    analysisError = "";
+  let message = "",
+    kind: Kind = "parking",
+    draft = "";
+  let planningArea: Ring[] = [];
+  const input = <T extends HTMLElement>(s: string) => root.querySelector<T>(s);
+  const active = () => enabled && !root.hidden;
+  function clearInference() {
+    modelJob?.abort();
+    modelJob = undefined;
+    analysisError = "";
+    vision.reset();
+    if (data.inference || data.online) data = { ...data, inference: undefined, online: undefined };
+    maps.match = false;
+  }
+  async function analyze() {
+    if (modelJob || pending || !site.dataset?.aerial) return;
+    const job = (modelJob = new AbortController());
+    analysisError = "";
+    refresh();
+    try {
+      const prediction = await infer(site, data, edits, job.signal);
+      if (!job.signal.aborted) {
+        data = { ...data, inference: prediction };
+        surface = undefined;
+      }
+    } catch (error) {
+      if (!job.signal.aborted)
+        analysisError = error instanceof Error ? error.message : "Unable to read this image.";
+    } finally {
+      if (modelJob === job) {
+        modelJob = undefined;
+        if (enabled) refresh();
+      }
+    }
+  }
+  function setSite(next: Site) {
+    if (next === site) return;
+    fieldAR?.close();
+    clearInference();
+    api.restorePlan();
+    id("ls-credit").hidden = true;
+    id("ss-probe").hidden = true;
+    id("atlas-caption").hidden = true;
+    id("gw-caption").hidden = true;
+    groundUI.reset();
+    atlasUI.reset();
+    loading?.abort();
+    loading = undefined;
+    site = next;
+    transform = api.transform(site);
+    storage = locationKey(site, transform);
+    started = enabled = false;
+    pending = 0;
+    water = checks = surface = undefined;
+    message = draft = "";
+    shares = [];
+    kind = "parking";
+    const saved = offline?.site === site ? offline : null;
+    data = saved?.data ?? emptyEvidence();
+    edits = saved?.edits ?? readEdits(storage, site.boundary);
+    maps = saved?.maps ?? defaults();
+    rain = saved?.rain ?? 1;
+    const address = site.dataset?.address;
+    probe = saved?.probe ?? (address && inRing(address, site.boundary) ? address : center(site.boundary));
+    gw = saved?.gw ?? groundDefaults(!!offline);
+    atlas = saved?.atlas ?? defaultsAtlas(!!offline);
+    controls.reset(site);
+    sub = saved?.sub ?? subDefaults(site, probe, ground);
+    if (!saved) sub.logs = readLogs(logKey(), site.boundary);
+    planningArea = workRings(site.boundary, edits);
+    root.replaceChildren();
+    if (!root.hidden) placeholder();
+    if (saved) {
+      shares = coverage(data.cover.classes, site.boundary);
+    }
+    checked("ls-enabled", false);
+  }
+  function load() {
+    if (started || !site) return;
+    started = true;
+    const token = new AbortController();
+    loading = token;
+    const jobs: Promise<() => void>[] = [];
+    if (site.dataset) {
+      jobs.push(
+        buildTerrainModel(site, ground, token.signal).then(
+          (m) => () => {
+            data.terrain = m;
+          },
+          () => () => {
+            data.terrainError =
+              "Terrain analysis needs a registered grid with enough valid neighboring cells.";
+          },
+        ),
+      );
+    }
+    if (offline?.site !== site) {
+      if (site.dataset && site.dataset === api.bundled) {
+        jobs.push(
+          loadStudy().then((d) => () => {
+            data = { ...data, ...d, geology: studyGeology };
+          }),
+        );
+      } else if (transform && location.protocol !== "file:") {
+        const frame = { ...bounds(site.boundary), boundary: site.boundary, ...transform };
+        jobs.push(
+          loadCover(frame, token.signal).then((c) => () => {
+            data.cover = c;
+          }),
+          loadSoils(frame, AbortSignal.any([token.signal, AbortSignal.timeout(34000)])).then((s) => () => {
+            data.soils = s;
+          }),
+          loadGeology(frame, AbortSignal.any([token.signal, AbortSignal.timeout(24000)])).then((g) => () => {
+            data.geology = g;
+          }),
+        );
+      } else
+        message = site.dataset
+          ? "No online sources for this local grid. Use the terrain and your own outlines."
+          : "Simulated terrain. External observations are disabled.";
+    }
+    pending = jobs.length;
+    for (const job of jobs)
+      job
+        .then((apply) => {
+          if (token.signal.aborted) return;
+          apply();
+          shares = coverage(data.cover.classes, site.boundary);
+        })
+        .catch(() => {
+          if (!token.signal.aborted)
+            message = "Some sources did not respond. Check Sources & limits or retry.";
+        })
+        .finally(() => {
+          if (token.signal.aborted) return;
+          pending--;
+          if (!data.points && maps.mode === "cloud") maps.mode = "land";
+          checks = surface = undefined;
+          if (!pending) fieldAR?.refresh();
+          if (enabled) refresh();
+          if (!pending && replay) {
+            replay = false;
+            if (enabled && maps.mode === "online" && !edits.patches.length && data.photo)
+              void review("example");
+          }
+        });
+  }
+  function state(): ViewState {
+    water ??= routeWater(site, api.core, offline?.threshold ?? 1);
+    checks ??= evaluate(plan, site, data, edits, water, canopy(data, maps));
+    const pieces = [
+      data.cover.classes ? "Cover" : "",
+      data.cover.canopy || data.lidar ? "Canopy" : "",
+      data.soils.units.length ? "Soils" : "",
+      data.geology?.units.length ? "Geology" : "",
+      data.cover.buildings.length ? data.cover.buildings.length + " roofs" : "",
+      data.soils.zones.length ? "Flood screening" : "",
+    ].filter(Boolean);
+    const status = pending
+      ? "Reading site layers… " + pieces.join(" · ")
+      : message || pieces.join(" · ") || "No mapped layers returned. Check sources.";
+    return {
+      site,
+      plan,
+      data,
+      edits,
+      maps,
+      pending,
+      checks,
+      water,
+      probe,
+      ground,
+      u,
+      transform,
+      rain,
+      status,
+      vision,
+      analyzing: !!modelJob,
+      analysisError,
+      sub,
+      gw,
+      atlas,
+    };
+  }
+  let logProbe: XY | undefined;
+  function rebuild(v: ViewState) {
+    const box = root.parentElement!,
+      scroll = box.scrollTop;
+    const current = document.activeElement as HTMLElement | null;
+    const selector =
+      current && root.contains(current)
+        ? ["do", "toggle", "plan", "control", "choose", "edit", "atlas", "gw"].find(
+            (k) => k in current.dataset,
+          )
+        : undefined;
+    const open = new Map(
+      Array.from(root.querySelectorAll("details")).map((d) => [d.dataset.section, d.open]),
+    );
+    const note = input<HTMLInputElement>("#ls-note");
+    if (note) draft = note.value;
+    const log = input<HTMLFormElement>("#ss-log-form");
+    // Keep a partially entered interval across layer refreshes at the same point.
+    const wellForm = input<HTMLFormElement>("#gw-add");
+    const wellFields = wellForm && wellForm.dataset.unit === u.symbol("ft") ? new FormData(wellForm) : null;
+    const focusedWell = wellForm?.contains(current) ? current?.getAttribute("name") : null;
+    const fields = log && logProbe === v.probe ? new FormData(log) : null;
+    const activeField = fields && current && log?.contains(current) ? current.getAttribute("name") : null;
+    logProbe = v.probe;
+    root.innerHTML = markup(v, shares);
+    const nextWell = input<HTMLFormElement>("#gw-add");
+    if (nextWell && wellFields)
+      wellFields.forEach((value, key) => {
+        const el = nextWell.elements.namedItem(key);
+        if (el instanceof HTMLInputElement) {
+          el.value = String(value);
+          if (focusedWell === key) el.focus({ preventScroll: true });
+        }
+      });
+    if (maps.mode === "subsurface") {
+      controls.decorate();
+      const next = input<HTMLFormElement>("#ss-log-form");
+      if (next && fields)
+        fields.forEach((value, key) => {
+          const field = next.elements.namedItem(key);
+          if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement)
+            field.value = String(value);
+        });
+      if (activeField)
+        next
+          ?.querySelector<HTMLElement>(`[name="${CSS.escape(activeField)}"]`)
+          ?.focus({ preventScroll: true });
+      const diagram = input<HTMLCanvasElement>("#ss-section");
+      if (diagram) drawSection(diagram, v);
+    }
+    for (const d of root.querySelectorAll("details"))
+      if (open.has(d.dataset.section)) d.open = !!open.get(d.dataset.section);
+    const material = input<HTMLSelectElement>('[data-choose="material"]');
+    if (material) material.value = kind;
+    if (input("#ls-note")) input<HTMLInputElement>("#ls-note")!.value = draft;
+    if (offline) {
+      for (const el of root.querySelectorAll<HTMLElement>('[data-do="address"],[data-do="retry"]'))
+        el.hidden = true;
+    }
+    const save = input<HTMLButtonElement>("#ls-save");
+    const gis = input<HTMLButtonElement>('[data-do="terrain-export"]');
+    if (gis) gis.disabled = exporting;
+    if (save)
+      save.disabled =
+        saving ||
+        gw.pending ||
+        (maps.mode === "atlas" && !!atlas.pending.length) ||
+        !!pending ||
+        !!modelJob ||
+        !!vision.controller;
+    if (selector && current)
+      input<HTMLElement>("[data-" + selector + '="' + CSS.escape(current.dataset[selector]!) + '"]')?.focus({
+        preventScroll: true,
+      });
+    box.scrollTop = scroll;
+    const windowCanvas = input<HTMLCanvasElement>("#ls-pixels");
+    if (windowCanvas && data.online) inspectPixels(windowCanvas, data.online, probe);
+    const slice = input<HTMLCanvasElement>("#ls-section");
+    if (slice) section(slice, v);
+  }
+  function refresh(render = true) {
+    const caption = id("atlas-caption");
+    caption.hidden = !active() || !plan || maps.mode !== "atlas";
+    const hud = id("gw-caption");
+    hud.hidden = !active() || !plan || maps.mode !== "groundwater";
+    const badge = id("ss-probe");
+    badge.hidden = !active() || !plan || maps.mode !== "subsurface";
+    if (enabled && plan) {
+      id("ls-credit").hidden = !data.cover.sources.some((s) => s.label === "OpenFreeMap");
+      const v = state();
+      if (!caption.hidden) caption.innerHTML = atlasCaption(v);
+      if (!hud.hidden) hud.innerHTML = groundCaption(v);
+      if (!badge.hidden) badge.innerHTML = subBadge(v);
+      if (render && !root.hidden) rebuild(v);
+      surface ??= surfaceLayer(
+        site,
+        data,
+        maps,
+        edits,
+        v.water,
+        v.checks,
+        probe,
+        maps.mode === "groundwater"
+          ? groundPainter(gw)
+          : maps.mode === "subsurface"
+            ? slicePainter(v)
+            : maps.mode === "atlas"
+              ? atlasPainter(v)
+              : undefined,
+      );
+    }
+    api.redraw();
+  }
+  function notice(s: string) {
+    message = s;
+    const el = input(".ls-status");
+    if (el) {
+      el.textContent = s;
+      if (maps.mode === "subsurface") el.hidden = !s;
+    }
+  }
+  function store(next: Edits, regen = false) {
+    try {
+      const rings = workRings(site.boundary, next);
+      if (!rings.length) throw Error();
+      planningArea = rings;
+    } catch {
+      notice("Exclusions would remove the whole field. Adjust the outline.");
+      return;
+    }
+    if (edits.patches !== next.patches) clearInference();
+    edits = next;
+    message = "";
+    checks = surface = undefined;
+    try {
+      localStorage.setItem(storage, JSON.stringify(edits));
+    } catch {
+      message = "Local storage unavailable. Edits last until closing the page.";
+    }
+    if (regen) api.regenerate();
+    else refresh();
+  }
+  function placeholder() {
+    root.innerHTML =
+      '<div class="ls-head"><h2>Landscape</h2></div><p>Compare terrain, surface cover, soil and drainage for this area.</p><button data-do="resume">Show landscape</button>';
+  }
+  function config(on: boolean) {
+    enabled = on;
+    checked("ls-enabled", on);
+    if (on) {
+      load();
+      refresh();
+    } else {
+      modelJob?.abort();
+      modelJob = undefined;
+      vision.cancel();
+      id("ls-credit").hidden = true;
+      id("ss-probe").hidden = true;
+      id("gw-caption").hidden = true;
+      id("atlas-caption").hidden = true;
+      atlasUI.pause(atlas);
+      controls.cancel();
+      api.restorePlan();
+      surface = undefined;
+      api.redraw();
+      placeholder();
+    }
+  }
+  function chooseMode(mode: Mode) {
+    const showLines = mode === "passes";
+    maps = {
+      ...defaults(),
+      mode,
+      analysisPhoto: mode === "online" && !!data.online && data.online.kind !== "example",
+      chm: maps.chm,
+      roofs: mode === "land" || mode === "cover",
+      trees: mode === "land",
+      surfaces: mode === "cover",
+      flow: showLines || mode === "water" || (mode === "atlas" && atlas.lens === "water"),
+      flood: mode === "water" || mode === "soil",
+      checks: showLines,
+      reference: showLines && !!data.reference,
+    };
+    surface = undefined;
+    if (mode === "subsurface") sub.error = "";
+    else controls.cancel();
+    atlasUI.pause(atlas);
+    if (mode === "atlas") {
+      maps.roofs = maps.trees = atlas.lens === "plant";
+      atlasUI.enter();
+    }
+    if (mode === "groundwater") groundUI.enter();
+    api.preset(
+      showLines,
+      mode === "groundwater" ||
+        mode === "land" ||
+        mode === "cloud" ||
+        mode === "subsurface" ||
+        mode === "atlas",
+    );
+    refresh();
+    const editor = input<HTMLDetailsElement>('[data-section="edits"]');
+    if (editor && mode === "cover") editor.open = true;
+    root.parentElement!.scrollTop = 0;
+  }
+  function pick(x: number, y: number) {
+    if (!active() || !inRing([x, y], site.boundary)) {
+      notice("Choose a point inside the study area.");
+      return;
+    }
+    if (maps.mode === "subsurface") {
+      sub.error = "";
+      sub.componentKey = "";
+      surface = undefined;
+    }
+    if (maps.mode === "groundwater" && groundUI.pick([x, y])) return;
+    probe = [x, y];
+    message = "";
+    if (maps.trace || maps.mode === "atlas") surface = undefined;
+    refresh();
+    if (maps.mode === "online")
+      input<HTMLElement>('.ls-check button[aria-pressed="true"]')?.parentElement?.scrollIntoView({
+        block: "nearest",
+      });
+    if (maps.mode === "passes") input<HTMLElement>(".ls-location")?.scrollIntoView({ block: "nearest" });
+  }
+  function visit(p?: XY) {
+    if (!p || !inRing(p, site.boundary)) {
+      notice("That feature is outside the study outline.");
+      return;
+    }
+    pick(...p);
+    api.focus(p);
+  }
+  function place(raw: string) {
+    const [what, k] = raw.split(":"),
+      i = Number(k);
+    switch (what) {
+      case "center":
+        return visit(center(site.boundary));
+      case "address":
+        return visit(site.dataset?.address);
+      case "example":
+        return visit(center(data.examples[i].ring));
+      case "patch":
+        return visit(center(edits.patches[i].ring));
+      case "mark":
+        return visit(edits.marks[i].point);
+      case "reference":
+        maps.reference = true;
+        surface = undefined;
+        return visit(data.reference?.[30]);
+      case "roof":
+        return visit(center(data.cover.buildings[0].rings[0]));
+      case "soil":
+        return visit(center(data.soils.units[i].rings[0]));
+    }
+  }
+  function draw(type: "field" | Kind, at = -1) {
+    const name = type === "field" ? "Working field" : labels[type];
+    if (type !== "field" && at < 0 && edits.patches.length >= 60) {
+      notice("This study has 60 outlines. Remove one to add another.");
+      return;
+    }
+    const selected = type === "field" ? edits.field : edits.patches[at]?.ring;
+    const before = site;
+    api.draw({
+      label: name,
+      min: 3,
+      max: 150,
+      initialPoints: selected,
+      onDone: (r) => {
+        if (before !== site) return;
+        if (!validPolygon(r, site.boundary)) {
+          notice("Draw a simple polygon inside the study outline. Its edges cannot cross.");
+          return;
+        }
+        if (type === "field") store({ ...edits, field: r }, true);
+        else {
+          const patches = edits.patches.slice();
+          patches[at < 0 ? patches.length : at] = { kind: type, name, ring: r };
+          store({ ...edits, patches }, true);
+        }
+      },
+    });
+  }
+  root.addEventListener("change", (event) => {
+    const el = event.target as HTMLInputElement;
+    const { toggle, choose, plan: parameter, control, edit } = el.dataset;
+    if (maps.mode === "groundwater" && groundUI.change(el)) return;
+    if (maps.mode === "atlas" && atlasUI.change(el)) return;
+    if (maps.mode === "subsurface" && controls.change(el)) return;
+    if (el.id === "ls-import-review") {
+      const file = el.files?.[0];
+      if (file) void review("file", file);
+      return;
+    }
+    if (toggle) {
+      maps = { ...maps, [toggle]: el.checked };
+      if (toggle === "match" && el.checked) maps.trees = true;
+      if (toggle === "trees" && !el.checked) maps.match = false;
+      surface = undefined;
+      refresh();
+    } else if (choose === "place") place(el.value);
+    else if (choose === "canopy") {
+      maps.chm = el.value === "chm";
+      maps.trees = true;
+      checks = surface = undefined;
+      refresh();
+    } else if (choose === "material") kind = el.value as Kind;
+    else if (choose === "threshold") {
+      water = routeWater(site, api.core, +el.value);
+      maps.flow = true;
+      checks = surface = undefined;
+      refresh();
+    } else if (parameter) {
+      const original = id("plan-" + parameter) as HTMLSelectElement;
+      original.value = el.value;
+      original.dispatchEvent(new Event("change", { bubbles: true }));
+    } else if (edit === "exclude")
+      store({ ...edits, controls: { ...edits.controls, exclude: el.checked } }, true);
+    else if (control) {
+      if (!el.validity.valid || el.value === "") {
+        notice("Enter a valid non-negative distance.");
+        return;
+      }
+      store({ ...edits, controls: { ...edits.controls, [control]: el.valueAsNumber / u.factor("ft") } });
+    }
+  });
+  root.addEventListener("input", (event) => {
+    const el = event.target as HTMLInputElement;
+    if (maps.mode === "subsurface") {
+      controls.input(el);
+      return;
+    }
+    if (maps.mode === "atlas") return atlasUI.input(el);
+    if (el.id !== "ls-rain") return;
+    rain = el.valueAsNumber;
+    id("ls-depth").textContent = u.format(rain, "in", 2);
+    id("ls-gross").innerHTML = rainfall(edits.patches.slice().reverse().concat(data.examples), site, rain, u);
+  });
+  root.addEventListener("click", async (event) => {
+    const target = event.target as HTMLElement;
+    if (maps.mode === "groundwater" && groundUI.click(event)) return;
+    if (maps.mode === "atlas" && atlasUI.click(event)) return;
+    if (maps.mode === "subsurface" && controls.click(event)) return;
+    if (target.id === "ls-section") {
+      const rect = target.getBoundingClientRect(),
+        b = bounds(site.boundary);
+      return pick(b.left + b.width * ((event.clientX - rect.left - 44) / (rect.width - 50)), probe[1]);
+    }
+    const button = target.closest("button");
+    if (!button?.dataset.do) return;
+    const [act, p, i] = button.dataset.do.split(":");
+    switch (act) {
+      case "mode":
+        if (p === "subsurface" && i === "probe") {
+          // The comparison link should expose the selected ground on the cut face.
+          // Preserve a custom A–B if the probe is already on it.
+          if (nearest(sub.section, probe).distance > 1) sub.section = across(site, probe);
+          sub.mode = "surface";
+          if (sub.cut === "off") sub.cut = "left";
+          sub.tab = "soil";
+          sub.componentKey = "";
+          sub.layer = "texture";
+        }
+        return chooseMode(p as Mode);
+      case "vision":
+        return review(p);
+      case "vision-new":
+        input<HTMLElement>('[data-do="vision:prepare"]')?.focus();
+        input<HTMLElement>("#ls-new-review")?.scrollIntoView({ block: "start" });
+        return;
+      case "vision-cancel":
+        vision.cancel();
+        return refresh();
+      case "vision-discard":
+        vision.reset();
+        return refresh();
+      case "vision-reset":
+        vision.reset();
+        data = { ...data, online: undefined };
+        maps.match = false;
+        surface = undefined;
+        return refresh();
+      case "vision-job":
+        return vision.download();
+      case "vision-import":
+        return click("ls-import-review");
+      case "vision-hit":
+        return visit(data.online?.points[+p]);
+      case "geology-point":
+        return visit(data.geology?.point?.xy);
+      case "review":
+        return chooseMode("ai");
+      case "analyze":
+        return analyze();
+      case "address":
+        return click("explorer-button");
+      case "field":
+        return draw("field");
+      case "avoid":
+        return draw("avoid");
+      case "draw":
+        return draw(kind);
+      case "edit":
+        return draw(edits.patches[+p].kind, +p);
+      case "beds":
+        return store({ ...edits, field: data.examples.find((a) => a.name === "Curved beds")?.ring }, true);
+      case "unfield":
+        return store({ ...edits, field: undefined }, true);
+      case "remove":
+        return store({ ...edits, patches: edits.patches.filter((_, i) => i !== +p) }, true);
+      case "go":
+        return place(p + ":" + i);
+      case "ai-check":
+        maps.flow = true;
+        surface = undefined;
+        return visit(water && imageCrossings(data, water, maps.mode)[+p]?.point);
+      case "hit":
+        return visit(checks?.checks[+p]?.point);
+      case "line": {
+        const line = [...plan.keylines, ...plan.guides, ...plan.graded].find((r) => r.id === p);
+        const pt = line?.points[Math.floor(line.points.length / 2)];
+        const hit = checks?.results.find((r) => r.id === p)?.hits[0];
+        if (hit) {
+          visit(hit.point);
+          notice(
+            p +
+              " crossing · " +
+              u.format(hit.acres, "acres", 1) +
+              " upstream" +
+              (hit.partial ? " · partial catchment at grid edge" : ""),
+          );
+        } else if (pt) visit([pt.x, pt.y]);
+        return;
+      }
+      case "note": {
+        const input = id("ls-note") as HTMLInputElement;
+        const label = input.value.trim();
+        if (!label || edits.marks.length >= 150) {
+          notice("Enter an observation. Each study holds up to 150.");
+          return;
+        }
+        draft = input.value = "";
+        return store({
+          ...edits,
+          marks: [...edits.marks, { point: probe, label, date: new Date().toISOString() }],
+        });
+      }
+      case "forget":
+        return store({ ...edits, marks: edits.marks.filter((_, i) => i !== +p) });
+      case "storm": {
+        click("atlas-field-tab");
+        click("ft-tab-drainage");
+        const controls = document.querySelector<HTMLDetailsElement>("[data-storm-controls]")!;
+        controls.open = true;
+        controls.querySelector("summary")?.focus();
+        return;
+      }
+      case "plan":
+        click("mobile-editor");
+        return;
+      case "clear":
+        return config(false);
+      case "resume":
+        return config(true);
+      case "retry":
+        clearInference();
+        loading?.abort();
+        started = false;
+        message = "";
+        data = emptyEvidence();
+        checks = surface = undefined;
+        load();
+        refresh();
+        return;
+      case "terrain-export":
+        if (exporting || !data.terrain) return;
+        exporting = true;
+        button.disabled = true;
+        try {
+          await exportTerrain(site, data);
+        } catch {
+          notice("Could not export this grid. Try a smaller area.");
+        } finally {
+          exporting = false;
+          refresh();
+        }
+        return;
+      case "export":
+        return exportReview(state());
+      case "save": {
+        if (pending || saving || modelJob || vision.controller || gw.pending) return;
+        const prev = site;
+        saving = button.disabled = true;
+        notice("Preparing the offline study…");
+        try {
+          initialize(atlas, siteFrame(state()));
+          await saveOffline(state());
+          if (site === prev) notice("Study saved. Open the downloaded file offline.");
+        } catch (error) {
+          if (site === prev) notice(error instanceof Error ? error.message : "Could not save the study.");
+        } finally {
+          saving = button.disabled = false;
+          const save = input<HTMLButtonElement>("#ls-save");
+          if (save) save.disabled = !!pending || !!modelJob || !!vision.controller;
+        }
+      }
+    }
+  });
+  id("ls-enabled").onchange = (event) => config((event.target as HTMLInputElement).checked);
+  id("atlas-landscape-tab").addEventListener("click", () => {
+    if (!enabled) config(true);
+  });
+  id("open-atlas").onclick = () => {
+    click("atlas-landscape-tab");
+    chooseMode("atlas");
+  };
+  id("open-landscape").onclick = () => {
+    click("atlas-landscape-tab");
+    chooseMode("land");
+  };
+  let wasHidden = root.hidden;
+  const refreshTab = () => {
+    if (wasHidden === root.hidden) return;
+    wasHidden = root.hidden;
+    if (root.hidden) {
+      id("atlas-caption").hidden = true;
+      id("gw-caption").hidden = true;
+      atlasUI.pause(atlas);
+      id("ss-probe").hidden = true;
+      controls.cancel();
+      api.restorePlan();
+    }
+    if (!root.hidden && !enabled) config(true);
+    else if (!root.hidden && enabled) refresh();
+    else api.redraw();
+  };
+  new MutationObserver(refreshTab).observe(root, { attributes: true, attributeFilter: ["hidden"] });
+  new ResizeObserver(() => {
+    const s = input<HTMLCanvasElement>("#ls-section");
+    if (s && active() && water && checks) section(s, state());
+    const subGraph = input<HTMLCanvasElement>("#ss-section");
+    if (subGraph && active() && water && checks) drawSection(subGraph, state());
+  }).observe(root);
+  return {
+    setSite,
+    ar() {
+      if (!site || !plan || fieldAR) return;
+      if (!site.dataset?.localImport) load();
+      initialize(atlas, siteFrame(state()));
+      fieldAR = openAR(state, api.arInputs(), () => { fieldAR = undefined; });
+    },
+    config,
+    pick,
+    active,
+    open(panel: Mode = "land") {
+      replay = panel === "online";
+      click("atlas-landscape-tab");
+      chooseMode(panel);
+    },
+    setPlan(next: Plan) {
+      plan = next;
+      checks = undefined;
+      if (maps.checks || maps.flow) surface = undefined;
+      if (enabled) refresh();
+      const text = id("ls-plan-note");
+      text.hidden = !edits.field && !edits.patches.some((p) => p.kind === "avoid" || edits.controls.exclude);
+      text.textContent =
+        "Scanning your working field with exclusions applied. Edit the outline in Landscape → Lines.";
+    },
+    planningArea: () => planningArea,
+    usesStudyDrainage: () => enabled && (maps.mode === "water" || maps.flow),
+    getFlowLinks: () =>
+      enabled && (maps.mode !== "atlas" || active()) && maps.flow && water ? water.links : null,
+    getCrossings: () =>
+      enabled && (maps.mode !== "atlas" || active()) && maps.flow ? surface?.crossings : undefined,
+    focus: () => (active() ? { x: probe[0], y: probe[1] } : null),
+    map(svg: SVGElement, printFlow = false) {
+      if ((maps.mode === "subsurface" || maps.mode === "atlas" || maps.mode === "groundwater") && !active()) {
+        svg.querySelector("[data-landscape]")?.remove();
+        return;
+      }
+      if (
+        (maps.mode === "subsurface" || maps.mode === "atlas" || maps.mode === "groundwater") &&
+        svg.hasAttribute("hidden") &&
+        enabled
+      )
+        return;
+      if (enabled && surface) surface.map(svg, printFlow);
+      else svg.querySelector("[data-landscape]")?.remove();
+    },
+    texture: (base?: HTMLCanvasElement) =>
+      enabled &&
+      surface &&
+      ((maps.mode !== "subsurface" && maps.mode !== "atlas" && maps.mode !== "groundwater") || active())
+        ? surface.texture(base)
+        : base,
+    scene(): Scene | undefined {
+      if (!enabled) return;
+      if (maps.mode === "subsurface" && active() && site && plan)
+        return { subsurface: subScene(state(), controls.pick3d) };
+      if (maps.mode === "groundwater")
+        return active()
+          ? { groundwater: groundScene(gw, u.isMetric(), groundUI.choose), onPick: pick }
+          : undefined;
+      if (maps.mode === "atlas" && !active()) return;
+      const cloud = maps.mode === "cloud";
+      return {
+        proposal: maps.mode === "atlas" && plan ? proposed(state())?.trees : undefined,
+        canopy: maps.trees && !cloud ? displayCanopy(data, maps) : undefined,
+        buildings: maps.roofs && !cloud ? data.cover.buildings : undefined,
+        points: cloud ? data.points : undefined,
+        review:
+          maps.mode === "online" && data.online
+            ? reviewTexture(data.online, maps.analysisPhoto, maps.suggestions)
+            : undefined,
+        reviewPins: maps.mode === "online" ? data.online?.points : undefined,
+        onPick: active() ? pick : undefined,
+      };
+    },
+  };
+}

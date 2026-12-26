@@ -1,0 +1,380 @@
+{
+  "usgs3dhp": {
+    "group": "Water",
+    "name": "USGS 3D Hydrography",
+    "scale": "US · flowlines",
+    "use": "Compare modeled runoff with the mapped stream network.",
+    "caveat": "A connector across a pond is a routing link. Check local survey coverage.",
+    "access": "Look for channels, routing connectors and available stream order.",
+    "url": "https://www.usgs.gov/3d-hydrography-program/access-3dhp-data-products"
+  },
+  "nwi": {
+    "group": "Water",
+    "name": "National Wetlands Inventory",
+    "scale": "US · habitat polygons",
+    "use": "Check whether proposed lines meet mapped ponds or wetlands.",
+    "caveat": "Mapping can miss small wetlands. Boundaries need field review.",
+    "access": "The probe can show the habitat class and wetland code.",
+    "url": "https://www.fws.gov/program/national-wetlands-inventory/data-download"
+  },
+  "ncstreams": {
+    "group": "Water",
+    "name": "NC OneMap major streams",
+    "scale": "North Carolina · lines",
+    "use": "Look up named watercourses and basin context.",
+    "caveat": "A small channel may be absent from this major-stream layer.",
+    "access": "NC OneMap returns major stream segments that intersect the outline.",
+    "url": "https://services.nconemap.gov/secure/rest/services/NC1Map_Hydrography/MapServer/1"
+  },
+  "crossings": {
+    "group": "Water",
+    "name": "USGS stream crossings",
+    "scale": "US · inferred points",
+    "use": "Locate possible road crossings to inspect in the field.",
+    "caveat": "A mapped crossing does not establish a culvert, its invert or its capacity.",
+    "access": "The USGS inventory derives candidates from intersecting road and stream lines.",
+    "url": "https://www.usgs.gov/data/database-stream-crossings-united-states"
+  },
+  "jrc": {
+    "group": "Water",
+    "name": "JRC Global Surface Water",
+    "scale": "Global · 30 m history",
+    "use": "Compare historical water occurrence with mapped ponds.",
+    "caveat": "Tiny pools and water under trees can be missed. Check valid observation counts.",
+    "access": "Values represent water detections as a percentage of valid observations.",
+    "url": "https://global-surface-water.appspot.com/download"
+  },
+  "opera": {
+    "group": "Water",
+    "name": "NASA OPERA DSWx-S1",
+    "scale": "Near-global · 30 m radar",
+    "use": "Compare recent radar previews for larger inundated areas.",
+    "caveat": "Designed for open water larger than 3 ha and wider than 200 m. Poor fit for small ponds.",
+    "access": "Only recognizable classes in NASA’s preview are used. Other samples remain blank.",
+    "url": "https://forum.earthdata.nasa.gov/viewtopic.php?t=6116"
+  },
+  "csb": {
+    "group": "Agriculture",
+    "name": "USDA Crop Sequence Boundaries",
+    "scale": "Contiguous US · 2023 field polygons",
+    "use": "Compare the leading annual crop classes inside an estimated field.",
+    "caveat": "Estimated field edges can split or combine actual fields.",
+    "access": "These 2023 blocks come from the fiboa conversion. Load crop history to see rotation estimates.",
+    "url": "https://www.nass.usda.gov/Research_and_Science/Crop-Sequence-Boundaries/index.php"
+  },
+  "cdl": {
+    "group": "Agriculture",
+    "name": "USDA Cropland Data Layer",
+    "scale": "Contiguous US · 10 m in 2025",
+    "use": "Compare yearly crops and land cover inside the study.",
+    "caveat": "A pixel is a crop classification. Earlier releases can have different resolution.",
+    "access": "Load field boundaries to summarize a block. Both products use crop classifications.",
+    "url": "https://www.nass.usda.gov/Research_and_Science/Cropland/sarsfaqs2.php"
+  },
+  "hls": {
+    "group": "Agriculture",
+    "name": "NASA HLS vegetation indices",
+    "scale": "Global land · 30 m time series",
+    "use": "Compare green-up and dry-down in similar months.",
+    "caveat": "Clouds and mixed pixels matter. Stress has many possible causes.",
+    "access": "View a cloud-screened greenness map and study medians for greenness and moisture.",
+    "url": "https://hls.gsfc.nasa.gov/hls-data/"
+  },
+  "rap": {
+    "group": "Agriculture",
+    "name": "Rangeland Analysis Platform",
+    "scale": "US rangelands · 16-day production",
+    "use": "Compare modeled grass and forb production over time.",
+    "caveat": "Modeled production differs from edible forage remaining. Check local coverage.",
+    "access": "The series covers the surrounding rectangle. Compare it with pasture cuts and grazing history.",
+    "url": "https://rangelands.app/products/"
+  },
+  "openet": {
+    "group": "Agriculture",
+    "name": "OpenET",
+    "scale": "Western US focus · 30 m",
+    "use": "Review an evapotranspiration estimate for a chosen period.",
+    "caveat": "Check coverage first. Do not assume coverage in North Carolina or equate ET with pumped water.",
+    "access": "Import an authorized export in millimeters.",
+    "url": "https://etdata.org/faqs/"
+  },
+  "worldcereal": {
+    "group": "Agriculture",
+    "name": "ESA WorldCereal",
+    "scale": "Global · 10 m, 2021 baseline",
+    "use": "Locate candidate temporary cropland.",
+    "caveat": "A specific season in 2021 cannot establish current irrigation.",
+    "access": "The live map shows positive detections. Use a dated local export for other product classes.",
+    "url": "https://esa-worldcereal.org/en/products/global-maps"
+  },
+  "parcels": {
+    "group": "Geography",
+    "name": "NC OneMap parcels",
+    "scale": "North Carolina · parcel polygons",
+    "use": "Compare a study outline with mapped property edges.",
+    "caveat": "Tax geometry can be outdated. Confirm boundaries before siting work.",
+    "access": "The planner requests geometry and source IDs without owner information.",
+    "url": "https://services.gis.nc.gov/secure/rest/services/NC1Map_Parcels/FeatureServer/1"
+  },
+  "nlcd": {
+    "group": "Geography",
+    "name": "USGS Annual NLCD",
+    "scale": "Contiguous US · 30 m, 1985–2025",
+    "use": "Look for changes in forest, pasture and development.",
+    "caveat": "Mixed pixels can hide a driveway or narrow hedgerow.",
+    "access": "The series spans several releases of the annual land cover product.",
+    "url": "https://www.usgs.gov/centers/eros/news/annual-nlcd-collection-12-now-available"
+  },
+  "dynamic": {
+    "group": "Geography",
+    "name": "Dynamic World",
+    "scale": "Global · 10 m, per scene",
+    "use": "Inspect probable grass, crop, tree and built classes.",
+    "caveat": "Class probabilities vary with season and image quality.",
+    "access": "Use an exported label band. Check class probability and date in the original product.",
+    "url": "https://developers.google.com/earth-engine/datasets/catalog/GOOGLE_DYNAMICWORLD_V1?hl=en"
+  },
+  "alphaearth": {
+    "group": "Geography",
+    "name": "AlphaEarth Foundations",
+    "scale": "Global · 10 m, annual",
+    "use": "Locate satellite patterns similar to a reference spot or changes across years.",
+    "caveat": "Similarity cannot identify a species, diagnose a crop or verify a buried drain.",
+    "access": "The local model compares 64 values per valid cell.",
+    "url": "https://developers.google.com/earth-engine/guides/aef_on_gcs_readme?hl=en"
+  },
+  "ecoregions": {
+    "group": "Geography",
+    "name": "EPA ecoregions",
+    "scale": "US · regional polygons",
+    "use": "Identify the broader ecological setting.",
+    "caveat": "A regional boundary cannot locate a transition within a field.",
+    "access": "EPA Level III and IV regions give context for plant and habitat comparisons.",
+    "url": "https://www.epa.gov/eco-research/ecoregion-download-files-state-region-4"
+  },
+  "padus": {
+    "group": "Geography",
+    "name": "USGS PAD-US",
+    "scale": "US · protected area polygons",
+    "use": "Check for overlap with conservation land.",
+    "caveat": "Protection and public access are separate. Boundaries can overlap.",
+    "access": "This query uses the fee ownership layer. Easements may be missing.",
+    "url": "https://www.usgs.gov/programs/gap-analysis-project/science/pad-us-data-download?qt-science_center_objects=0"
+  },
+  "econet": {
+    "group": "Environment",
+    "name": "NC State ECONet",
+    "scale": "North Carolina · weather stations",
+    "use": "Compare observed rain, soil temperature and moisture with a simulated storm.",
+    "caveat": "Station soil moisture represents the sensor location and depth.",
+    "access": "The nearest reporting station may be many kilometers away.",
+    "url": "https://econet.climate.ncsu.edu/about/"
+  },
+  "atlas14": {
+    "group": "Environment",
+    "name": "NOAA Atlas 14",
+    "scale": "Covered areas of the contiguous US",
+    "use": "Test a local rainfall estimate for a chosen duration.",
+    "caveat": "Frequency estimates carry uncertainty. A total depth does not specify the rainfall pattern.",
+    "access": "Use the confidence interval to explore uncertainty in the storm depth.",
+    "url": "https://hdsc.nws.noaa.gov/pfds/pfds_map_cont.html?bkmrk=nc"
+  },
+  "prism": {
+    "group": "Environment",
+    "name": "PRISM climate normals",
+    "scale": "Contiguous US · 800 m normals",
+    "use": "Compare baseline rainfall and temperature by month.",
+    "caveat": "Long-term averages miss a single frost hollow or storm.",
+    "access": "The 1991–2020 normals represent three decades of weather.",
+    "url": "https://prism.oregonstate.edu/normals/"
+  },
+  "gridmet": {
+    "group": "Environment",
+    "name": "gridMET",
+    "scale": "Contiguous US · about 4 km daily",
+    "use": "Compare 2025 precipitation with long-term normals.",
+    "caveat": "A modeled daily total can differ from a local gauge.",
+    "access": "The monthly series includes the wettest day of each complete month.",
+    "url": "https://www.climatologylab.org/gridmet.html"
+  },
+  "smap": {
+    "group": "Environment",
+    "name": "NASA SMAP L4",
+    "scale": "Global · 9 km, three-hourly",
+    "use": "Compare regional moisture patterns with a wet or dry starting scenario.",
+    "caveat": "Model-assisted soil moisture is much coarser than a farm.",
+    "access": "Use regional time series from a permitted export. Check field moisture independently.",
+    "url": "https://nsidc.org/data/spl4smgp/versions/8"
+  },
+  "mtbs": {
+    "group": "Environment",
+    "name": "Monitoring Trends in Burn Severity",
+    "scale": "US · large fires since 1984",
+    "use": "Check whether a large fire perimeter intersects the surrounding area.",
+    "caveat": "The archive omits many small fires. Thresholds differ by region.",
+    "access": "The search includes wildfires and prescribed burns in a 20 km box.",
+    "url": "https://www.mtbs.gov/"
+  },
+  "plants": {
+    "group": "Flora",
+    "name": "NC Extension Plant Toolbox",
+    "scale": "North Carolina · species traits",
+    "use": "Choose native plants for moisture, shade, soil texture and bloom timing.",
+    "caveat": "Traits guide plant selection. Check actual site conditions before planting.",
+    "access": "The guide uses a shortlist for the North Carolina Piedmont. Inspect species profiles for mature size and other requirements.",
+    "url": "https://plants.ces.ncsu.edu/"
+  },
+  "edit": {
+    "group": "Flora",
+    "name": "NRCS ecological sites",
+    "scale": "US where described · site classes",
+    "use": "Compare current cover with expected plant communities and possible restoration paths.",
+    "caveat": "Descriptions and soil links vary in completeness. Confirm the local site.",
+    "access": "Use site IDs and ecological site descriptions in EDIT. Check publication status and component linkage.",
+    "url": "https://www.nrcs.usda.gov/getting-assistance/technical-assistance/ecological-sciences/ecological-site-descriptions"
+  },
+  "phenology": {
+    "group": "Flora",
+    "name": "USA National Phenology Network",
+    "scale": "US · dated site observations",
+    "use": "Compare months with reported open flowers and pollinator observations.",
+    "caveat": "An unvisited week has no observation. Keep it blank.",
+    "access": "The regional calendar includes both positive observations and the total number of checks.",
+    "url": "https://data.usanpn.org/observations/"
+  },
+  "treemap": {
+    "group": "Flora",
+    "name": "US Forest Service TreeMap",
+    "scale": "Contiguous US · 30 m models",
+    "use": "Relate mapped forest stand codes to the canopy model.",
+    "caveat": "The inventory plot assigned to a pixel cannot identify an individual tree.",
+    "access": "Import a plot ID raster and consult the matching inventory table for stand attributes.",
+    "url": "https://data.fs.usda.gov/geodata/rastergateway/treemap/"
+  },
+  "landfire": {
+    "group": "Flora",
+    "name": "LANDFIRE vegetation type",
+    "scale": "US · vegetation classes",
+    "use": "Distinguish likely forest, shrub and grass communities around the study.",
+    "caveat": "Classification and vintage vary by release. Small patches can disappear.",
+    "access": "Use Existing Vegetation Type with its matching legend and version. Cross-check against current imagery.",
+    "url": "https://www.landfire.gov/vegetation/evt"
+  },
+  "eddmaps": {
+    "group": "Flora",
+    "name": "EDDMapS",
+    "scale": "North America · verified reports",
+    "use": "Build a regional list of invasive plants to look for on a walk.",
+    "caveat": "Reporting effort is uneven. Some locations are private or generalized.",
+    "access": "Keep a local observation only after checking the identification.",
+    "url": "https://www.eddmaps.org/?lang=en"
+  },
+  "gbif": {
+    "group": "Fauna",
+    "name": "GBIF occurrences",
+    "scale": "Global · dated records",
+    "use": "See when plants and animals have been reported in the region.",
+    "caveat": "Records can repeat or lack precision. Missing reports cannot establish absence.",
+    "access": "The calendar summarizes GBIF records in a fixed geographic cell.",
+    "url": "https://techdocs.gbif.org/en/openapi/v1/occurrence"
+  },
+  "inat": {
+    "group": "Fauna",
+    "name": "iNaturalist research-grade records",
+    "scale": "Global · community observations",
+    "use": "Compare the timing of research-grade observations.",
+    "caveat": "Many records are already in GBIF. Preserve obscured coordinates and media rights.",
+    "access": "These records are a GBIF subset. Never add the two totals together.",
+    "url": "https://www.gbif.org/dataset/50c9509d-22c7-4a22-a47d-8c48425ef4a7"
+  },
+  "ebird": {
+    "group": "Fauna",
+    "name": "eBird Status and Trends",
+    "scale": "Covered species · weekly, 3 km",
+    "use": "Compare regional breeding, winter and migration seasons.",
+    "caveat": "Relative abundance is modeled for a standardized count. It cannot locate nests.",
+    "access": "Request access through Cornell. Check terms for public display. Keep modeled products separate from sightings.",
+    "url": "https://ebird.github.io/ebirdst/articles/status.html"
+  },
+  "bees": {
+    "group": "Fauna",
+    "name": "USGS Bee Lab database",
+    "scale": "Sampled sites · bee collections",
+    "use": "Compare monthly bee collections with the flowering calendar.",
+    "caveat": "Collections reflect sampling sites, timing and methods.",
+    "access": "Bee Lab specimens come from a wider region than the wildlife calendar.",
+    "url": "https://www.usgs.gov/centers/eesc/bee-database"
+  },
+  "gap": {
+    "group": "Fauna",
+    "name": "USGS GAP species models",
+    "scale": "Contiguous US · habitat maps",
+    "use": "Find habitat that might support terrestrial vertebrates and prioritize a survey.",
+    "caveat": "The national models use 2001 land cover. Verify that habitat still exists.",
+    "access": "Download species habitat and range products. Compare with recent clearing and current vegetation.",
+    "url": "https://www.usgs.gov/programs/gap-analysis-project/science/species-data-download"
+  },
+  "barriers": {
+    "group": "Fauna",
+    "name": "National Aquatic Barrier Inventory",
+    "scale": "US · dams and road crossings",
+    "use": "Locate mapped dams and possible obstacles to fish passage.",
+    "caveat": "An unassessed road crossing has unknown passability.",
+    "access": "The prioritization inventory includes dams and selected crossings.",
+    "url": "https://tool.aquaticbarriers.org/"
+  },
+  "nccpt": {
+    "group": "Conservation",
+    "name": "NC Conservation Planning Tool",
+    "scale": "North Carolina · habitat assessment",
+    "use": "Review habitat priority at a representative point.",
+    "caveat": "A priority area is regional guidance. Animal movement still needs observation.",
+    "access": "The assessment returns a single sample inside the study.",
+    "url": "https://www.ncnhp.org/conservation/north-carolina-conservation-planning-tool"
+  },
+  "ncnhp": {
+    "group": "Conservation",
+    "name": "NC Natural Heritage Program",
+    "scale": "North Carolina · site reports",
+    "use": "Screen for rare species, natural communities and managed areas near a plan.",
+    "caveat": "Access and precision vary. Keep sensitive locations out of public maps.",
+    "access": "Use the Natural Heritage Data Explorer or request a site report. Respect access and reuse conditions.",
+    "url": "https://www.ncnhp.org/request-information"
+  },
+  "ipac": {
+    "group": "Conservation",
+    "name": "USFWS IPaC",
+    "scale": "US · project-area screening",
+    "use": "Screen for federally listed species and critical habitat.",
+    "caveat": "A potential species list cannot confirm occupancy or provide project approval.",
+    "access": "Obtain the project-specific result through the official planning tool.",
+    "url": "https://ipac.ecosphere.fws.gov/"
+  },
+  "wqp": {
+    "group": "Conservation",
+    "name": "Water Quality Portal",
+    "scale": "Monitoring sites · dated samples",
+    "use": "Find nearby monitoring locations and station IDs.",
+    "caveat": "Methods, units and rainfall differ. A downstream result cannot identify a source on its own.",
+    "access": "Check the provider for actual sample results, dates and methods.",
+    "url": "https://www.waterqualitydata.us/webservices_documentation/"
+  },
+  "streamstats": {
+    "group": "Conservation",
+    "name": "USGS StreamStats",
+    "scale": "Supported US basins · stream outlets",
+    "use": "Compare an official catchment with the study terrain.",
+    "caveat": "Availability and suitable stream sizes vary by state and statistic.",
+    "access": "Bring in a delineated basin, outlet or statistics from a supported location.",
+    "url": "https://www.usgs.gov/streamstats/streamstats-fundamentals"
+  },
+  "hydrobasins": {
+    "group": "Conservation",
+    "name": "HydroBASINS",
+    "scale": "Global except Antarctica · level 3",
+    "use": "Identify the larger basin and its downstream link.",
+    "caveat": "Even the finest basins are too large for individual farm drains.",
+    "access": "The atlas queries level 3 and adds a local HUC12 watershed where available.",
+    "url": "https://www.hydrosheds.org/products/hydrobasins"
+  }
+}

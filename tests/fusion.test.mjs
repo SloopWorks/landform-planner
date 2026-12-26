@@ -1,0 +1,351 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { writeArrayBuffer } from "geotiff";
+import { fusionCellCenter, prepareFusion, refineFusion } from "../landscape/fusion.ts";
+import { fusionPhoto } from "../landscape/fusion-image.ts";
+import { emptyEvidence, emptyEdits, groundValue } from "../landscape/model.ts";
+import { decodeStudy } from "../landscape/study.ts";
+
+const signal = () => new AbortController().signal;
+const rect = (x, y, w, h) => [
+  [x, y],
+  [x + w, y],
+  [x + w, y + h],
+  [x, y + h],
+];
+const live = () => ({
+  name: "Private study",
+  boundary: rect(28, 60, 192, 128),
+  dataset: {
+    live: true,
+    spacing: 3,
+    width: 300,
+    height: 240,
+    aerial: "blob:https://test.invalid/abc",
+    aerialType: "Aerial imagery",
+    aerialNativeSpacing: 0.3048,
+    detailSource: { imagerySpacing: 1, overviewImagerySpacing: 2 },
+  },
+});
+const vegetation = [52, 154, 27, 255],
+  water = [28, 50, 182, 255];
+const colors = (x) => (x < 103 ? vegetation : water);
+
+// Stub only the browser decoders, encoder and canvas. Capture the unmarked
+// pixels handed to the JPEG renderer and the location of the numeric IDs.
+function browser(t, color = colors) {
+  const seen = { ids: [], requests: [], closed: 0 };
+  globalThis.location = new URL("https://test.invalid");
+  globalThis.Image = class {
+    naturalWidth = 150;
+    naturalHeight = 120;
+    async decode() {
+      seen.overview = this.src;
+    }
+    removeAttribute() {}
+  };
+  globalThis.LandformDetail = {
+    request: async (_dataset, options, sig) => {
+      sig.throwIfAborted();
+      seen.requests.push(options);
+      return {
+        bounds: options.bounds,
+        image: { width: 192, height: 128 },
+        close() {
+          seen.closed++;
+        },
+      };
+    },
+  };
+  globalThis.document = {
+    createElement: () => ({
+      getContext: () => ({
+        drawImage(image, ...args) {
+          if (image instanceof Image) seen.crop = args;
+        },
+        getImageData(_x, _y, w, h) {
+          const data = new Uint8ClampedArray(w * h * 4);
+          for (let i = 0; i < w * h; i++) data.set(color(i % w, Math.floor(i / w)), 4 * i);
+          return { data };
+        },
+        createImageData(w, h) {
+          return { data: new Uint8ClampedArray(w * h * 4) };
+        },
+        putImageData({ data }) {
+          seen.masked = data;
+        },
+        measureText() {
+          return { width: 14 };
+        },
+        fillText(id, x, y) {
+          seen.ids.push({ id: +id, x, y });
+        },
+        strokeRect() {},
+        fillRect() {},
+      }),
+      toDataURL(format) {
+        seen.format = format;
+        return "data:image/jpeg;base64,/9j/AA==";
+      },
+    }),
+  };
+  t.after(() => {
+    for (const name of [
+      "Image",
+      "LandformDetail",
+      "location",
+      "document",
+      "window",
+      "LandformTransou",
+      "LandformStudyData",
+    ])
+      delete globalThis[name];
+  });
+  return seen;
+}
+
+test("registered detail preserves feet, masks missing pixels and concavities, and sends only numbered context", async (t) => {
+  const seen = browser(t, (x) => (x === 8 ? [99, 55, 77, 120] : colors(x)));
+  const site = live();
+  site.boundary = [
+    [28, 60],
+    [220, 60],
+    [220, 188],
+    [124, 188],
+    [124, 124],
+    [28, 124],
+  ];
+  const e = emptyEvidence(),
+    edits = emptyEdits();
+  const grid = { left: 28, top: 60, width: 192, height: 128, columns: 2, rows: 1 };
+  e.cover.classes = { ...grid, values: Uint8Array.of(0, 80) };
+  e.cover.canopy = { ...grid, values: Float32Array.of(0, NaN) };
+  edits.marks.push({ point: [50, 65], label: "private notes", date: "yesterday" });
+  const fusion = await prepareFusion(site, e, edits, signal());
+  assert.deepEqual(fusion.frame, { ...grid, columns: 192, rows: 128 });
+  assert.deepEqual(seen.requests, [
+    { bounds: [28, 60, 220, 188], pixels: 1024, imagery: true, elevation: false },
+  ]);
+  assert.equal(seen.closed, 1);
+  assert.equal(seen.overview, undefined);
+  assert.equal(seen.format, "image/jpeg");
+  const { request } = fusion;
+  assert.deepEqual(Object.keys(request).sort(), ["cellFeet", "cells", "columns", "image", "rows"]);
+  assert.equal(request.columns, 12);
+  assert.equal(request.rows, 8);
+  assert.equal(request.cellFeet, 16);
+  assert.deepEqual(request.cells[0], { id: 2, heightFt: 0, ndvi: null, map: null });
+  assert.deepEqual(request.cells.at(-1), { id: 96, heightFt: null, ndvi: null, map: 80 });
+  assert.equal(
+    request.cells.some((c) => c.id === 53),
+    false,
+  );
+  assert.deepEqual(
+    seen.ids.map((c) => c.id),
+    request.cells.map((c) => c.id),
+  );
+  assert.deepEqual(fusionCellCenter(fusion, 96), [212, 180]);
+  assert.throws(() => fusionCellCenter(fusion, 97), /Invalid/);
+  for (const i of [8, 100 * 192 + 22]) {
+    assert.deepEqual([...seen.masked.slice(i * 4, i * 4 + 4)], [0, 0, 0, 255]);
+    assert.equal(fusion.valid[i], 0);
+  }
+  assert.deepEqual([...seen.masked.slice(0, 4)], vegetation);
+  assert.deepEqual([...fusion.rgba.slice(32, 36)], [99, 55, 77, 120]);
+  assert.doesNotMatch(JSON.stringify(request), /Private study|private notes|blob:|https:|left|rgba/);
+});
+
+test("weak centers refine an off-grid boundary using original pixels, abstain in gaps and obey user edits", async (t) => {
+  browser(t, (x, y) => (x === 20 ? [0, 0, 0, 0] : y === 40 ? [255, 10, 15, 255] : colors(x)));
+  const site = live(),
+    e = emptyEvidence(),
+    edits = emptyEdits();
+  edits.patches.push({ ring: rect(29, 84, 12, 12), kind: "unknown", name: "uncertain" });
+  const before = structuredClone({ site, e, edits });
+  const fusion = await prepareFusion(site, e, edits, signal());
+  const labels = fusion.request.cells
+    .filter((c) => c.id <= 24)
+    .map((c) => ({ id: c.id, code: c.id % 12 > 0 && c.id % 12 < 7 ? 30 : 80 }));
+  const out = await refineFusion(fusion, labels, signal());
+  assert.deepEqual(out, await refineFusion(fusion, labels.toReversed(), signal()));
+  assert.deepEqual({ site, e, edits }, before);
+  assert.equal(out.validation, null);
+  assert.deepEqual(out.trainedCodes, [30, 80]);
+  assert.ok(out.trainingPixels > 0 && out.trainingPixels <= 640);
+  assert.match(out.summary, /NAIP · detail/);
+  assert.match(out.summary, /1\.00 ft\/pixel/);
+  // Neither pixel was supplied to the forest and both sit inside one model cell.
+  assert.equal(groundValue(out.classes, 28 + 102, 60 + 88), 30);
+  assert.equal(groundValue(out.classes, 28 + 103, 60 + 88), 80);
+  assert.ok(groundValue(out.agreement, 28 + 102, 60 + 88) >= 0.75);
+  assert.equal(groundValue(out.classes, 28 + 20, 60 + 88), 0);
+  assert.equal(groundValue(out.agreement, 28 + 20, 60 + 88), null);
+  assert.equal(groundValue(out.classes, 28 + 32, 60 + 40), 0);
+  assert.equal(groundValue(out.classes, 32, 90), 0);
+  const sparse = await refineFusion(fusion, [{ id: 1, code: 30 }], signal());
+  assert.deepEqual(sparse.trainedCodes, []);
+  assert.ok(sparse.agreement.values.every(Number.isNaN));
+  assert.match(sparse.summary, /Too few/);
+  for (const bad of [[labels[0], labels[0]], [{ id: 99, code: 10 }], [{ id: 1, code: 99 }]]) {
+    await assert.rejects(refineFusion(fusion, bad, signal()), /Unknown or repeated/);
+  }
+});
+
+test("shifted or unavailable detail falls back to native overview and never samples a remote URL", async (t) => {
+  const seen = browser(t);
+  const site = live();
+  globalThis.LandformDetail.request = async () => ({
+    bounds: [29, 60, 221, 188],
+    image: { width: 192, height: 128 },
+    close() {
+      seen.closed++;
+    },
+  });
+  const result = await fusionPhoto(site, undefined, signal());
+  assert.match(result.source, /overview/);
+  assert.equal(seen.closed, 1);
+  assert.deepEqual(seen.crop, [14, 30, 96, 64, 0, 0, 96, 64]);
+  site.dataset.aerial = "https://other.test/ref.jpg";
+  await assert.rejects(fusionPhoto(site, undefined, signal()), /registered/);
+  site.dataset.aerial = "blob:https://test.invalid/xyz";
+  site.dataset.aerialType = "Satellite imagery";
+  site.dataset.aerialNativeSpacing = 10;
+  site.dataset.detailSource = undefined;
+  site.dataset.width = 4800;
+  site.dataset.height = 3840;
+  site.boundary = rect(0, 0, 4800, 3840);
+  const satellite = await fusionPhoto(site, undefined, signal());
+  assert.match(satellite.source, /Sentinel-2/);
+  assert.ok(satellite.frame.width / satellite.frame.columns >= 10 / 0.3048);
+  await assert.rejects(fusionPhoto(site, undefined, signal(), [-1, 0]), /probe/);
+});
+
+test("cancellation releases transient detail and suppresses fallback and stale fits", async (t) => {
+  const seen = browser(t);
+  const ctrl = new AbortController();
+  const fusion = await prepareFusion(live(), emptyEvidence(), emptyEdits(), signal());
+  const promise = prepareFusion(live(), emptyEvidence(), emptyEdits(), ctrl.signal);
+  ctrl.abort();
+  await assert.rejects(promise, { name: "AbortError" });
+  assert.equal(seen.closed, 2);
+  assert.equal(seen.overview, undefined);
+  await assert.rejects(refineFusion(fusion, [], ctrl.signal), { name: "AbortError" });
+});
+
+test("Transou analysis reads only the locked RGB+NIR GeoTIFF and refuses shifted or oversized responses", async (t) => {
+  browser(t);
+  const site = {
+    boundary: rect(0, 0, 16, 16),
+    dataset: {
+      width: 16,
+      height: 16,
+      extent: [1000, 2984, 1016, 3000],
+      crs: "EPSG:6543",
+      aerial: "assets/transou-aerial.jpg",
+    },
+  };
+  globalThis.LandformTransou = site.dataset;
+  const e = emptyEvidence();
+  e.photo = {
+    left: 0,
+    top: 0,
+    width: 16,
+    height: 16,
+    columns: 8,
+    rows: 8,
+    rgbn: new Uint8Array(8 * 8 * 4).fill(55),
+  };
+  const bytes = (shift = 0) =>
+    writeArrayBuffer(
+      Uint8Array.from({ length: 32 * 32 * 4 }, (_, i) => [40, 55, 120, 160][i % 4]),
+      {
+        width: 32,
+        height: 32,
+        BitsPerSample: [8, 8, 8, 8],
+        SampleFormat: [1, 1, 1, 1],
+        SamplesPerPixel: 4,
+        PhotometricInterpretation: 2,
+        ModelPixelScale: [0.5, 0.5, 0],
+        ModelTiepoint: [0, 0, 0, 1000 + shift, 3000, 0],
+        GTModelTypeGeoKey: 1,
+        GTRasterTypeGeoKey: 1,
+        ProjectedCSTypeGeoKey: 6543,
+      },
+    );
+  const seen = [];
+  let body = bytes();
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    seen.push({ url: new URL(url), opts });
+    return new Response(body, { headers: { "content-type": "image/tiff" } });
+  });
+  const fusion = await prepareFusion(site, e, emptyEdits(), signal());
+  assert.equal(seen.length, 1);
+  const [{ url, opts }] = seen;
+  assert.equal(url.origin, "https://services.nconemap.gov");
+  assert.match(url.pathname, /20242027_analysis/);
+  assert.deepEqual(JSON.parse(url.searchParams.get("mosaicRule")).lockRasterIds, [696441, 697540]);
+  assert.equal(url.searchParams.get("bandIds"), "0,1,2,3");
+  assert.equal(opts.credentials, "omit");
+  assert.equal(opts.redirect, "error");
+  assert.equal(opts.referrerPolicy, "no-referrer");
+  assert.match(fusion.source, /four-band detail/);
+  assert.equal(fusion.frame.columns, 32);
+  assert.equal(fusion.request.cells[0].ndvi, 0.6);
+  assert.deepEqual([...fusion.rgba.slice(0, 4)], [40, 55, 120, 255]);
+  for (body of [bytes(1), new Uint8Array(5 * 1024 * 1024 + 1)]) {
+    const fallback = await fusionPhoto(site, e.photo, signal());
+    assert.match(fallback.source, /embedded/);
+    assert.equal(fallback.frame.columns, 8);
+  }
+});
+
+test("the embedded reference uses all 120 centers and focused fallback never widens the selected window", async (t) => {
+  browser(t);
+  globalThis.window = globalThis;
+  await import("../assets/transou-terrain.js");
+  await import("../assets/transou-landscape.js");
+  const e = decodeStudy(globalThis.LandformStudyData);
+  const dataset = globalThis.LandformTransou,
+    site = { dataset, boundary: dataset.studyArea };
+  const network = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
+  const reference = await prepareFusion(site, e, emptyEdits(), signal(), undefined, true);
+  assert.equal(network.mock.calls.length, 0);
+  assert.equal(reference.request.cells.length, 120);
+  assert.equal(reference.request.columns, 12);
+  assert.equal(reference.request.rows, 10);
+  assert.equal(reference.frame.columns, 384);
+  assert.equal(reference.frame.rows, 309);
+  const detail = await prepareFusion(site, e, emptyEdits(), signal(), dataset.address);
+  assert.equal(network.mock.calls.length, 1);
+  const url = new URL(network.mock.calls[0].arguments[0]);
+  assert.equal(url.searchParams.get("size"), "1024,1024");
+  const [x, y] = dataset.address;
+  const { left, top, width, height, columns } = detail.frame;
+  assert.ok(left >= x - 256 && left + width <= x + 256 && top >= y - 256 && top + height <= y + 256);
+  assert.ok(columns < 100 && width / columns > 5);
+  assert.match(detail.source, /embedded/);
+});
+
+test("contradictory and mixed centers cannot create a model map using only local evidence", async (t) => {
+  browser(t, (x, y) => (x === 88 && y === 8 ? water : colors(x)));
+  const edits = emptyEdits();
+  edits.patches.push({ kind: "grass", ring: rect(30, 62, 42, 60), name: "grass" });
+  const e = emptyEvidence();
+  e.cover.water = [[rect(142, 70, 65, 65)]];
+  const fusion = await prepareFusion(live(), e, edits, signal());
+  const skipped = await refineFusion(
+    fusion,
+    [
+      { id: 1, code: 80 },
+      { id: 6, code: 80 },
+    ],
+    signal(),
+  );
+  assert.deepEqual(skipped.trainedCodes, []);
+  assert.match(skipped.summary, /0\/2 model centers/);
+  assert.ok(skipped.classes.values.every((code) => code === 0));
+  const ctrl = new AbortController();
+  const pending = refineFusion(fusion, [], ctrl.signal);
+  ctrl.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+});

@@ -1,0 +1,138 @@
+/* Water at the subsurface probe. Blue width is a fraction of the storage
+   scale, while the vertical axis follows actual depth through the profile. */
+#landscape-tools .sw-panel {
+  --water-ink: #104f6e;
+  --water: #20779d;
+  margin: 8px 0 14px;
+  font-variant-numeric: tabular-nums;
+}
+#landscape-tools .sw-panel .ls-inputs {
+  margin: 0;
+  gap: 0 8px;
+}
+#landscape-tools .sw-panel input {
+  accent-color: var(--water);
+}
+#landscape-tools .sw-panel input[type="range"] {
+  margin-inline: 0;
+}
+#landscape-tools .sw-panel output {
+  color: var(--water-ink);
+  font-weight: 650;
+}
+#landscape-tools .sw-time {
+  font: 600 12px/1.45 var(--body);
+  color: var(--water-ink);
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#landscape-tools .sw-time label {
+  color: var(--ink);
+}
+#landscape-tools .sw-figure {
+  border-radius: 8px;
+  background: #f1f7f9;
+  padding: 9px;
+}
+#landscape-tools .sw-inspect {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  color: var(--water-ink);
+  font-size: 12px;
+}
+#landscape-tools .sw-inspect strong {
+  font-size: 14px;
+}
+#landscape-tools .sw-cut {
+  width: 100%;
+  max-width: 372px;
+  display: block;
+  margin: 4px auto;
+  font: 500 12px var(--body);
+  fill: #203b44;
+}
+#landscape-tools .sw-tip {
+  stroke: #083849;
+  stroke-width: 2;
+  fill: none;
+  stroke-linejoin: round;
+}
+#landscape-tools .sw-flux {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-dasharray: 2 12;
+  animation: ls-water-flux 1s linear infinite;
+}
+#landscape-tools .sw-panel[data-paused="true"] .sw-flux {
+  animation-play-state: paused;
+}
+@keyframes ls-water-flux {
+  to {
+    stroke-dashoffset: -14;
+  }
+}
+#landscape-tools .sw-key {
+  display: flex;
+  gap: 4px 11px;
+  align-items: center;
+  flex-wrap: wrap;
+  color: #3b5560;
+  font-size: 11px;
+}
+#landscape-tools .sw-key span {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+}
+#landscape-tools .sw-key span::before {
+  content: "";
+  display: block;
+  width: 12px;
+  height: 9px;
+  background: var(--water);
+}
+#landscape-tools .sw-key span:nth-child(2)::before {
+  width: 0;
+  height: 13px;
+  border-left: 2px dashed #153b43;
+  background: none;
+}
+#landscape-tools .sw-key span:nth-child(3)::before {
+  height: 3px;
+  background: #8b5021;
+}
+#landscape-tools .sw-totals dl div:first-child {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+#landscape-tools .sw-totals dl div:nth-child(2) dd {
+  color: var(--water-ink);
+}
+#landscape-tools .sw-panel .sw-held {
+  border-left: 3px solid #8b5021;
+  padding-left: 10px;
+  color: #74401b;
+}
+#landscape-tools .sw-panel caption {
+  text-align: left;
+  font-size: 12px;
+  padding-top: 4px;
+}
+@media (pointer: coarse) {
+  #landscape-tools .sw-time label {
+    min-height: 44px;
+  }
+  #landscape-tools .sw-panel input[type="range"] {
+    min-height: 34px;
+  }
+}
+@media print {
+  #landscape-tools .sw-flux {
+    animation: none;
+  }
+}

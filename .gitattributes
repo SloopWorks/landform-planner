@@ -1,0 +1,6 @@
+*.pdf binary
+*.mp4 binary
+*.jpg binary
+*.png binary
+# Preserve the upstream license text emitted by the bundler byte for byte.
+assets/vendor-field/NOTICES.txt -text -whitespace

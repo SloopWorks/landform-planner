@@ -1,0 +1,305 @@
+/* The two depth controls share the same axes and color language as the cut face. */
+#landscape-tools .ls-modes[data-count="13"] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+#landscape-tools .ls-modes[data-count="13"] button {
+  padding-inline: 2px;
+}
+#landscape-tools .ls-modes button[data-do="mode:subsurface"] {
+  grid-column: 1/-1;
+  order: -1;
+  color: #153e35;
+  background: #edf5ee;
+  border-color: #afc7b6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+#landscape-tools .ls-modes button[data-do="mode:subsurface"]::before {
+  content: "";
+  width: 18px;
+  height: 15px;
+  border-radius: 2px;
+  background: linear-gradient(#527861 0 21%, #dec193 21% 39%, #b96141 39% 72%, #8e7053 72%);
+}
+#landscape-tools .ls-modes button[data-do="mode:subsurface"]:hover {
+  background: #dcefe0;
+}
+.ss {
+  --ss-ocean: #135d77;
+  --ss-ink: #163f37;
+}
+.ss output {
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  color: var(--ss-ocean);
+}
+.ss-row,
+.ss-material,
+.ss-values {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+}
+.ss-row > span,
+.ss-material span {
+  font-size: 11.5px;
+  color: #4b6056;
+  font-weight: 500;
+}
+#landscape-tools .ss-row h3 {
+  margin: 6px 0;
+}
+#landscape-tools .ss .ls-status {
+  padding: 6px 0;
+}
+.ss-tabs,
+.ss-switch {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+}
+.ss-tabs {
+  margin: 10px 0;
+  border-bottom: 1px solid #c9d7d0;
+}
+#landscape-tools .ss-tabs button,
+#landscape-tools .ss-switch button {
+  margin: 0;
+  min-height: 34px;
+  padding-inline: 3px;
+}
+#landscape-tools .ss-tabs button {
+  border: none;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  border-radius: 0;
+  padding-bottom: 8px;
+}
+#landscape-tools .ss-tabs button[aria-pressed="true"] {
+  color: #174e3a;
+  border-color: #236449;
+  font-weight: 750;
+}
+#landscape-tools .ss-tabs button:hover {
+  color: #143c34;
+  background: #ebf4ed;
+}
+#landscape-tools .ss .ss-model {
+  margin-bottom: 5px;
+}
+#landscape-tools .ss label:has(input[type="range"]) {
+  margin: 11px 0 6px;
+}
+#landscape-tools .ss input[type="range"] {
+  display: block;
+  accent-color: var(--ss-ocean);
+  height: 22px;
+  margin: 0;
+  cursor: ew-resize;
+}
+#landscape-tools .ss .ss-switch + details {
+  margin-top: 9px;
+}
+#landscape-tools .ss summary {
+  color: var(--ss-ink);
+  font-size: 12px;
+}
+#landscape-tools .ss #ss-section {
+  display: block;
+  width: 100%;
+  height: 179px;
+  cursor: crosshair;
+  margin: 2px 0;
+}
+#landscape-tools .ss .ss-legend {
+  margin: 7px 0 6px;
+  row-gap: 5px;
+}
+.ss-ticks {
+  position: relative;
+  height: 14px;
+  font-size: 11px;
+}
+.ss-ticks span {
+  position: absolute;
+  transform: translateX(-50%);
+}
+.ss-scale .ls-strip {
+  margin-bottom: 3px;
+}
+#landscape-tools .ss .ss-scale p {
+  margin: 0 0 3px;
+  font-size: 11px;
+}
+.ss-result {
+  padding: 10px 11px 11px;
+  background: #f1f5ed;
+  border-radius: 7px;
+  margin: 9px 0;
+  color: #1a4136;
+}
+.ss-material {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  margin: 4px 0 9px;
+}
+.ss-material i {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+}
+.ss-material span {
+  margin-left: auto;
+}
+.ss-values {
+  align-items: start;
+  border-top: 1px solid #d6e2d7;
+  padding-top: 7px;
+  flex-wrap: wrap;
+}
+.ss-values span {
+  font-size: 11px;
+  color: #466155;
+}
+.ss-values b {
+  display: block;
+  font-size: 16px;
+  color: #153e35;
+  font-weight: 650;
+}
+#landscape-tools .ss-alert {
+  background: #fdf3dd;
+  color: #6e4f19;
+  padding: 8px 10px;
+  font-size: 12px;
+  border-radius: 5px;
+  margin: 8px 0;
+}
+#landscape-tools .ss-choice {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 8px;
+  text-align: left;
+  font-weight: 500;
+}
+#landscape-tools .ss-choice small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+}
+#landscape-tools .ss-choice b {
+  font-size: 14px;
+  font-weight: 650;
+}
+#landscape-tools .ss-current td {
+  background: #edf4e9;
+}
+#landscape-tools .ss-horizons button {
+  margin: 0;
+  min-height: 27px;
+  padding: 3px 6px;
+  white-space: nowrap;
+}
+#landscape-tools .ss-horizons th:last-child {
+  max-width: 54px;
+}
+#landscape-tools .ss-log {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px;
+}
+#landscape-tools .ss-log p {
+  grid-column: 1/-1;
+  margin: 0 0 7px;
+}
+#landscape-tools #ss-log-form .ss-save {
+  background: var(--green);
+  color: #fff;
+  width: 100%;
+}
+#landscape-tools #ss-log-form input[type="text"] {
+  width: 100%;
+}
+#landscape-tools #ss-log-form [name="contact"] {
+  width: 56%;
+}
+#landscape-tools #ss-log-message {
+  color: var(--ss-ocean);
+}
+@media (max-width: 800px), (pointer: coarse) {
+  #landscape-tools .ss :is(button, select, input:not([type="checkbox"])),
+  #landscape-tools .ss summary {
+    min-height: 42px;
+  }
+  #landscape-tools .ss input[type="range"] {
+    min-height: 32px;
+  }
+  #landscape-tools .ss summary {
+    display: list-item;
+    padding-block: 12px;
+  }
+}
+
+#ss-probe:not([hidden]) {
+  position: absolute;
+  z-index: 2;
+  bottom: 66px;
+  left: 14px;
+  display: flex;
+  align-items: stretch;
+  gap: 9px;
+  background: #fffef8ed;
+  max-width: min(270px, 62%);
+  color: var(--ss-ink, #163f37);
+  border: 1px solid #365b4638;
+  border-radius: 8px;
+  padding: 8px 12px 8px 8px;
+  pointer-events: none;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.38;
+}
+#ss-probe i {
+  display: block;
+  width: 9px;
+  flex: none;
+  border-radius: 3px;
+}
+#ss-probe strong,
+#ss-probe span {
+  display: block;
+  overflow-wrap: anywhere;
+}
+#ss-probe strong {
+  font-size: 15px;
+}
+#ss-probe:not([hidden]) ~ .map-badge {
+  display: none;
+}
+#map-stage:has(.map-instruction:not([hidden])) #ss-probe {
+  display: none;
+}
+@media (max-width: 800px) {
+  #ss-probe:not([hidden]) {
+    left: 6px;
+    bottom: 51px;
+    font-size: 11px;
+    padding: 5px 8px;
+    gap: 6px;
+  }
+  #ss-probe strong {
+    font-size: 13px;
+  }
+}
+@media (max-height: 560px) {
+  #ss-probe:not([hidden]) {
+    display: none;
+  }
+}

@@ -1,0 +1,100 @@
+# Landform Planner
+
+Search for an address or GPS coordinates in a zoomable world map, outline the study area, then load terrain into the 2D and 3D atlas.
+
+Browse the [design studies and interactive explorations](explorations/README.md) or [run the planner locally](#run-the-cloudflare-preview). The bundled public study includes real geographic data. Keep private project exports, field notes and credentials outside the repository.
+
+## Public deployment
+
+Open [Landform Planner](https://landform-planner-explorer.patjackson52.workers.dev/).
+
+[Watch the full video tour](https://landform-planner-explorer.patjackson52.workers.dev/tour/) (1:05) or the [vertical mobile tour](https://landform-planner-explorer.patjackson52.workers.dev/tour/#mobile) (0:30). Both videos have chapter navigation and downloadable MP4s. The planner links to the videos from **Info** and loads no media during map use.
+
+## Field AR
+
+[Try Field AR](https://landform-planner-explorer.patjackson52.workers.dev/#ar) or open **AR** beside Map and 3D on your own study. Preview the terrain and passes without a camera, align the rear camera to two known flags, or try a tabletop or full-scale model on a compatible WebXR device. See [the field guide](docs/field-ar.md) for placement, layers, privacy and accuracy limits.
+
+## Property atlas
+
+[Open the property atlas](https://landform-planner-explorer.patjackson52.workers.dev/#atlas) to compare mapped ponds and channels with modeled runoff, swipe between field years, send an estimated storm to the soil model, explore regional wildlife reports, propose tree corridors or inspect satellite change. Use **Property atlas** in the plan or landscape panel for your own outline.
+
+The [field guide](docs/property-atlas.md) documents all 42 sources, the 33 prepared results for Transou, which products support live lookups, [local imports](docs/atlas-import.md), regional evidence and [optional AI review](docs/intelligence.md). Use **Save offline** to keep a private copy of your data and analysis.
+
+## Groundwater
+
+[Open Groundwater](https://landform-planner-explorer.patjackson52.workers.dev/#groundwater) or choose **Landscape → Groundwater**. Compare USGS well depths and dated water levels, inspect the regional aquifer map, or add a sourced field record at the probe. Only wells mapped inside the study receive 3D markers. Choose **Preview 3D wells in Wake County → Load property terrain** for a site with several monitored wells. The [groundwater guide](docs/groundwater.md) covers the state indexes, local records and exports. The [well](docs/groundwater-wells.md) and [aquifer](docs/groundwater-aquifers.md) references explain position accuracy, map scale and source limits.
+
+## Subsurface Explorer
+
+[Explore below ground](https://landform-planner-explorer.patjackson52.workers.dev/#subsurface) or select **Landscape → Subsurface** for any study. Move the depth slider, draw a cut line, compare soils, or follow a storm down a representative profile. **Logs & wells** keeps dated field observations, estimated rock contacts and regional records distinct. [Guide and data limits](docs/subsurface.md)
+
+## Landscape analysis
+
+Choose **Explore 3D landscape** for the bundled LiDAR study. Use **Landscape → Find address** to open another study with terrain, canopy, buildings, soil, drainage and optional on-device image analysis. [Landscape guide, source coverage and interpretation](docs/landscape.md)
+
+[Watch drainage on the 3D study](https://landform-planner-explorer.patjackson52.workers.dev/#water). In **Landscape → Water**, white pulses follow modeled routes downstream. Switch between **Map** and **3D**, pause the animation or change its speed. Lower the upstream threshold to reveal smaller tributaries. To try a storm, choose **Open drainage scenarios** and step forward. The storm timeline controls simulation time independently of the animation.
+
+[Explore a completed Codex review in 3D](https://landform-planner-explorer.patjackson52.workers.dev/#online). Compare the original pixels with suggested cover, follow the numbered field checks, then move between **Landforms**, **Wetness**, **Soil** and **Geology** at the same point. The [image review guide](docs/intelligence.md) covers the local companion, consent, model usage, and limitations. The included review runs from saved predictions.
+
+Use **Export GIS grids** to get a ZIP of [terrain derivatives](docs/terrain-model.md) and available model results. GeoTIFFs retain the original projected frame where available. Field check GeoJSON uses WGS84 for registered studies.
+
+## Run the Cloudflare preview
+
+Use Node.js 24 for the typed modules and tests.
+
+```sh
+npm ci
+npm run dev
+```
+
+Open [http://127.0.0.1:8789/](http://127.0.0.1:8789/). Select **Explore properties**. Try `36.16849, -80.36104` for a U.S. bare-earth terrain example or `-33.5730, 150.7010` for the global overview. A bare `index.html` file still opens the bundled example and accepts local elevation imports.
+
+Run `npm run typecheck` and `npm test` for the model, data and export tests. Run `npm run test:browser` for the browser journeys after installing Playwright Chromium. Use `npm run check:cloudflare` for deployment validation. The deployment check is a dry run. Include the offline roundtrip with `LANDFORM_OFFLINE_BROWSER=1 npm test` after installing Chromium. [Field verification results](docs/field-verification-2026-12-15.md)
+
+## Map workspace
+
+Use **Plan**, **Landscape**, **Field design** and **Info** alongside the terrain. **Line profile** displays the selected line below the desktop map or in the mobile panel. **Focus map** expands the terrain view. The mouse wheel and touch pinch zoom about the pointer or gesture, and **Fit study area** returns to the outline. The field tools preview valid changes as you edit. [Workspace evaluation and GIS references](docs/map-workspace.md)
+
+Open **Layers → Hide all layers** to clear the map, including the field design, imagery, shading and separately sourced reference contours. Enabled reference maps also appear by name in the main Layers panel. In 3D, clearing the layers leaves a plain mesh that you can still orbit. You can then turn on individual layers. An explicit base-surface choice carries between the map, 3D and the field map preview.
+
+Choose **Display units** in Layers or Field design to change the map scale, elevations, contours, field inputs, profiles and printed maps together. Georeferenced GIS exports retain WGS84 coordinates. Elevation and distance columns carry their measurement units in the header.
+
+In the property explorer, **Terrain preview** shades the regional elevation mosaic. **Check survey at center** reports the point measurement, source and vertical reference where available. After a reload, the atlas reopens a previously loaded live field by requesting its source data again. New map interaction takes precedence over an in-progress restore.
+
+In **Field design → Cut & fill**, open the grading report to print four landscape maps. The existing and design pages share an elevation scale. The earthwork and stake pages use positive fill and negative cut. Match a stake by its point ID in the design CSV. The general **Field map** remains available in the top toolbar.
+
+The explorer draws its streets from vector tiles. The atlas computes contours, candidate keylines and scan lines locally from numerical elevation samples. Aerial photographs and several optional reference maps are raster images. The 3D view textures a local WebGL mesh with the registered aerial and can refine the terrain and imagery independently as the camera zooms.
+
+### Scenario playback
+
+In **Field design**, start a drainage storm or pond filling preview, select **Rain** or **Pump** in the levee water controls, or open **After a storm** in the tile drainage tool. A timeline below the map shows elapsed and total simulated time in both 2D and 3D. Drag the slider to inspect any modeled step, or use the arrow keys to step and Home or End to jump. Scrubbing pauses playback. Leaving the scenario hides the controls.
+
+A drainage storm ends rainfall at the entered duration and continues routing water for six hours. Pond filling uses the sampled basin shape and an assumed constant net inflow. Set the time to full pool to change that assumption. Levee rain and pumping update the mapped paddy levels. Tile recovery estimates the water table across the field using distance to each feasible pipe. The workbench reports field averages with and without tile drainage. X-ray shows pipe inverts and the modeled water table at the selected time.
+
+Drain-tile coverage, required discharge and installed cost use runs connected to a modeled outlet that meet the design depth, grade and capacity limits. Rejected alignments can be reviewed on the map. The GIS describes individual sized runs and their outlet. Levee edits follow each alignment when the layout changes. The pond workbench traces the lowest modeled escape path and exports the reaches that need embankment.
+
+To run the playback journeys in Chromium, run `npx playwright install chromium` after `npm ci`, then `npm run test:playback`. They use the bundled example property. Set `LANDFORM_URL` to exercise a local preview or deployed release.
+
+## Line editor and property grid
+
+Choose **Trace line** to place a start anywhere on covered ground. **Level** follows the elevation of the start at a fixed 0%. **Set a target grade** switches to **Graded** and accepts a rise or fall between −3% and +3%, before or after placing the start. The grade is measured outward on each leg. For a destination trace, place the start and then the destination. The profile shows how closely the sampled ground follows the requested grade.
+
+In the property inventory, **Trace from this keypoint** opens a manual trace at the selected candidate keypoint. The property-wide **Scenario grade** applies to all detected candidates. At zero, the level candidates remain visible. Parallel guides can cross contours and have their own sampled grade. Coarse elevation supports scan transects and profiles. Candidate detection and detailed grade tracing require fine bare-earth terrain.
+
+## Terrain, imagery and place search
+
+Zoom in on the 3D terrain to refine the visible ground mesh. Shift-drag, use Control with the arrow keys, or pan with two fingers to move the detail window. Home or **Reset 3D camera** restores the overview. With **Aerial** selected, the browser also fetches higher-resolution imagery for that window when the underlying source has finer pixels. The 2D map uses the same registered imagery when its **Aerial imagery** layer is enabled. Contour placement and ground heights respect gaps in the survey. The property report, line planning and earthwork calculations use the loaded study grid.
+
+The bundled Transou property uses the original 3.125-foot elevation grid and a 0.5-foot NC OneMap image pyramid. The overview and detail tiles share the same February 2026 orthophotos. Run the app through the Worker preview to use these tiles locally. Opening the HTML file directly provides the bundled overview and native elevation. Live properties request finer windows from the original terrain and imagery sources where available. The overview stays visible while requests load. [NC imagery credits](assets/credits.json)
+
+Run `npm run test:terrain-detail` after installing Playwright Chromium to verify the camera, aerial registration, no-data handling and map transitions. Set `LANDFORM_URL` to run the atlas journeys against a served build.
+
+- **United States.** USGS 3DEP and USDA NAIP provide numeric elevation and true-color orthophotos. The planner selects the contributing catalog footprints and requests matched projected extents. Where available, the property report identifies the survey and imagery dates. [3DEP](https://www.usgs.gov/3d-elevation-program/about-3dep-products-services) · [USGS NAIP](https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer) · [USDA NAIP fallback](https://apps.geo.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer)
+- **Canada and Europe.** The atlas samples official high-resolution digital terrain models in Canada, mainland France and Corsica, England, Switzerland, the Netherlands, Flanders, Norway, Finland, Czechia, Estonia, Styria, South Tyrol, Navarra, and the German states of North Rhine-Westphalia, Hesse, Mecklenburg-Western Pomerania, Brandenburg/Berlin and Saxony-Anhalt. These services returned georeferenced elevation in sample fields across all 18 service areas. Coverage can stop at a survey boundary. Canadian survey entries describe catalog projects intersecting the field center. Swiss years refer to the selected tiles. National and regional coverage checks use Natural Earth boundaries, and missing raster cells remain missing. Each entry in the source catalog records the publisher and credit. [Source catalog](field-data.mjs) · [NRCan HRDEM](https://natural-resources.canada.ca/maps-tools-publications/satellite-elevation-air-photos/national-elevation-data-strategy) · [swissALTI3D](https://www.swisstopo.admin.ch/en/height-model-swissalti3d) · [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)
+- **Global terrain and imagery.** The atlas checks Google GEM-15 v1.1, an experimental 15 m model of bare-earth elevation, then the Copernicus 30 m and 90 m surface models. Coarse terrain supports reconnaissance. Automatic candidates and manual grade tracing require documented bare-earth elevation with native and delivered spacing at or below 3 m. Sentinel-2 scenes supply registered RGB with cloud and missing pixels masked. The hillshade remains visible through those gaps. [Google GEM-15, CC BY 4.0](https://developers.google.com/earth-engine/datasets/catalog/projects_climate-and-sustainability_assets_gem-15_v1_1) · [Copernicus DEM](https://registry.opendata.aws/copernicus-dem/) · [Sentinel-2](https://github.com/Element84/earth-search/blob/main/docs/collections/sentinel-2-l2a.md)
+- **Reference layers.** The 2D and 3D maps share the same georeferenced layers. ESA WorldCover provides its 2021 Sentinel-2 annual true-color mosaic at approximately 10 m. The OSM/terrestris road overlay works worldwide. USGS geographic names, Census TIGERweb county boundaries and USGS 2 ft or 5 ft rendered contour maps cover the United States. Map features and labels vary with coverage and map scale. The layer controls show publisher credits. Esri World Imagery opens in its own viewer. [ESA WorldCover terms and attribution](https://esa-worldcover.org/en/data-access) · [terrestris WMS](https://terrestris.de/en/products/free-osm-wms/) · [OpenStreetMap attribution](https://www.openstreetmap.org/copyright) · [USGS geographic names](https://www.usgs.gov/tools/geographic-names-information-system-gnis) · [Census TIGERweb](https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer) · [3DEP map service](https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer) · [Esri terms](https://www.esri.com/content/dam/arcgisonline/docs/tou_summary.pdf)
+- **Place search.** The explorer uses OpenFreeMap streets and Photon for worldwide address and place search using OpenStreetMap data. A submitted query passes the Worker rate limit before the browser contacts the provider. Recent matches are reused for the session. The optional US Census button submits the address to the [Census Geocoder](https://geocoding.geo.census.gov/geocoder/Geocoding_Services_API.html/) via the same rate-limited Worker. Census matches are estimated street positions. Photon’s public endpoint supports occasional searches and carries no availability guarantee. GPS, map selection and coordinate entry work independently. Set the Worker variable `ADDRESS_SEARCH` to `off` to suspend address search. [Photon public service](https://github.com/komoot/photon#demo-server) · [OpenFreeMap](https://openfreemap.org/)
+
+The Worker serves bundled assets and allowlisted raster and survey routes. It temporarily caches successful bounded map exports. Raster decoding and reprojection run in the browser. The deployment provisions no additional storage, subscription maps or commercial data accounts. The local Wrangler preview requires no Cloudflare subscription. [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/)
+
+The explorer accepts drawn outlines and polygon features from GeoJSON, KML, KMZ and zipped shapefiles. Select a field when a file contains several polygons. See the [field workflow and data comparison](docs/csrx-review.md) for design tools, exports and terrain coverage. Data sources and quality vary by location. The application shows a reconnaissance view when coarse terrain is the best available and hillshade when suitable imagery is unavailable.

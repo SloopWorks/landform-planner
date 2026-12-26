@@ -1,0 +1,102 @@
+.field-draw-bar,
+.ew-row,
+.field-display-switch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+.field-draw-bar {
+  padding: 0.6rem 1rem;
+  background: #e8f2ec;
+  border-bottom: 1px solid #bac8be;
+  position: sticky;
+  top: 0;
+  z-index: 4;
+}
+.field-draw-bar output {
+  font-weight: 650;
+  flex: 1 1 14rem;
+}
+.field-draw-bar button {
+  font: inherit;
+  padding: 0.36rem 0.6rem;
+  background: white;
+  border: 1px solid #c6d4c8;
+  border-radius: 0.35rem;
+}
+.field-display-switch,
+.ew-check {
+  font-size: 0.82rem;
+}
+.ew-row {
+  margin: 0.65rem 0;
+  align-items: end;
+}
+.ew-row label:not(.ew-check) {
+  display: grid;
+  gap: 0.25rem;
+  color: var(--ink);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.ew-row input:not([type="checkbox"]),
+.ew-row select {
+  border: 1px solid #bac9bf;
+  padding: 0.4rem 0.55rem;
+  border-radius: 0.35rem;
+  background: #fff;
+  font: inherit;
+  color: inherit;
+  min-height: 38px;
+}
+.ew-row input[type="number"] {
+  width: 7.3rem;
+}
+.ew-output {
+  padding: 0.65rem 0;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.ew-profile {
+  max-width: 760px;
+  width: 100%;
+  max-height: 150px;
+  display: block;
+  touch-action: pan-y;
+  cursor: crosshair;
+}
+.ew-profile:empty {
+  display: none;
+}
+.ew-profile text {
+  font: 13px system-ui;
+  fill: #394c43;
+}
+.ft-panels details {
+  margin: 0.7rem 0;
+}
+.ft-panels summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+@media (max-width: 767px) {
+  .field-draw-bar button,
+  .ew-row button,
+  .ew-row select,
+  .ew-row input:not([type="checkbox"]) {
+    min-height: 44px;
+  }
+  .field-draw-bar {
+    position: static;
+  }
+  .ew-row {
+    gap: 0.45rem;
+  }
+  .field-display-switch {
+    margin: 0.3rem 0;
+  }
+}
+
+[data-flow-inspection][hidden] { display: none; }
+[data-flow-inspection] output { font-size: .82rem; }

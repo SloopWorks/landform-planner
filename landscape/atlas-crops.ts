@@ -1,0 +1,480 @@
+import { strFromU8, unzlibSync } from "fflate";
+import {
+  layout,
+  occurrence,
+  raster,
+  request,
+  envelope,
+  type Layout,
+  type Values,
+} from "./atlas-crops-raster.ts";
+import { fields } from "./atlas-crops-fields.ts";
+import type { AtlasFeature, AtlasFrame, AtlasGrid, AtlasLayer, AtlasProvider } from "./atlas-contract.ts";
+import type { Frame, XY } from "./types.ts";
+import { contains, bounds } from "./model.ts";
+import study from "./atlas-crops-study.json" with { type: "json" };
+import crops from "./atlas-crops-legend.json" with { type: "json" };
+
+export const cropIds = ["cdl", "nlcd", "csb", "hls", "jrc", "rap", "opera", "worldcereal"];
+type Legend = AtlasGrid["legend"];
+function legend(rows: [number, string, string][]): Legend {
+  return rows.map(([value, label, color]) => ({ value, label, color: "#" + color }));
+}
+const cover = legend([
+  [11, "Open water", "466b9f"],
+  [12, "Perennial ice or snow", "d1def8"],
+  [21, "Developed open space", "e6b9ae"],
+  [22, "Low intensity development", "df8174"],
+  [23, "Medium intensity development", "bf3c36"],
+  [24, "High intensity development", "830618"],
+  [31, "Barren", "b3aca4"],
+  [41, "Deciduous forest", "79b474"],
+  [42, "Evergreen forest", "1c613e"],
+  [43, "Mixed forest", "459950"],
+  [52, "Shrubland", "b89f63"],
+  [71, "Grassland", "e8dfad"],
+  [81, "Pasture or hay", "d8c74a"],
+  [82, "Cultivated crops", "ab7142"],
+  [90, "Woody wetlands", "72a6ae"],
+  [95, "Herbaceous wetlands", "9bcbd3"],
+]);
+const greenness = legend([
+  [-0.001, "Below zero", "645583"],
+  [0.2, "0 to 0.2", "e5c78a"],
+  [0.4, "0.2 to 0.4", "adcf70"],
+  [0.6, "0.4 to 0.6", "529951"],
+  [1, "Above 0.6", "185335"],
+]);
+const water = legend([
+  [0, "No detections", "dfdfc7"],
+  [25, "Up to 25%", "a0d9dc"],
+  [50, "25 to 50%", "55b6cf"],
+  [75, "50 to 75%", "207da7"],
+  [100, "Above 75%", "174377"],
+]);
+const radar = legend([
+  [0, "Land", "c7c8ad"],
+  [1, "Open water", "116ea4"],
+  [3, "Inundated vegetation", "45a86b"],
+]);
+// Give the generic USDA forest and development colors distinct subtype shades.
+const cropLegend = crops.map((c) => ({
+  ...c,
+  label: c.label.trim(),
+  color: cover.find((v) => v.value + 100 === c.value)?.color ?? c.color,
+}));
+const available = (v: Values) => v.filter((n): n is number => n !== null && Number.isFinite(n));
+function median(v: Values) {
+  const a = available(v).sort((x, y) => x - y),
+    i = a.length >> 1;
+  return a.length ? Math.round((a[i] + a[(a.length - 1) >> 1]) * 500) / 1000 : null;
+}
+function summary(values: Values, classes: Legend) {
+  const counts = new Map<number, number>();
+  for (const k of available(values)) counts.set(k, 1 + (counts.get(k) ?? 0));
+  const total = available(values).length;
+  const ordered = [...counts].sort((a, b) => b[1] - a[1]);
+  const legend = ordered.map(
+    ([k]) => classes.find((c) => c.value === k) ?? { value: k, label: "Class " + k, color: "#766491" },
+  );
+  const description = ordered
+    .slice(0, 2)
+    .map(([, n], i) => legend[i].label + " " + Math.round((100 * n) / total) + "%")
+    .join(" · ");
+  return { description, legend };
+}
+
+// Bound upstream load. A missing response never becomes an empty or zero-valued frame.
+async function batch<T, R>(items: T[], fn: (item: T) => Promise<R>, signal: AbortSignal) {
+  const results: (R | undefined)[] = new Array(items.length);
+  let next = 0,
+    failed = 0;
+  async function run() {
+    while (next < items.length) {
+      signal.throwIfAborted();
+      const i = next++;
+      try {
+        results[i] = await fn(items[i]);
+      } catch {
+        signal.throwIfAborted();
+        failed++;
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, items.length) }, run));
+  signal.throwIfAborted();
+  if (failed === items.length && failed > 0)
+    throw Error("The provider could not return data for this study.");
+  return { items: results.filter((r): r is R => r !== undefined), failed };
+}
+function period(dates: string[]) {
+  return dates.length > 1 ? dates[0] + " – " + dates.at(-1) : dates[0] || "No dates";
+}
+function gap(n: number) {
+  return n ? " " + n + " source requests failed." : "";
+}
+function spacing(plan: Layout, res: number) {
+  const step = Math.max(plan.grid.width / plan.grid.columns, plan.grid.height / plan.grid.rows) * 0.3048;
+  return res + " m source" + (step > res * 1.2 ? " · " + Math.round(step) + " m samples" : "");
+}
+async function annual(id: "cdl" | "nlcd", frame: Frame, signal: AbortSignal): Promise<AtlasLayer> {
+  const cdl = id === "cdl",
+    first = cdl ? 2008 : 1985;
+  const plans = [layout(frame, 30), cdl ? layout(frame, 10) : null];
+  const years = Array.from({ length: 2026 - first }, (_, i) => first + i);
+  const { items, failed } = await batch(
+    years,
+    async (year) => {
+      const plan = year >= 2024 && plans[1] ? plans[1] : plans[0]!;
+      const { values } = await raster(id + "/" + year, plan, signal);
+      const details = summary(values, cdl ? cropLegend : cover);
+      const source = spacing(plan, cdl && year >= 2024 ? 10 : 30);
+      return {
+        date: String(year),
+        grid: { ...plan.grid, values, legend: details.legend },
+        summary: source + " · " + (details.description || "No valid classes"),
+      };
+    },
+    signal,
+  );
+  const frames = items.filter((x) => x.grid.legend.length);
+  const dates = frames.map((f) => f.date);
+  const series: [number, string][] = cdl
+    ? [
+        [176, "Grassland or pasture"],
+        [5, "Soybeans"],
+        [1, "Corn"],
+      ]
+    : [
+        [41, "Deciduous forest"],
+        [42, "Evergreen forest"],
+        [81, "Pasture or hay"],
+        [82, "Cultivated crops"],
+      ];
+  return {
+    id,
+    date: period(dates),
+    credit: cdl ? "USDA NASS · Cropland Data Layer" : "USGS Annual NLCD · Esri Living Atlas",
+    evidence: "mapped",
+    scope: "study",
+    empty: !frames.length,
+    frames,
+    summary: frames.length
+      ? frames.length + " annual maps. Percentages describe classified samples inside the study."
+      : "No classified samples in the study.",
+    note:
+      (cdl
+        ? "30 m through 2023 and 10 m from 2024. A change in resolution can change mapped crop shares. CDL also informs the estimated field edges."
+        : "30 m land cover. Collection 1.0 through 2023, 1.1 for 2024 and 1.2 for 2025. Narrow features can be missed.") +
+      gap(failed),
+    metrics: [
+      ["Years mapped", String(frames.length)],
+      ["Class share", "Sample count"],
+    ],
+    series: series
+      .map(([code, label]) => ({
+        label,
+        dates,
+        unit: "%",
+        values: frames.map((f) => {
+          const cells = available(f.grid.values);
+          return Math.round((1000 * cells.filter((n) => n === code).length) / cells.length) / 10;
+        }),
+      }))
+      .filter((s) => s.values.some((v) => v > 0)),
+  };
+}
+
+interface Scene {
+  id: string;
+  cloud: number;
+  date: string;
+}
+async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer> {
+  const plan = layout(frame, 30),
+    now = new Date().getUTCFullYear();
+  const catalogs = await batch(
+    [now - 1, now],
+    async (year) => (await request("scenes/" + year, plan.bbox, signal)).json() as Promise<Scene[]>,
+    signal,
+  );
+  const months = new Map<string, Scene>();
+  for (const scene of catalogs.items.flat()) {
+    const key = scene.date.slice(0, 7);
+    const old = months.get(key);
+    if (!old || old.cloud > scene.cloud) months.set(key, scene);
+  }
+  const scenes = [...months.values()].sort((a, b) => a.date.localeCompare(b.date));
+  const { items, failed } = await batch(
+    scenes,
+    async (scene) => {
+      const { values, moisture } = await raster("hls/" + scene.id, plan, signal);
+      const count = available(values).length;
+      const valid = Math.round((100 * count) / plan.indices.length);
+      const summary =
+        scene.id.split(".")[2] +
+        " · " +
+        count +
+        " of " +
+        plan.indices.length +
+        " clear samples (" +
+        valid +
+        "%)";
+      const item: AtlasFrame = {
+        date: scene.date,
+        grid: { ...plan.grid, values, legend: greenness, ramp: true, unit: "NDVI" },
+        summary,
+      };
+      return { item, ndvi: median(values), ndmi: median(moisture), valid };
+    },
+    signal,
+  );
+  const dates = items.map((x) => x.item.date);
+  const seen = items.filter((x) => x.ndvi !== null);
+  return {
+    id: "hls",
+    scope: "study",
+    date: period(dates),
+    credit: "NASA HLS S30 v2.0 · Microsoft Planetary Computer · modified Copernicus Sentinel-2 data",
+    evidence: "observed",
+    empty: !seen.length,
+    summary:
+      seen.length + " of " + items.length + " dates have clear vegetation samples. Compare similar seasons.",
+    note:
+      "One low-cloud scene per available month. Cloud, shadow, snow, water and poor-quality samples stay blank. NDVI measures greenness. NDMI tracks vegetation moisture. Neither diagnoses crop stress." +
+      gap(catalogs.failed + failed),
+    metrics: [
+      ["Resolution", spacing(plan, 30)],
+      ["Clear dates", String(seen.length)],
+    ],
+    frames: items.map((x) => x.item),
+    series: [
+      { label: "Median greenness", unit: "NDVI", dates, values: items.map((x) => x.ndvi) },
+      { label: "Median moisture", unit: "NDMI", dates, values: items.map((x) => x.ndmi) },
+      { label: "Valid greenness samples", unit: "%", dates, values: items.map((x) => x.valid) },
+    ],
+  };
+}
+
+async function surfaceWater(frame: Frame, signal: AbortSignal): Promise<AtlasLayer> {
+  const plan = layout(frame, 30),
+    values = await occurrence(plan, signal),
+    samples = available(values);
+  return {
+    id: "jrc",
+    date: "1984–2024",
+    scope: "study",
+    credit: "EC JRC / Google · Global Surface Water v1.5",
+    evidence: "mapped",
+    empty: !samples.length,
+    summary: samples.length
+      ? "Water detected in up to " + Math.max(...samples) + "% of valid observations at sampled cells."
+      : "No valid water occurrence samples.",
+    note: "Landsat can miss small ponds or water under trees. Zero detections cannot rule out water. Observation counts vary by location.",
+    metrics: [
+      ["Source", spacing(plan, 30)],
+      ["Sampled cells", String(samples.length)],
+    ],
+    frames: [
+      {
+        date: "2024",
+        grid: { ...plan.grid, values, legend: water, ramp: true, unit: "%" },
+        summary: "1984–2024 water occurrence",
+      },
+    ],
+  };
+}
+
+async function radarWater(frame: Frame, signal: AbortSignal): Promise<AtlasLayer> {
+  const plan = layout(frame, 31.25);
+  const days: string[] = await (await request("radar", plan.bbox, signal)).json();
+  const { items, failed } = await batch(
+    days.sort(),
+    async (date) => {
+      const { values } = await raster("opera/" + date, plan, signal);
+      const valid = available(values),
+        wet = valid.filter((v) => v === 1 || v === 3).length;
+      return {
+        date,
+        grid: { ...plan.grid, values, legend: radar },
+        summary: wet + " water or inundated vegetation samples out of " + valid.length + " mapped",
+        valid: valid.length,
+      };
+    },
+    signal,
+  );
+  const frames = items.filter((x) => x.valid).map(({ date, grid, summary }) => ({ date, grid, summary }));
+  return {
+    id: "opera",
+    date: period(frames.map((x) => x.date)),
+    scope: "study",
+    evidence: "mapped",
+    credit: "NASA/JPL OPERA DSWx-S1 · CMR and GIBS",
+    frames,
+    empty: !frames.length,
+    summary:
+      frames.length +
+      " dated radar previews have mapped samples. Best for open water over 3 hectares and 200 m wide.",
+    note:
+      "Daily GIBS preview. Unrecognized pixels, gaps and radar masks are excluded. A dry class can miss small ponds." +
+      gap(failed),
+    metrics: [
+      ["Preview", spacing(plan, 31.25)],
+      ["Dates checked", String(days.length)],
+    ],
+  };
+}
+async function production(frame: Frame, signal: AbortSignal): Promise<AtlasLayer> {
+  const rows: [string, number | null, number | null, number | null][] = await (
+    await request("rap", envelope(frame), signal)
+  ).json();
+  const dates = rows.map((row) => row[0]);
+  const series = ["Herbaceous production", "Annual grasses and forbs", "Perennial grasses and forbs"].map(
+    (label, i) => ({
+      label,
+      unit: "lb/ac",
+      dates,
+      values: rows.map((row) => {
+        const v = row[[3, 1, 2][i]];
+        return typeof v === "number" && v >= 0 ? Math.round(v * 10) / 10 : null;
+      }),
+    }),
+  );
+  const count = available(series[0].values).length;
+  return {
+    id: "rap",
+    date: period(dates.filter((_, i) => series[0].values[i] !== null)),
+    credit: "Rangeland Analysis Platform · Production v3",
+    scope: "nearby",
+    evidence: "modeled",
+    series,
+    empty: !count,
+    summary: count + " modeled 16-day intervals for the surrounding study rectangle after masking.",
+    note: "The provider masks cropland, development and water. Other cover can remain. Check pasture conditions before estimating forage available to livestock.",
+  };
+}
+
+export const loadCrop: AtlasProvider = async (id, frame, signal) => {
+  signal.throwIfAborted();
+  const [w, s, e, n] = envelope(frame).split(",").map(Number);
+  if (["cdl", "nlcd", "rap", "csb"].includes(id) && (w < -126 || e > -65 || s < 23 || n > 51))
+    throw Error("This map covers the contiguous United States.");
+  switch (id) {
+    case "cdl":
+    case "nlcd":
+      return annual(id, frame, signal);
+    case "hls":
+      return vegetation(frame, signal);
+    case "csb":
+      return fields(frame, signal);
+    case "jrc":
+      return surfaceWater(frame, signal);
+    case "opera":
+      return radarWater(frame, signal);
+    case "worldcereal": {
+      const plan = layout(frame, 10);
+      const { values } = await raster("worldcereal", plan, signal);
+      const matched = available(values).length;
+      return {
+        id,
+        date: "2021",
+        credit: "ESA WorldCereal Consortium · v1 via Terrascope · CC BY 4.0 · sampled preview",
+        scope: "study",
+        evidence: "mapped",
+        empty: matched === 0,
+        summary: matched + " samples classified as temporary crops in 2021.",
+        metrics: [["Resolution", spacing(plan, 10)]],
+        note: "The preview highlights positive matches only. Blank cells combine other land cover and missing data. Import the original classification to inspect other classes.",
+        frames: [
+          {
+            date: "2021",
+            grid: { ...plan.grid, values, legend: legend([[100, "Temporary crops", "e47c05"]]) },
+          },
+        ],
+      };
+    }
+    case "rap":
+      return production(frame, signal);
+    default:
+      throw Error("Import a provider extract to use this dataset.");
+  }
+};
+
+export function sampleCrops(frame: Frame): AtlasLayer[] {
+  const saved = study as { boundary?: number[][]; data?: string };
+  if (
+    !saved.data ||
+    !saved.boundary ||
+    saved.boundary.length !== frame.boundary.length ||
+    !saved.boundary.every(([x, y, lon, lat], i) => {
+      const [a, b] = frame.boundary[i],
+        [lng, north] = frame.toGeo(a, b);
+      return Math.hypot(a - x, b - y) < 0.001 && Math.hypot(lng - lon, north - lat) < 1e-7;
+    })
+  )
+    return [];
+  return JSON.parse(strFromU8(unzlibSync(Uint8Array.from(atob(saved.data), (c) => c.charCodeAt(0)))));
+}
+
+// Sample the same clipped 2023 block through time. Share counts local sample
+// centres, without extrapolating from a partial block to the full field.
+const histories = new WeakMap<AtlasGrid, WeakMap<AtlasFeature, ReturnType<typeof dominant>>>();
+function dominant(grid: AtlasGrid, paths: AtlasFeature["paths"]) {
+  const b = bounds(paths[0]);
+  const dx = grid.width / grid.columns,
+    dy = grid.height / grid.rows;
+  const counts = new Map<number, number>();
+  let total = 0,
+    samples = 0;
+  for (let i = 0; i < grid.values.length; i++) {
+    const x = grid.left + ((i % grid.columns) + 0.5) * dx,
+      y = grid.top + (Math.floor(i / grid.columns) + 0.5) * dy;
+    if (x < b.left || x > b.left + b.width || y < b.top || y > b.top + b.height || !contains([x, y], paths))
+      continue;
+    total++;
+    const value = grid.values[i];
+    if (value === null || !Number.isFinite(value)) continue;
+    samples++;
+    counts.set(value, (counts.get(value) ?? 0) + 1);
+  }
+  const ranked = [...counts].sort((a, b) => b[1] - a[1]);
+  const code = samples && ranked[0][1] !== ranked[1]?.[1] ? ranked[0][0] : null;
+  const label = !samples
+    ? "No samples"
+    : code === null
+      ? "Mixed"
+      : (grid.legend.find((c) => c.value === code)?.label ?? "Class " + code);
+  return {
+    code,
+    label,
+    share: samples ? Math.round((1000 * ranked[0][1]) / samples) / 10 : null,
+    samples,
+    total,
+  };
+}
+export function cropHistory(cdl: AtlasLayer | undefined, csb: AtlasLayer | undefined, point: XY) {
+  if (cdl?.id !== "cdl" || csb?.id !== "csb" || !cdl.frames?.length) return null;
+  const feature = csb.features?.find(
+    (f) => f.kind === "polygon" && f.paths[0]?.length && contains(point, f.paths),
+  );
+  if (!feature) return null;
+  const years = cdl.frames
+    .flatMap(({ date, grid }) => {
+      if (!grid) return [];
+      let cache = histories.get(grid);
+      if (!cache) {
+        cache = new WeakMap();
+        histories.set(grid, cache);
+      }
+      let row = cache.get(feature);
+      if (!row) {
+        row = dominant(grid, feature.paths);
+        cache.set(feature, row);
+      }
+      return [{ date, ...row }];
+    })
+    .sort((a, b) => a.date.localeCompare(b.date));
+  return years.length
+    ? { field: String(feature.properties?.field ?? ""), label: feature.label, years }
+    : null;
+}

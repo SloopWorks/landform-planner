@@ -1,0 +1,511 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f7f8f4">
+<title>Landform Planner · Property Atlas</title>
+<link rel="icon" href="data:,">
+<style>
+/* OD-LAYOUT-PRIMITIVES v1 — structure only: display, flex/grid, overflow, wrapping, ratio, geometry.
+   Put this @layer first; product CSS outside the layer wins ordinary layout rules.
+   Native hidden and closed-dialog states take precedence over component display rules. */
+@layer od-layout {
+  [hidden]:not([hidden="until-found" i]) { display: none !important; }
+  dialog:not([open]) { display: none !important; }
+
+  :where(.od-stack,.od-row,.od-row-top,.od-cluster,.od-grid,.od-field,.od-stat,.od-cell,.od-tile) > :where(*) { min-width: 0; }
+
+  /* containers */
+  .od-stack   { display: flex; flex-direction: column; gap: var(--od-gap, 8px); }
+  .od-row     { display: flex; align-items: center; gap: var(--od-gap, 8px); }
+  .od-row-top { display: flex; align-items: flex-start; gap: var(--od-gap, 8px); }
+  .od-cluster { display: flex; flex-wrap: wrap; align-items: center; gap: var(--od-gap, 8px); }
+  .od-fill    { flex: 1 1 0; min-width: 0; }
+  .od-fixed   { flex: none; }
+  .od-grid    { display: grid; gap: var(--od-gap, 12px); grid-template-columns: repeat(var(--od-cols, 3), minmax(0, 1fr)); }
+
+  /* stacked information: each piece is its own line — never sibling inline spans */
+  .od-stat, .od-field, .od-cell { display: grid; gap: var(--od-gap, 2px); }
+  :where(.od-stat,.od-field,.od-cell) > :where(*) { display: block; }
+  .od-tile { display: grid; grid-template-rows: auto 1fr; }
+  :where(.od-tile) > :where(*) { display: block; }
+
+  /* media keeps its intrinsic ratio by default; never a distorted or cropped
+     cover by accident. height:auto lets the ratio win over an <img height="…">
+     attribute. Cropping to a uniform box is an explicit opt-in: set --od-ratio
+     AND add .od-media-cover together (per the core rule, only where a crop is
+     deliberate — tile thumbs, decorative fills — never on full-frame content). */
+  .od-media { display: block; width: 100%; height: auto; aspect-ratio: var(--od-ratio, auto); }
+  .od-media-cover { object-fit: cover; }
+
+  /* functional inline SVG icons opt into bounded geometry; content SVGs keep their own */
+  .od-icon { display: inline-block; inline-size: var(--od-icon-size, 1em); block-size: var(--od-icon-size, 1em); flex: none; }
+
+  /* data text only — authored copy is rewritten to its budget instead */
+  .od-truncate { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .od-clamp-2, .od-clamp-3 { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .od-clamp-2 { -webkit-line-clamp: 2; }
+  .od-clamp-3 { -webkit-line-clamp: 3; }
+  .od-lines-2 { min-height: calc(2 * 1.4em); }   /* block-level reservation for a shared baseline */
+  .od-nowrap  { white-space: nowrap; }           /* 数字+单位 · 价格+起 · 日期+星期 */
+  .od-keep    { word-break: keep-all; overflow-wrap: anywhere; } /* CJK labels break at spaces / <wbr> first */
+
+  /* screen skeleton (optional): bars take their own space, the middle scrolls — no padding guessed for chrome */
+  .od-screen { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; }
+  .od-scroll { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+
+  /* horizontal rail: the next item peeks at the edge; trailing room survives overflow */
+  .od-rail { display: flex; gap: var(--od-gap, 8px); overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none;
+             padding-inline: var(--od-rail-pad, 16px); scroll-padding-inline: var(--od-rail-pad, 16px); }
+  .od-rail::-webkit-scrollbar { display: none; }
+  :where(.od-rail) > :where(*) { flex: none; scroll-snap-align: start; }
+  :where(.od-rail) > :where(:last-child) { margin-inline-end: var(--od-rail-pad, 16px); }
+
+  .od-spacer { flex: none; visibility: hidden; pointer-events: none; }
+  .od-touch  { min-width: 44px; min-height: 44px; }
+}
+:root [hidden]:where(:not([hidden="until-found" i])) { display: none; }
+/* /OD-LAYOUT-PRIMITIVES v1 */
+</style>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="explorer.css">
+<script src="assets/transou-terrain.js" defer></script>
+<script src="assets/aerial-textures.js" defer></script>
+<script src="terrain.js" defer></script>
+<script src="graphics.js" defer></script>
+<script src="planning.js" defer></script>
+<script src="terrain-detail.js" defer></script>
+<script src="engineering-scene.js" defer></script><script src="terrain3d.js" defer></script>
+<script src="dem-import.js" defer></script>
+<script src="keyline-research.js" defer></script>
+<script src="explorer.js" defer></script>
+<link rel="stylesheet" href="field-tools.css"><link rel="stylesheet" href="earthworks.css"><link rel="stylesheet" href="grades-report.css"><link rel="stylesheet" href="irrigation-tools.css">
+<script src="assets/vendor-field/field-io.js" defer></script>
+<script src="field-vertices.js" defer></script><script src="field-core.js" defer></script><script src="field-units.js" defer></script><script src="field-tools.js" defer></script>
+<script src="scenario-timeline.js" defer></script>
+<script src="grades-report.js" defer></script><script src="earthworks.js" defer></script><script src="irrigation-tools.js" defer></script><script src="field-workspace.js" defer></script>
+<link rel="stylesheet" href="atlas-shell.css">
+<link rel="stylesheet" href="scenario-timeline.css">
+<link rel="stylesheet" href="landscape.css">
+<link rel="stylesheet" href="subsurface.css">
+<link rel="stylesheet" href="subsurface-water.css">
+<link rel="stylesheet" href="property-atlas.css">
+<link rel="stylesheet" href="groundwater.css">
+<link rel="stylesheet" href="field-ar.css">
+<script src="assets/atlas-embeddings.js" defer></script>
+<script src="assets/vendor-field/landscape.js" defer></script>
+<script src="app.js" defer></script>
+<script src="atlas-shell.js" defer></script>
+</head>
+<body>
+<svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <defs>
+    <symbol id="i-brand" viewBox="0 0 24 24"><path d="M2 17c4-1 5-5 8-6s5 3 12-2M2 12c4-1 5-5 8-6s5 3 12-2M2 22c4-1 5-5 8-6s5 3 12-2"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+    <symbol id="i-map" viewBox="0 0 24 24"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3V6Zm6-3v15m6-12v15"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></symbol>
+    <symbol id="i-draw" viewBox="0 0 24 24"><path d="M6 17 18 7"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="6" r="2.5"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/></symbol>
+    <symbol id="i-restore-tools" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 5v14"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="M19 12H5m7-7-7 7 7 7"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="M5 12h14m-7-7 7 7-7 7"/></symbol>
+    <symbol id="i-print" viewBox="0 0 24 24"><path d="M6 8V3h12v5M6 17H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6zM6 11h1"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></symbol>
+    <symbol id="i-warning" viewBox="0 0 24 24"><path d="M12 3 2.5 20h19L12 3Zm0 6v5m0 3h.01"/></symbol>
+  </defs>
+</svg>
+<a class="skip-link" href="#plan-title">Skip to planning controls</a>
+<header class="site-header">
+  <div class="site-header-inner">
+    <div class="brand od-row">
+      <span class="brand-mark"><svg class="od-icon" aria-hidden="true"><use href="#i-brand"/></svg></span>
+      <span>Landform Planner</span>
+    </div>
+    <div class="workspace-heading">
+      <div>
+        <p class="heading-kicker" id="site-type">LiDAR study area</p>
+        <h1 id="site-title">3805 Transou Rd</h1>
+        <p class="site-location od-row" id="site-location"><svg class="od-icon" aria-hidden="true"><use href="#i-pin"/></svg><span id="location-name">Pfafftown, North Carolina</span><span class="location-divider"></span><span id="area-label">Study area</span></p>
+      </div>
+    </div>
+    <nav class="entry-actions od-cluster" aria-label="Property actions">
+      <button class="button primary explorer-entry" id="explorer-button" type="button" title="Explore properties"><svg class="od-icon" aria-hidden="true"><use href="#i-search"/></svg>Explore properties</button>
+      <details id="atlas-property-menu" class="atlas-property-menu">
+        <summary class="button" aria-label="Study area options" title="Study area options"><svg class="od-icon area-icon" aria-hidden="true"><use href="#i-pin"/></svg><span>Study area</span><svg class="od-icon" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+        <div class="atlas-property-actions">
+          <button class="button" id="farm-button" type="button" hidden><svg class="od-icon" aria-hidden="true"><use href="#i-pin"/></svg>3805 Transou Rd</button>
+          <button class="button quiet" id="sample-button" type="button"><svg class="od-icon" aria-hidden="true"><use href="#i-map"/></svg>Sample property</button>
+          <button class="button" id="custom-button" type="button"><svg class="od-icon" aria-hidden="true"><use href="#i-expand"/></svg>Change study area</button>
+        </div>
+      </details>
+      <div class="heading-actions"><button class="button primary heading-print" id="print-button" type="button" aria-label="Field map" title="Field map"><svg class="od-icon" aria-hidden="true"><use href="#i-print"/></svg><span>Field map</span></button></div>
+    </nav>
+  </div>
+</header>
+
+<main class="page atlas-shell" id="workspace" data-atlas-dock="plan">
+  <div class="workspace-grid">
+    <section class="map-panel panel" aria-label="Terrain workspace">
+      <div class="map-toolbar">
+        <div class="map-title od-row"><svg class="od-icon" aria-hidden="true"><use href="#i-map"/></svg><h2>Property atlas</h2></div>
+        <div class="map-tools od-row">
+          <div class="view-switch" role="group" aria-label="Terrain view">
+            <button type="button" id="view-map" aria-pressed="true">Map</button>
+            <button type="button" id="view-terrain" aria-pressed="false">3D</button>
+            <button type="button" id="view-ar" aria-haspopup="dialog" title="Field AR · Preview the study or align your camera to flags">AR</button>
+          </div>
+          <button class="button draw-button" id="draw-button" type="button" aria-label="Trace a manual line" aria-pressed="false"><svg class="od-icon" aria-hidden="true"><use href="#i-draw"/></svg>Trace line</button>
+          <button class="button atlas-focus-button" id="atlas-map-focus" type="button" aria-label="Focus map" aria-pressed="false" title="Focus map"><svg class="od-icon" aria-hidden="true"><use href="#i-expand"/></svg><span>Focus map</span></button>
+          <div class="layers-wrap">
+            <button class="button" id="layers-button" type="button" aria-label="Layers" aria-expanded="false" aria-controls="layers-panel"><svg class="od-icon" aria-hidden="true"><use href="#i-layers"/></svg><span>Layers</span><svg class="od-icon arrow-icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+            <div id="layers-panel" class="layers-panel od-stack" hidden>
+              <label>Display units <select id="atlas-units"><option value="imperial">Imperial</option><option value="metric">Metric</option></select></label>
+              <button type="button" class="text-button" id="hide-all-layers">Hide all layers</button>
+              <label><input id="layer-boundary" type="checkbox" checked> Study outline &amp; address</label>
+              <label><input id="ls-enabled" type="checkbox"> Landscape evidence</label>
+              <label><input id="layer-design" type="checkbox" checked> Field design</label>
+              <label id="manual-layer-control" hidden><input id="layer-manual" type="checkbox" checked> Manual trace</label>
+              <label><input id="layer-keylines" type="checkbox" checked> Candidate keylines</label>
+              <label><input id="layer-guides" type="checkbox" checked> Parallel guides</label>
+              <label><input id="layer-transects" type="checkbox" checked> Scan grid</label>
+              <label><input id="layer-graded" type="checkbox" checked> Graded scenarios</label>
+              <hr>
+              <label><input id="layer-hillshade" type="checkbox" checked> Hillshade</label>
+              <label><input id="layer-contours" type="checkbox" checked> Elevation contours</label>
+              <label><input id="layer-aerial" type="checkbox"> Aerial imagery</label>
+              <label><input id="layer-slope" type="checkbox"> Slope overlay</label>
+              <label id="gap-layer-control" hidden><input id="layer-noData" type="checkbox" checked> Mark elevation gaps</label>
+              <label id="parcel-control" hidden><input id="layer-parcels" type="checkbox" checked> County parcels</label>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="map-stage" id="map-stage">
+        <svg class="terrain-map" id="map" viewBox="0 0 1200 720" preserveAspectRatio="none" tabindex="0" role="group" aria-label="Terrain map. Use arrow keys to move the map cursor and Enter to place a point while drawing." aria-describedby="map-instruction"></svg>
+        <canvas id="flow-map" hidden aria-hidden="true"></canvas>
+        <canvas id="terrain-3d" class="terrain-3d" tabindex="0" aria-label="3D terrain. Drag or use arrow keys to orbit. Shift-drag or Control plus arrow keys to pan. Use two fingers to pan and pinch to zoom. Plus and minus zoom. Home resets the view." hidden></canvas>
+        <div class="flow-transport" id="flow-control" role="group" aria-label="Flow animation" hidden>
+          <button type="button" id="flow-use-map">Animate paths on Map</button>
+          <button type="button" id="flow-play" aria-label="Pause flow animation">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path class="flow-pause" d="M5 4h3.5v12H5zm6.5 0H15v12h-3.5z"/><path class="flow-start" d="M5 3.5 16 10 5 16.5Z"/></svg>
+            <span id="flow-label">Flow paths</span>
+          </button>
+          <select id="flow-speed" aria-label="Flow animation speed" title="Visual speed only. Does not change storm timing.">
+            <option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option>
+          </select>
+        </div>
+        <div class="terrain-camera" id="terrain-camera" hidden>
+          <span title="Drag to orbit. Shift-drag or use two fingers to pan. Pinch or scroll to zoom.">Drag to orbit · Shift-drag to pan</span>
+          <select id="terrain-surface" aria-label="3D surface">
+            <option value="aerial" selected>Aerial</option>
+            <option value="relief">Hillshade</option>
+            <option value="none">Plain surface</option>
+          </select>
+          <label for="exaggeration">Relief</label>
+          <select id="exaggeration" aria-label="Vertical relief exaggeration">
+            <option value="1">1× actual</option>
+            <option value="2" selected>2×</option>
+            <option value="3">3×</option>
+            <option value="5">5×</option>
+          </select>
+          <details class="ft-camera">
+            <summary>Camera</summary>
+            <div class="ft-camera-menu" aria-label="3D camera and capture">
+              <label>View<select id="ft-camera-scene"><option value="oblique">Oblique</option><option value="north">Looking north</option><option value="above">Overhead</option><option value="custom" hidden>Custom</option></select></label>
+              <div class="ft-camera-actions"><button type="button" data-camera-step="left">Rotate left</button><button type="button" data-camera-step="right">Rotate right</button><button type="button" data-camera-step="up">Tilt up</button><button type="button" data-camera-step="down">Tilt down</button></div>
+              <div class="ft-camera-actions"><button type="button" id="ft-orbit" aria-pressed="false">Start orbit</button><button type="button" id="ft-reset-camera">Reset camera</button></div>
+              <div class="ft-capture-actions"><button type="button" id="ft-snapshot">Save image</button><button type="button" id="ft-record">Record video</button><button type="button" id="ft-record-pause" hidden>Pause</button><button type="button" id="ft-replay" hidden>Play recording</button></div>
+              <p class="ft-camera-status" role="status"></p>
+            </div>
+          </details>
+        </div>
+        <div id="ss-probe" hidden></div>
+        <div id="gw-caption" hidden></div>
+        <div id="atlas-caption" hidden></div>
+        <div class="map-badge"><span class="badge-dot"></span><span id="map-mode-label" role="status">LiDAR terrain</span></div>
+        <div class="north-mark" aria-label="Map north is up"><span>N</span><svg viewBox="0 0 24 32" aria-hidden="true"><path d="M12 2 22 28 12 22 2 28Z" fill="#f8faf6" stroke="#233b37" stroke-width="1.4"/><path d="M12 2v20L2 28Z" fill="#233b37"/></svg></div>
+        <div class="map-controls od-stack" aria-label="Map view">
+          <div class="zoom-buttons">
+            <button class="button icon-button" id="zoom-in" type="button" aria-label="Zoom in"><svg class="od-icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
+            <button class="button icon-button" id="zoom-out" type="button" aria-label="Zoom out"><svg class="od-icon" aria-hidden="true"><use href="#i-minus"/></svg></button>
+          </div>
+          <button class="button icon-button" id="fit-map" type="button" aria-label="Fit study area" title="Fit study area"><svg class="od-icon" aria-hidden="true"><use href="#i-target"/></svg></button>
+        </div>
+        <div class="scale-bar" id="live-scale"><span>0</span><span id="live-scale-label">200 ft</span></div>
+        <div class="map-instruction" id="map-instruction" aria-live="polite" hidden></div>
+        <div class="map-progress" id="map-progress" role="status" hidden><span class="busy-indicator"></span>Loading terrain…</div>
+        <div class="map-credit" id="map-credit" hidden>Map services and data available from U.S. Geological Survey, National Geospatial Program.</div>
+      </div>
+      <section id="scenario-timeline" hidden></section>
+      <div class="ls-credit" id="ls-credit" hidden>
+        <a href="https://openfreemap.org/" target="_blank" rel="noopener noreferrer">OpenFreeMap</a> ·
+        <a href="https://openmaptiles.org/" target="_blank" rel="noopener noreferrer">© OpenMapTiles</a> ·
+        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap</a>
+      </div>
+      <div class="atlas-probe" id="atlas-probe" aria-label="Map position" aria-live="off" hidden></div>
+      <details class="atlas-legend">
+        <summary>Legend &amp; sources<svg class="od-icon" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+        <div class="map-legend" id="map-legend" aria-label="Map legend">
+        <span class="boundary-legend"><i class="swatch boundary"></i>Study boundary</span>
+        <span id="legend-keylines"><i class="swatch keyline"></i>Candidate keyline</span>
+        <span id="legend-keypoints"><i class="swatch keypoint"></i>Valley break</span>
+        <span id="legend-guides"><i class="swatch guide"></i>Parallel guide</span>
+        <span id="legend-transects"><i class="swatch transect"></i>Scan grid</span>
+        <span id="legend-gap" hidden><i class="swatch gap"></i>No elevation</span>
+        <span id="legend-graded" hidden><i class="swatch graded"></i>Graded scenario</span>
+        <span id="legend-manual" hidden><i class="swatch candidate"></i>Manual trace</span>
+        <span id="parcel-legend" hidden><i class="swatch parcel"></i>County parcel</span>
+        <span class="legend-interval" id="contour-legend">10 ft contours</span>
+        <span id="slope-legend" class="slope-legend" hidden><i class="swatch slope"></i>Slope 5–25%+</span>
+        </div>
+      </details>
+    </section>
+
+    <div class="atlas-tabs" role="tablist" aria-label="Atlas tools">
+      <button type="button" id="mobile-editor" data-atlas-tab="plan" role="tab" aria-selected="true" aria-controls="atlas-plan-dock">Plan</button>
+      <button type="button" id="atlas-landscape-tab" data-atlas-tab="landscape" role="tab" aria-selected="false" aria-controls="landscape-tools" tabindex="-1">Landscape</button>
+      <button type="button" id="atlas-field-tab" data-atlas-tab="field" role="tab" aria-selected="false" aria-controls="field-tools" tabindex="-1">Field design</button>
+      <button type="button" id="mobile-profile" data-atlas-tab="profile" role="tab" aria-selected="false" aria-controls="atlas-profile" tabindex="-1">Line profile</button>
+      <button type="button" id="atlas-info-tab" data-atlas-tab="info" role="tab" aria-selected="false" aria-controls="atlas-info" tabindex="-1">Info</button>
+    </div>
+      <div id="field-draw-bar" class="field-draw-bar" hidden><output role="status"></output><button data-undo>Undo point</button><button data-locate>Place my location</button><button data-watch aria-pressed="false">Show live GPS</button><span data-gps-status role="status"></span><button data-cancel>Cancel</button><button data-finish>Finish</button></div>
+    <aside class="inspector panel atlas-dock" aria-label="Atlas tools">
+      <div id="atlas-plan-dock" role="tabpanel" aria-labelledby="mobile-editor">
+      <section class="plan-panel" id="plan-panel" aria-labelledby="plan-title">
+        <div class="plan-intro">
+          <h2 id="plan-title" tabindex="-1">Property plan</h2>
+          <p id="plan-overview">Scan the study area and compare candidate cultivation layouts.</p>
+          <dl class="plan-metrics">
+            <div><dt>Transects</dt><dd id="total-transects">—</dd></div>
+            <div><dt>Keylines</dt><dd id="total-keylines">—</dd></div>
+            <div><dt>Guides</dt><dd id="total-guides">—</dd></div>
+          </dl>
+        </div>
+        <div class="ls-entry">
+          <button class="button" id="open-landscape" type="button"><svg class="od-icon" aria-hidden="true"><use href="#i-layers"/></svg>Explore 3D landscape</button>
+          <button class="button" id="open-atlas" type="button">Property atlas · 42 sources</button>
+          <p class="small" id="ls-plan-note" hidden></p>
+        </div>
+        <div class="plan-controls">
+          <div class="plan-control wide">
+            <div class="plan-field-label"><label for="plan-bearing">Scan bearing</label><output id="bearing-value" for="plan-bearing">90° · E–W</output></div>
+            <input id="plan-bearing" type="range" min="0" max="179" step="1" value="90" aria-describedby="scan-note">
+            <div class="range-labels"><span>N–S</span><span>E–W</span><span>N–S</span></div>
+          </div>
+          <p class="small muted" id="scan-note">Bearing and spacing set the straight terrain sampling grid.</p>
+          <div class="plan-parameters">
+            <label>Transect spacing<select id="plan-spacing"><option value="35">35 ft</option><option value="60">60 ft</option><option value="90" selected>90 ft</option><option value="120">120 ft</option><option value="160">160 ft</option><option value="220">220 ft</option></select></label>
+            <label>Contour interval<select id="plan-interval" title="Available intervals depend on the elevation source"><option value="1" disabled>1 ft</option><option value="2" disabled>2 ft</option><option value="5">5 ft</option><option value="10" selected>10 ft</option><option value="20">20 ft</option><option value="40">40 ft</option><option value="80">80 ft</option><option value="160">160 ft</option><option value="320">320 ft</option></select></label>
+            <label>Guide spacing<select id="plan-guide-spacing"><option value="15">15 ft</option><option value="20">20 ft</option><option value="25">25 ft</option><option value="40" selected>40 ft</option><option value="60">60 ft</option><option value="80">80 ft</option></select></label>
+            <label>Guides per side<select id="plan-guide-count"><option value="0">None</option><option value="1">1 per side</option><option value="2" selected>2 per side</option><option value="3">3 per side</option><option value="4">4 per side</option></select></label>
+            <label>Scenario grade (%)<input id="plan-grade" type="number" inputmode="decimal" min="-3" max="3" step=".1" value="0" aria-describedby="grade-note"></label>
+            <label>Candidate limit<select id="plan-limit"><option value="2">2 sites</option><option value="4" selected>4 sites</option><option value="6">6 sites</option><option value="8">8 sites</option></select></label>
+          </div>
+          <p class="small muted" id="plan-notes" hidden></p><p class="small muted" id="grade-note">A scenario grade from −3% to 3% traces outward from each candidate. Zero shows the level keyline alone.</p>
+        </div>
+        <div class="line-index">
+          <div class="line-index-heading"><h3>Line inventory</h3><output id="plan-range"></output></div>
+          <div class="line-index-types" role="group" aria-label="Line type">
+            <button type="button" data-line-kind="keylines" aria-pressed="true">Keylines</button>
+            <button type="button" data-line-kind="guides" aria-pressed="false">Guides</button>
+            <button type="button" data-line-kind="transects" aria-pressed="false">Transects</button>
+            <button type="button" data-line-kind="graded" aria-pressed="false">Graded</button>
+          </div>
+          <label class="visually-hidden" for="plan-inspect">Inspect a line</label>
+          <select id="plan-inspect" aria-describedby="plan-line-detail"><option value="">Select a line</option></select>
+          <p id="plan-line-detail" class="small muted" aria-live="polite"></p>
+          <button class="text-button" type="button" id="plan-line-action" hidden></button>
+        </div>
+      </section>
+
+      <section class="editor-inner manual-editor" id="line-editor" hidden>
+        <div class="inspector-heading od-row">
+          <div><h2 id="editor-title" tabindex="-1">Line editor</h2><p id="editor-description">Adjust a line from a fixed starting point.</p></div>
+          <button class="text-button" id="back-to-plan" type="button">Property plan</button>
+        </div>
+        <div id="editor-empty" class="empty-editor" hidden>
+          <p>Choose a starting point inside the study area.</p>
+          <button class="button primary" id="empty-draw" type="button"><svg class="od-icon" aria-hidden="true"><use href="#i-draw"/></svg>Place starting point</button>
+        </div>
+        <div id="line-settings">
+          <fieldset class="controls-group">
+            <legend>Line type</legend>
+            <div class="segmented">
+              <label><input type="radio" name="line-type" value="level" checked>Level (0%)</label>
+              <label><input type="radio" name="line-type" value="graded">Graded</label>
+            </div>
+          </fieldset>
+          <div class="controls-group trace-controls">
+            <label class="field-label" for="trace-direction">Trace direction</label>
+            <select id="trace-direction" aria-describedby="trace-direction-help">
+              <option value="both" selected>Both directions</option>
+              <option value="bearing">Selected bearing</option>
+              <option value="ridge">Toward a ridge</option>
+              <option value="valley">Toward a valley</option>
+              <option value="destination">Toward a destination</option>
+            </select>
+            <div class="trace-bearing-row" id="trace-bearing-row" hidden>
+              <label for="trace-bearing">Initial bearing</label>
+              <div class="number-field"><input id="trace-bearing" type="number" min="0" max="359" value="90" step="1" inputmode="numeric"><span>°</span></div>
+            </div>
+            <button class="button trace-destination" type="button" id="trace-destination" aria-pressed="false" hidden>
+              <svg class="od-icon" aria-hidden="true"><use href="#i-target"/></svg><span>Choose destination on map</span>
+            </button>
+            <p class="small muted" id="trace-direction-help">Start at the same point and follow the terrain in both directions.</p>
+            <p class="trace-outcome" id="trace-outcome" role="status" hidden></p>
+          </div>
+          <div class="grade-group">
+            <div class="fixed-grade" id="fixed-grade">
+              <span>Target grade <strong>0%</strong></span>
+              <button type="button" class="text-button" id="edit-target-grade">Set a target grade</button>
+            </div>
+            <div id="adjustable-grade" hidden>
+            <div class="grade-heading"><label for="grade-number">Target grade</label><div class="number-field"><input id="grade-number" type="number" min="-3" max="3" step=".1" value="0.0" inputmode="decimal" aria-describedby="grade-help"><span>%</span></div></div>
+            <input id="grade-range" aria-label="Target grade slider" aria-describedby="grade-help" type="range" min="-3" max="3" step=".1" value="0">
+            <div class="range-labels"><span>3% fall</span><span>Level</span><span>3% rise</span></div>
+            </div>
+            <p class="grade-help" id="grade-help">A level line follows a contour of equal elevation.</p>
+          </div>
+          <div id="line-results" hidden>
+            <div class="measurements">
+              <h3>Line measurements <span>Estimated</span></h3>
+              <dl class="metrics">
+                <div class="od-stat"><dt>Length</dt><dd id="metric-length">—</dd></div>
+                <div class="od-stat"><dt id="metric-change-label">Elevation change</dt><dd id="metric-change">—</dd></div>
+                <div class="od-stat"><dt>Target grade</dt><dd id="metric-target">0.0%</dd></div>
+                <div class="od-stat"><dt id="metric-average-label">Average grade</dt><dd id="metric-average">—</dd></div>
+              </dl>
+            </div>
+            <div class="field-check" id="field-check" hidden>
+              <svg class="od-icon" aria-hidden="true"><use href="#i-target"/></svg>
+              <div><h3 id="check-title">Field check</h3><p id="check-summary"></p><button type="button" id="show-check" class="text-button">Locate on map</button></div>
+            </div>
+            <div class="line-recovery od-cluster">
+              <button class="text-button" type="button" id="move-start">Move starting point</button>
+              <button class="text-button" type="button" id="try-grade" hidden>Try a different grade</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="setup-inner" id="site-setup" aria-labelledby="setup-title" hidden>
+        <div class="inspector-heading od-row"><div><h2 id="setup-title" tabindex="-1">Study area</h2><p>Outline the property on the loaded terrain or import a new elevation grid.</p></div><span class="editor-glyph"><svg class="od-icon" aria-hidden="true"><use href="#i-expand"/></svg></span></div>
+        <label for="place-search" class="field-label">Find a place</label>
+        <div class="search-field od-row"><svg class="od-icon" aria-hidden="true"><use href="#i-search"/></svg><input id="place-search" type="search" autocomplete="off" placeholder="Search the pilot places"></div>
+        <p class="small muted" id="place-description">Choose a location to center the demo map.</p>
+        <div class="place-results od-stack" id="place-results" aria-label="Pilot place results"></div>
+        <div class="setup-boundary">
+          <h3>Study area</h3>
+          <p class="small muted" id="boundary-description">Draw an outline or use the sample boundary as a starting point.</p>
+          <div class="od-cluster">
+            <button type="button" class="button" id="import-field-outline">Import field outline</button>
+            <input id="field-outline-file" type="file" accept=".geojson,.json,.kml,.kmz,.zip,.shp" hidden>
+            <label id="field-outline-choice-row" hidden>Imported field <select id="field-outline-choice"></select></label>
+            <button type="button" class="button" id="adjust-area">Edit corners</button>
+            <button type="button" class="button" id="edit-area">Draw boundary</button>
+            <button type="button" class="button" id="finish-area" hidden>Finish boundary</button>
+            <button type="button" class="text-button" id="undo-vertex" hidden>Undo point</button>
+            <button type="button" class="text-button" id="cancel-area" hidden>Cancel</button>
+          </div>
+        </div>
+        <div class="setup-status" id="setup-status" role="status" hidden></div>
+        <div class="setup-actions od-stack">
+          <button type="button" class="button primary" id="load-terrain">Apply study area</button>
+          <button type="button" class="button" id="address-parcel">Use address parcel</button>
+          <button type="button" class="button" id="import-button">Import elevation grid</button>
+          <button type="button" class="text-button" id="back-to-editor">Cancel setup</button>
+        </div>
+      </section>
+
+      </div>
+      <section id="landscape-tools" role="tabpanel" aria-labelledby="atlas-landscape-tab" hidden></section>
+      <section id="field-tools" class="panel" role="tabpanel" aria-labelledby="atlas-field-tab" hidden></section>
+      <section id="atlas-info" class="atlas-info" role="tabpanel" aria-labelledby="atlas-info-tab" hidden>
+      <a class="text-button" id="video-tour" href="https://landform-planner-explorer.patjackson52.workers.dev/tour/" target="_blank" rel="noopener">Watch the video tour ↗</a>
+      <details class="source-details" id="source-details" open>
+        <summary><svg class="od-icon" aria-hidden="true"><use href="#i-info"/></svg>Terrain &amp; data quality<svg class="od-icon detail-chevron" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+        <dl id="terrain-quality"></dl>
+        <p id="terrain-context"></p>
+        <div class="source-links od-cluster">
+          <a href="https://www.fisheries.noaa.gov/inport/item/66487" target="_blank" rel="noreferrer" id="noaa-source-link">NOAA elevation metadata</a>
+          <a href="https://www.co.forsyth.nc.us/tax/mapping.aspx" target="_blank" rel="noreferrer" id="parcel-source-link" hidden>Forsyth County GIS</a>
+        </div>
+        <button class="text-button gap-example" id="gap-example" type="button">Try a data gap trace</button>
+      </details>
+      <button type="button" class="button" id="keyline-button">Keyline field guide</button>
+      </section>
+    </aside>
+
+    <section class="profile-panel panel" id="atlas-profile" aria-labelledby="profile-heading">
+      <div class="profile-header">
+        <div><h2 id="profile-heading">Line profile</h2><p id="profile-subtitle">Inspect any candidate, guide, or scan transect</p></div>
+        <button class="button quiet profile-toggle" id="profile-toggle" type="button" aria-expanded="true" aria-controls="profile-body"><span>Collapse</span><svg class="od-icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+      </div>
+      <div id="profile-body">
+        <p id="profile-empty" class="profile-empty" hidden>Draw a line to see its elevation profile.</p>
+        <div id="profile-plot">
+          <svg id="profile" class="profile-graphic" viewBox="0 0 760 170" role="img" aria-label="Elevation profile of the selected line"></svg>
+          <div class="profile-interaction">
+            <input id="profile-scrubber" type="range" min="0" max="100" value="0" aria-label="Inspect position along line">
+            <output id="profile-reading" for="profile-scrubber">Slide or use arrow keys to inspect the line.</output>
+          </div>
+          <div class="od-cluster profile-events" id="profile-events"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<main class="preview-page" id="print-preview" hidden>
+  <div class="preview-toolbar">
+    <button class="button" id="back-from-print" type="button"><svg class="od-icon" aria-hidden="true"><use href="#i-left"/></svg>Back to map</button>
+    <div><h1>Field map preview</h1><p>One US Letter page · Portrait</p></div>
+    <button class="button primary" id="send-print" type="button"><svg class="od-icon" aria-hidden="true"><use href="#i-print"/></svg>Print field map</button>
+  </div>
+  <article class="field-sheet" aria-label="Printable field map">
+    <header class="sheet-heading"><div><p>Landform Planner · Field map</p><h2 id="sheet-title">3805 Transou Rd</h2><p id="sheet-location">Pfafftown, North Carolina</p></div><span class="sheet-status" id="sheet-status">LiDAR terrain</span></header>
+    <div class="sheet-map-wrap">
+      <svg id="sheet-map" viewBox="0 0 1200 720" role="img" aria-label="Field map with study area and selected line"></svg>
+    </div>
+    <div class="sheet-legend map-legend"><span class="boundary-legend"><i class="swatch boundary"></i>Study boundary</span><span id="sheet-legend-keylines"><i class="swatch keyline"></i>Candidate keyline</span><span id="sheet-legend-guides"><i class="swatch guide"></i>Parallel guide</span><span id="sheet-legend-transects"><i class="swatch transect"></i>Scan grid</span><span id="sheet-scenario-legend" hidden><i class="swatch graded"></i>Graded scenario</span><span id="sheet-manual-legend" hidden><i class="swatch manual"></i>Manual trace</span><span id="sheet-parcel-legend" hidden><i class="swatch parcel"></i>County parcel</span><span id="sheet-interval">10 ft contours</span></div>
+    <section class="sheet-section" id="sheet-engineering" hidden></section>
+    <section class="sheet-section"><h3 id="sheet-profile-title">Property overview</h3><svg id="sheet-profile" viewBox="0 0 760 170" role="img" aria-label="Printed elevation profile" hidden></svg><dl id="sheet-metrics" class="sheet-metrics"></dl></section>
+    <section class="sheet-section sheet-data">
+      <div><h3>Field checks</h3><p id="sheet-checks"></p></div>
+      <div><h3>Terrain &amp; data quality</h3><dl class="sheet-quality" id="sheet-quality"></dl></div>
+    </section>
+    <p class="sheet-warning">Planning estimate. Verify elevations and grades in the field before earthwork.</p>
+  </article>
+</main>
+
+<dialog id="keyline-dialog" aria-labelledby="keyline-title">
+  <div class="dialog-head"><div><h2 id="keyline-title">Keyline field guide</h2><p>Reading the terrain and comparing cultivation patterns.</p></div><button class="button icon-button" id="close-keyline" type="button" aria-label="Close field guide"><svg class="od-icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+  <svg id="keyline-map" viewBox="0 0 600 305" role="img" aria-label="Illustration of a valley, a reference line, and parallel cultivation passes"></svg>
+  <div class="keyline-body" id="keyline-research"></div>
+</dialog>
+<dialog id="import-dialog" aria-labelledby="import-title">
+  <div class="dialog-head"><div><h2 id="import-title">Import an elevation grid</h2><p>Use a projected, north-up ESRI ASCII DEM (.asc).</p></div><button class="button icon-button" id="close-import" type="button" aria-label="Close import"><svg class="od-icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+  <form id="import-form" class="import-form">
+    <label>Elevation file<input type="file" id="dem-file" accept=".asc,.txt,.grd" required></label>
+    <div class="plan-parameters">
+      <label>Horizontal units<select id="dem-horizontal"><option value="m">Meters</option><option value="ft">Feet</option><option value="us-ft">US survey feet</option></select></label>
+      <label>Elevation units<select id="dem-vertical"><option value="m">Meters</option><option value="ft">Feet</option><option value="us-ft">US survey feet</option></select></label>
+      <label>Projected CRS (optional)<input id="dem-crs" placeholder="EPSG:26917" maxlength="48"></label>
+      <label>Vertical datum (optional)<input id="dem-datum" placeholder="NAVD88" maxlength="64"></label>
+    </div>
+    <p>Use a bare-earth DEM in a local projected coordinate system. Longitude and latitude grids must be reprojected first. <a href="https://www.usgs.gov/the-national-map-data-delivery/gis-data-download" target="_blank" rel="noreferrer">USGS elevation downloads</a></p>
+    <p class="setup-status" id="import-status" role="status" hidden></p>
+    <button type="submit" class="button primary" id="submit-import">Open elevation grid</button>
+  </form>
+</dialog>
+<div class="visually-hidden" id="announce" aria-live="polite"></div>
+</body>
+</html>

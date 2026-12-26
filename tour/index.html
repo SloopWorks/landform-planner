@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Property atlas tour · Landform Planner</title>
+  <meta name="description" content="Compare mapped water, crop history and satellite change, then preview a planting on 74.8 acres of North Carolina terrain.">
+  <meta property="og:title" content="Landform Planner · Property atlas tour">
+  <meta property="og:description" content="Explore the Transou study on a desktop or phone, from mapped channels to a proposed tree corridor.">
+  <meta property="og:image" content="https://landform-planner-explorer.patjackson52.workers.dev/tour/poster.jpg">
+  <meta property="og:image:alt" content="Property atlas with mapped ponds on a 3D model of the Transou study in Pfafftown, North Carolina">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="theme-color" content="#f6f7f2">
+  <link rel="stylesheet" href="tour.css">
+  <script defer src="tour.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <a class="brand" href="../">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 17c4-1 5-5 8-6s5 3 12-2M2 12c4-1 5-5 8-6s5 3 12-2M2 22c4-1 5-5 8-6s5 3 12-2"/></svg>
+        Landform Planner
+      </a>
+      <a class="open" href="../#atlas">Open atlas <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="intro">
+      <div>
+        <h1>Property atlas tour</h1>
+        <p>Follow the water and plan a tree corridor across 74.8 acres in Pfafftown, NC.</p>
+      </div>
+      <nav aria-label="Choose a video" hidden>
+        <a href="#full">Desktop <span>1:05</span></a>
+        <a href="#mobile">Mobile <span>0:30</span></a>
+      </nav>
+    </div>
+    <div class="study">
+      <div class="screen">
+        <div class="stage">
+          <video controls playsinline preload="none" poster="poster.jpg" aria-label="Landform Planner desktop atlas tour"></video>
+          <button id="play" type="button" aria-label="Play video" hidden>
+            <svg viewBox="0 0 40 40" aria-hidden="true"><path fill="currentColor" stroke="none" d="M12 7Q12 5 14 6L35 19Q37 20 35 21L14 34Q12 35 12 33Z"/></svg>
+          </button>
+        </div>
+        <p role="status" id="playback-error" hidden>Playback couldn’t start. Try the video controls or download the MP4 below.</p>
+        <div class="actions">
+          <a id="download" download="Landform-Planner-Atlas.mp4" href="landform.mp4">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+            Download MP4
+          </a>
+          <button type="button" id="copy" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 15 6-6m-4-2 3-3a4.25 4.25 0 0 1 6 6l-3 3m-4 4-3 3a4.25 4.25 0 0 1-6-6l3-3"/></svg>
+            <span aria-live="polite">Copy link</span>
+          </button>
+        </div>
+        <noscript>
+          <a href="landform.mp4">Watch the desktop tour</a>
+          <a href="mobile.mp4">Watch the mobile tour</a>
+        </noscript>
+        <details>
+          <summary>Read the tour</summary>
+          <p>Both videos use music and on-screen labels. The desktop version includes two expanded charts.</p>
+          <p><strong>Water.</strong> The Transou study contains two mapped ponds covering 1.13 acres. Dashed connectors show where a flow route crosses a pond. Compare the mapped channels with modeled runoff and check the outlets after rain.</p>
+          <p><strong>Fields.</strong> The divider compares USDA crop classifications for 2008 and 2025. Look at dated imagery before deciding how a field changed.</p>
+          <p><strong>Climate.</strong> For a 24-hour storm with a 10-year return interval, <a href="https://www.weather.gov/owp/hdsc_FAQ">NOAA Atlas 14</a> estimates 5.02 inches of rain. That depth has about a 10% chance of being exceeded in a given year.</p>
+          <p><strong>Wildlife.</strong> The regional calendar includes 97,571 GBIF records from 2021 through 2025. April has the most reports. Reporting effort affects the counts.</p>
+          <p><strong>Planting.</strong> A proposed row of trees connects two wooded patches. Compare sapling and mature canopy estimates, then check each planting position in the field.</p>
+          <p><strong>AI change.</strong> Compare satellite patterns from different years and look for similar patches. Review imagery and visit the site to investigate the cause.</p>
+          <p><strong>Terrain.</strong> Rotate the 3D model to follow the mapped channels to the study edge. <a href="../#atlas">Open the Transou study</a> to explore the layers yourself.</p>
+        </details>
+        <p class="credit">The <a href="https://developers.google.com/earth-engine/guides/aef_on_gcs_readme">AlphaEarth Foundations Satellite Embedding dataset</a> is produced by Google and Google DeepMind. <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> · annual vectors transformed into change and similarity maps.</p>
+      </div>
+      <section aria-labelledby="chapter-title" hidden>
+        <h2 id="chapter-title">Chapters</h2>
+        <ol></ol>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

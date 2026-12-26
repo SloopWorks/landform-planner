@@ -1,0 +1,149 @@
+.scenario-timeline {
+  flex: none;
+  min-width: 0;
+  container-type: inline-size;
+  color: var(--ink);
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+.scenario-timeline[hidden] {
+  display: none;
+}
+.scenario-transport {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-areas: "play label time steps" "play scrub scrub steps";
+  grid-template-rows: auto 22px;
+  column-gap: 12px;
+  align-items: center;
+  padding: 5px 12px;
+}
+.scenario-transport button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 36px;
+  min-height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: 650 0.8rem var(--body);
+  cursor: pointer;
+}
+.scenario-transport button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.scenario-transport button:focus-visible,
+.scenario-seek:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 1px;
+}
+.scenario-transport svg {
+  display: block;
+  width: 17px;
+  height: 17px;
+}
+.scenario-transport .scenario-play {
+  grid-area: play;
+  min-width: 75px;
+  color: var(--surface);
+  background: var(--green);
+  border-color: var(--green);
+  padding: 4px 9px;
+}
+.scenario-play [data-play-icon] {
+  flex: none;
+}
+.scenario-name {
+  grid-area: label;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 650 0.82rem/1.25 var(--body);
+}
+.scenario-time {
+  grid-area: time;
+  white-space: nowrap;
+  color: var(--muted);
+  font: 600 0.75rem/1.25 var(--body);
+  font-variant-numeric: tabular-nums;
+}
+.scenario-seek {
+  grid-area: scrub;
+  width: 100%;
+  height: 23px;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--green);
+  cursor: pointer;
+}
+.scenario-steps {
+  grid-area: steps;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+@container (max-width: 520px) {
+  .scenario-transport {
+    grid-template-columns: 40px minmax(0, 1fr) auto auto;
+    grid-template-areas: "play label time steps" "play scrub scrub steps";
+    grid-template-rows: auto 25px;
+    column-gap: 5px;
+    padding: 3px 6px;
+  }
+  .scenario-transport .scenario-play {
+    min-width: 0;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+  }
+  .scenario-play [data-play-label] {
+    display: none;
+  }
+  .scenario-steps {
+    gap: 1px;
+  }
+  .scenario-steps button {
+    min-width: 31px;
+    min-height: 40px;
+    padding: 0 4px;
+  }
+  .scenario-name {
+    font-size: 0.79rem;
+  }
+  .scenario-time {
+    font-size: 0.73rem;
+  }
+}
+@media screen {
+  .atlas-shell .map-panel:has(.scenario-timeline:not([hidden])) .atlas-legend {
+    bottom: calc(40px + var(--scenario-strip-height, 49px));
+  }
+  .atlas-shell .map-panel:has(.scenario-timeline:not([hidden])) .atlas-probe {
+    bottom: calc(8px + var(--scenario-strip-height, 49px));
+  }
+  #workspace.atlas-map-focus:has(.scenario-timeline:not([hidden])) .field-draw-bar:not([hidden]) {
+    bottom: calc(4px + var(--scenario-strip-height, 49px));
+  }
+}
+@media screen and (max-width: 767px) {
+  .atlas-shell .map-panel:has(.scenario-timeline:not([hidden])) .atlas-legend {
+    bottom: calc(24px + var(--scenario-strip-height, 49px));
+  }
+  .atlas-shell .map-panel:has(.scenario-timeline:not([hidden])) .atlas-probe {
+    bottom: calc(52px + var(--scenario-strip-height, 49px));
+  }
+}
+@media screen and (max-width: 619px), screen and (max-width: 767px) and (min-height: 541px) {
+  .atlas-shell:not(.atlas-map-focus):has(.scenario-timeline:not([hidden])) .workspace-grid {
+    grid-template-rows: minmax(0, 2.15fr) 44px auto minmax(0, 1fr);
+  }
+}
+@media print {
+  .scenario-timeline {
+    display: none;
+  }
+}

@@ -1,0 +1,25 @@
+.ir-tools { display:grid; gap:.8rem; min-width:0; }
+.ir-tools[hidden] { display:none; }
+.ir-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr)); gap:.65rem .75rem; }
+.ir-tools label { display:grid; gap:.28rem; color:var(--ink); font-size:.8rem; font-weight:600; }
+.ir-tools input:not([type=checkbox]), .ir-tools select { min-width:0; width:100%; box-sizing:border-box; min-height:2.5rem; font:inherit; background:var(--surface,white); color:var(--ink); border:1px solid var(--border,#bdcbbf); border-radius:5px; padding:.35rem .5rem; }
+.ir-tools input:disabled { opacity:.55; }
+.ir-tools .ir-check { display:flex; align-items:center; gap:.45rem; }
+.ir-actions { display:flex; gap:.4rem; flex-wrap:wrap; }
+.ir-actions button { min-height:2.45rem; padding:.35rem .65rem; border:1px solid var(--border,#bdcbbf); border-radius:5px; background:var(--surface,white); color:var(--ink); font:600 .8rem var(--body, sans-serif); }
+.ir-actions button:disabled { opacity:.55; }
+.ir-tools details { border-top:1px solid var(--border,#ced9cf); padding:.5rem 0 .12rem; }
+.ir-tools details > summary { font-weight:650; font-size:.88rem; cursor:pointer; }
+.ir-tools details[open] > :not(summary) { margin-top:.65rem; }
+.ir-metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,7rem),1fr)); gap:.5rem; }
+.ir-metrics div { display:grid; gap:.18rem; border-left:2px solid #b3c7bd; padding-left:.55rem; }
+.ir-metrics span, .ir-section p, .ir-note { font-size:.76rem; color:var(--muted); }
+.ir-note:empty, .ir-metrics:empty { display:none; }
+.ir-metrics strong { font-size:.96rem; font-variant-numeric:tabular-nums; }
+.ir-section { margin:0; }
+.ir-section figcaption { font-size:.78rem; font-weight:650; }
+.ir-section svg { display:block; width:100%; max-height:7rem; }
+.ir-section path { fill:none; stroke-width:2; vector-effect:non-scaling-stroke; }
+.ir-tools button:focus-visible, .ir-tools summary:focus-visible { outline:3px solid var(--focus,#286b94); outline-offset:2px; }
+@media(max-width:767px) { .ir-actions button, .ir-tools select, .ir-tools input:not([type=checkbox]) { min-height:44px; } }
+.ir-cutaway svg { width:100%; display:block; background:#f5f8f2; border-radius:5px; }

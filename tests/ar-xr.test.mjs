@@ -1,0 +1,156 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  baseline,
+  metre,
+  rotation,
+  tableHeading,
+  intersectPlane,
+  registerFlags,
+} from "../landscape/ar-xr-fit.ts";
+import { overlayGeometry } from "../landscape/ar-xr-gl.ts";
+import { startXR, xrAvailable } from "../landscape/ar-xr.ts";
+
+const a = [700, 950, 1770],
+  b = [710, 950, 1771],
+  p = [1, 1, 2];
+const near = (actual, expected) =>
+  assert.ok(Math.abs(actual - expected) < 1e-5, actual + " differs from " + expected);
+const segment = {
+  id: "keylines",
+  title: "Keylines",
+  color: "#ff0080",
+  paths: [{ id: "K1", points: [a, b] }],
+  pins: [],
+};
+const spec = { center: a, spanFt: 10, a, b, tabletop: false, layers: [segment] };
+const transform = (m, [x, y, z]) => [0, 1, 2].map((k) => m[k] * x + m[k + 4] * y + m[k + 8] * z + m[k + 12]);
+
+test("XR flag placement keeps metre scale and vertical relief under arbitrary rotations", () => {
+  for (let i = 0; i < 8; i++) {
+    const theta = (i * Math.PI) / 4;
+    const q = [p[0] + 3.048 * Math.cos(theta), p[1] + metre, p[2] + 3.048 * Math.sin(theta)];
+    const { matrix } = registerFlags(a, b, p, q);
+    assert.ok(matrix);
+    const world = transform(matrix, [3.048, metre, 0]);
+    world.forEach((v, j) => near(v, q[j]));
+  }
+  const q = [1, 1 + metre, -1.2];
+  const { matrix, error } = registerFlags(a, b, p, q);
+  near(error, 0.152);
+  near(baseline(a, b), 3.048);
+  near(transform(matrix, [3.048, 0, 0])[2], -1.048);
+  const c = [700, 960, 1771];
+  const south = registerFlags(a, c, p, q).matrix;
+  near(transform(south, [0, 0, 3.048])[2], -1.048);
+  near(transform(south, [3.048, 0, 0])[0], -2.048);
+});
+
+test("XR rejects short, mis-spaced or mismatched elevation flags instead of distorting the study", () => {
+  assert.match(registerFlags(a, a, p, p).problem, /3 m/);
+  assert.match(registerFlags(a, [700 + 2.99 / metre, 950, 1770], p, [1, 1, 4.99]).problem, /3 m/);
+  assert.match(registerFlags(a, b, p, p).problem, /Expected/);
+  assert.match(registerFlags(a, b, p, [4.048, 2.1, 2]).problem, /heights/);
+  assert.match(registerFlags(a, b, p, [NaN, 2, 2]).problem, /Choose/);
+  assert.match(registerFlags(a, [1700, 950, 1770], p, [1, 1, 307.5]).problem, /Expected/);
+});
+test("XR room planes require an in-polygon hit in front of the viewer, with valid pitch and normal", () => {
+  const viewer = rotation([2, 1.5, 3]);
+  const plane = rotation([2, 0, 1.5], 0, 1);
+  const square = [
+    { x: -0.5, z: -0.5 },
+    { x: 0.5, z: -0.5 },
+    { x: 0.5, z: 0.5 },
+    { x: -0.5, z: 0.5 },
+  ];
+  assert.equal(intersectPlane(viewer, plane, square), null);
+  viewer[9] = viewer[10] = Math.SQRT1_2;
+  const hit = intersectPlane(viewer, plane, square);
+  hit.forEach((v, i) => near(v, [2, 0, 1.5][i]));
+  assert.equal(intersectPlane(viewer, rotation([3, 0, 1.5]), square), null);
+  assert.equal(intersectPlane(viewer, rotation([2, 3, 4.5]), square), null);
+  const wall = plane.slice();
+  wall[5] = 0;
+  assert.equal(intersectPlane(viewer, wall, square), null);
+  const long = rotation([2, 10, 3]);
+  long[9] = long[10] = Math.SQRT1_2;
+  assert.equal(intersectPlane(long, rotation([2, 0, -7]), square), null);
+  assert.equal(intersectPlane(viewer, plane, []), null);
+});
+test("table north faces away and model width is 1.2 m with proportional vertical relief", () => {
+  for (let i = 0; i < 6; i++) {
+    const rot = (i * Math.PI) / 3;
+    const viewer = rotation([0, 0, 0], Math.cos(rot), Math.sin(rot));
+    const heading = tableHeading(viewer);
+    assert.ok(heading);
+    const m = rotation([0, 0, 0], ...heading),
+      north = transform(m, [0, 0, -1]);
+    near(north[0], -viewer[8]);
+    near(north[2], -viewer[10]);
+  }
+  const straight = rotation([0, 0, 0]);
+  straight[10] = 0;
+  straight[9] = 1;
+  assert.equal(tableHeading(straight), null);
+  const { geometry } = overlayGeometry({ ...spec, tabletop: true });
+  near(geometry[3], 1.2);
+  near(geometry[4], 0.12);
+  near(geometry[5], 0);
+});
+test("WebGL geometry preserves gaps, prioritizes keylines, limits work and keeps independent pins", () => {
+  const pins = Array.from({ length: 303 }, () => ({ point: a, label: "Test" }));
+  const noisy = {
+    ...segment,
+    id: "contours",
+    color: "#00ffff",
+    paths: [{ id: "C", points: Array.from({ length: 30020 }, (_, i) => (i % 2 ? a : b)) }],
+    pins,
+  };
+  const crowded = overlayGeometry({ ...spec, layers: [noisy, segment] });
+  assert.equal(crowded.truncated, true);
+  assert.equal(crowded.geometry.length, 30900 * 6 * 11);
+  assert.equal(crowded.geometry[6], 1);
+  near(crowded.geometry[3], 3.048);
+  near(crowded.geometry[4], 0.3048);
+  const gaps = { ...segment, paths: [{ id: "gap", points: [a, [NaN, 0, 0], b] }] };
+  assert.equal(overlayGeometry({ ...spec, layers: [gaps] }).geometry.length, 0);
+});
+test("XR support checks require secure immersive AR, propagate rejected starts and clean up a failed layer", async (t) => {
+  const save = (key, value) => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, key, original);
+      else delete globalThis[key];
+    });
+  };
+  const denied = async () => {
+    throw Error("Permission denied");
+  };
+  const xr = { isSessionSupported: denied, requestSession: denied };
+  save("navigator", { xr });
+  save("isSecureContext", true);
+  save("XRWebGLLayer", class {});
+  assert.equal(await xrAvailable(), false);
+  await assert.rejects(startXR(spec), /Permission denied/);
+  xr.isSessionSupported = async (mode) => mode === "immersive-ar";
+  assert.equal(await xrAvailable(), true);
+  await assert.rejects(startXR({ ...spec, a: b }), /ground flags/);
+  await assert.rejects(startXR({ ...spec, tabletop: true, spanFt: 0 }), /valid study/);
+  save("window", new EventTarget());
+  save("document", { createElement: () => Object.assign(new EventTarget(), { getContext: () => null }) });
+  const root = new EventTarget();
+  let ended = 0;
+  const session = Object.assign(new EventTarget(), {
+    end: async () => {
+      ended++;
+    },
+    environmentBlendMode: "opaque",
+  });
+  xr.requestSession = async () => session;
+  await assert.rejects(startXR({ ...spec, root }), /Passthrough/);
+  assert.equal(ended, 1);
+  session.environmentBlendMode = "alpha-blend";
+  await assert.rejects(startXR({ ...spec, root }), /WebGL/);
+  assert.equal(ended, 2);
+});

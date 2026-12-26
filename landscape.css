@@ -1,0 +1,578 @@
+.ls-entry {
+  padding: 0 16px 12px;
+}
+.ls-entry button {
+  width: 100%;
+  background: #edf5ec;
+  color: var(--green);
+  border-color: #bdd0be;
+}
+.ls-entry .small {
+  font-size: 12px;
+  margin-top: 6px;
+}
+.explorer-landscape {
+  font-size: 0.84rem;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  min-height: 30px;
+  cursor: pointer;
+}
+.explorer-landscape input {
+  width: 16px;
+  height: 16px;
+}
+.atlas-shell .atlas-tabs {
+  grid-auto-columns: auto;
+}
+.atlas-shell .atlas-tabs > button {
+  font-size: 12.5px;
+  line-height: 1.15;
+  padding-inline: 3px;
+}
+.ls-credit {
+  position: absolute;
+  left: 10px;
+  bottom: 78px;
+  font: 10px/1.35 var(--body);
+  color: var(--ink);
+  max-width: 72%;
+  padding: 3px 5px;
+  background: #fffe;
+  border-radius: 3px;
+  z-index: 2;
+}
+#landscape-tools {
+  padding: 14px 16px 25px;
+  color: var(--ink);
+  font: 13px/1.4 var(--body);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+#landscape-tools * {
+  min-width: 0;
+}
+#landscape-tools h2 {
+  font: 600 1.45rem/1.15 var(--display);
+  letter-spacing: -0.03em;
+}
+#landscape-tools h3 {
+  font: 700 14px/1.3 var(--body);
+  margin: 15px 0 5px;
+}
+#landscape-tools p {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.48;
+  margin: 5px 0 9px;
+}
+#landscape-tools label {
+  font: 600 12px/1.35 var(--body);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 6px 0;
+}
+#landscape-tools :is(select, input:not([type="checkbox"], [type="range"])) {
+  background: white;
+  color: var(--ink);
+  width: 64%;
+  padding: 6px;
+  border: 1px solid #bdcabc;
+  border-radius: 6px;
+  min-height: 34px;
+  font: 500 12.5px var(--body);
+  text-overflow: ellipsis;
+}
+#landscape-tools button {
+  background: white;
+  min-height: 33px;
+  border: 1px solid #c7d4cc;
+  border-radius: 6px;
+  font: 600 12px/1.3 var(--body);
+  color: var(--green);
+  padding: 6px 9px;
+  margin: 3px 4px 3px 0;
+  transition: background-color 0.15s ease;
+}
+#landscape-tools button:disabled {
+  opacity: 0.62;
+}
+#landscape-tools button:not(:disabled):hover {
+  background: var(--green-soft);
+}
+#landscape-tools .ls-head,
+#landscape-tools .ls-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 5px;
+  align-items: center;
+}
+#landscape-tools .ls-row h3 {
+  margin: 7px 0;
+}
+#landscape-tools .ls-head button,
+#landscape-tools .ls-pass button {
+  border: none;
+  padding: 4px 0;
+  background: transparent;
+  color: var(--blue-deep);
+}
+#landscape-tools .ls-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin: 9px 0;
+}
+#landscape-tools .ls-modes button {
+  margin: 0;
+}
+#landscape-tools button[aria-pressed="true"],
+#landscape-tools button[aria-pressed="true"]:hover {
+  background: #244f41;
+  color: white;
+  border-color: #244f41;
+}
+#landscape-tools .ls-status {
+  color: #425f51;
+  font-size: 12px;
+  border-bottom: 1px solid var(--border);
+  padding: 2px 0 11px;
+  line-height: 1.45;
+}
+.ls-controls,
+.ls-inputs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 6px;
+  margin: 8px 0;
+}
+#landscape-tools .ls-controls label,
+#landscape-tools label:has(input[type="checkbox"]) {
+  justify-content: flex-start;
+  cursor: pointer;
+  margin: 0;
+  min-height: 32px;
+  font-weight: 550;
+}
+#landscape-tools input[type="checkbox"] {
+  accent-color: #225946;
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+#landscape-tools label:has(input:disabled) {
+  color: #748279;
+}
+#landscape-tools .ls-inputs label,
+#landscape-tools label:has(input[type="text"], input[type="range"]) {
+  display: grid;
+  gap: 5px;
+  grid-template-columns: 1fr auto;
+}
+#landscape-tools .ls-inputs :is(input:not([type="range"]), select),
+#landscape-tools :is(input[type="text"]:not([type="checkbox"]), input[type="range"]) {
+  width: 100%;
+  grid-column: 1/-1;
+}
+#landscape-tools .ls-location {
+  border-top: 1px solid var(--border);
+  padding-top: 11px;
+  margin-top: 10px;
+}
+#landscape-tools .ls-location h3 {
+  margin: 0;
+  font: 600 1.23rem/1.2 var(--display);
+}
+#landscape-tools .ls-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+  margin: 12px 0;
+}
+#landscape-tools .ls-stats strong,
+.ls-volume strong {
+  display: block;
+  font-size: 16px;
+  line-height: 1.24;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  margin-bottom: 3px;
+}
+#landscape-tools dl {
+  display: grid;
+  gap: 6px;
+  margin: 9px 0;
+}
+#landscape-tools dl div {
+  display: flex;
+  gap: 5px;
+  justify-content: space-between;
+  font-size: 12px;
+}
+#landscape-tools dt {
+  color: #50625a;
+}
+#landscape-tools dd {
+  text-align: right;
+  font-weight: 600;
+  max-width: 57%;
+}
+#ls-section {
+  height: 112px;
+  width: 100%;
+  cursor: crosshair;
+  display: block;
+  background: #fafbf7;
+  border-radius: 5px;
+}
+#landscape-tools details {
+  border-top: 1px solid var(--border);
+  padding-block: 5px;
+}
+#landscape-tools summary {
+  padding: 8px 0;
+  font-weight: 650;
+  font-size: 13px;
+}
+#landscape-tools table {
+  border-collapse: collapse;
+  font-size: 11.5px;
+  width: 100%;
+  text-align: left;
+  margin: 10px 0;
+}
+#landscape-tools :is(td, th) {
+  padding: 5px 2px;
+  border-bottom: 1px solid #e6ebe6;
+}
+#landscape-tools :is(td, th):last-child {
+  text-align: right;
+}
+#landscape-tools caption {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+#landscape-tools .ls-caution,
+#landscape-tools .ls-call {
+  background: #fff3d9;
+  color: #70501b;
+  padding: 9px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.ls-pass {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.ls-pass span {
+  float: right;
+  padding-top: 10px;
+}
+.ls-strip {
+  display: flex;
+  border-radius: 3px;
+  overflow: hidden;
+  height: 8px;
+  margin: 9px 0;
+}
+.ls-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 11px;
+}
+.ls-list span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.ls-list i,
+#landscape-tools td i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  margin-right: 2px;
+}
+.ls-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 7px;
+}
+#landscape-tools .ls-actions button {
+  flex: 1 1 auto;
+}
+@media (min-width: 1020px) {
+  .atlas-shell[data-atlas-dock="landscape"] .workspace-grid {
+    grid-template-columns: minmax(0, 1fr) clamp(340px, 27vw, 405px);
+  }
+  .atlas-shell[data-atlas-dock="landscape"].atlas-map-focus .workspace-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 1019px) {
+  .atlas-shell .atlas-tabs > button {
+    font-size: 11.5px;
+  }
+  #landscape-tools {
+    padding-inline: 12px;
+  }
+  .ls-credit {
+    font-size: 9px;
+  }
+}
+@media (max-width: 767px) {
+  .ls-entry {
+    padding: 8px 14px;
+  }
+  .atlas-shell .atlas-tabs > button {
+    font-size: 12px;
+  }
+  #landscape-tools button,
+  #landscape-tools .ls-controls label {
+    min-height: 40px;
+  }
+  #landscape-tools :is(select, input:not([type="checkbox"], [type="range"])) {
+    font-size: 16px;
+  }
+  #landscape-tools .ls-modes {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 360px) {
+  .atlas-shell .atlas-tabs > button {
+    font-size: 11px;
+    letter-spacing: -0.02em;
+    line-height: 1.25;
+  }
+  .ls-credit {
+    max-width: 72%;
+    bottom: 66px;
+  }
+}
+
+#landscape-tools .ls-modes[data-count="8"] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+#landscape-tools .ls-modes[data-count="8"] button {
+  padding-inline: 2px;
+}
+#landscape-tools .ls-modes[data-count="7"] {
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+}
+#landscape-tools .ls-modes[data-count="7"] button {
+  grid-column: span 3;
+  padding-inline: 2px;
+}
+#landscape-tools .ls-modes[data-count="7"] button:nth-child(n + 5) {
+  grid-column: span 4;
+}
+#landscape-tools button[data-do="analyze"] {
+  background: #235440;
+  color: #fff;
+  width: 100%;
+}
+#landscape-tools button[data-do="analyze"]:not(:disabled):hover {
+  background: #143d2d;
+}
+#landscape-tools .ls-review {
+  border-left: 3px solid #a77a33;
+  background: #f6f4e9;
+  padding: 6px 10px;
+  margin-top: 9px;
+}
+#landscape-tools .ls-review h3 {
+  margin-top: 3px;
+}
+.ls-credit a {
+  color: inherit;
+}
+
+/* Study-specific views occupy the same dock on mobile and desktop. */
+#landscape-tools .ls-modes:is([data-count="12"], [data-count="11"], [data-count="10"]) {
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+}
+#landscape-tools .ls-modes:is([data-count="12"], [data-count="11"], [data-count="10"]) button {
+  grid-column: span 3;
+  padding-inline: 1px;
+  font-size: 12px;
+  letter-spacing: -0.02em;
+}
+#landscape-tools .ls-modes[data-count="10"] button:nth-child(n + 5),
+#landscape-tools .ls-modes[data-count="11"] button:nth-child(n + 9) {
+  grid-column: span 4;
+}
+#landscape-tools .ls-primary {
+  width: 100%;
+  background: #205340;
+  color: #fff;
+  padding-block: 9px;
+}
+#landscape-tools .ls-primary:not(:disabled):hover {
+  background: #123c30;
+}
+.ls-online {
+  padding: 4px 0 10px;
+  border-bottom: 1px solid var(--border);
+}
+.ls-online code {
+  overflow-wrap: anywhere;
+}
+.ls-preview {
+  display: block;
+  width: 100%;
+  max-height: 250px;
+  object-fit: contain;
+  background: #1f3535;
+  border-radius: 6px;
+}
+.ls-badge {
+  color: #6a4313;
+  background: #f5e9cb;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 6px;
+}
+.ls-pixels canvas {
+  display: block;
+  width: 100%;
+  background: #eef1ed;
+  border-radius: 4px;
+  image-rendering: pixelated;
+}
+.ls-pixels .ls-row {
+  font-size: 11px;
+  color: #54685d;
+  padding-top: 4px;
+}
+.ls-checks {
+  display: grid;
+  gap: 3px;
+}
+.ls-check {
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--border);
+}
+.ls-check span {
+  color: #657267;
+  font-size: 11px;
+}
+#landscape-tools .ls-check button {
+  min-width: 42%;
+  text-align: left;
+}
+#landscape-tools .ls-check button[aria-pressed="false"] {
+  background: #fcf2d6;
+  border-color: #edd49d;
+  color: #57400f;
+}
+#landscape-tools .ls-check button[aria-pressed="false"]:hover {
+  background: #f3db9e;
+}
+
+/* The vector water pass shares the map's viewBox, including during a drag. */
+#flow-map {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.flow-transport {
+  position: absolute;
+  z-index: 2;
+  left: 9px;
+  bottom: 79px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 2px 8px #0b2e4326;
+}
+.flow-transport button,
+.flow-transport select {
+  min-height: 34px;
+  padding: 0 7px;
+  cursor: pointer;
+  font: 650 12px/1.2 var(--body);
+  border: 0;
+  border-radius: 5px;
+}
+.flow-transport button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 10px;
+  background: #075ac1;
+  color: white;
+}
+#flow-use-map,
+#terrain-3d[data-flow-fallback]:not([hidden]) ~ #flow-control :is(#flow-play, #flow-speed) {
+  display: none;
+}
+#terrain-3d[data-flow-fallback]:not([hidden]) ~ #flow-control #flow-use-map {
+  display: flex;
+}
+.flow-transport button:hover {
+  background: #064698;
+}
+.flow-transport select {
+  width: auto;
+  background-color: #eef4fa;
+  color: #143858;
+  font-variant-numeric: tabular-nums;
+}
+.flow-transport svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+}
+.flow-transport[data-playing="true"] .flow-start,
+.flow-transport[data-playing="false"] .flow-pause {
+  display: none;
+}
+.ls-flow-guide {
+  padding-block: 8px 1px;
+  border-bottom: 1px solid var(--border);
+}
+.map-panel:has(#flow-control:not([hidden])) .ls-credit {
+  bottom: 132px;
+}
+.map-stage:has(.map-instruction:not([hidden])) #flow-control {
+  bottom: 132px;
+}
+@media (max-width: 767px) {
+  .flow-transport {
+    left: 6px;
+    bottom: 59px;
+  }
+  .flow-transport button, .flow-transport select {
+    min-height: 37px;
+  }
+  .map-panel:has(#flow-control:not([hidden])) .ls-credit {
+    bottom: 111px;
+  }
+  .map-stage:has(#flow-control:not([hidden])) .atlas-probe {
+    bottom: 112px;
+  }
+}
+@media (max-width: 530px) {
+  .map-stage:has(#flow-control:not([hidden])) .terrain-3d:not([hidden]) ~ .map-badge {
+    display: none;
+  }
+}

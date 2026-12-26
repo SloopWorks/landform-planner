@@ -1,0 +1,389 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+// Exercise the real WebGL shaders with well-defined synthetic poses and session events.
+// Run in the same opt-in Chromium lane as the standalone offline study checks.
+test(
+  "immersive AR · two eyes, flag validation, tracking loss, room planes, session cleanup",
+  {
+    skip:
+      process.env.LANDFORM_OFFLINE_BROWSER !== "1" &&
+      "Run with LANDFORM_OFFLINE_BROWSER=1 and Playwright Chromium",
+  },
+  async (t) => {
+    const { build } = await import("esbuild");
+    const { chromium } = await import("playwright");
+    const app = await build({
+      entryPoints: ["landscape/ar-xr.ts"],
+      bundle: true,
+      format: "iife",
+      write: false,
+      globalName: "FieldXR",
+      platform: "browser",
+    });
+    const browser = await chromium.launch({
+      args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"],
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.route("https://field.test/", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<main><button>Reset</button></main>" }),
+    );
+    await page.goto("https://field.test/");
+    await page.addScriptTag({ content: app.outputFiles[0].text });
+    const output = await page.evaluate(async () => {
+      const messages = [],
+        errors = [];
+      const root = document.querySelector("main");
+      const matrix = (x = 0, y = 0, z = 0) =>
+        new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]);
+      const pose = (m) => ({ transform: { matrix: m } });
+      const views = [-0.032, 0.032].map((eye) => ({
+        projectionMatrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1.002, -1, 0, 0, -0.1001, 0]),
+        transform: { inverse: { matrix: matrix(eye, -1.5, 0) } },
+      }));
+      function count() {
+        const pixels = new Uint8Array(640 * 320 * 4);
+        gl.readPixels(0, 0, 640, 320, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        const stats = { left: 0, right: 0, labels: 0, alpha: 0, mesh: 0, fieldTint: 0 };
+        for (let i = 0; i < pixels.length; i += 4) {
+          const [r, g, b, a] = pixels.subarray(i, i + 4);
+          if (r > 205 && g < 50 && b > 75) stats[(i / 4) % 640 >= 320 ? "right" : "left"]++;
+          if (a && i > 640 * 4 * 179) stats.labels++;
+          if (a) stats.alpha++;
+          if (g > 130 && r < 40 && b < 50) stats.mesh++;
+          if (g > 75 && r < 15 && b < 15 && a <= 115) stats.fieldTint++;
+        }
+        const error = gl.getError();
+        if (error) errors.push(error);
+        return stats;
+      }
+      let gl,
+        session,
+        space,
+        frameCallback,
+        ends = 0,
+        deletes = 0,
+        cancels = 0,
+        t0 = 0,
+        sessionEnd = 0,
+        options;
+      Object.defineProperty(WebGLRenderingContext.prototype, "makeXRCompatible", { value: async () => {} });
+      window.XRWebGLLayer = class {
+        constructor(_, context) {
+          gl = context;
+          gl.canvas.width = 640;
+          gl.canvas.height = 320;
+          this.framebuffer = null;
+        }
+        getViewport(view) {
+          return { x: views.indexOf(view) * 320, y: 0, width: 320, height: 320 };
+        }
+      };
+      const xr = {
+        isSessionSupported: async (m) => m === "immersive-ar",
+        requestSession: async (m, opts) => {
+          options = opts.optionalFeatures;
+          return session;
+        },
+      };
+      Object.defineProperty(navigator, "xr", { value: xr });
+      function setup(room) {
+        space = new EventTarget();
+        session = Object.assign(new EventTarget(), {
+          visibilityState: "visible",
+          enabledFeatures: room ? ["plane-detection"] : ["hit-test", "anchors", "dom-overlay"],
+          environmentBlendMode: "alpha-blend",
+          domOverlayState: room ? null : { type: "screen" },
+          requestReferenceSpace: async (kind) => (kind === "local" ? space : new EventTarget()),
+          requestHitTestSource: room ? undefined : async () => ({ cancel: () => cancels++ }),
+          updateRenderState: () => {},
+          requestAnimationFrame: (cb) => {
+            frameCallback = cb;
+            return 1;
+          },
+          cancelAnimationFrame: () => {
+            frameCallback = null;
+          },
+          async end() {
+            sessionEnd++;
+            this.dispatchEvent(new Event("end"));
+          },
+        });
+      }
+      const tint = document.createElement("canvas");
+      tint.width = tint.height = 4;
+      const ctx = tint.getContext("2d");
+      ctx.fillStyle = "#00ff00";
+      ctx.fillRect(0, 0, 4, 4);
+      const cfg = {
+        a: [5, 5, 10],
+        b: [15, 5, 10],
+        center: [5, 5, 10],
+        spanFt: 10,
+        tabletop: false,
+        root,
+        terrain: { width: 10, height: 10, sample: (x, y) => [x, y, 10], tint, opacity: 1 },
+        layers: [
+          {
+            id: "keylines",
+            title: "Keylines",
+            color: "#ff0088",
+            weight: 6,
+            paths: [
+              {
+                id: "K1",
+                points: [
+                  [0, 5, 10],
+                  [10, 5, 10],
+                ],
+              },
+            ],
+            pins: [],
+          },
+        ],
+        report: (t) => messages.push(t),
+        end: () => ends++,
+      };
+      cfg.layers.push({ ...cfg.layers[0], id: "contours", color: "#0088cc" });
+      function frame(x = 0, tracked = true, room = false) {
+        const hit = matrix(x, 0, -3),
+          viewer = matrix(0, 1.5, 0);
+        if (room) {
+          viewer[9] = 1 / Math.sqrt(5);
+          viewer[10] = 2 / Math.sqrt(5);
+          viewer[5] = viewer[10];
+          viewer[6] = -viewer[9];
+        }
+        for (const view of views) {
+          const inv = view.transform.inverse.matrix;
+          inv[5] = viewer[5];
+          inv[6] = viewer[9];
+          inv[9] = viewer[6];
+          inv[10] = viewer[10];
+          inv[13] = -1.5 * inv[5];
+          inv[14] = -1.5 * inv[6];
+        }
+        const plane = {
+          orientation: "horizontal",
+          planeSpace: { matrix: hit },
+          polygon: [
+            { x: -1, z: -1 },
+            { x: 1, z: -1 },
+            { x: 1, z: 1 },
+            { x: -1, z: 1 },
+          ],
+        };
+        const f = {
+          getViewerPose: () => ({ ...pose(viewer), views, emulatedPosition: !tracked }),
+          getPose: (obj) => pose(obj.matrix),
+          getHitTestResults: () => [
+            {
+              getPose: () => pose(hit),
+              createAnchor: async () => ({ anchorSpace: { matrix: hit }, delete: () => deletes++ }),
+            },
+          ],
+          detectedPlanes: new Set([plane]),
+        };
+        const cb = frameCallback;
+        frameCallback = null;
+        cb((t0 += 16), f);
+      }
+      function aim(x, room = false) {
+        frame(x, true, room);
+        frame(x, true, room);
+        session.dispatchEvent(new Event("select"));
+        frame(x, true, room);
+      }
+      setup(false);
+      const active = new AbortController();
+      const control = await FieldXR.startXR({ ...cfg, signal: active.signal });
+      const blocked = !document
+        .querySelector("button")
+        .dispatchEvent(new Event("beforexrselect", { cancelable: true, bubbles: true }));
+      aim(0);
+      const one = count();
+      await Promise.resolve();
+      aim(1.2);
+      const rejected = count();
+      aim(3.048);
+      await Promise.resolve();
+      frame();
+      const aligned = count();
+      frame(0, false);
+      const lost = count();
+      frame();
+      const restored = count();
+      space.dispatchEvent(new Event("reset"));
+      frame();
+      const cleared = count();
+      // Complete the anchor promise after stop. It must be disposed exactly once.
+      aim(0);
+      active.abort();
+      const stoppedOnAbort = !frameCallback && sessionEnd === 1;
+      control.stop();
+      control.stop();
+      await Promise.resolve();
+      setup(true);
+      // This 10 ft study is offset inside a much larger DEM. The tint covers
+      // just that footprint. Verify that the original texture UVs survive cropping.
+      tint.width = tint.height = 40;
+      ctx.fillStyle = "#00ff00";
+      ctx.fillRect(20, 20, 10, 10);
+      const table = await FieldXR.startXR({
+        ...cfg,
+        tabletop: true,
+        center: [25, 25, 10],
+        layers: cfg.layers.map((layer) => ({
+          ...layer,
+          paths: [
+            {
+              id: "K1",
+              points: [
+                [20, 25, 10],
+                [30, 25, 10],
+              ],
+            },
+          ],
+        })),
+        terrain: { ...cfg.terrain, width: 40, height: 40 },
+      });
+      aim(0, true);
+      const tabletop = count();
+      session.dispatchEvent(new Event("squeeze"));
+      frame(0, true, true);
+      const squeeze = count();
+      aim(0, true);
+      session.visibilityState = "visible-blurred";
+      session.dispatchEvent(new Event("visibilitychange"));
+      frame(0, true, true);
+      const paused = count();
+      session.visibilityState = "visible";
+      frame(0, true, true);
+      const resumed = count();
+      session.dispatchEvent(new Event("end"));
+      table.stop();
+      setup(true);
+      session.enabledFeatures = [];
+      const missing = await FieldXR.startXR(cfg).catch((error) => error.message);
+
+      // Abort before permission, then release the late grant. Never allocate
+      // a layer or notify the next session's UI about this discarded attempt.
+      setup(false);
+      const oldLayer = gl,
+        before = sessionEnd;
+      const permission = Promise.withResolvers();
+      const grant = xr.requestSession;
+      let prompts = 0;
+      xr.requestSession = () => {
+        prompts++;
+        return permission.promise;
+      };
+      const start = (signal) =>
+        FieldXR.startXR({ ...cfg, signal }).then(
+          (controls) => {
+            controls.stop();
+            return "Unexpected start";
+          },
+          (error) => error.name,
+        );
+      const beforeNextTask = (p) =>
+        Promise.race([p, new Promise((resolve) => setTimeout(() => resolve("Still pending"), 0))]);
+      const expired = new AbortController();
+      expired.abort();
+      const alreadyAborted = start(expired.signal);
+      const late = new AbortController();
+      const waiting = start(late.signal);
+      late.abort();
+      const pendingGrant = sessionEnd === before;
+      const reasons = await beforeNextTask(Promise.all([alreadyAborted, waiting]));
+      permission.resolve(session);
+      await Promise.resolve();
+      const discarded = gl === oldLayer && sessionEnd === before + 1 && !frameCallback;
+
+      // Ending a granted session must not wait for reference-space tracking.
+      xr.requestSession = grant;
+      setup(false);
+      const local = Promise.withResolvers(),
+        requested = Promise.withResolvers();
+      let spaces = 0;
+      session.requestReferenceSpace = () => {
+        spaces++;
+        requested.resolve();
+        return local.promise;
+      };
+      const opening = new AbortController();
+      const pendingSpace = start(opening.signal);
+      await requested.promise;
+      opening.abort();
+      const stoppedDuringSetup = sessionEnd === before + 2 && !frameCallback;
+      const spaceReason = await beforeNextTask(pendingSpace);
+      local.resolve(space);
+      await Promise.resolve();
+      return {
+        messages,
+        errors,
+        cancellation: {
+          stoppedOnAbort,
+          prompts,
+          pendingGrant,
+          reasons,
+          spaceReason,
+          discarded,
+          spaces,
+          stoppedDuringSetup,
+        },
+        closes: [ends, deletes, cancels, sessionEnd],
+        blocked,
+        one,
+        rejected,
+        aligned,
+        lost,
+        restored,
+        cleared,
+        tabletop,
+        squeeze,
+        paused,
+        resumed,
+        missing,
+        options,
+        pending: !!frameCallback,
+      };
+    });
+    assert.deepEqual(errors, []);
+    assert.deepEqual(output.errors, []);
+    assert.deepEqual(output.cancellation, {
+      stoppedOnAbort: true,
+      prompts: 1,
+      pendingGrant: true,
+      reasons: ["AbortError", "AbortError"],
+      spaceReason: "AbortError",
+      discarded: true,
+      spaces: 1,
+      stoppedDuringSetup: true,
+    });
+    assert.deepEqual(output.closes, [2, 3, 1, 4]);
+    assert.ok(output.options.includes("plane-detection"));
+    assert.ok(output.blocked);
+    assert.equal(output.one.left, 0);
+    assert.equal(output.rejected.left, 0);
+    assert.ok(output.messages.some((m) => m.includes("Expected")));
+    assert.ok(output.messages.some((m) => m.includes("XR anchors")));
+    assert.ok(output.aligned.left > 75 && output.aligned.right > 75);
+    assert.ok(output.aligned.fieldTint > 100);
+    assert.equal(output.lost.alpha, 0);
+    assert.ok(output.restored.left > 75);
+    assert.equal(output.cleared.left, 0);
+    assert.ok(output.tabletop.left > 30 && output.tabletop.labels > 50);
+    assert.ok(output.tabletop.mesh > 100);
+    assert.ok(output.tabletop.alpha - output.tabletop.labels < 7500);
+    assert.equal(output.squeeze.mesh, 0);
+    assert.equal(output.squeeze.left, 0);
+    assert.equal(output.paused.alpha, 0);
+    assert.equal(output.resumed.mesh, 0);
+    assert.match(output.missing, /surface detection/);
+    assert.equal(output.pending, false);
+  },
+);

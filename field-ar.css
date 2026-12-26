@@ -1,0 +1,590 @@
+body:has(dialog.far[open]) {
+  overflow: hidden;
+}
+dialog.far {
+  --ink: #102f31;
+  --glass: rgba(11, 38, 41, 0.93);
+  --light: #f7faf6;
+  --edge: max(12px, env(safe-area-inset-bottom));
+  --line: 1px solid #ffffff30;
+  inset: 0;
+  position: fixed;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  max-width: none;
+  max-height: none;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  background: linear-gradient(#87bdda, #deede9 35%, #c7d5ca 54%, #99ae8c);
+  color: white;
+  isolation: isolate;
+  overflow: hidden;
+  font:
+    500 14px/1.4 system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.far::backdrop {
+  background: #172e2b;
+}
+.far [hidden] {
+  display: none !important;
+}
+.far * {
+  box-sizing: border-box;
+}
+.far button,
+.far select,
+.far input {
+  font: inherit;
+  color: inherit;
+}
+.far button,
+.far select {
+  touch-action: manipulation;
+  min-height: 44px;
+  border: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 12px;
+  padding: 0 12px;
+  background: transparent;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 650;
+}
+.far button:disabled {
+  opacity: 0.45;
+}
+.far button:enabled:active {
+  filter: brightness(0.85);
+}
+.far :focus-visible {
+  outline: 3px solid #3e98fa;
+  outline-offset: 1px;
+}
+.far svg {
+  width: 21px;
+  height: 21px;
+  flex: none;
+}
+.far button.far-primary {
+  background: #aff6d5;
+  color: var(--ink);
+}
+.far video,
+.far > .far-gl,
+.far > .far-hud {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  inset: 0;
+  object-fit: cover;
+  display: block;
+}
+.far-live {
+  background: #172e2b !important;
+}
+.far-hud {
+  touch-action: none;
+  cursor: grab;
+}
+.far-hud:active {
+  cursor: grabbing;
+}
+.far-live .far-hud {
+  cursor: crosshair;
+}
+.far-reticle,
+.far-reticle:before,
+.far-reticle:after {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.far-reticle {
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow:
+    0 0 3px #173837,
+    inset 0 0 3px #173837;
+}
+.far-reticle:before,
+.far-reticle:after {
+  content: "";
+  background: white;
+  width: 9px;
+  height: 1.5px;
+  box-shadow: 0 0 2px #143135;
+}
+.far-reticle:after {
+  height: 9px;
+  width: 1.5px;
+}
+.far-title {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  position: relative;
+  padding: calc(12px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 12px
+    max(16px, env(safe-area-inset-left));
+  background: linear-gradient(#061c22bb, transparent);
+  pointer-events: none;
+}
+.far-title button {
+  border: var(--line);
+  background: #092e33b0;
+  min-width: 44px;
+  padding: 0 8px;
+  pointer-events: auto;
+}
+.far-title div {
+  flex: 1;
+  min-width: 0;
+  text-shadow: 0 1px 4px #0e2a32a6;
+}
+.far-title b {
+  display: block;
+  font-size: 16px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.far-title small {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.15em;
+  font-weight: 750;
+}
+#far-mode {
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  letter-spacing: 0.01em;
+  background: var(--glass);
+  border-radius: 18px;
+  padding: 7px 12px;
+}
+#far-mode:before {
+  content: "";
+  border-radius: 50%;
+  background: #ffd15a;
+  width: 7px;
+  height: 7px;
+}
+.far-live #far-mode:before {
+  background: #77ffb1;
+}
+.far-info {
+  position: absolute;
+  top: calc(119px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(92%, 470px);
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  pointer-events: none;
+  text-align: center;
+}
+.far-info > * {
+  background: var(--glass);
+  border-radius: 10px;
+  padding: 7px 12px;
+  font-size: 13px;
+}
+#far-legend {
+  font-size: 12px;
+}
+.far-dock,
+#far-locator,
+.far-sheet,
+#far-immersive {
+  position: absolute;
+  bottom: var(--edge);
+  box-shadow:
+    0 8px 32px #091b2266,
+    0 1px 3px #0a1a1b42;
+}
+.far-dock,
+#far-immersive {
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(440px, calc(100% - 24px));
+  background: var(--glass);
+  border: var(--line);
+  border-radius: 21px;
+  padding: 8px;
+}
+.far-line,
+.far-tools,
+.far-row,
+.far-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.far-line {
+  padding-bottom: 8px;
+}
+.far-line button {
+  width: 44px;
+  flex: none;
+}
+.far-line button:last-child {
+  border: var(--line);
+}
+.far-line > div {
+  flex: 1;
+  min-width: 0;
+}
+.far-line select {
+  width: 100%;
+  min-height: 28px;
+  padding: 0 4px;
+  font-size: 16px;
+  color: #ffd15a;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.far-line option,
+.far-line optgroup {
+  color: var(--ink);
+  background: white;
+}
+#far-station {
+  font-size: 12px;
+  padding-left: 4px;
+  display: block;
+  color: #ecf2ee;
+}
+.far-tools {
+  padding-top: 7px;
+  border-top: var(--line);
+}
+.far-tools button {
+  flex: 1;
+  flex-direction: column;
+  font-size: 12px;
+  min-height: 54px;
+  padding: 4px;
+  gap: 2px;
+}
+.far-tools button:first-child {
+  flex: 1.25;
+}
+.far-line button:hover,
+.far-tools button:not(:first-child):hover {
+  background: #ffffff14;
+}
+#far-locator {
+  padding: 0;
+  left: max(16px, env(safe-area-inset-left));
+  border: 2px solid #fff;
+  border-radius: 16px;
+  width: 174px;
+  height: 144px;
+  overflow: hidden;
+  background: var(--ink);
+}
+#far-locator canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.far-sight {
+  text-align: center;
+  padding: 1px 0 8px;
+}
+.far-sight p {
+  font-size: 13px;
+  margin: 3px 0 9px;
+}
+.far-row button {
+  flex: 1;
+}
+.far-row button:not(.far-primary) {
+  border: var(--line);
+}
+.far-shade {
+  position: absolute;
+  inset: 0;
+  background: #0b222950;
+}
+.far-sheet {
+  color: var(--ink);
+  background: var(--light);
+  width: min(432px, calc(100% - 20px));
+  right: max(10px, env(safe-area-inset-right));
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - var(--edge) - env(safe-area-inset-top) - 12px);
+  border-radius: 20px;
+  overflow: hidden;
+}
+.far-head {
+  justify-content: space-between;
+  padding: 8px 12px 8px 18px;
+  border-bottom: 1px solid #d5dfdb;
+}
+.far-sheet h2 {
+  font-size: 19px;
+  margin: 0;
+}
+.far-sheet h3 {
+  font-size: 15px;
+  margin: 18px 0 7px;
+}
+.far-sheet p {
+  color: #445c57;
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0 0 14px;
+}
+.far-head button,
+.far-sheet .far-body button.far-primary,
+.far-sheet .far-body button[aria-pressed="true"] {
+  background: #116256;
+  color: white;
+}
+.far-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  padding: 14px 16px 20px;
+  scrollbar-width: thin;
+}
+.far-sheet :is(input, select) {
+  accent-color: #116256;
+}
+.far-body :is(button, select, input[type="number"]) {
+  background: #e5eee9;
+  border: 1px solid #ccdad3;
+  min-width: 0;
+  border-radius: 10px;
+  padding: 0 9px;
+  font-size: 13px;
+}
+.far-body :is(select, input[type="number"]) {
+  font-size: 16px;
+  width: 100%;
+  min-height: 44px;
+}
+.far-body .far-row,
+.far-body select {
+  margin-bottom: 12px;
+}
+.far-body :is([data-pane], #far-spatial) > button {
+  width: 100%;
+  margin: 8px 0;
+}
+.far-body label {
+  font-size: 13px;
+  font-weight: 650;
+}
+.far-body input[type="range"] {
+  display: block;
+  width: 100%;
+  height: 30px;
+  margin: 0 0 12px;
+}
+.far-body output {
+  float: right;
+}
+.far-body input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  margin: 2px 0;
+}
+.far-check,
+#far-layers label {
+  display: flex;
+  gap: 12px;
+  padding: 11px 0;
+  cursor: pointer;
+}
+.far-check {
+  margin-bottom: 8px;
+  align-items: center;
+}
+#far-layers label {
+  border-top: 1px solid #d6dfd6;
+}
+#far-layers small {
+  display: block;
+  font-size: 12px;
+  line-height: 1.45;
+  font-weight: 450;
+  color: #46605c;
+}
+#far-layers span,
+#far-key span {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.far-body #far-key:empty {
+  display: none;
+}
+.far-body i {
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px #0c302b38;
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+#far-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  font-size: 12px;
+  margin-bottom: 12px;
+}
+#far-map {
+  height: clamp(154px, 29dvh, 300px);
+  width: 100%;
+  border-radius: 12px;
+  display: block;
+  cursor: crosshair;
+  background: #1f3631;
+}
+#far-pair {
+  display: block;
+  margin: 8px 0;
+}
+#far-coords {
+  display: flex;
+  gap: 6px;
+  align-items: end;
+}
+#far-coords label {
+  min-width: 0;
+  flex: 1;
+}
+#far-problem {
+  color: #8e3f22;
+  margin-top: 6px;
+}
+.far-sheet [data-act="in"],
+.far-sheet [data-act="out"] {
+  flex: 0 0 44px;
+  font-size: 20px;
+}
+.far-in-xr > :not(#far-immersive) {
+  visibility: hidden;
+}
+#far-immersive {
+  padding: 14px;
+}
+#far-immersive p {
+  margin: 0 0 12px;
+}
+@media (max-width: 850px) {
+  #far-locator {
+    bottom: calc(var(--edge) + 150px);
+    height: 94px;
+    width: 116px;
+    left: 12px;
+  }
+  .far:has(.far-sight:not([hidden])) #far-locator {
+    bottom: calc(var(--edge) + 194px);
+  }
+  .far-title {
+    gap: 8px;
+    padding-inline: 12px;
+  }
+  .far-title b {
+    font-size: 14px;
+  }
+  .far-sheet {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    max-height: min(78dvh, calc(100% - 35px));
+  }
+}
+@media (max-width: 360px) {
+  .far-body {
+    padding: 12px;
+  }
+  .far-body .far-row button {
+    padding: 0 6px;
+    font-size: 12px;
+  }
+  .far-line {
+    gap: 0;
+  }
+  .far-line select {
+    font-size: 14px;
+  }
+  .far-tools button {
+    font-size: 11px;
+  }
+  #layers-button span {
+    display: none;
+  }
+}
+@media (max-height: 605px) {
+  #far-locator {
+    display: none;
+  }
+}
+@media (max-height: 495px) {
+  .far-info {
+    top: 65px;
+  }
+  .far-title {
+    padding-top: 6px;
+  }
+  .far-dock {
+    display: flex;
+    width: min(760px, calc(100% - 20px));
+    align-items: center;
+    gap: 8px;
+    bottom: 6px;
+  }
+  .far-line,
+  .far-sight,
+  .far-tools {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+  .far-tools button {
+    min-height: 46px;
+  }
+  .far-sheet {
+    max-height: 94dvh;
+  }
+  .far-sight p {
+    margin: 0 0 3px;
+    font-size: 11px;
+  }
+}
+@media (max-height: 495px) and (max-width: 600px) {
+  .far-line,
+  .far-sight + .far-line,
+  .far-tools svg {
+    display: none;
+  }
+  .far-dock {
+    display: block;
+  }
+}
+@media print {
+  .far,
+  #view-ar {
+    display: none !important;
+  }
+}

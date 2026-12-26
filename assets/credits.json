@@ -1,0 +1,147 @@
+[
+  {
+    "file": "forsyth-aerial.jpg",
+    "title": "USGS NAIP Plus aerial context for the Forsyth County pilot",
+    "source": "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer",
+    "author": "U.S. Geological Survey, National Geospatial Program and USDA National Agriculture Imagery Program",
+    "license": "Public domain",
+    "terms": "https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map",
+    "acknowledgment": "Map services and data available from U.S. Geological Survey, National Geospatial Program.",
+    "extent": "1200 by 720 pixels centered near 36.096 N, 80.449 W",
+    "use": "Visual context for the simulated pilot geometry"
+  },
+  {
+    "file": "transou-terrain.js",
+    "layer": "Elevation",
+    "title": "2016 North Carolina Digital Elevation Model Phase Four Counties at a 3.125 foot Resolution",
+    "source": "https://www.fisheries.noaa.gov/inport/item/66487",
+    "author": "NC Emergency Management, NC Geodetic Survey and NCDOT, delivered by NOAA Office for Coastal Management",
+    "license": "NOAA InPort lists no access constraints. Review the source use constraints.",
+    "sourceFiles": [
+      "Forsyth/Forsyth_2017_LA_37_10589815.tif",
+      "Forsyth/Forsyth_2017_LA_37_10589816.tif",
+      "Forsyth/Forsyth_2017_LA_37_10589819.tif",
+      "Forsyth/Forsyth_2017_LA_37_10589820.tif",
+      "Forsyth/Forsyth_2017_LA_37_10680813.tif",
+      "Forsyth/Forsyth_2017_LA_37_10680817.tif"
+    ],
+    "projection": "NAD83(2011) / North Carolina (ftUS), EPSG:6543",
+    "verticalDatum": "NAVD88 (Geoid 12B), US survey feet",
+    "extent": [
+      1596259.3723833263,
+      881787.4999999983,
+      1600259.3723833263,
+      884187.4999999983
+    ],
+    "processing": "Pixel-aligned mosaic crop at native 3.125 US survey foot spacing. Elevation samples encoded as hundredths of a foot relative to the local offset."
+  },
+  {
+    "file": "transou-terrain.js",
+    "layer": "County parcel outlines and address point",
+    "source": "https://www.co.forsyth.nc.us/tax/mapping.aspx",
+    "parcelLayer": "https://maps.co.forsyth.nc.us/arcgis/rest/services/Fire/Fire/MapServer/3",
+    "addressLayer": "https://maps.co.forsyth.nc.us/arcgis/rest/services/Addressing/AddressSearch/MapServer/0",
+    "author": "MapForsyth and Forsyth County Tax Administration",
+    "license": "Public county GIS reference data. County viewer supplies data without warranty.",
+    "use": "Mapping reference for the address and surrounding study area."
+  },
+  {
+    "file": "transou-aerial.jpg",
+    "layer": "Aerial imagery",
+    "title": "NC Orthoimagery Latest aerial crop, Pfafftown",
+    "source": "https://services.nconemap.gov/secure/rest/services/Imagery/Orthoimagery_Latest/ImageServer",
+    "author": "NC Center for Geographic Information and Analysis and NC 911 Board",
+    "license": "Public imagery distributed under NC OneMap terms",
+    "terms": "https://www.nconemap.gov/pages/terms",
+    "sourceTileAtAddress": "OF6i0_37_000_10589804_20260228_0310R0",
+    "retrieved": "2026-12-14",
+    "projection": "NAD83(2011) / North Carolina (ftUS), EPSG:6543",
+    "extent": [
+      1596259.3723833263,
+      881787.4999999983,
+      1600259.3723833263,
+      884187.4999999983
+    ],
+    "dimensions": [
+      1500,
+      900
+    ],
+    "processing": "Overview and detail pyramid derived from the same two February 28, 2026 source rasters, locked by catalog ID. North-up EPSG:6543 exports were checked against the DEM extent and for complete alpha coverage. Native mosaic is 8000 by 4800 pixels. Tile origin is northwest.",
+    "detailTiles": "transou-detail/{feet-per-pixel}/{column}-{row}.jpg",
+    "detailPixelSizeFeet": [
+      2,
+      1,
+      0.5
+    ],
+    "nativePixelSizeFeet": 0.5,
+    "sourceRasters": [
+      "OF6i0_37_000_10589804_20260228_0310R0",
+      "OF6i0_37_000_10680803_20260228_0310R0"
+    ]
+  },
+  {
+    "file": "transou-landscape.js",
+    "layer": "NC Phase 4 LiDAR",
+    "source": "https://www.fisheries.noaa.gov/inport/item/62362",
+    "date": "2016–17",
+    "author": "NC Emergency Management, NCDOT and USGS via NOAA OCM",
+    "processing": "32,000 samples from 7,359,313 classified returns. A 10 ft cell needs at least three tall returns and 25% tall-class support to show its 95th-percentile canopy. Roof clusters from 5 ft cells are approximate."
+  },
+  {
+    "file": "transou-landscape.js",
+    "layer": "NC OneMap photo traces",
+    "source": "https://services.nconemap.gov/secure/rest/services/Imagery/Orthoimagery_Latest/ImageServer",
+    "date": "28 Feb 2026",
+    "author": "NC CGIA and NC 911 Board",
+    "processing": "Seven interpreted outlines and three approximate road axes. Verify current material, use and extent."
+  },
+  {
+    "file": "transou-landscape.js",
+    "layer": "ESA WorldCover",
+    "source": "https://esa-worldcover.org/en/data-access",
+    "date": "2021",
+    "author": "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium",
+    "processing": "10 m classes, clipped and resampled. CC BY 4.0.",
+    "terms": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  {
+    "file": "transou-landscape.js",
+    "layer": "CHMv2",
+    "source": "https://registry.opendata.aws/dataforgood-fb-forestsv2/",
+    "date": "17 Mar 2019 imagery",
+    "author": "Meta and World Resources Institute (2026). Version 2 High Resolution Canopy Height Maps. Source imagery for CHM © 2016 Vantor.",
+    "processing": "Accessed 19 Dec 2026 UTC. Clipped and resampled to 3 ft. CC BY 4.0.",
+    "terms": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  {
+    "file": "transou-landscape.js",
+    "layer": "SSURGO NC067 v28",
+    "source": "https://www.nrcs.usda.gov/resources/data-and-reports/soil-survey-geographic-database-ssurgo",
+    "date": "2026",
+    "author": "USDA Natural Resources Conservation Service",
+    "processing": "Clipped survey polygons, hydrologic groups and representative horizons."
+  },
+  {
+    "file": "transou-landscape.js",
+    "layer": "Four-band analysis imagery",
+    "source": "https://services.nconemap.gov/secure/rest/services/Imagery/Orthoimagery_20242027_analysis/ImageServer",
+    "author": "NC Center for Geographic Information and Analysis and NC 911 Board",
+    "date": "2026-02-28 from tile identifiers",
+    "sourceRasters": [
+      "OF6i0_37_000_10589804_20260228_0310R0",
+      "OF6i0_37_000_10680803_20260228_0310R0"
+    ],
+    "lockRasterIds": [
+      696441,
+      697540
+    ],
+    "projection": "EPSG:6543",
+    "extent": [
+      1597310.6123833263,
+      882086.48,
+      1599320.6123833263,
+      883706.48
+    ],
+    "processing": "Nearest-neighbor export of 384 x 309 RGB and near-infrared digital numbers, no rendering rule. Band IDs 0,1,2,3. Uncalibrated intensities for visual comparisons and exploratory classification."
+  }
+]

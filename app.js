@@ -1,0 +1,1922 @@
+"use strict";
+
+(() => {
+  const terrain = window.LandformTerrain;
+  const U = window.LandformFieldUnits;
+  const graphics = window.LandformGraphics;
+  const offline = window.LandformLandscape?.offline;
+  const imported = window.LandformTransou ?? null;
+  const farmSite = imported ? {
+    name: "3805 Transou Rd",
+    location: "Pfafftown, North Carolina",
+    boundary: imported.studyArea,
+    dataset: imported
+  } : null;
+  const farmPlace = farmSite ? {
+    id: "transou",
+    name: farmSite.name,
+    county: "Pfafftown · Imported terrain",
+    terms: "road forsyth county north carolina nc 27040",
+    boundary: farmSite.boundary
+  } : null;
+  const byId = id => document.getElementById(id);
+  const map = byId("map");
+  const aerialDetail = window.LandformDetail?.mapLayer(map);
+  const profile = byId("profile");
+  const workspace = byId("workspace");
+  const setup = byId("site-setup");
+  const preview = byId("print-preview");
+  const gradeRange = byId("grade-range");
+  const gradeNumber = byId("grade-number");
+  const scrubber = byId("profile-scrubber");
+  const mapStage = byId("map-stage");
+  const directionSelect = byId("trace-direction");
+  const traceBearing = byId("trace-bearing");
+  const destinationButton = byId("trace-destination");
+  const directionsHelp = {
+    both: "Follow the terrain on both sides of the start.",
+    bearing: "Guide the initial heading clockwise from grid north.",
+    ridge: "Look for higher ground with lower shoulders along the trace.",
+    valley: "Look for lower ground with higher banks along the trace.",
+    destination: "Pick a point inside the study area. The trace follows the grade as close as the terrain allows."
+  };
+  const lineTypeInputs = document.querySelectorAll('input[name="line-type"]');
+  const layers = {
+    hillshade: true, contours: true, aerial: false, slope: false, parcels: false,
+    keylines: true, guides: true, transects: true, graded: true,
+    boundary: true, manual: true, noData: true, design: true
+  };
+  let savedTerrainSurface = "aerial";
+  try {
+    const saved = offline?.baseLayers ?? JSON.parse(localStorage.getItem("landform-atlas-layers") || "{}");
+    for (const name of Object.keys(layers)) if (typeof saved[name] === "boolean") layers[name] = saved[name];
+    if (["none", "relief", "aerial"].includes(saved.terrainSurface)) savedTerrainSurface = saved.terrainSurface;
+    else if (!layers.aerial && !layers.hillshade) savedTerrainSurface = "none";
+    else if (saved.terrainAerial === false) savedTerrainSurface = "relief";
+  } catch {}
+  let planBeforeLandscape;
+  function restorePlanLayers() {
+    if (!planBeforeLandscape) return;
+    Object.assign(layers, planBeforeLandscape);
+    for (const key of Object.keys(planBeforeLandscape)) byId("layer-" + key).checked = layers[key];
+    planBeforeLandscape = null;
+    refreshLayerControls();
+  }
+  function saveLayers() {
+    try { localStorage.setItem("landform-atlas-layers", JSON.stringify({...layers, ...planBeforeLandscape, terrainSurface: state.terrainSurface})); } catch {}
+  }
+  const planColors = { keylines: "#007488", guides: "#526d39", transects: "#42486b", graded: "#a35b24" };
+  const planFields = {
+    "plan-bearing": "bearing", "plan-spacing": "spacing", "plan-guide-spacing": "guideSpacing",
+    "plan-guide-count": "guideCount", "plan-grade": "grade", "plan-limit": "maxCandidates"
+  };
+  const planKinds = { keylines: "Keyline", guides: "Guide", transects: "Transect", graded: "Scenario" };
+  const planSettings = Object.fromEntries(Object.entries(planFields).map(([id, key]) => [key, Number(byId(id).value)]));
+  const canvas = byId("terrain-3d");
+  const terrainView = window.LandformTerrain3D?.create(canvas);
+  const inspectSelect = byId("plan-inspect");
+  let fieldWorkspace, boundaryVertices, landscape, flowControl;
+  let planFrame = 0;
+  const mobile = window.matchMedia("(max-width: 767px)");
+  let farmSession = null;
+  const state = {
+    site: offline?.site ?? farmSite ?? terrain.sample,
+    isSample: !(offline?.site?.dataset || farmSite),
+    start: offline || farmSite ? null : { x: 311, y: 384 },
+    grade: offline || farmSite ? 0 : -.5,
+    gradePreference: -.5,
+    lineType: offline || farmSite ? "level" : "graded",
+    direction: "both",
+    bearing: 90,
+    destination: null,
+    trace: null,
+    reference: null,
+    mode: "plan",
+    view: "map",
+    terrainSurface: savedTerrainSurface,
+    interval: 10,
+    plan: null,
+    overlays: [],
+    inspectKind: "keylines",
+    selectedId: "",
+    previousAtlasMarkKey: null,
+    tool: "",
+    keyboardCursor: null,
+    areaPoints: [],
+    setup: null,
+    loadId: 0,
+    zoom: 1,
+    center: [600, 360],
+    plotPoint: null,
+    magnification: 1,
+    profileCollapsed: true,
+    printReturn: null
+  };
+
+  let displayedDataset = state.site.dataset;
+  graphics.mountMap(map, displayedDataset);
+  graphics.mapLayers(map, layers);
+  graphics.keylineIllustration(byId("keyline-map"));
+
+  function announce(message) {
+    byId("announce").textContent = message;
+  }
+
+  function inspectedLine() {
+    return state.plan?.[state.inspectKind]?.find(line => line.id === state.selectedId);
+  }
+
+  function activeProfile() {
+    return state.mode === "manual" ? state.trace : inspectedLine();
+  }
+
+  function lineName(line, kind, index) {
+    if (kind === "keylines" || kind === "graded") return planKinds[kind] + " " + (index + 1);
+    return planKinds[kind] + " " + (index + 1) +
+      (kind === "guides" && Number.isFinite(line.offset) ? " · " + graphics.signed(line.offset, " ft", 0) : "");
+  }
+
+  function lineOverlays() {
+    const overlays = [];
+    for (const kind of ["transects", "guides", "graded", "keylines"]) {
+      for (const line of state.plan[kind]) {
+        const segments = line.segments?.length ? line.segments : [line.points];
+        for (const points of segments) {
+          if (points.length < 2) continue;
+          overlays.push({ id: line.id, layer: kind, points, color: planColors[kind],
+            width: kind === "keylines" ? 2.5 : kind === "transects" ? 1.45 : 1.4,
+            dashed: kind === "transects" || kind === "graded" });
+        }
+      }
+    }
+    for (const candidate of state.plan.candidates) {
+      if (!candidate.keylineId) continue;
+      const index = state.plan.keylines.findIndex(line => line.id === candidate.keylineId);
+      if (index < 0) continue;
+      overlays.push({ id: candidate.keylineId, layer: "keylines", points: [candidate], color: "#c67534",
+        label: "K" + (index + 1), marker: true });
+    }
+    return overlays;
+  }
+
+  function hasAerial() {
+    return !state.site.dataset || Boolean(state.site.dataset.aerial);
+  }
+
+  function surfaceFor(view) {
+    const choice = view === "terrain" ? state.terrainSurface : layers.aerial ? "aerial" : layers.hillshade ? "relief" : "none";
+    return choice === "aerial" && !hasAerial() ? "relief" : choice;
+  }
+
+  function mapLayersFor(view) {
+    const surface = surfaceFor(view);
+    const aerial = surface === "aerial";
+    return { ...layers, aerial, hillshade: surface === "relief" || (aerial && Boolean(state.site.dataset?.aerialPartial)) };
+  }
+
+  function chooseSurface(choice) {
+    state.terrainSurface = choice;
+    layers.aerial = choice === "aerial";
+    layers.hillshade = choice === "relief";
+  }
+
+  function visibleProfilePoint() {
+    return layers[state.mode === "manual" ? "manual" : state.inspectKind] ? state.plotPoint : null;
+  }
+
+  let cachedSceneLines, studyDrainage = false;
+  function updateTerrainView() {
+    // Keep the chosen terrain on Plan and Info. Never mix the unmodified
+    // study with a modified drainage surface or fill a dry storm with paths.
+    const dock = workspace.dataset.atlasDock;
+    const studyLinks = landscape?.getFlowLinks();
+    if (dock === "field" || !landscape?.usesStudyDrainage()) studyDrainage = false;
+    else if (dock === "landscape") studyDrainage = true;
+    fieldWorkspace?.setDrainageContext(!studyDrainage);
+    const designLinks = fieldWorkspace?.getFlowLinks();
+    const links = state.setup ? null : studyDrainage ? studyLinks : designLinks;
+    const crossings = studyDrainage && links?.length ? landscape.getCrossings() : undefined;
+    const flow = flowControl?.sync(links, state.site.boundary, state.view === "map",
+      studyDrainage ? "study" : fieldWorkspace?.getFlowSource(), crossings);
+    const animated = Boolean(flowControl && links != null);
+    fieldWorkspace?.renderMap(map, animated);
+    if (state.view !== "terrain" || !terrainView) return;
+    const trace = state.mode === "manual" && layers.manual ? state.trace : null;
+    const designs = fieldWorkspace?.getRoutes(animated);
+    if (!cachedSceneLines || cachedSceneLines.base !== state.overlays || cachedSceneLines.designs !== designs || cachedSceneLines.trace !== trace || cachedSceneLines.crossings !== crossings) {
+      const manual = [];
+      if (trace) {
+        manual.push({id:"manual",layer:"manual",points:trace.points,color:"#095ac6",width:2.8});
+        if (trace.target) manual.push({id:"manual-target",layer:"manual",points:[trace.target],color:"#007266",marker:true});
+      }
+      cachedSceneLines = {base:state.overlays, designs, trace, crossings,
+        routes:manual.length || designs?.length || crossings?.length
+          ? [...state.overlays,...manual,...(designs || []),...(crossings || [])] : state.overlays};
+    }
+    const overlays = cachedSceneLines.routes;
+    const surface = surfaceFor("terrain");
+    const sceneLayers = { ...layers, aerial: surface === "aerial", hillshade: surface === "relief" };
+    terrainView.render({ dataset: state.site.dataset, boundary: state.site.boundary, layers: sceneLayers, overlays, flow,
+      exaggeration: Number(byId("exaggeration").value), interval: state.interval, selection: state.selectedId,
+      focus: landscape?.focus() ?? fieldWorkspace?.getInspectionPoint() ?? visibleProfilePoint(),
+      landscape: landscape?.scene(), reliefOverlay: landscape?.texture(fieldWorkspace?.field.getSurface()) ?? fieldWorkspace?.field.getSurface(), surfaceElevation: fieldWorkspace?.getElevation(), scene: fieldWorkspace?.getScene(), waterElevation: fieldWorkspace?.getWater() });
+  }
+
+  function setView(view) {
+    if (view === "terrain" && (state.setup || state.tool || !terrainView?.supported)) return;
+    state.view = view;
+    const is3d = view === "terrain";
+    byId("view-map").setAttribute("aria-pressed", String(!is3d));
+    byId("view-terrain").setAttribute("aria-pressed", String(is3d));
+    map.toggleAttribute("hidden", is3d);
+    canvas.hidden = !is3d;
+    terrainView?.setVisible?.(is3d);
+    if (is3d) aerialDetail?.clear();
+    byId("terrain-camera").hidden = !is3d;
+    byId("live-scale").hidden = is3d;
+    mapStage.querySelector(".north-mark").hidden = is3d;
+    byId("fit-map").setAttribute("aria-label", is3d ? "Reset 3D camera" : "Fit study area");
+    if (is3d) {
+      byId("zoom-in").disabled = false;
+      byId("zoom-out").disabled = false;
+    } else updateViewport();
+    refreshLayerControls();
+  }
+
+  function renderInventory() {
+    const options = state.plan?.[state.inspectKind] ?? [];
+    for (const button of document.querySelectorAll("[data-line-kind]")) {
+      button.setAttribute("aria-pressed", String(button.dataset.lineKind === state.inspectKind));
+    }
+    const reasons = {
+      keylines: "No valley-break candidates at this scan bearing and spacing.",
+      guides: planSettings.guideCount ? "Parallel guides need a candidate keyline and usable elevation." : "Set guides per side to generate parallel guides.",
+      transects: "No scan transects have usable elevation.",
+      graded: !state.plan.keylines.length ? "No candidate keyline at this scan bearing and spacing. Adjust the scan to look for a valley break."
+        : planSettings.grade ? "No candidate supports a trace at this scenario grade." : "Enter a nonzero scenario grade to generate graded lines."
+    };
+    byId("plan-line-detail").textContent = options.length ? "" : state.site.dataset?.planningAllowed === false && state.inspectKind !== "transects"
+      ? "These lines require finer bare-earth elevation." : reasons[state.inspectKind];
+    const placeholder = new Option(options.length ? "Select a line" : "No lines available", "");
+    inspectSelect.replaceChildren(placeholder, ...options.map((line, index) => new Option(
+      lineName(line, state.inspectKind, index) + " · " + graphics.feet(line.distance), line.id)));
+    inspectSelect.disabled = !options.length;
+    inspectSelect.value = state.selectedId;
+    updateLineDetail();
+  }
+
+  function selectedKeypoint(line) {
+    if (!line || !["keylines", "graded"].includes(state.inspectKind)) return null;
+    return state.plan.candidates.find(candidate => candidate.id === line.candidateId);
+  }
+
+  function updateLineDetail() {
+    const line = inspectedLine();
+    const kind = state.inspectKind;
+    const action = byId("plan-line-action");
+    const canDesign = state.site.dataset?.planningAllowed !== false;
+    const keypoint = selectedKeypoint(line);
+    const setGrade = !line && kind === "graded" && state.plan.keylines.length > 0 && !planSettings.grade && canDesign;
+    action.hidden = !keypoint && !setGrade;
+    action.textContent = keypoint ? "Trace from this keypoint" : setGrade ? "Set scenario grade" : "";
+    if (!line) return;
+    const values = [graphics.feet(line.distance)];
+    if (kind === "graded") {
+      const directions = line.legs.filter(leg => leg.distance > 0).length;
+      values.push(graphics.signed(line.targetGrade, "% target"), directions === 2 ? "Two legs from the candidate" : "One leg from the candidate");
+    }
+    if (Number.isFinite(line.average)) values.push(graphics.signed(line.average, kind === "graded" ? "% mean outward grade" : "% mean grade", 2));
+    if ((kind === "guides" || kind === "graded") && Number.isFinite(line.minGrade) && Number.isFinite(line.maxGrade)) {
+      values.push(graphics.signed(line.minGrade, "%", 1) + " to " + graphics.signed(line.maxGrade, "%", 1) +
+        (kind === "graded" ? " outward running grade" : " running grade"));
+      if (kind === "guides" && line.minGrade < -.1 && line.maxGrade > .1) values.push("Grade reverses direction");
+    }
+    if (line.segments?.length > 1) values.push(line.segments.length + " sampled segments. Profile shows the longest.");
+    if (kind === "keylines") {
+      const point = state.plan.candidates.find(candidate => candidate.keylineId === line.id);
+      if (Number.isFinite(point?.z)) values.push("Field-check at " + graphics.feet(point.z) + " elevation");
+    }
+    byId("plan-line-detail").textContent = values.join(" · ");
+  }
+
+  function showLineLayer(kind) {
+    if (layers[kind]) return;
+    layers[kind] = true;
+    byId("layer-" + kind).checked = true;
+    saveLayers();
+  }
+
+  function selectPlanLine(kind, id) {
+    const changedKind = state.inspectKind !== kind;
+    state.inspectKind = kind;
+    state.selectedId = id;
+    state.plotPoint = null;
+    if (changedKind || !id) renderInventory();
+    else {
+      inspectSelect.value = id;
+      byId("plan-line-detail").textContent = "";
+      updateLineDetail();
+    }
+    if (id) showLineLayer(kind);
+    refreshLayerControls();
+    renderProfile();
+    updateMap();
+  }
+
+  function recomputePlan(resetSelection = false) {
+    state.plan = window.LandformPlanning.generate(landscape?.planningArea() ?? state.site.boundary, state.site.dataset, planSettings);
+    state.overlays = lineOverlays();
+    landscape?.setPlan(state.plan);
+    if (resetSelection) {
+      state.inspectKind = state.plan.keylines.length ? "keylines" : "transects";
+      state.selectedId = "";
+    }
+    if (!inspectedLine()) state.selectedId = state.plan[state.inspectKind][0]?.id ?? "";
+    if (state.mode === "plan") state.plotPoint = null;
+    for (const kind of ["transects", "keylines", "guides"]) {
+      byId("total-" + kind).textContent = state.plan[kind].length;
+    }
+    const { minElevation, maxElevation } = state.plan.summary;
+    byId("plan-range").textContent = Number.isFinite(minElevation)
+      ? U.digits(minElevation,"ft",0) + "–" + U.format(maxElevation,"ft",0) : "Elevation unavailable";
+    const coverage = state.plan.summary?.coveragePercent;
+    const spacing = state.plan.effectiveSpacing;
+    const notes = [];
+    if (Number.isFinite(coverage) && coverage < 99.5) notes.push(Math.round(coverage) + "% of sampled transect points have elevation. The grid breaks where elevation is missing.");
+    if (Number.isFinite(spacing) && spacing > planSettings.spacing) notes.push("Transect spacing increased to " + graphics.feet(spacing) + " for this extent.");
+    if (planSettings.grade && state.plan.graded.length < state.plan.keylines.length) {
+      notes.push("Found a scenario at " + state.plan.graded.length + " of " + state.plan.keylines.length + " candidates at this grade.");
+    }
+    byId("plan-notes").textContent = notes.join(" ");
+    byId("plan-notes").hidden = !notes.length;
+    byId("plan-overview").textContent = state.site.dataset?.planningAllowed === false
+      ? "Dashed lines scan the terrain. Manual traces and candidate keylines require finer bare-earth elevation."
+      : state.plan.keylines.length ? "Dashed lines scan the study area. Candidate keylines and guides cluster around detected valley breaks."
+      : "Dashed lines scan the study area. No valley breaks found at this bearing and spacing.";
+    renderInventory();
+    refreshLayerControls();
+    renderProfile();
+    updateMap();
+  }
+
+  function schedulePlan() {
+    cancelAnimationFrame(planFrame);
+    planFrame = requestAnimationFrame(() => recomputePlan());
+  }
+
+  function planBearingLabel() {
+    const bearing = planSettings.bearing;
+    const directions = ["N–S", "NE–SW", "E–W", "SE–NW", "N–S"];
+    byId("bearing-value").textContent = bearing + "° · " + directions[Math.round(bearing / 45)];
+  }
+
+  function setMode(mode) {
+    if (mode === "manual") showLineLayer("manual");
+    state.mode = mode;
+    state.plotPoint = null;
+    byId("plan-panel").hidden = mode !== "plan" || Boolean(state.setup);
+    byId("line-editor").hidden = mode !== "manual" || Boolean(state.setup);
+    window.LandformAtlasShell?.showDock(state.setup ? "setup" : mode);
+    if (mode === "manual") renderEditor();
+    renderProfile();
+    updateMap();
+    refreshLayerControls();
+  }
+
+  function mapPointFromEvent(svg, event) {
+    const matrix = svg.getScreenCTM();
+    if (!matrix) return null;
+    const point = svg.createSVGPoint();
+    point.x = event.clientX;
+    point.y = event.clientY;
+    return point.matrixTransform(matrix.inverse());
+  }
+
+  function studyBounds(points = state.site.boundary) {
+    const xs = points.map(point => point[0]);
+    const ys = points.map(point => point[1]);
+    return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
+  }
+
+  function resetViewport(center) {
+    if (center) state.center = [...center];
+    else {
+      const bounds = studyBounds(state.setup?.boundary || state.site.boundary);
+      state.center = [(bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2];
+    }
+    state.zoom = 1;
+    updateViewport();
+  }
+
+  function updateViewport() {
+    const bounds = map.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
+    const ratio = bounds.width / bounds.height;
+    const dataset = state.site.dataset;
+    const study = studyBounds(state.setup?.boundary || state.site.boundary);
+    const fitWidth = Math.max(185, (study.right - study.left) * 1.18, (study.bottom - study.top) * 1.14 * ratio);
+    const viewWidth = fitWidth / state.zoom;
+    const viewHeight = viewWidth / ratio;
+    const [centerX, centerY] = state.center;
+    map.setAttribute("viewBox", [centerX - viewWidth / 2, centerY - viewHeight / 2, viewWidth, viewHeight].join(" "));
+    const pixelsPerFoot = bounds.width / viewWidth;
+    state.magnification = Math.max(.2, Math.min(dataset ? 6 : 2.35, .85 / pixelsPerFoot));
+    map.style.setProperty("--map-label-mult", state.magnification);
+    map.dataset.labelMult = state.magnification;
+    const scaleFeet = [1000, 750, 500, 400, 300, 200, 100, 50, 25, 10, 5].find(feet => feet * pixelsPerFoot <= 158) ?? 5;
+    byId("live-scale").style.width = (scaleFeet * pixelsPerFoot) + "px";
+    byId("live-scale-label").textContent = U.format(scaleFeet,"ft",1);
+    byId("zoom-in").disabled = state.zoom >= 12;
+    byId("zoom-out").disabled = state.zoom <= .8;
+    updateMap();
+  }
+
+  function updateMap() {
+    const atlasMarkKey = [state.overlays, state.selectedId, state.magnification, state.setup,
+      ...Object.keys(planColors).map(key => layers[key])];
+    const previous = state.previousAtlasMarkKey;
+    if (!previous || atlasMarkKey.some((part, index) => part !== previous[index])) {
+      state.previousAtlasMarkKey = atlasMarkKey;
+      graphics.planMarks(map, state.setup ? [] : state.overlays, layers, state.selectedId, state.magnification);
+    }
+    graphics.mapContents(map, {
+      boundary: layers.boundary ? state.site.boundary : null,
+      draft: state.setup?.boundary !== state.site.boundary ? state.setup?.boundary : null,
+      draftPoints: state.areaPoints,
+      trace: state.mode === "manual" && layers.manual && !state.setup ? state.trace : null,
+      reference: state.mode === "manual" && layers.manual && !state.setup ? state.reference : null,
+      grade: state.grade,
+      cursor: state.tool ? state.keyboardCursor : null,
+      showGap: layers.noData && !state.site.dataset,
+      setup: Boolean(state.setup),
+      magnification: state.magnification,
+      dataset: state.site.dataset
+    });
+    aerialDetail?.update(state.site.dataset, layers.aerial && state.view === "map", state.zoom);
+    landscape?.map(map);
+    graphics.mapFocus(map, landscape?.focus() ?? visibleProfilePoint());
+    boundaryVertices?.render();
+    updateTerrainView();
+  }
+
+  function setProfileCollapsed(collapsed) {
+    state.profileCollapsed = collapsed;
+    byId("profile-body").hidden = collapsed;
+    byId("profile-toggle").setAttribute("aria-expanded", String(!collapsed));
+    byId("profile-toggle").querySelector("span").textContent = collapsed ? "Expand" : "Collapse";
+  }
+
+  function setMapInstruction(message) {
+    byId("map-instruction").textContent = message;
+    byId("map-instruction").hidden = !message;
+    if (message) announce(message);
+  }
+
+  function setTool(tool) {
+    if (state.tool === "field" && tool !== "field") {state.tool = "";fieldWorkspace?.cancelDraw();}
+    state.tool = tool;
+    map.classList.toggle("drawing", Boolean(tool));
+    byId("draw-button").setAttribute("aria-pressed", String(tool === "draw" || tool === "move"));
+    state.keyboardCursor = null;
+    destinationButton.setAttribute("aria-pressed", String(tool === "destination"));
+    if (tool === "boundary") setMapInstruction("Select at least three corners, then finish the boundary.");
+    else if (tool === "field") setMapInstruction("Select field points on the map or use the arrow keys and Enter.");
+    else if (tool === "destination") setMapInstruction("Choose a destination inside the study area. Use the arrow keys and Enter to place it by keyboard.");
+    else if (tool) setMapInstruction(tool === "move" ? "Choose a new starting point inside the study area." : "Choose a starting point inside the study area. Use the arrow keys and Enter to place it by keyboard.");
+    else setMapInstruction("");
+    byId("view-ar").disabled = Boolean(tool || state.setup || !landscape);
+    byId("view-terrain").disabled = Boolean(tool || state.setup) || !terrainView?.supported;
+    if (state.mode === "manual") renderEditor();
+    updateMap();
+  }
+
+  function beginLine(move = false) {
+    if (state.setup || state.site.dataset?.planningAllowed === false) return;
+    if (state.tool === (move ? "move" : "draw")) {
+      setTool("");
+      return;
+    }
+    setView("map");
+    setMode("manual");
+    setTool(move ? "move" : "draw");
+    map.focus();
+  }
+
+  function beginDestination() {
+    if (!state.start || state.tool === "draw" || state.tool === "move") return;
+    if (state.tool === "destination") {
+      setTool("");
+      return;
+    }
+    setView("map");
+    setTool("destination");
+    map.focus();
+  }
+
+  function computeLine() {
+    state.plotPoint = null;
+    const { boundary, dataset } = state.site;
+    const options = { mode: state.direction, bearing: state.bearing, destination: state.destination };
+    state.trace = state.start && dataset?.planningAllowed !== false ? terrain.trace(state.start, state.grade, options, boundary, dataset) : null;
+    const feature = state.trace?.target;
+    const reference = feature && (feature.kind === "ridge" || feature.kind === "valley")
+      ? { ...options, mode: "destination", destination: feature } : options;
+    state.reference = state.grade && state.trace?.distance ? terrain.trace(state.start, 0, reference, boundary, dataset) : null;
+    renderEditor();
+    renderProfile();
+    updateMap();
+  }
+
+  function openSample() {
+    U.useDefault(false);
+    exitPreview();
+    if (state.site.dataset === imported) {
+      const { site, start, grade, gradePreference, lineType, direction, bearing, destination } = state;
+      farmSession = { site, start, grade, gradePreference, lineType, direction, bearing, destination };
+    }
+    state.loadId++;
+    state.site = terrain.sample;
+    state.isSample = true;
+    state.setup = null;
+    state.start = null;
+    state.direction = "both";
+    state.bearing = 90;
+    state.destination = null;
+    state.grade = 0;
+    state.gradePreference = -.5;
+    state.lineType = "level";
+    state.areaPoints = [];
+    setTool("");
+    renderSite();
+    resetViewport();
+    setMode("plan");
+    computeLine();
+    recomputePlan(true);
+    byId("plan-title").focus();
+  }
+
+  function openFarm() {
+    if (!farmSite) return;
+    U.useDefault(false);
+    exitPreview();
+    state.loadId++;
+    Object.assign(state, farmSession ?? { site: farmSite, start: null, grade: 0, gradePreference: -.5, lineType: "level", direction: "both", bearing: 90, destination: null });
+    state.isSample = false;
+    state.setup = null;
+    state.areaPoints = [];
+    state.tool = "";
+    renderSite();
+    setTool("");
+    resetViewport();
+    setMode("plan");
+    computeLine();
+    recomputePlan(true);
+    byId("plan-title").focus();
+  }
+
+  function qualityRows(dataset, print = false) {
+    if (!dataset) {
+      return [
+        ["Terrain source", "Bundled synthetic elevation model"],
+        ["Demo grid spacing", U.format(3.125,"ft",3)],
+        ["Vertical accuracy", "Unknown"],
+        ["Pilot reference", "NOAA InPort 66487"]
+      ];
+    }
+    if (dataset.live) {
+      const source = dataset.source;
+      const rows = [
+        ["Terrain source", (source.name || "Published elevation model") + (print && source.credit ? " · " + source.credit : "")],
+        ...(source.surveys?.length ? [["Survey projects at field center",source.surveys.join(" · ")]] : []),
+        ["Source type", source.class === "bare-earth" ? "Bare-earth terrain" : source.class === "surface" ? "Surface model" : "Reconnaissance terrain"],
+        ["Native terrain spacing", source.nativeSpacing ? "About " + source.nativeSpacing + " m" : "Unknown"],
+        ["Delivered grid spacing", U.format(dataset.spacing,"ft",2)],
+        ["Projected CRS", dataset.crs],
+        ["Vertical datum", source.verticalDatum || "Source datum unconfirmed"],
+        ["Vertical accuracy", source.accuracy || "Site-specific accuracy unknown"],
+        ["Usable grid cells", dataset.dataPercent.toFixed(1) + "%"]
+      ];
+      if (source.seamNote) rows.push(["Border coverage",source.seamNote]);
+      if (source.credit && !print) rows.push(["Elevation credit", source.credit]);
+      if (source.date) rows.push(["Elevation acquisition", source.date]);
+      if (dataset.aerial) rows.push([dataset.aerialType, (dataset.aerialCredit || "Provider imagery") +
+        (dataset.aerialDate ? " · " + dataset.aerialDate : "") +
+        (dataset.aerialNativeSpacing ? " · " + dataset.aerialNativeSpacing + " m at source" : "")]);
+      return rows;
+    }
+    if (dataset.localImport) return [
+      ["Terrain source", dataset.name],
+      ["Grid spacing", U.format(dataset.spacing,"ft",2)],
+      ["Projected CRS", dataset.crs || "Not supplied"],
+      ["Vertical datum", dataset.verticalDatum || "Not supplied"],
+      ["Usable grid cells", dataset.dataPercent.toFixed(1) + "%"],
+      ["Vertical accuracy", "Site-specific accuracy unknown"]
+    ];
+    const rows = [
+      ["Terrain source", "NC Emergency Management LiDAR DEM"],
+      ["Acquisition", "2016–17 · NOAA InPort 66487"],
+      ["Grid spacing", U.format(dataset.spacing,"ft",3)],
+      ["Vertical datum", "NAVD88 · US survey feet"],
+      ["Vertical accuracy", "Site-specific accuracy unknown"]
+    ];
+    if (!print) rows.push(
+      ["Source LiDAR test", "0.47 ft at 95% in unvegetated areas (project-wide)"],
+      ["Aerial imagery", "NC OneMap · 2026 at the address"]
+    );
+    else if (layers.parcels) rows.push(["Parcel outlines", "MapForsyth tax GIS"]);
+    return rows;
+  }
+
+  function renderDefinitionList(target, rows) {
+    target.replaceChildren(...rows.map(([label, value]) => {
+      const item = document.createElement("div");
+      const term = document.createElement("dt");
+      const definition = document.createElement("dd");
+      term.textContent = label;
+      definition.textContent = value;
+      item.append(term, definition);
+      return item;
+    }));
+  }
+
+  function renderSite() {
+    const dataset = state.site.dataset;
+    const overviewOnly = dataset?.planningAllowed === false;
+    if (dataset !== displayedDataset) {
+      if (displayedDataset?.live && displayedDataset.aerial?.startsWith("blob:")) URL.revokeObjectURL(displayedDataset.aerial);
+      displayedDataset = dataset;
+      graphics.mountMap(map, dataset);
+      state.previousAtlasMarkKey = null;
+      terrainView?.reset();
+    }
+    fieldWorkspace?.setSite(state.site);
+    landscape?.setSite(state.site);
+    byId("atlas-units").value = U.isMetric() ? "metric" : "imperial";
+    for (const id of ["plan-interval", "plan-spacing", "plan-guide-spacing"]) {
+      for (const option of byId(id).options) option.textContent = U.format(Number(option.value),"ft",2);
+    }
+    const intervals = byId("plan-interval");
+    const bundledLidar = Boolean(dataset && dataset === imported);
+    for (const option of intervals.options) option.disabled = Number(option.value) < (bundledLidar ? 1 : dataset?.minimumInterval ?? 5);
+    if (intervals.selectedOptions[0]?.disabled) intervals.value = Array.from(intervals.options).find(option => !option.disabled)?.value ?? "80";
+    state.interval = Number(intervals.value);
+    refreshLayerControls();
+    byId("site-type").textContent = overviewOnly ? "Terrain overview" : dataset?.live ? "Bare-earth study area"
+      : dataset === imported ? "LiDAR study area" : dataset ? "Imported study area" : "Simulated study area";
+    byId("site-title").textContent = state.site.name;
+    byId("location-name").textContent = state.site.location;
+    byId("area-label").textContent = U.format(terrain.acreage(state.site.boundary),"acres",1) + " study area";
+    byId("farm-button").hidden = !farmSite || dataset === imported;
+    byId("line-editor").hidden = Boolean(state.setup) || state.mode !== "manual";
+    byId("plan-panel").hidden = Boolean(state.setup) || state.mode !== "plan";
+    setup.hidden = !state.setup;
+    byId("gap-example").hidden = !state.isSample || Boolean(state.setup);
+    byId("grade-note").textContent = overviewOnly
+      ? "Scan bearing and spacing remain available. Manual traces, candidate keylines, guides and graded scenarios require bare-earth elevation with source and working grid spacing of 3 m or finer."
+      : "A scenario grade from −3% to 3% traces outward from each candidate. Zero shows the level keyline alone.";
+    byId("draw-button").disabled = Boolean(state.setup) || overviewOnly;
+    byId("draw-button").title = overviewOnly ? "Manual tracing requires a bare-earth elevation grid of 3 m or finer." : "";
+    for (const id of ["plan-guide-spacing", "plan-guide-count", "plan-grade", "plan-limit"]) byId(id).disabled = overviewOnly;
+    byId("map-progress").hidden = !state.setup?.loading;
+    byId("view-ar").disabled = Boolean(state.setup || state.tool || !landscape);
+    byId("view-terrain").disabled = Boolean(state.setup || state.tool) || !terrainView?.supported;
+    byId("view-terrain").title = !terrainView?.supported ? "3D requires WebGL. The map and line profiles are available." : "";
+    byId("parcel-control").hidden = dataset !== imported;
+    byId("parcel-source-link").hidden = dataset !== imported;
+    const sourceLink = byId("noaa-source-link");
+    sourceLink.hidden = Boolean(dataset?.localImport || (dataset?.live && !dataset.source.link));
+    sourceLink.href = dataset?.live && dataset.source.link ? dataset.source.link : "https://www.fisheries.noaa.gov/inport/item/66487";
+    sourceLink.textContent = dataset?.live ? "Elevation provider" : "NOAA elevation metadata";
+    byId("address-parcel").hidden = dataset !== imported;
+    byId("terrain-context").textContent = dataset === imported
+      ? "The initial planning area covers " + U.format(74.8,"acres",1) + " and surrounds an address parcel of " + U.format(.49,"acres",2) + ". Change study area to switch to the county tax outline."
+      : dataset?.live ? "The imagery and terrain share this local property grid. " + (dataset.aerial ? "Elevation gaps stay visible." :
+        "No usable overhead imagery was available. The map uses hillshade.")
+      : dataset ? "The map uses the imported grid in a local coordinate frame."
+      : "The sample uses simulated terrain and includes a data gap.";
+    const quality = qualityRows(dataset);
+    quality.push(["Contour sampling", U.format(terrain.contourData(dataset, state.interval).spacing,"ft",2)]);
+    renderDefinitionList(byId("terrain-quality"), quality);
+
+  }
+
+  function formatPosition(point) {
+    return graphics.feet(point.outwardDistance ?? point.distance) + " from start";
+  }
+
+  function eventExplanation(event) {
+    const position = formatPosition(event.point);
+    if (event.reason === "gap") return position + ". Elevation data is missing beyond this point.";
+    if (event.reason === "limit") return position + ". The trace reached the maximum search length.";
+    if (event.reason === "resolution") return position + ". The tracer could not find the next point at the chosen grade on this grid.";
+    return position + ". Check elevations here and at the start.";
+  }
+
+  function traceOutcome(trace) {
+    if (!trace || trace.stop === "waiting") return "";
+    if (trace.stop === "no-feature") return "No estimated " + state.direction + " was found along a trace at this grade.";
+    if (trace.stop === "feature") return "Reached an estimated " + trace.target.kind + ". Verify it in the field.";
+    if (trace.stop === "destination") return "The trace reached the destination within the DEM sampling tolerance.";
+    if (Number.isFinite(trace.targetDistance)) return "The trace came within " + graphics.feet(trace.targetDistance) + " of the destination.";
+    const stops = [...new Set(trace.legs.map(leg => leg.stop))];
+    const labels = {
+      boundary: "Reached the study boundary.",
+      closed: "Returned to the start on a closed contour.",
+      gap: "Stopped at a gap in elevation data.",
+      resolution: "Could not resolve the next segment on this grid.",
+      limit: "Reached the maximum search length."
+    };
+    if (trace.legs.length < 2 || stops.length === 1) return labels[stops[0]] ?? "";
+    return trace.legs.map((leg, index) => "Leg " + (index + 1) + " · " + (labels[leg.stop] ?? "")).join(" ");
+  }
+
+  function measurements() {
+    const trace = state.trace;
+    const legs = trace?.legs ?? [];
+    const change = legs.length > 1
+      ? legs.map(leg => leg.distance ? graphics.signed(leg.change, " ft") : "—").join(" / ")
+      : graphics.signed(trace?.change ?? 0, " ft");
+    const changeLabel = legs.length > 1 ? "Change by leg" : "Elevation change";
+    byId("metric-change-label").textContent = changeLabel;
+    const averageLabel = legs.length > 1 ? "Mean outward grade" : "Average grade";
+    byId("metric-average-label").textContent = averageLabel;
+    return [
+      ["Length", trace?.distance ? graphics.feet(trace.distance) : "—", "metric-length"],
+      [changeLabel, trace?.distance ? change : "—", "metric-change"],
+      ["Target grade", graphics.signed(state.grade, "%"), "metric-target"],
+      [averageLabel, trace?.distance ? graphics.signed(trace.average, "%", 2) : "—", "metric-average"]
+    ];
+  }
+
+  function renderEditor() {
+    const trace = state.trace;
+    const placingStart = state.tool === "draw" || state.tool === "move";
+    const level = state.lineType === "level";
+    byId("legend-manual").hidden = !layers.manual || state.mode !== "manual" || !trace?.distance;
+    byId("editor-empty").hidden = Boolean(state.start);
+    byId("empty-draw").hidden = placingStart;
+    byId("line-results").hidden = !trace;
+    byId("editor-description").textContent = placingStart ? "Choose the starting point on the map. You can change the line type, grade, and direction here."
+      : state.start ? "Adjust the line from its fixed starting point." : "Set the line type and direction before or after placing the start.";
+    for (const input of lineTypeInputs) input.checked = input.value === state.lineType;
+    directionSelect.value = state.direction;
+    byId("trace-bearing-row").hidden = state.direction !== "bearing";
+    if (document.activeElement !== traceBearing) traceBearing.value = state.bearing;
+    destinationButton.hidden = state.direction !== "destination" || !state.start || placingStart;
+    destinationButton.disabled = !state.start || placingStart;
+    destinationButton.querySelector("span").textContent = state.tool === "destination" ? "Cancel destination placement"
+      : state.destination ? "Move destination" : "Choose destination on map";
+    byId("trace-direction-help").textContent = state.direction === "destination" && destinationButton.disabled
+      ? "Place the start, then the destination on the map." : directionsHelp[state.direction];
+    const outcome = traceOutcome(trace);
+    byId("trace-outcome").textContent = outcome;
+    byId("trace-outcome").hidden = !outcome;
+    byId("fixed-grade").hidden = !level;
+    byId("adjustable-grade").hidden = level;
+    gradeRange.disabled = level;
+    gradeNumber.disabled = level;
+    gradeRange.value = state.grade;
+    if (document.activeElement !== gradeNumber) gradeNumber.value = state.grade.toFixed(1);
+    const sideText = state.direction === "both" ? " on each leg away from the start" : " away from the start";
+    byId("grade-help").textContent = level ? "A level line follows a contour of equal elevation."
+      : state.grade < 0 ? "Falls " + Math.abs(state.grade).toFixed(1) + " " + U.symbol("ft") + " per 100 " + U.symbol("ft") + sideText + "."
+      : state.grade > 0 ? "Rises " + state.grade.toFixed(1) + " " + U.symbol("ft") + " per 100 " + U.symbol("ft") + sideText + "."
+      : "A 0% target follows a level contour.";
+    for (const [, value, id] of measurements()) byId(id).textContent = value;
+    const event = trace?.events.find(candidate => candidate.type === "stop") ?? trace?.events.find(candidate => candidate.type === "uphill") ?? trace?.events[0];
+    byId("field-check").hidden = !event;
+    byId("try-grade").hidden = !trace || !["gap", "resolution", "no-feature", "closest"].includes(trace.stop);
+    if (event) {
+      byId("check-title").textContent = event.label;
+      byId("check-summary").textContent = eventExplanation(event);
+      byId("show-check").onclick = () => inspect(event.point.distance, true);
+    }
+  }
+
+  function renderProfile() {
+    const trace = activeProfile();
+    const available = Boolean(trace?.distance);
+    byId("profile-subtitle").textContent = state.mode === "manual" ? "Sampled ground along the manual line" :
+      trace ? lineName(trace, state.inspectKind, state.plan[state.inspectKind].indexOf(trace)) +
+        (trace.kind === "graded" ? " · sampled ground and outward target grade" : " · estimated ground elevation")
+      : "Inspect any candidate, guide, or scan transect";
+    byId("profile-empty").hidden = available;
+    byId("profile-plot").hidden = !available;
+    byId("profile-empty").textContent = trace
+      ? (trace.stop === "waiting" ? "Choose a destination to see the elevation profile." :
+        "No line profile is available for the current direction and grade.")
+      : (state.mode === "manual" ? "Draw a line to see its elevation profile." : "Select a line in the property plan to see its profile.");
+    if (!available) return;
+    graphics.plot(profile, trace, mobile.matches);
+    scrubber.max = trace.distance || 1;
+    scrubber.step = Math.max(1, trace.distance / 120);
+    scrubber.value = state.plotPoint?.distance ?? trace.start?.distance ?? 0;
+    scrubber.disabled = !trace.distance;
+    byId("profile-reading").textContent = state.plotPoint ? readingAt(state.plotPoint) : "Move along the profile to find the same point on the map.";
+    byId("profile-events").replaceChildren(...(trace.events ?? []).map(event => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "event-button";
+      button.innerHTML = '<svg class="od-icon" aria-hidden="true"><use href="#i-target"/></svg>';
+      const label = document.createElement("span");
+      label.textContent = event.label + " · " + graphics.feet(event.point.outwardDistance ?? event.point.distance);
+      button.append(label);
+      button.addEventListener("click", () => inspect(event.point.distance, true));
+      return button;
+    }));
+    graphics.profileFocus(profile, state.plotPoint);
+  }
+
+  function readingAt(point) {
+    if (Number.isFinite(point.targetZ)) {
+      return graphics.feet(point.outwardDistance) + " from candidate · Ground " + U.format(point.z,"ft",2) + " · Target " + U.format(point.targetZ,"ft",2);
+    }
+    return formatPosition(point) + " · " + U.format(point.z,"ft",1) + " elevation";
+  }
+
+  function inspect(distance, locate = false) {
+    const points = activeProfile()?.points;
+    if (!points?.length) return;
+    if (locate) {
+      showLineLayer(state.mode === "manual" ? "manual" : state.inspectKind);
+      setView("map");
+    }
+    const point = points.reduce((closest, candidate) => Math.abs(candidate.distance - distance) < Math.abs(closest.distance - distance) ? candidate : closest, points[0]);
+    state.plotPoint = point;
+    scrubber.value = Math.max(0, Math.min(safeMax(), distance));
+    scrubber.setAttribute("aria-valuetext", readingAt(point));
+    byId("profile-reading").textContent = readingAt(point);
+    graphics.profileFocus(profile, point);
+    graphics.mapFocus(map, visibleProfilePoint());
+    updateTerrainView();
+    if (locate) {
+      const view = map.viewBox.baseVal;
+      if (point.x < view.x || point.x > view.x + view.width || point.y < view.y || point.y > view.y + view.height) {
+        state.center = [point.x, point.y];
+        updateViewport();
+      }
+      announce(readingAt(point) + " is highlighted on the map.");
+    }
+  }
+
+  function safeMax() {
+    return activeProfile()?.distance || 1;
+  }
+
+  function applyGrade(value) {
+    if (state.lineType !== "graded" || !Number.isFinite(value)) return;
+    const grade = Math.round(terrain.clamp(value, -3, 3) * 10) / 10;
+    if (grade === state.grade) return;
+    state.grade = grade;
+    state.gradePreference = grade;
+    computeLine();
+  }
+
+  function setLineType(type) {
+    state.lineType = type;
+    state.grade = type === "level" ? 0 : state.gradePreference;
+    computeLine();
+  }
+
+  function choosePoint(point) {
+    if (state.tool === "field") {fieldWorkspace.addPoint([point.x,point.y]);return;}
+    const dataset = state.site.dataset;
+    const x = terrain.clamp(point.x, 0, dataset?.width ?? terrain.width);
+    const y = terrain.clamp(point.y, 0, dataset?.height ?? terrain.height);
+    if (state.tool === "boundary") {
+      if (state.areaPoints.length >= 120) {
+        setSetupStatus("The outline supports up to 120 corners. Finish or undo a corner.");
+        return;
+      }
+      if (x !== point.x || y !== point.y) {
+        setSetupStatus("Choose a corner within the available terrain.");
+        return;
+      }
+      if (state.areaPoints.some(([px, py]) => Math.hypot(px - x, py - y) < .5)) {
+        setSetupStatus("That corner is already on the outline.");
+        return;
+      }
+      setSetupStatus("");
+      state.areaPoints.push([x, y]);
+      byId("boundary-description").textContent = state.areaPoints.length + (state.areaPoints.length === 1 ? " corner" : " corners") + " placed.";
+      byId("finish-area").disabled = state.areaPoints.length < 3;
+      updateMap();
+      announce(byId("boundary-description").textContent);
+      return;
+    }
+    if (!state.tool) return;
+    if (!terrain.inside(x, y, state.site.boundary)) {
+      setMapInstruction("That point is outside the study area. Choose a point inside the dashed boundary.");
+      return;
+    }
+    if (terrain.inGap(x, y, dataset)) {
+      setMapInstruction(dataset ? "Elevation is unavailable at that point. Choose another location." : "That point is in a data gap. Choose a point outside the hatched area.");
+      return;
+    }
+    if (state.tool === "destination") {
+      if (Math.hypot(state.start.x - x, state.start.y - y) < 2) {
+        setMapInstruction("Choose a destination at least " + U.format(2,"ft",2) + " from the starting point.");
+        return;
+      }
+      state.destination = { x, y };
+      setTool("");
+      computeLine();
+      announce(byId("trace-outcome").textContent);
+      destinationButton.focus({ preventScroll: true });
+      return;
+    }
+    const moving = state.tool === "move";
+    state.start = { x, y };
+    if (!moving || state.destination && Math.hypot(state.destination.x - x, state.destination.y - y) < 2) state.destination = null;
+    const needsDestination = state.direction === "destination" && !state.destination;
+    setTool(needsDestination ? "destination" : "");
+    computeLine();
+    setProfileCollapsed(false);
+    if (needsDestination) map.focus({preventScroll:true});
+    announce(needsDestination ? "Starting point set. Choose a destination."
+      : moving ? "Starting point moved." : "Starting point set. " + byId("trace-outcome").textContent);
+  }
+
+  function refreshSurfaceLabel() {
+    const dataset = state.site.dataset;
+    const in3D = state.view === "terrain";
+    const activeSurface = surfaceFor(state.view);
+    const aerial = activeSurface === "aerial";
+    const aerialStatus = in3D ? canvas.dataset.aerialStatus : "ready";
+    const baseLabel = dataset?.live ? (dataset.planningAllowed ? "Bare-earth terrain" : "Terrain overview")
+      : dataset?.localImport ? "Imported elevation" : dataset ? "LiDAR terrain" : "Simulated terrain";
+    let label = activeSurface === "none" ? (in3D ? "Plain 3D surface" : "No base map") : baseLabel;
+    if (aerial) {
+      if (aerialStatus === "ready") label = dataset?.live ? dataset.aerialType + " · " + baseLabel
+        : dataset ? "Aerial imagery · LiDAR terrain" : "Aerial context · Simulated terrain";
+      else if (aerialStatus === "unavailable") label = "Aerial imagery unavailable";
+      else label = "Loading aerial imagery…";
+    }
+    const mode = byId("map-mode-label");
+    if (mode.textContent !== label) mode.textContent = label;
+    byId("map-credit").textContent = dataset?.aerialCredit ?? terrain.aerialCredit;
+    byId("map-credit").hidden = !aerial || aerialStatus !== "ready";
+  }
+
+  function refreshLayerControls() {
+    const dataset = state.site.dataset;
+    graphics.mapContours(map, dataset, state.interval);
+    graphics.mapLayers(map, mapLayersFor("map"));
+    fieldWorkspace?.field.applyMap(map);
+    const aerialAvailable = hasAerial();
+    const activeSurface = surfaceFor(state.view);
+    const surface = byId("terrain-surface");
+    surface.querySelector('[value="aerial"]').disabled = !aerialAvailable;
+    surface.value = surfaceFor("terrain");
+    const aerialControl = byId("layer-aerial");
+    aerialControl.disabled = !aerialAvailable;
+    aerialControl.checked = activeSurface === "aerial";
+    const hillshadeControl = byId("layer-hillshade");
+    hillshadeControl.checked = activeSurface === "relief";
+    byId("manual-layer-control").hidden = state.mode !== "manual";
+    for (const legend of document.querySelectorAll(".boundary-legend")) legend.hidden = !layers.boundary;
+    refreshSurfaceLabel();
+    byId("slope-legend").hidden = !layers.slope;
+    byId("parcel-legend").hidden = dataset !== imported || !layers.parcels;
+    byId("contour-legend").hidden = !layers.contours;
+    byId("contour-legend").textContent = U.format(state.interval,"ft",2) + " contours";
+    for (const key of Object.keys(planColors)) {
+      byId("legend-" + key).hidden = !layers[key] || !state.plan?.[key].length || Boolean(state.setup);
+    }
+    byId("legend-keypoints").hidden = byId("legend-keylines").hidden;
+    const hasGaps = !dataset || Boolean(map.querySelector('[data-layer="noData"]'));
+    byId("gap-layer-control").hidden = state.view === "terrain" || !hasGaps;
+    byId("legend-gap").hidden = !hasGaps || (state.view === "map" && !layers.noData);
+    byId("legend-manual").hidden = !layers.manual || state.mode !== "manual" || !state.trace?.distance;
+    updateTerrainView();
+  }
+
+  function openSetup() {
+    exitPreview();
+    if (state.setup) {
+      window.LandformAtlasShell?.showDock("setup");
+      byId("setup-title").focus({preventScroll:true});
+      return;
+    }
+    setView("map");
+    state.setup = { place: null, boundary: state.site.boundary, loading: false };
+    state.areaPoints = [];
+    const search = byId("place-search");
+    const customGrid = Boolean(state.site.dataset?.localImport || state.site.dataset?.live);
+    search.closest(".search-field").hidden = customGrid;
+    search.labels[0].hidden = customGrid;
+    byId("place-results").hidden = customGrid;
+    search.value = "";
+    byId("place-search").placeholder = state.site.dataset ? "Search the imported address" : "Search the pilot places";
+    byId("place-description").textContent = state.site.dataset ? "Outline the part of the imported terrain you want to study." : "Choose a location to center the demo map.";
+    setTool("");
+    renderSite();
+    renderPlaceResults();
+    renderBoundary();
+    setSetupStatus("");
+    window.LandformAtlasShell?.showDock("setup");
+    byId("setup-title").focus({preventScroll:true});
+  }
+
+  function matchingPlaces() {
+    const words = byId("place-search").value.toLowerCase().trim().split(/[\s,]+/).filter(Boolean);
+    const places = state.site.dataset === imported ? [farmPlace] : state.site.dataset ? [] : terrain.places;
+    return places.filter(place => words.every(word => [place.name, place.county, place.terms].join(" ").toLowerCase().includes(word)));
+  }
+
+  function renderPlaceResults() {
+    const matches = matchingPlaces();
+    if (!matches.length) {
+      const message = document.createElement("p");
+      message.className = "small muted";
+      message.textContent = state.site.dataset ? "The loaded terrain is for 3805 Transou Rd." : "No bundled match. Try Lewisville, Clemmons, or Yadkinville.";
+      byId("place-results").replaceChildren(message);
+      return;
+    }
+    byId("place-results").replaceChildren(...matches.map(place => {
+      const button = document.createElement("button");
+      const name = document.createElement("strong");
+      const county = document.createElement("small");
+      button.className = "place-result";
+      button.type = "button";
+      button.dataset.place = place.id;
+      button.setAttribute("aria-pressed", String(state.setup?.place?.id === place.id));
+      name.textContent = place.name;
+      county.textContent = place.county;
+      button.append(name, county);
+      button.addEventListener("click", () => choosePlace(place, true));
+      return button;
+    }));
+  }
+
+  function choosePlace(place, focusResult) {
+    if (!state.setup) return;
+    state.loadId++;
+    state.setup.loading = false;
+    state.setup.place = place;
+    state.setup.boundary = place.boundary;
+    state.areaPoints = [];
+    setTool("");
+    resetViewport(place.center);
+    setSetupStatus("");
+    renderSite();
+    renderPlaceResults();
+    renderBoundary();
+    byId("place-description").textContent = place.name + " selected. Review or redraw the study area.";
+    if (focusResult) byId("place-results").querySelector('[data-place="' + place.id + '"]')?.focus();
+  }
+
+  function renderBoundary() {
+    const editing = state.tool === "boundary";
+    byId("import-field-outline").hidden = editing || !window.LandformIO.transform(state.site);
+    byId("field-outline-choice-row").hidden = editing || (state.setup?.importedFields?.length ?? 0) < 2;
+    byId("edit-area").hidden = editing;
+    byId("adjust-area").hidden=editing || !state.setup?.boundary?.length;
+    byId("edit-area").textContent = state.setup?.boundary !== state.site.boundary ? "Redraw boundary" : "Draw boundary";
+    byId("finish-area").hidden = !editing;
+    byId("undo-vertex").hidden = !editing;
+    byId("cancel-area").hidden = !editing;
+    byId("finish-area").disabled = state.areaPoints.length < 3;
+    byId("load-terrain").disabled = editing || Boolean(state.setup?.loading);
+    const draft = state.setup?.boundary;
+    if (!editing && draft?.length) byId("boundary-description").textContent = U.format(terrain.acreage(draft),"acres",1) + " outlined. Edit its corners or draw a new boundary.";
+  }
+
+  function setSetupStatus(message) {
+    byId("setup-status").textContent = message;
+    byId("setup-status").hidden = !message;
+  }
+
+  function closesCleanly(points) {
+    const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    const touches = (a, b, c) => Math.abs(cross(a, b, c)) < 1e-6
+      && c.every((value, axis) => value >= Math.min(a[axis], b[axis]) && value <= Math.max(a[axis], b[axis]));
+    for (let first = 0; first < points.length; first++) {
+      const a = points[first];
+      const b = points[(first + 1) % points.length];
+      for (let second = first + 2; second < points.length; second++) {
+        if (first === 0 && second === points.length - 1) continue;
+        const c = points[second];
+        const d = points[(second + 1) % points.length];
+        const crosses = cross(a, b, c) * cross(a, b, d) < 0 && cross(c, d, a) * cross(c, d, b) < 0;
+        if (crosses || touches(a, b, c) || touches(a, b, d) || touches(c, d, a) || touches(c, d, b)) return false;
+      }
+    }
+    return terrain.acreage(points) >= .03;
+  }
+
+  function finishBoundary() {
+    if (state.areaPoints.length < 3) return;
+    if (!closesCleanly(state.areaPoints)) {
+      setSetupStatus("Draw a larger outline with edges that do not cross. Undo the last corner to continue.");
+      return;
+    }
+    state.setup.boundary = state.areaPoints.slice();
+    state.areaPoints = [];
+    const movedIntoPilot = state.setup.place?.outside && state.setup.boundary.every(([x, y]) => terrain.inside(x, y, terrain.pilotBoundary));
+    if (movedIntoPilot) {
+      state.setup.place = null;
+      byId("place-description").textContent = "Your new outline is inside the Forsyth County pilot.";
+      renderPlaceResults();
+    }
+    setTool("");
+    setSetupStatus("");
+    renderBoundary();
+    byId("edit-area").focus();
+  }
+
+  function cancelBoundary() {
+    state.areaPoints = [];
+    setTool("");
+    setSetupStatus("");
+    renderBoundary();
+    byId("edit-area").focus();
+  }
+
+  function leaveSetup() {
+    state.loadId++;
+    state.setup = null;
+    state.areaPoints = [];
+    setTool("");
+    renderSite();
+    resetViewport();
+    byId("draw-button").focus();
+  }
+
+  function loadTerrain() {
+    const current = state.setup;
+    if (!current || current.loading || state.tool === "boundary") return;
+    const request = ++state.loadId;
+    current.loading = true;
+    setSetupStatus("");
+    renderSite();
+    renderBoundary();
+    window.setTimeout(() => {
+      if (request !== state.loadId) return;
+      current.loading = false;
+      renderSite();
+      renderBoundary();
+      const dataset = state.site.dataset;
+      const coverage = dataset?.coverage ?? terrain.pilotBoundary;
+      const outside = current.place?.outside || current.boundary.some(([x, y]) => dataset
+        ? x < 0 || x > dataset.width || y < 0 || y > dataset.height : !terrain.inside(x, y, coverage));
+      if (outside) {
+        const preserved = state.trace ? " Your selected line and " + graphics.signed(state.grade, "%") + " target are still on the map." : "";
+        const message = dataset ? "Part of this outline falls outside the imported elevation grid. Redraw it within the loaded map."
+          : "This area is outside pilot coverage. Choose a Forsyth County place or redraw inside the pilot boundary.";
+        setSetupStatus(message + preserved);
+        byId("edit-area").focus();
+        return;
+      }
+      const parcelBoundary = current.boundary === dataset?.addressParcel?.[0];
+      const customGrid = dataset?.localImport || dataset?.live;
+      const name = customGrid ? state.site.name : dataset
+        ? farmSite.name : current.place ? current.place.name + " study area" : "My study area";
+      const location = customGrid ? state.site.location : dataset ? farmSite.location : "Forsyth County, North Carolina";
+      state.site = { ...state.site, name, location, boundary: parcelBoundary ? current.boundary.slice(0, -1) : current.boundary, dataset };
+      if (state.start && !terrain.inside(state.start.x, state.start.y, state.site.boundary)) state.start = null;
+      if (state.destination && !terrain.inside(state.destination.x, state.destination.y, state.site.boundary)) state.destination = null;
+      state.isSample = false;
+      state.setup = null;
+      setTool("");
+      renderSite();
+      resetViewport();
+      setMode("plan");
+      computeLine();
+      recomputePlan(true);
+      byId("plan-title").focus();
+      announce("Property plan updated for " + name + ".");
+    }, 30);
+  }
+
+  function exitPreview() {
+    if (preview.hidden) return;
+    preview.hidden = true;
+    workspace.hidden = false;
+    updateViewport();
+  }
+
+  function openPrint() {
+    state.printReturn = document.activeElement;
+    const dataset = state.site.dataset;
+    const sheetMap = byId("sheet-map");
+    const { left, right, top, bottom } = studyBounds();
+    const width = Math.max((right - left) * 1.19, (bottom - top) * 1.19 * 1.92);
+    const height = width / 1.92;
+    const x = (left + right - width) / 2;
+    const y = (top + bottom - height) / 2;
+    const scale = [1000, 500, 250, 100, 50, 25, 10, 5].find(value => value <= width / 4) ?? 5;
+    const trace = activeProfile();
+    sheetMap.setAttribute("viewBox", [x, y, width, height].join(" "));
+    graphics.mountMap(sheetMap, dataset);
+    graphics.mapContours(sheetMap, dataset, state.interval);
+    graphics.mapLayers(sheetMap, mapLayersFor(state.view));
+    graphics.planMarks(sheetMap, state.overlays, layers, state.selectedId, width / 760, false);
+    graphics.mapContents(sheetMap, {
+      boundary: layers.boundary ? state.site.boundary : null,
+      draft: null,
+      draftPoints: [],
+      trace: state.mode === "manual" && layers.manual ? state.trace : null,
+      reference: state.mode === "manual" && layers.manual ? state.reference : null,
+      grade: state.grade,
+      showGap: layers.noData && !dataset,
+      magnification: width / 760,
+      printBounds: { left: x, right: x + width, top: y, bottom: y + height },
+      printScale: scale,
+      dataset
+    }, true);
+    fieldWorkspace?.field.applyMap(sheetMap);
+    landscape?.map(sheetMap, studyDrainage);
+    fieldWorkspace?.renderMap(sheetMap);
+    const report = fieldWorkspace?.getReport();
+    const sheetEngineering = byId("sheet-engineering");
+    sheetEngineering.hidden = !report;
+    sheetEngineering.textContent = report || "";
+    const sheetProfile = byId("sheet-profile");
+    sheetProfile.toggleAttribute("hidden", !trace?.distance);
+    if (trace?.distance) graphics.plot(sheetProfile, trace);
+    const label = state.mode === "manual" ? "Manual trace" :
+      trace ? lineName(trace, state.inspectKind, state.plan[state.inspectKind].indexOf(trace)) : "Property overview";
+    byId("sheet-profile-title").textContent = label + (trace?.distance ? " elevation profile" : "");
+    byId("sheet-title").textContent = state.site.name;
+    byId("sheet-location").textContent = state.site.location + " · " + U.format(terrain.acreage(state.site.boundary),"acres",1);
+    byId("sheet-status").textContent = byId("site-type").textContent;
+    byId("sheet-parcel-legend").hidden = dataset !== imported || !layers.parcels;
+    for (const kind of ["keylines", "guides", "transects"]) {
+      byId("sheet-legend-" + kind).hidden = !layers[kind] || !state.plan[kind].length;
+    }
+    byId("sheet-scenario-legend").hidden = !layers.graded || !state.plan.graded.length;
+    byId("sheet-manual-legend").hidden = !layers.manual || state.mode !== "manual" || !state.trace?.distance;
+    byId("sheet-interval").hidden = !layers.contours;
+    byId("sheet-interval").textContent = U.format(state.interval,"ft",2) + " contours";
+    renderDefinitionList(byId("sheet-quality"), qualityRows(dataset, true).slice(0, 5));
+    renderDefinitionList(byId("sheet-metrics"), [
+      ["Transects", state.plan.transects.length],
+      ["Candidate keylines", state.plan.keylines.length],
+      ["Parallel guides", state.plan.guides.length],
+      ["Scan", planSettings.bearing + "° / " + graphics.feet(state.plan.effectiveSpacing ?? planSettings.spacing)]
+    ]);
+    byId("sheet-checks").textContent = state.plan.keylines.length && layers.keylines
+      ? "Check the marked valley breaks in the field. Verify elevations and running grades along any planned rows."
+      : "Confirm the property outline, local elevations and running grades in the field.";
+    workspace.hidden = true;
+    preview.hidden = false;
+    window.scrollTo(0, 0);
+    byId("back-from-print").focus();
+  }
+
+  byId("view-map").addEventListener("click", () => setView("map"));
+  byId("view-ar").addEventListener("click", () => landscape?.ar());
+  byId("view-terrain").addEventListener("click", () => setView("terrain"));
+  byId("terrain-surface").addEventListener("change", event => {
+    chooseSurface(event.target.value);
+    saveLayers();
+    refreshLayerControls();
+  });
+  canvas.addEventListener("aerialstatuschange", refreshSurfaceLabel);
+  byId("exaggeration").addEventListener("change", updateTerrainView);
+  byId("back-to-plan").addEventListener("click", () => {
+    setTool("");
+    setMode("plan");
+    byId("plan-title").focus();
+  });
+  for (const [id, key] of Object.entries(planFields)) {
+    const input = byId(id);
+    const handle = () => {
+      const value = Number(input.value);
+      if (input.value === "" || !Number.isFinite(value) || !input.validity.valid) return;
+      if (planSettings[key] === value) return;
+      planSettings[key] = value;
+      if (key === "bearing") planBearingLabel();
+      schedulePlan();
+    };
+    input.addEventListener("input", handle);
+    input.addEventListener("change", handle);
+    if (key === "grade") input.addEventListener("blur", () => {
+      if (!input.validity.valid || input.value === "") input.value = planSettings.grade;
+    });
+  }
+  byId("plan-interval").addEventListener("change", event => {
+    state.interval = Number(event.target.value);
+    refreshLayerControls();
+  });
+  document.querySelectorAll("[data-line-kind]").forEach(button => button.addEventListener("click", () => {
+    const kind = button.dataset.lineKind;
+    selectPlanLine(kind, state.plan[kind][0]?.id ?? "");
+  }));
+  inspectSelect.addEventListener("change", () => selectPlanLine(state.inspectKind, inspectSelect.value));
+
+  byId("plan-line-action").addEventListener("click", () => {
+    const line = inspectedLine();
+    const keypoint = selectedKeypoint(line);
+    if (!keypoint) {
+      const scenario = byId("plan-grade");
+      if (!scenario.disabled) { scenario.focus(); scenario.select(); }
+      return;
+    }
+    setTool("");
+    state.start = {x:keypoint.x, y:keypoint.y};
+    state.destination = null;
+    state.direction = "both";
+    setMode("manual");
+    if (state.inspectKind === "graded") state.gradePreference = line.targetGrade;
+    setLineType(state.inspectKind === "graded" ? "graded" : "level");
+    setProfileCollapsed(false);
+    byId("editor-title").focus();
+    announce("Manual trace starts at the selected candidate keypoint.");
+  });
+  byId("edit-target-grade").addEventListener("click", () => {
+    setLineType("graded");
+    gradeNumber.focus();
+    gradeNumber.select();
+  });
+
+  byId("sample-button").addEventListener("click", openSample);
+  byId("farm-button").addEventListener("click", openFarm);
+  byId("custom-button").addEventListener("click", openSetup);
+  byId("draw-button").addEventListener("click", () => beginLine());
+  byId("empty-draw").addEventListener("click", () => beginLine());
+  byId("move-start").addEventListener("click", () => beginLine(true));
+  byId("try-grade").addEventListener("click", () => {
+    if (state.lineType === "level") setLineType("graded");
+    gradeRange.focus();
+  });
+  byId("profile-toggle").addEventListener("click", () => setProfileCollapsed(!state.profileCollapsed));
+  byId("print-button").addEventListener("click", openPrint);
+  byId("back-from-print").addEventListener("click", () => {
+    exitPreview();
+    state.printReturn?.focus();
+  });
+  byId("send-print").addEventListener("click", () => window.print());
+
+  lineTypeInputs.forEach(input => input.addEventListener("change", () => setLineType(input.value)));
+  directionSelect.addEventListener("change", () => {
+    if (state.tool === "destination") setTool("");
+    state.direction = directionSelect.value;
+    computeLine();
+  });
+  traceBearing.addEventListener("input", () => {
+    if (!Number.isInteger(traceBearing.valueAsNumber) || !traceBearing.validity.valid) return;
+    state.bearing = traceBearing.valueAsNumber;
+    computeLine();
+  });
+  traceBearing.addEventListener("blur", () => { traceBearing.value = state.bearing; });
+  destinationButton.addEventListener("click", beginDestination);
+  gradeRange.addEventListener("input", () => applyGrade(gradeRange.valueAsNumber));
+  gradeNumber.addEventListener("input", () => {
+    const value = gradeNumber.valueAsNumber;
+    if (Number.isFinite(value) && value >= -3 && value <= 3) applyGrade(value);
+  });
+  gradeNumber.addEventListener("blur", () => {
+    applyGrade(gradeNumber.valueAsNumber);
+    gradeNumber.value = state.grade.toFixed(1);
+  });
+  gradeNumber.addEventListener("keydown", event => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      gradeNumber.blur();
+    }
+  });
+
+  const layersButton = byId("layers-button");
+  const layersPanel = byId("layers-panel");
+  function showLayers(show) {
+    layersPanel.hidden = !show;
+    layersButton.setAttribute("aria-expanded", String(show));
+  }
+  layersButton.addEventListener("click", () => showLayers(layersPanel.hidden));
+  document.addEventListener("click", event => {
+    if (!layersPanel.hidden && !event.target.closest(".layers-wrap")) showLayers(false);
+  });
+  for (const name of Object.keys(layers)) {
+    const control = byId("layer-" + name);
+    control.addEventListener("change", () => {
+      if (name === "aerial" || name === "hillshade") {
+        chooseSurface(control.checked ? (name === "aerial" ? "aerial" : "relief") : "none");
+      } else {
+        layers[name] = control.checked;
+        if (planBeforeLandscape && name in planColors) planBeforeLandscape[name] = control.checked;
+        if (name === "design") fieldWorkspace.setDesignVisible(control.checked);
+      }
+      saveLayers();
+      refreshLayerControls();
+      updateMap();
+    });
+  }
+
+  byId("hide-all-layers").addEventListener("click", () => {
+    planBeforeLandscape = null;
+    for (const name of Object.keys(layers)) {
+      layers[name] = false;
+      byId("layer-" + name).checked = false;
+    }
+    chooseSurface("none");
+    fieldWorkspace.setDesignVisible(false);
+    fieldWorkspace.field.hideOverlays();
+    landscape?.config(false);
+    saveLayers();
+    refreshLayerControls();
+    updateMap();
+    announce("All map layers hidden.");
+  });
+
+  const dialog = byId("keyline-dialog");
+  byId("keyline-button").addEventListener("click", () => {
+    dialog.showModal();
+    byId("close-keyline").focus();
+  });
+  byId("close-keyline").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => byId("keyline-button").focus());
+  byId("gap-example").addEventListener("click", () => {
+    const { x, y, rx } = terrain.gap;
+    const options = [72, 54, 38, 22, 10].flatMap(offset =>
+      [-35, -12, 0, 15].map(vertical => ({ x: x - rx - offset, y: y + vertical }))
+    );
+    const candidate = options.find(point =>
+      terrain.inside(point.x, point.y, state.site.boundary) &&
+      terrain.trace(point, -.5, 1, state.site.boundary).stop === "gap"
+    );
+    if (!candidate) return;
+    setView("map");
+    setMode("manual");
+    state.start = candidate;
+    state.lineType = "graded";
+    state.grade = -.5;
+    state.gradePreference = -.5;
+    state.direction = "bearing";
+    state.bearing = 90;
+    state.destination = null;
+    setTool("");
+    computeLine();
+    setProfileCollapsed(false);
+    const stop = state.trace.events.find(event => event.type === "stop");
+    if (stop) inspect(stop.point.distance, true);
+  });
+
+  scrubber.addEventListener("input", () => inspect(scrubber.valueAsNumber));
+  const scrubAtPointer = event => {
+    const trace = activeProfile();
+    if (!trace?.distance || !profile.landformPlot) return;
+    const point = mapPointFromEvent(profile, event);
+    const { left, right } = profile.landformPlot;
+    if (point) inspect(trace.distance * terrain.clamp((point.x - left) / (right - left), 0, 1));
+  };
+  profile.addEventListener("pointermove", event => {
+    if (event.pointerType !== "touch") scrubAtPointer(event);
+  });
+  profile.addEventListener("pointerdown", scrubAtPointer);
+
+  byId("zoom-in").addEventListener("click", () => {
+    if (state.view === "terrain") return terrainView.zoom(1.32);
+    state.zoom = Math.min(12, state.zoom * 1.32);
+    updateViewport();
+  });
+  byId("zoom-out").addEventListener("click", () => {
+    if (state.view === "terrain") return terrainView.zoom(1 / 1.32);
+    state.zoom = Math.max(.8, state.zoom / 1.32);
+    updateViewport();
+  });
+  byId("fit-map").addEventListener("click", () => {
+    if (state.view === "terrain") terrainView.reset();
+    else resetViewport(state.setup?.place?.center);
+  });
+  function setMapCenter(x, y) {
+    const dataset = state.site.dataset;
+    state.center = [terrain.clamp(x, dataset ? 0 : 140, dataset?.width ?? 1060),
+      terrain.clamp(y, dataset ? 0 : 120, dataset?.height ?? 600)];
+    updateViewport();
+  }
+
+  function defaultKeyboardPoint() {
+    if (state.tool === "destination" && state.start) return state.destination ?? state.start;
+    if (state.tool === "move" && state.start) return state.start;
+    if (!state.site.dataset) return { x: 390, y: 375 };
+    const bounds = studyBounds();
+    return { x: (bounds.left + bounds.right) / 2, y: (bounds.top + bounds.bottom) / 2 };
+  }
+
+  const pointers = new Map();
+  let pan = null, pinch = null, gestureMoved = false;
+
+  function zoomAt(zoom, world, clientX, clientY) {
+    const rect = map.getBoundingClientRect();
+    if (!world || !rect.width) return;
+    const next = terrain.clamp(zoom, .8, 12);
+    const scale = map.viewBox.baseVal.width / rect.width * state.zoom / next;
+    state.zoom = next;
+    setMapCenter(world.x - (clientX - rect.left - rect.width / 2) * scale,
+                 world.y - (clientY - rect.top - rect.height / 2) * scale);
+  }
+
+  map.addEventListener("wheel", event => {
+    event.preventDefault();
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? map.clientHeight : 1;
+    zoomAt(state.zoom * Math.exp(-event.deltaY * unit * .002),
+      mapPointFromEvent(map, event), event.clientX, event.clientY);
+  }, { passive: false });
+
+  function touchPair() {
+    const [a,b] = pointers.values();
+    return {clientX:(a.x+b.x)/2, clientY:(a.y+b.y)/2, distance:Math.hypot(a.x-b.x,a.y-b.y)};
+  }
+  map.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
+    if (!pointers.size) gestureMoved = false;
+    pointers.set(event.pointerId, {x:event.clientX, y:event.clientY});
+    if (pointers.size === 2) {
+      const pair = touchPair();
+      pinch = {anchor:mapPointFromEvent(map,pair), zoom:state.zoom, distance:Math.max(1,pair.distance)};
+      pan = null;
+      gestureMoved = true;
+    } else if (pointers.size === 1) {
+      pan = {x:event.clientX, y:event.clientY, center:[...state.center], id:event.pointerId};
+    }
+  });
+  map.addEventListener("pointermove", event => {
+    if (!pointers.has(event.pointerId)) return;
+    pointers.set(event.pointerId, {x:event.clientX, y:event.clientY});
+    if (pinch && pointers.size >= 2) {
+      const pair = touchPair();
+      zoomAt(pinch.zoom * pair.distance / pinch.distance, pinch.anchor, pair.clientX, pair.clientY);
+    } else if (pan && event.pointerId === pan.id) {
+      const dx=event.clientX-pan.x, dy=event.clientY-pan.y;
+      if (!gestureMoved && Math.hypot(dx,dy)<4) return;
+      gestureMoved = true;
+      map.setPointerCapture(event.pointerId);
+      const scale=map.viewBox.baseVal.width / map.getBoundingClientRect().width;
+      setMapCenter(pan.center[0]-dx*scale,pan.center[1]-dy*scale);
+    }
+  });
+  function releasePointer(event) {
+    pointers.delete(event.pointerId);
+    if (pointers.size < 2) pinch = null;
+    if (pan?.id === event.pointerId) pan = null;
+  }
+  // Mouse releases outside the SVG also end a pending click or drag.
+  window.addEventListener("pointerup", releasePointer);
+  window.addEventListener("pointercancel", releasePointer);
+  map.addEventListener("click", event => {
+    if (gestureMoved) return;
+    if (state.tool) {
+      const point = mapPointFromEvent(map, event);
+      if (point) choosePoint(point);
+      return;
+    }
+    if (!state.setup && landscape?.active()) {
+      const p = mapPointFromEvent(map, event);
+      if (p) landscape.pick(p.x, p.y);
+      return;
+    }
+    if (state.setup || state.mode !== "plan") return;
+    const hitId = event.target.closest("[data-plan-line]")?.dataset.planLine;
+    if (!hitId) return;
+    const kind = Object.keys(planKinds).find(key => state.plan[key].some(line => line.id === hitId));
+    if (kind) {
+      selectPlanLine(kind, hitId);
+      setProfileCollapsed(false);
+    }
+  });
+  map.addEventListener("keydown", event => {
+    const offsets = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    const delta = offsets[event.key];
+    if (delta) {
+      event.preventDefault();
+      const step = (event.shiftKey ? 65 : 18) * Math.max(1, state.magnification);
+      if (state.tool) {
+        const current = state.keyboardCursor ?? defaultKeyboardPoint();
+        state.keyboardCursor = {
+          x: terrain.clamp(current.x + step * delta[0], 0, state.site.dataset?.width ?? terrain.width),
+          y: terrain.clamp(current.y + step * delta[1], 0, state.site.dataset?.height ?? terrain.height)
+        };
+        updateMap();
+      } else {
+        setMapCenter(state.center[0] + step * delta[0], state.center[1] + step * delta[1]);
+      }
+    } else if (event.key === "Enter" && state.tool) {
+      event.preventDefault();
+      choosePoint(state.keyboardCursor ?? defaultKeyboardPoint());
+    }
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
+    if (!layersPanel.hidden) {
+      event.preventDefault();
+      showLayers(false);
+      layersButton.focus({preventScroll:true});
+      return;
+    }
+    if (!state.tool || document.querySelector("#atlas-property-menu[open], .atlas-legend[open]")) return;
+    event.preventDefault();
+    if (state.tool === "boundary") cancelBoundary();
+    else if (state.tool === "field") fieldWorkspace.cancelDraw(true);
+    else {
+      const cancelButton = state.tool === "destination" ? destinationButton : byId("draw-button");
+      setTool("");
+      cancelButton.focus({preventScroll:true});
+    }
+  });
+
+  byId("place-search").addEventListener("input", renderPlaceResults);
+  byId("place-search").addEventListener("keydown", event => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      const [place] = matchingPlaces();
+      if (place) choosePlace(place, true);
+    }
+  });
+  function startBoundaryEdit(existing) {
+    if (state.setup.loading) {
+      state.loadId++;
+      state.setup.loading = false;
+      renderSite();
+    }
+    state.areaPoints = existing ? state.setup.boundary.map(p=>p.slice()) : [];
+    if(existing && state.areaPoints.length>1 && state.areaPoints[0].every((v,i)=>v===state.areaPoints.at(-1)[i])) state.areaPoints.pop();
+    setSetupStatus("");
+    setTool("boundary");
+    byId("boundary-description").textContent = "Drag a corner or focus it and use the arrow keys. Select the map to add a corner.";
+    renderBoundary();
+    if(existing)boundaryVertices.focusFirst();else map.focus();
+  }
+  byId("edit-area").addEventListener("click",()=>startBoundaryEdit(false));
+  byId("adjust-area").addEventListener("click",()=>startBoundaryEdit(true));
+  byId("undo-vertex").addEventListener("click", () => {
+    state.areaPoints.pop();
+    byId("boundary-description").textContent = state.areaPoints.length + (state.areaPoints.length === 1 ? " corner" : " corners") + " placed.";
+    renderBoundary();
+    updateMap();
+  });
+  byId("cancel-area").addEventListener("click", cancelBoundary);
+  byId("finish-area").addEventListener("click", finishBoundary);
+  byId("back-to-editor").addEventListener("click", leaveSetup);
+  byId("load-terrain").addEventListener("click", loadTerrain);
+  const fieldFile = byId("field-outline-file");
+  const fieldChoice = byId("field-outline-choice");
+  byId("import-field-outline").onclick = () => {fieldFile.value = ""; fieldFile.click();};
+  function applyFieldOutline() {
+    const selected = state.setup?.importedFields?.[Number(fieldChoice.value)];
+    if (!selected) return;
+    try {
+      const geographic = window.LandformExplorer.readGeoJSON(JSON.stringify(selected));
+      const transform = window.LandformIO.transform(state.site);
+      const outline = geographic.map(p => transform.toLocal(...p));
+      const {width,height} = state.site.dataset;
+      if (outline.some(([x,y]) => !(x >= 0 && y >= 0 && x <= width && y <= height))) {
+        throw Error("This outline extends beyond the loaded terrain. Use Explore properties to load its location.");
+      }
+      state.setup.boundary = outline; state.setup.place = null; state.areaPoints = [];
+      setTool(""); renderBoundary(); updateMap();
+      setSetupStatus("Outline ready. Select Load terrain to apply it.");
+    } catch(error) {setSetupStatus(error.message);}
+  }
+  fieldChoice.onchange = applyFieldOutline;
+  fieldFile.onchange = async () => {
+    const setup = state.setup, file = fieldFile.files[0];
+    if (!setup || !file) return;
+    const version = setup.fileVersion = (setup.fileVersion ?? 0) + 1;
+    try {
+      const features = await window.LandformIO.read(file);
+      if (setup !== state.setup || setup.fileVersion !== version) return;
+      const fields = features.filter(f => f.geometry?.type === "Polygon");
+      if (!fields.length || fields.length > 400) throw Error("Choose a file containing 1 to 400 polygon fields.");
+      setup.importedFields = fields;
+      fieldChoice.replaceChildren(...fields.map((f,i) => new Option(String(f.properties?.name || f.properties?.FIELD_NAME || "Field " + (i+1)),String(i))));
+      renderBoundary(); applyFieldOutline();
+    } catch(error) {if (setup === state.setup) setSetupStatus(error.message);}
+  };
+  byId("address-parcel").addEventListener("click", () => {
+    if (!state.setup || state.site.dataset !== imported) return;
+    if (state.tool === "boundary") cancelBoundary();
+    state.setup.place = null;
+    state.setup.boundary = imported.addressParcel[0];
+    loadTerrain();
+  });
+
+  const lastFieldKey = "landform-last-atlas-view";
+  let restoreController, liveSelection;
+  function saveViewport() {
+    if (offline || restoreController || state.setup) return;
+    const kind = state.site.dataset?.live ? "live" : state.site.dataset === imported ? "farm" : state.isSample ? "sample" : null;
+    try {
+      if (!kind) { localStorage.removeItem(lastFieldKey); return; }
+      localStorage.setItem(lastFieldKey, JSON.stringify({kind, input:kind === "live" ? liveSelection : null,
+        boundary:state.site.boundary, name:state.site.name, location:state.site.location,
+        zoom:state.zoom, center:state.center}));
+    } catch {}
+  }
+  window.addEventListener("pagehide",saveViewport);
+  function cancelRestore() { restoreController?.abort(); }
+  for (const type of ["pointerdown","keydown","wheel"]) document.addEventListener(type,cancelRestore,{capture:true,passive:true});
+  const explorerButton = byId("explorer-button");
+  if (!window.LandformExplorer) explorerButton.disabled = true;
+  async function loadExplorerField(input, restoring = false) {
+      if (window.location.protocol === "file:") {
+        throw new Error("Live property terrain needs the hosted or local Worker preview. Bundled terrain and file imports work offline.");
+      }
+      const { loadLiveProperty } = await import("./live-terrain.mjs");
+      const site = await loadLiveProperty(input);
+      if (input.signal?.aborted) {
+        if (site.dataset.aerial?.startsWith("blob:")) URL.revokeObjectURL(site.dataset.aerial);
+        input.signal.throwIfAborted();
+      }
+      if (state.site.dataset === imported) {
+        const { site: originalSite, start, grade, gradePreference, lineType, direction, bearing, destination } = state;
+        farmSession = { site: originalSite, start, grade, gradePreference, lineType, direction, bearing, destination };
+      }
+      exitPreview();
+      cancelAnimationFrame(planFrame);
+      state.loadId++;
+      Object.assign(state, {
+        site, isSample: false, start: null, grade: 0, gradePreference: -.5, lineType: "level",
+        direction: "both", bearing: 90, destination: null, trace: null, reference: null, setup: null, areaPoints: [], plotPoint: null
+      });
+      liveSelection = {lat:input.lat,lon:input.lon,name:input.name,boundary:input.boundary};
+      U.useDefault(!site.dataset.source?.link?.includes("usgs.gov"));
+      setView("map");
+      setTool("");
+      setMode("plan");
+      renderSite();
+      resetViewport();
+      recomputePlan(true);
+      announce("Study area loaded for " + site.name + ".");
+      if (!restoring && input.landscape) landscape?.open(input.groundwater ? "groundwater" : "land");
+      else if (!restoring) window.setTimeout(() => byId("plan-title").focus(), 0);
+    }
+  const explorer = window.LandformExplorer?.create({
+    button: explorerButton,
+    initialLocation: { lat: 36.16849, lon: -80.36104, name: "Pfafftown, North Carolina" },
+    onLoad: loadExplorerField
+  });
+  async function restoreViewport() {
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem(lastFieldKey)); } catch {}
+    if (!saved || !["live","farm","sample"].includes(saved.kind)) return;
+    const controller = new AbortController();
+    restoreController = controller;
+    try {
+      if (saved.kind === "live") {
+        if (!saved.input) return;
+        await loadExplorerField({...saved.input,signal:controller.signal},true);
+      } else if (saved.kind === "sample" && !state.isSample) openSample();
+      if (controller.signal.aborted) return;
+      const polygon = saved.boundary;
+      if (polygon?.length >= 3 && polygon.length <= 500 && polygon.every(p=>Array.isArray(p) && p.length===2 && p.every(Number.isFinite))
+          && JSON.stringify(polygon) !== JSON.stringify(state.site.boundary)) {
+        state.site = {...state.site,boundary:polygon,name:saved.name || state.site.name,location:saved.location || state.site.location};
+        renderSite(); recomputePlan(true);
+      }
+      if (Array.isArray(saved.center) && saved.center.length === 2 && saved.center.every(Number.isFinite) && Number.isFinite(saved.zoom)) {
+        state.zoom = terrain.clamp(saved.zoom,.8,12); setMapCenter(...saved.center); updateViewport();
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) announce("Could not reload the last field. Open Explore to retry.");
+    } finally { restoreController = null; }
+  }
+
+  const importer = byId("import-dialog");
+  const demFile = byId("dem-file");
+  const importStatus = byId("import-status");
+  const submitImport = byId("submit-import");
+  byId("import-button").addEventListener("click", () => {
+    importStatus.hidden = true;
+    importer.showModal();
+  });
+  byId("close-import").addEventListener("click", () => importer.close());
+  byId("import-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    const file = demFile.files[0];
+    const importerAPI = window.LandformDEM;
+    if (!file || submitImport.disabled) return;
+    submitImport.disabled = true;
+    importStatus.hidden = false;
+    importStatus.textContent = "Reading elevation grid…";
+    try {
+      if (file.size > importerAPI.sizeLimit) throw new Error("Use an elevation grid under 20 MB.");
+      const text = await file.text();
+      if (!importer.open) return;
+      const dataset = importerAPI.parse(text, {
+        horizontal: byId("dem-horizontal").value,
+        vertical: byId("dem-vertical").value,
+        crs: byId("dem-crs").value,
+        datum: byId("dem-datum").value,
+        name: file.name
+      });
+      if (state.site.dataset === imported) {
+        const { site, start, grade, gradePreference, lineType, direction, bearing, destination } = state;
+        farmSession = { site, start, grade, gradePreference, lineType, direction, bearing, destination };
+      }
+      state.loadId++;
+      state.site = {
+        name: file.name.replace(/\.[^.]+$/, ""),
+        location: dataset.crs ? "Imported grid · " + dataset.crs : "Imported elevation grid",
+        dataset, boundary: dataset.studyArea
+      };
+      state.start = null;
+      state.grade = 0;
+      state.gradePreference = -.5;
+      state.lineType = "level";
+      state.direction = "both";
+      state.bearing = 90;
+      state.destination = null;
+      state.isSample = false;
+      state.setup = null;
+      state.areaPoints = [];
+      setTool("");
+      setMode("plan");
+      importer.close();
+      event.target.reset();
+      renderSite();
+      resetViewport();
+      computeLine();
+      recomputePlan(true);
+      byId("plan-title").focus();
+      announce("Elevation grid loaded. Change study area to refine the outline.");
+    } catch (error) {
+      importStatus.textContent = error.message;
+    } finally {
+      submitImport.disabled = false;
+    }
+  });
+
+  for (const name of Object.keys(layers)) byId("layer-" + name).checked = layers[name];
+  boundaryVertices = window.LandformFieldVertices.attach(map,{
+    label:"boundary corner",getPoints:()=>state.tool==="boundary"?state.areaPoints:[],
+    onMove:(i,p,commit)=>{
+      const d=state.site.dataset;
+      if(p[0]<0 || p[1]<0 || p[0]>(d?.width??terrain.width) || p[1]>(d?.height??terrain.height)) {
+        if(commit)setSetupStatus("Choose a point inside the terrain coverage.");return;
+      }
+      state.areaPoints[i]=p;setSetupStatus("");updateMap();
+      if(commit)announce("Boundary corner "+(i+1)+" moved.");
+    }
+  });
+  flowControl = window.LandformLandscape?.mountFlow(updateTerrainView);
+  fieldWorkspace = window.LandformFieldWorkspace.mount({map,designVisible: layers.design,
+    onDesignVisibility: visible => {
+      layers.design = visible;
+      byId("layer-design").checked = visible;
+      saveLayers();
+    },camera:terrainView,root:byId("field-tools"),getSite:()=>state.site,
+    showMap:()=>setView("map"),show3D:()=>setView("terrain"),update3D:updateTerrainView,
+    onPickMode:active=>setTool(active?"field":"")});
+  landscape = window.LandformLandscape?.mount({
+    root: byId("landscape-tools"), units: U, ground: terrain.ground, core: window.LandformFieldCore,
+    transform: window.LandformIO.transform, bundled: imported, redraw: updateMap,
+    regenerate: () => recomputePlan(true), draw: fieldWorkspace.draw,
+    arInputs: () => ({
+      contours: terrain.contourData(state.site.dataset, state.interval).lines, interval: state.interval,
+      trace: state.mode === "manual" ? state.trace : null, design: fieldWorkspace.getRoutes(false),
+      selected: state.mode === "manual" ? "manual" : state.selectedId, inGap: terrain.inGap,
+      designSurface: fieldWorkspace.field.getSurface()
+    }),
+    restorePlan: restorePlanLayers,
+    exploreWell: at => explorer?.openWell(at),
+    preset(showLines, scene) {
+      if (state.setup) return;
+      setTool("");
+      if (hasAerial()) chooseSurface("aerial");
+      planBeforeLandscape ??= Object.fromEntries(Object.keys(planColors).map(key => [key, layers[key]]));
+      for (const key of Object.keys(planColors)) {
+        layers[key] = showLines && key !== "transects";
+        byId("layer-" + key).checked = layers[key];
+      }
+      if (scene) setView("terrain");
+      else if (showLines) setView("map");
+      refreshLayerControls();
+    },
+    focus(point) {
+      if (state.view === "terrain") terrainView?.focusAt?.(point);
+      else { setMapCenter(...point); updateViewport(); }
+    }
+  });
+  byId("atlas-units").onchange = e => U.setMetric(e.target.value === "metric");
+  U.subscribe(() => {
+    renderSite();
+    if (state.plan) recomputePlan();
+    renderEditor();
+    renderProfile();
+    updateViewport();
+    if (!preview.hidden) openPrint();
+  });
+  planBearingLabel();
+  setProfileCollapsed(true);
+  renderSite();
+  computeLine();
+  recomputePlan(true);
+  resetViewport();
+  // A dock can resize the atlas without resizing the browser window.
+  const mapResize = new ResizeObserver(() => {
+    if (state.view === "map" && !workspace.hidden) updateViewport();
+  });
+  mapResize.observe(mapStage);
+  mobile.addEventListener("change", renderProfile);
+  if (!offline && location.hash === "#ar" && landscape) {
+    document.addEventListener("DOMContentLoaded", () => landscape.ar(), { once: true });
+  } else if (!offline && ["#online", "#water", "#subsurface", "#atlas", "#groundwater"].includes(location.hash) && landscape) {
+    // The deferred atlas shell binds the dock tabs after this script.
+    document.addEventListener("DOMContentLoaded", () => {
+      setView("terrain");
+      landscape.open(location.hash.slice(1));
+    }, { once: true });
+  } else if (!offline) void restoreViewport();
+})();

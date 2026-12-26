@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Landform data sources | Landform Planner</title>
+  <link rel="stylesheet" href="../study.css">
+</head>
+<body>
+<main>
+<div id="landform-source-collection">
+  <style>
+    #landform-source-collection{container-type:inline-size;display:grid;gap:14px}
+    #landform-source-collection .lf-header{display:grid;gap:4px;padding-inline-end:72px}
+    #landform-source-collection .lf-topic{display:grid;gap:10px}
+    #landform-source-collection .lf-topic[hidden]{display:none}
+    #landform-source-collection .lf-source{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:8px 18px;border-top:1px solid var(--border);padding-top:10px;align-items:start;overflow-wrap:anywhere}
+    #landform-source-collection .lf-meta{display:grid;gap:3px;justify-items:start}
+    #landform-source-collection .lf-idea{display:grid;gap:4px}
+    #landform-source-collection summary{font-size:var(--font-size-sm,12px);font-weight:500}
+    #landform-source-collection .lf-limit{display:grid;gap:5px;margin-top:4px}
+    @container(max-width:490px){#landform-source-collection .lf-source{grid-template-columns:minmax(0,1fr);gap:6px}}
+    @media(pointer:coarse){#landform-source-collection summary,#landform-source-collection .lf-meta a{min-height:44px;align-content:center}}
+  </style>
+  <div class="lf-header">
+    <h1>Landform data sources</h1>
+    <div class="text-small text-muted">42 sources · 7 topics · December 2026</div>
+  </div>
+  <div class="viz-controls">
+    <label class="form-label">Topic
+      <select class="form-select" id="lf-source-topic">
+        <option value="0">Water</option>
+        <option value="1">Agriculture</option>
+        <option value="2">Geography</option>
+        <option value="3">Environment</option>
+        <option value="4">Flora</option>
+        <option value="5">Fauna</option>
+        <option value="6">Conservation</option>
+      </select>
+    </label>
+  </div>
+  <div id="lf-source-heading" aria-live="polite"><h3>Where does runoff go?</h3></div>
+  <div class="lf-topic" data-question="Where does runoff go?" data-label="Water">
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://www.usgs.gov/3d-hydrography-program/access-3dhp-data-products" target="_blank" rel="noopener noreferrer">USGS 3D Hydrography</a>
+        <span class="text-small text-muted">US · lines and polygons</span>
+      </div>
+      <div class="lf-idea">
+        <div>Match modeled runoff exits to mapped channels and follow water downstream.</div>
+        <details data-id="s">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for USGS 3D Hydrography</span></summary>
+          <div class="lf-limit text-small"><div>A connector across a pond is a routing link. Check local survey coverage.</div><div>3DHP web services or download. Retain feature type, direction, date and source.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://www.fws.gov/program/national-wetlands-inventory/data-download" target="_blank" rel="noopener noreferrer">National Wetlands Inventory</a>
+        <span class="text-small text-muted">US · habitat polygons</span>
+      </div>
+      <div class="lf-idea">
+        <div>Trace ponds and wetland types. Flag line crossings and potential wet buffers.</div>
+        <details data-id="nwi">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for National Wetlands Inventory</span></summary>
+          <div class="lf-limit text-small"><div>Mapping can miss small wetlands. Boundaries need field review.</div><div>USFWS map service or GIS download. Decode class and water regime. Retain source imagery date.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://services.nconemap.gov/secure/rest/services/NC1Map_Hydrography/MapServer/1" target="_blank" rel="noopener noreferrer">NC OneMap major streams</a>
+        <span class="text-small text-muted">North Carolina · lines</span>
+      </div>
+      <div class="lf-idea">
+        <div>Add named watercourses and basin context to a drainage plan.</div>
+        <details data-id="hydro">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for NC OneMap major streams</span></summary>
+          <div class="lf-limit text-small"><div>A small channel may be absent from this major-stream layer.</div><div>NC OneMap ArcGIS REST layer 1. Query only intersecting features and retain the layer scope.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://www.usgs.gov/data/database-stream-crossings-united-states" target="_blank" rel="noopener noreferrer">USGS stream crossings</a>
+        <span class="text-small text-muted">US · inferred points</span>
+      </div>
+      <div class="lf-idea">
+        <div>Send a field crew to check where a road may intercept a drainage path.</div>
+        <details data-id="tm">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for USGS stream crossings</span></summary>
+          <div class="lf-limit text-small"><div>A mapped crossing does not establish a culvert, its invert or its capacity.</div><div>Download the national crossing dataset. Match to road and flow geometry, then attach site photos.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://global-surface-water.appspot.com/download" target="_blank" rel="noopener noreferrer">JRC Global Surface Water</a>
+        <span class="text-small text-muted">Global · 30 m history</span>
+      </div>
+      <div class="lf-idea">
+        <div>Compare persistent and seasonal surface water with proposed pond sites.</div>
+        <details data-id="water">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for JRC Global Surface Water</span></summary>
+          <div class="lf-limit text-small"><div>Tiny pools and water under trees can be missed. Check valid observation counts.</div><div>Download occurrence, seasonality and change rasters. Keep the collection version with results.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://forum.earthdata.nasa.gov/viewtopic.php?t=6116" target="_blank" rel="noopener noreferrer">NASA OPERA DSWx-S1</a>
+        <span class="text-small text-muted">Near-global · 30 m radar</span>
+      </div>
+      <div class="lf-idea">
+        <div>Check larger inundation events through clouds after storms.</div>
+        <details data-id="srt">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for NASA OPERA DSWx-S1</span></summary>
+          <div class="lf-limit text-small"><div>Designed for open water larger than 3 ha and wider than 200 m. Poor fit for small ponds.</div><div>NASA Earthdata radar product. Retain acquisition time and quality masks. Compare before and after a storm.</div></div>
+        </details>
+      </div>
+    </div>
+  </div>
+  <div class="lf-topic" data-question="How has each field been used?" data-label="Agriculture" hidden>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://www.nass.usda.gov/Research_and_Science/Crop-Sequence-Boundaries/index.php" target="_blank" rel="noopener noreferrer">USDA Crop Sequence Boundaries</a>
+        <span class="text-small text-muted">Contiguous US · field polygons</span>
+      </div>
+      <div class="lf-idea">
+        <div>Suggest working fields and show eight-year rotation histories.</div>
+        <details data-id="csb">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for USDA Crop Sequence Boundaries</span></summary>
+          <div class="lf-limit text-small"><div>Estimated field edges can split or combine actual fields.</div><div>USDA geodatabase. Start with 2018–2025. Clip and simplify server-side, then let the farmer correct edges.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://www.nass.usda.gov/Research_and_Science/Cropland/sarsfaqs2.php" target="_blank" rel="noopener noreferrer">USDA Cropland Data Layer</a>
+        <span class="text-small text-muted">Contiguous US · 10 m in 2025</span>
+      </div>
+      <div class="lf-idea">
+        <div>Show the share of each crop by year inside a chosen field.</div>
+        <details data-id="cdl">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for USDA Cropland Data Layer</span></summary>
+          <div class="lf-limit text-small"><div>A pixel is a crop classification. Earlier releases can have different resolution.</div><div>Annual raster downloads. Keep crop codes and confidence where provided. CSB shares source data with CDL.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://hls.gsfc.nasa.gov/hls-data/" target="_blank" rel="noopener noreferrer">NASA HLS vegetation indices</a>
+        <span class="text-small text-muted">Global land · 30 m time series</span>
+      </div>
+      <div class="lf-idea">
+        <div>Compare green-up, dry-down and harvest timing with the same weeks in past years.</div>
+        <details data-id="hls2">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for NASA HLS vegetation indices</span></summary>
+          <div class="lf-limit text-small"><div>Clouds and mixed pixels matter. Stress has many possible causes.</div><div>Earthdata imagery and quality bands. Use cloud-screened NDVI and NDMI, field medians and clear-pixel counts.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://rangelands.app/products/" target="_blank" rel="noopener noreferrer">Rangeland Analysis Platform</a>
+        <span class="text-small text-muted">US rangelands · 16-day production</span>
+      </div>
+      <div class="lf-idea">
+        <div>Compare grass and forb growth with previous grazing seasons.</div>
+        <details data-id="rap">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for Rangeland Analysis Platform</span></summary>
+          <div class="lf-limit text-small"><div>Modeled production differs from edible forage remaining. Check local coverage.</div><div>RAP production layers and downloads. Use rangeland masks. Pair with pasture cuts and grazing history.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://etdata.org/faqs/" target="_blank" rel="noopener noreferrer">OpenET</a>
+        <span class="text-small text-muted">Western US focus · 30 m</span>
+      </div>
+      <div class="lf-idea">
+        <div>Compare estimated evapotranspiration across fields over a season.</div>
+        <details data-id="et">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for OpenET</span></summary>
+          <div class="lf-limit text-small"><div>Check coverage first. Do not assume coverage in North Carolina or equate ET with pumped water.</div><div>API or map export. Verify the footprint of the selected product and access tier before integration.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://esa-worldcereal.org/en/products/global-maps" target="_blank" rel="noopener noreferrer">ESA WorldCereal</a>
+        <span class="text-small text-muted">Global · 10 m, 2021 baseline</span>
+      </div>
+      <div class="lf-idea">
+        <div>Find temporary crops and seasonal irrigation signals outside the US.</div>
+        <details data-id="wc">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for ESA WorldCereal</span></summary>
+          <div class="lf-limit text-small"><div>A specific season in 2021 cannot establish current irrigation.</div><div>Global map downloads. Keep season, region and confidence layers separate.</div></div>
+        </details>
+      </div>
+    </div>
+  </div>
+  <div class="lf-topic" data-question="What is inside the outline, and what changed?" data-label="Geography" hidden>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://services.gis.nc.gov/secure/rest/services/NC1Map_Parcels/FeatureServer/1" target="_blank" rel="noopener noreferrer">NC OneMap parcels</a>
+        <span class="text-small text-muted">North Carolina · parcel polygons</span>
+      </div>
+      <div class="lf-idea">
+        <div>Separate a study rectangle from parcels and working fields.</div>
+        <details data-id="parcels">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for NC OneMap parcels</span></summary>
+          <div class="lf-limit text-small"><div>Tax geometry can be outdated. Confirm boundaries before siting work.</div><div>ArcGIS FeatureServer layer 1. Request geometry and minimal attributes only. Omit ownership details.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://www.usgs.gov/centers/eros/news/annual-nlcd-collection-12-now-available" target="_blank" rel="noopener noreferrer">USGS Annual NLCD</a>
+        <span class="text-small text-muted">Contiguous US · 30 m, 1985–2025</span>
+      </div>
+      <div class="lf-idea">
+        <div>Replay forest clearing, development and changes in impervious cover.</div>
+        <details data-id="wo">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for USGS Annual NLCD</span></summary>
+          <div class="lf-limit text-small"><div>Mixed pixels can hide a driveway or narrow hedgerow.</div><div>Collection 1.2 land cover, change and fractional impervious rasters. Compare a consistent product version.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://developers.google.com/earth-engine/datasets/catalog/GOOGLE_DYNAMICWORLD_V1?hl=en" target="_blank" rel="noopener noreferrer">Dynamic World</a>
+        <span class="text-small text-muted">Global · 10 m, per scene</span>
+      </div>
+      <div class="lf-idea">
+        <div>Flag probable shifts between grass, crops, trees and built cover.</div>
+        <details data-id="dw">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for Dynamic World</span></summary>
+          <div class="lf-limit text-small"><div>Class probabilities vary with season and image quality.</div><div>Google Earth Engine catalog. Keep all nine class probabilities and compare like seasons.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://developers.google.com/earth-engine/guides/aef_on_gcs_readme?hl=en" target="_blank" rel="noopener noreferrer">AlphaEarth Foundations</a>
+        <span class="text-small text-muted">Global · 10 m, annual</span>
+      </div>
+      <div class="lf-idea">
+        <div>Find areas resembling a farmer-labeled patch or an abrupt change worth checking.</div>
+        <details data-id="dw2">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for AlphaEarth Foundations</span></summary>
+          <div class="lf-limit text-small"><div>Similarity cannot identify a species, diagnose a crop or verify a buried drain.</div><div>Annual cloud-optimized GeoTIFFs in Google Cloud Storage. Compare 64-dimensional vectors. Follow attribution terms.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://www.epa.gov/eco-research/ecoregion-download-files-state-region-4" target="_blank" rel="noopener noreferrer">EPA ecoregions</a>
+        <span class="text-small text-muted">US · regional polygons</span>
+      </div>
+      <div class="lf-idea">
+        <div>Choose the surrounding ecological region for plant and habitat comparisons.</div>
+        <details data-id="e">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for EPA ecoregions</span></summary>
+          <div class="lf-limit text-small"><div>A regional boundary cannot locate a transition within a field.</div><div>Level III and IV GIS files. The Region 4 download includes North Carolina.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://www.usgs.gov/programs/gap-analysis-project/science/pad-us-data-download?qt-science_center_objects=0" target="_blank" rel="noopener noreferrer">USGS PAD-US</a>
+        <span class="text-small text-muted">US · protected area polygons</span>
+      </div>
+      <div class="lf-idea">
+        <div>Show conservation land next to a field or stream corridor.</div>
+        <details data-id="mig">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for USGS PAD-US</span></summary>
+          <div class="lf-limit text-small"><div>Protection and public access are separate. Boundaries can overlap.</div><div>Use the GIS release and preserve designation, access category and release version.</div></div>
+        </details>
+      </div>
+    </div>
+  </div>
+  <div class="lf-topic" data-question="Which conditions should drive a scenario?" data-label="Environment" hidden>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://econet.climate.ncsu.edu/about/" target="_blank" rel="noopener noreferrer">NC State ECONet</a>
+        <span class="text-small text-muted">North Carolina · weather stations</span>
+      </div>
+      <div class="lf-idea">
+        <div>Compare observed rain, soil temperature and moisture with a simulated storm.</div>
+        <details data-id="ncclim">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for NC State ECONet</span></summary>
+          <div class="lf-limit text-small"><div>Station soil moisture represents the sensor location and depth.</div><div>Station records from the state climate office. Display distance, elevation difference, time and sensor depth.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://hdsc.nws.noaa.gov/pfds/pfds_map_cont.html?bkmrk=nc" target="_blank" rel="noopener noreferrer">NOAA Atlas 14</a>
+        <span class="text-small text-muted">US covered areas · duration and frequency</span>
+      </div>
+      <div class="lf-idea">
+        <div>Let the user try a locally estimated storm depth for a chosen duration.</div>
+        <details data-id="noaa">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for NOAA Atlas 14</span></summary>
+          <div class="lf-limit text-small"><div>Frequency estimates carry uncertainty. A total depth does not specify the rainfall pattern.</div><div>Precipitation Frequency Data Server tables or grids. Retain region, version, duration and confidence bounds.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://prism.oregonstate.edu/normals/" target="_blank" rel="noopener noreferrer">PRISM climate normals</a>
+        <span class="text-small text-muted">Contiguous US · 800 m normals</span>
+      </div>
+      <div class="lf-idea">
+        <div>Compare baseline rainfall and temperature by month.</div>
+        <details data-id="prism">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for PRISM climate normals</span></summary>
+          <div class="lf-limit text-small"><div>Long-term averages miss a single frost hollow or storm.</div><div>Download 30-year monthly normals. Use as a regional baseline.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://www.climatologylab.org/gridmet.html" target="_blank" rel="noopener noreferrer">gridMET</a>
+        <span class="text-small text-muted">Contiguous US · about 4 km daily</span>
+      </div>
+      <div class="lf-idea">
+        <div>Calculate growing degree days and compare weather-driven water demand.</div>
+        <details data-id="grid">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for gridMET</span></summary>
+          <div class="lf-limit text-small"><div>Reference evapotranspiration differs from actual crop water use.</div><div>Daily gridded weather from 1979 onward. Record crop-specific base temperature and reference surface.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://nsidc.org/data/spl4smgp/versions/8" target="_blank" rel="noopener noreferrer">NASA SMAP L4</a>
+        <span class="text-small text-muted">Global · 9 km, three-hourly</span>
+      </div>
+      <div class="lf-idea">
+        <div>Set a regional wet or dry starting scenario before rainfall.</div>
+        <details data-id="m">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for NASA SMAP L4</span></summary>
+          <div class="lf-limit text-small"><div>Model-assisted soil moisture is much coarser than a farm.</div><div>NSIDC surface and root-zone fields. Display regional anomalies only. Verify with local sensors.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://www.mtbs.gov/" target="_blank" rel="noopener noreferrer">Monitoring Trends in Burn Severity</a>
+        <span class="text-small text-muted">US · large fires since 1984</span>
+      </div>
+      <div class="lf-idea">
+        <div>Compare burn footprints with steep slopes and regrowth.</div>
+        <details data-id="fire">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for Monitoring Trends in Burn Severity</span></summary>
+          <div class="lf-limit text-small"><div>The archive omits many small fires. Thresholds differ by region.</div><div>Download perimeters and severity maps for large wildfires and prescribed burns.</div></div>
+        </details>
+      </div>
+    </div>
+  </div>
+  <div class="lf-topic" data-question="What could grow here?" data-label="Flora" hidden>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://plants.ces.ncsu.edu/" target="_blank" rel="noopener noreferrer">NC Extension Plant Toolbox</a>
+        <span class="text-small text-muted">North Carolina · species traits</span>
+      </div>
+      <div class="lf-idea">
+        <div>Choose native plants for wet feet, shade, clay, bloom month or pollinators.</div>
+        <details data-id="ncplant">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for NC Extension Plant Toolbox</span></summary>
+          <div class="lf-limit text-small"><div>The shortlist predicts suitability. Existing plants need a field ID.</div><div>Use the searchable reference and link to plant pages. Check reuse terms before copying text or photos.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://www.nrcs.usda.gov/getting-assistance/technical-assistance/ecological-sciences/ecological-site-descriptions" target="_blank" rel="noopener noreferrer">NRCS ecological sites</a>
+        <span class="text-small text-muted">US where described · site classes</span>
+      </div>
+      <div class="lf-idea">
+        <div>Compare current cover with expected plant communities and possible restoration paths.</div>
+        <details data-id="ec">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for NRCS ecological sites</span></summary>
+          <div class="lf-limit text-small"><div>Descriptions and soil links vary in completeness. Confirm the local site.</div><div>Use site IDs and ecological site descriptions in EDIT. Check publication status and component linkage.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://data.usanpn.org/observations/" target="_blank" rel="noopener noreferrer">USA National Phenology Network</a>
+        <span class="text-small text-muted">US · dated site observations</span>
+      </div>
+      <div class="lf-idea">
+        <div>Build a calendar of leaf-out, flowering and pollinator activity.</div>
+        <details data-id="npn">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for USA National Phenology Network</span></summary>
+          <div class="lf-limit text-small"><div>An unvisited week has no observation. Keep it blank.</div><div>Download plant and animal observations by site, date, species and life stage.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://data.fs.usda.gov/geodata/rastergateway/treemap/" target="_blank" rel="noopener noreferrer">US Forest Service TreeMap</a>
+        <span class="text-small text-muted">Contiguous US · 30 m models</span>
+      </div>
+      <div class="lf-idea">
+        <div>Estimate stand composition and biomass around existing LiDAR crowns.</div>
+        <details data-id="tree">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for US Forest Service TreeMap</span></summary>
+          <div class="lf-limit text-small"><div>The inventory plot assigned to a pixel cannot identify an individual tree.</div><div>Download raster plot IDs with matching tables. Show stand summaries and model year.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://www.landfire.gov/vegetation/evt" target="_blank" rel="noopener noreferrer">LANDFIRE vegetation type</a>
+        <span class="text-small text-muted">US · vegetation classes</span>
+      </div>
+      <div class="lf-idea">
+        <div>Distinguish likely forest, shrub and grass communities around the study.</div>
+        <details data-id="land2">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for LANDFIRE vegetation type</span></summary>
+          <div class="lf-limit text-small"><div>Classification and vintage vary by release. Small patches can disappear.</div><div>Use Existing Vegetation Type with its matching legend and version. Cross-check against current imagery.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://www.eddmaps.org/?lang=en" target="_blank" rel="noopener noreferrer">EDDMapS</a>
+        <span class="text-small text-muted">North America · verified reports</span>
+      </div>
+      <div class="lf-idea">
+        <div>Build a local invasive-species scouting list and track repeat visits.</div>
+        <details data-id="invasive">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for EDDMapS</span></summary>
+          <div class="lf-limit text-small"><div>Reporting effort is uneven. Some locations are private or generalized.</div><div>Use verified data and available map exports. Respect location precision and report restrictions.</div></div>
+        </details>
+      </div>
+    </div>
+  </div>
+  <div class="lf-topic" data-question="What has been observed, and what might use this habitat?" data-label="Fauna" hidden>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://techdocs.gbif.org/en/openapi/v1/occurrence" target="_blank" rel="noopener noreferrer">GBIF occurrences</a>
+        <span class="text-small text-muted">Global · dated records</span>
+      </div>
+      <div class="lf-idea">
+        <div>List birds, mammals, amphibians, insects and plants by distance and season.</div>
+        <details data-id="gapi">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for GBIF occurrences</span></summary>
+          <div class="lf-limit text-small"><div>Records can repeat or lack precision. Missing reports cannot establish absence.</div><div>Occurrence API for previews. Use cited downloads for analysis. Retain dataset, license, basis of record and location uncertainty.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://www.gbif.org/dataset/50c9509d-22c7-4a22-a47d-8c48425ef4a7" target="_blank" rel="noopener noreferrer">iNaturalist research-grade records</a>
+        <span class="text-small text-muted">Global · community observations</span>
+      </div>
+      <div class="lf-idea">
+        <div>Prepare a photo-supported checklist of nearby species for field visits.</div>
+        <details data-id="gre">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for iNaturalist research-grade records</span></summary>
+          <div class="lf-limit text-small"><div>Many records are already in GBIF. Preserve obscured coordinates and media rights.</div><div>Start with the iNaturalist dataset in GBIF. Deduplicate by occurrence ID and retain taxonomic resolution.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://ebird.github.io/ebirdst/articles/status.html" target="_blank" rel="noopener noreferrer">eBird Status and Trends</a>
+        <span class="text-small text-muted">Covered species · weekly, 3 km</span>
+      </div>
+      <div class="lf-idea">
+        <div>Compare regional breeding, winter and migration seasons.</div>
+        <details data-id="ed">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for eBird Status and Trends</span></summary>
+          <div class="lf-limit text-small"><div>Relative abundance is modeled for a standardized count. It cannot locate nests.</div><div>Request access through Cornell. Check terms for public display. Keep modeled products separate from sightings.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://www.usgs.gov/centers/eesc/bee-database" target="_blank" rel="noopener noreferrer">USGS Bee Lab database</a>
+        <span class="text-small text-muted">Sampled sites · bee collections</span>
+      </div>
+      <div class="lf-idea">
+        <div>Compare likely pollinator groups with months lacking flowers.</div>
+        <details data-id="pol">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for USGS Bee Lab database</span></summary>
+          <div class="lf-limit text-small"><div>Collections reflect sampling sites, timing and methods.</div><div>Use collection records and sampling effort where available. Verify local data availability before promising a list.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://www.usgs.gov/programs/gap-analysis-project/science/species-data-download" target="_blank" rel="noopener noreferrer">USGS GAP species models</a>
+        <span class="text-small text-muted">Contiguous US · habitat maps</span>
+      </div>
+      <div class="lf-idea">
+        <div>Find habitat that might support terrestrial vertebrates and prioritize a survey.</div>
+        <details data-id="usaed">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for USGS GAP species models</span></summary>
+          <div class="lf-limit text-small"><div>The national models use 2001 land cover. Verify that habitat still exists.</div><div>Download species habitat and range products. Compare with recent clearing and current vegetation.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://tool.aquaticbarriers.org/" target="_blank" rel="noopener noreferrer">National Aquatic Barrier Inventory</a>
+        <span class="text-small text-muted">US · dams and road crossings</span>
+      </div>
+      <div class="lf-idea">
+        <div>Explore which barriers may interrupt fish movement downstream.</div>
+        <details data-id="barriers">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for National Aquatic Barrier Inventory</span></summary>
+          <div class="lf-limit text-small"><div>An unassessed road crossing has unknown passability.</div><div>Use the national prioritization tool and inventory. Distinguish assessed barriers from candidate crossings.</div></div>
+        </details>
+      </div>
+    </div>
+  </div>
+  <div class="lf-topic" data-question="How does the property connect to its surroundings?" data-label="Conservation" hidden>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://www.ncnhp.org/conservation/north-carolina-conservation-planning-tool" target="_blank" rel="noopener noreferrer">NC Conservation Planning Tool</a>
+        <span class="text-small text-muted">North Carolina · habitat assessment</span>
+      </div>
+      <div class="lf-idea">
+        <div>Compare potential habitat connections with conservation priorities on nearby land.</div>
+        <details data-id="hab">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for NC Conservation Planning Tool</span></summary>
+          <div class="lf-limit text-small"><div>A priority area is regional guidance. Animal movement still needs observation.</div><div>Download Biodiversity and Wildlife Habitat Assessment and open-space layers. Track release dates.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://www.ncnhp.org/request-information" target="_blank" rel="noopener noreferrer">NC Natural Heritage Program</a>
+        <span class="text-small text-muted">North Carolina · site reports</span>
+      </div>
+      <div class="lf-idea">
+        <div>Screen for rare species, natural communities and managed areas near a plan.</div>
+        <details data-id="ncnhp">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for NC Natural Heritage Program</span></summary>
+          <div class="lf-limit text-small"><div>Access and precision vary. Keep sensitive locations out of public maps.</div><div>Use the Natural Heritage Data Explorer or request a site report. Respect access and reuse conditions.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://www.fws.gov/service/information-planning-and-consultation" target="_blank" rel="noopener noreferrer">USFWS IPaC</a>
+        <span class="text-small text-muted">US · project-area screening</span>
+      </div>
+      <div class="lf-idea">
+        <div>Flag federally listed species and critical habitat for early review.</div>
+        <details data-id="p">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for USFWS IPaC</span></summary>
+          <div class="lf-limit text-small"><div>A potential species list cannot confirm occupancy or provide project approval.</div><div>Link to the official planning tool for the project area. Keep its report date and scope.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://www.waterqualitydata.us/webservices_documentation/" target="_blank" rel="noopener noreferrer">Water Quality Portal</a>
+        <span class="text-small text-muted">Monitoring sites · dated samples</span>
+      </div>
+      <div class="lf-idea">
+        <div>Compare nutrients or turbidity at connected upstream and downstream sites.</div>
+        <details data-id="w">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for Water Quality Portal</span></summary>
+          <div class="lf-limit text-small"><div>Methods, units and rainfall differ. A downstream result cannot identify a source on its own.</div><div>Use WQX 3.0 profiles for newer USGS data. Check sample medium, detection limits, method, date and flow.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://www.usgs.gov/streamstats/streamstats-fundamentals" target="_blank" rel="noopener noreferrer">USGS StreamStats</a>
+        <span class="text-small text-muted">Supported US basins · stream outlets</span>
+      </div>
+      <div class="lf-idea">
+        <div>Delineate the catchment above a crossing beyond the property line.</div>
+        <details data-id="stream">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for USGS StreamStats</span></summary>
+          <div class="lf-limit text-small"><div>Availability and suitable stream sizes vary by state and statistic.</div><div>Use supported basin delineations and basin characteristics at a verified stream outlet.</div></div>
+        </details>
+      </div>
+    </div>
+    <div class="lf-source">
+      <div class="lf-meta">
+        <a href="https://www.hydrosheds.org/products/hydrobasins" target="_blank" rel="noopener noreferrer">HydroBASINS</a>
+        <span class="text-small text-muted">Global except Antarctica · 12 levels</span>
+      </div>
+      <div class="lf-idea">
+        <div>Follow regional upstream and downstream basin relationships outside the US.</div>
+        <details data-id="hyd">
+          <summary class="cursor-interaction">Limits and access<span class="sr-only"> for HydroBASINS</span></summary>
+          <div class="lf-limit text-small"><div>Even the finest basins are too large for individual farm drains.</div><div>Download basin polygons by continent. Follow downstream IDs and keep hierarchy level visible.</div></div>
+        </details>
+      </div>
+    </div>
+  </div>
+  <script>
+  (() => {
+    const root = document.getElementById("landform-source-collection")
+    const topic = root.querySelector("#lf-source-topic")
+    const groups = Array.from(root.querySelectorAll(".lf-topic"))
+    const heading = root.querySelector("#lf-source-heading h3")
+    function display(index) {
+      const chosen = groups[index] || groups[0]
+      groups.forEach(group => {group.hidden = group !== chosen})
+      topic.value = String(groups.indexOf(chosen))
+      heading.textContent = chosen.dataset.question
+    }
+    display(Number(topic.value))
+    topic.addEventListener("change", () => display(Number(topic.value)))
+  })()
+  </script>
+</div>
+</main>
+</body>
+</html>

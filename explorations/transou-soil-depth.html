@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Transou soil profiles | Landform Planner</title>
+  <link rel="stylesheet" href="study.css">
+</head>
+<body>
+<main>
+<div id="transou-depth-compare" class="tabular-nums">
+  <style>
+    #transou-depth-compare { container-type:inline-size; display:grid; gap:12px; }
+    #transou-depth-compare .td-intro {padding-inline-end:76px}
+    #transou-depth-compare .td-line {display:flex;align-items:baseline;justify-content:space-between;gap:4px; flex-wrap:wrap}
+    #transou-depth-compare .td-grid {display:grid;grid-template-columns:34px repeat(2,minmax(0,1fr));gap:9px 10px; align-items:stretch}
+    #transou-depth-compare .td-grid>div {min-width:0}
+    #transou-depth-compare .td-log,#transou-depth-compare .td-scale {position:relative;height:329px}
+    #transou-depth-compare .td-scale span {position:absolute;right:0;transform:translateY(-50%)}
+    #transou-depth-compare .td-layer {position:absolute;inset-inline:0;display:flex;align-items:center;justify-content:center;gap:6px;text-align:center;padding:0 9px;line-height:1.15;
+      background:color-mix(in srgb,var(--material) var(--strength),var(--background))}
+    #transou-depth-compare .td-layer[data-inspected] {font-weight:600; background:color-mix(in srgb,var(--material) 36%,var(--background))}
+    #transou-depth-compare .td-mark {position:absolute;inset-inline:0;top:var(--depth);pointer-events:none}
+    #transou-depth-compare .td-mark::before,#transou-depth-compare .td-mark::after {content:"";position:absolute;top:-5px;width:9px;height:10px;background:var(--foreground);clip-path:polygon(0 0,100% 50%,0 100%)}
+    #transou-depth-compare .td-mark::after {right:0;transform:rotate(180deg)}
+    #transou-depth-compare .td-mark::before {left:0}
+    #transou-depth-compare .td-read {display:grid;gap:2px;align-content:start;line-height:1.35}
+    #transou-depth-compare .td-read strong {font-weight:500}
+    #transou-depth-compare .td-unit {display:flex;flex-wrap:wrap;align-items:baseline;gap:0 6px}
+    #transou-depth-compare .td-scale-unit {align-self:end;text-align:right}
+    #transou-depth-compare .td-detail {grid-column:2/-1; display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+    @container (max-width:480px){
+      #transou-depth-compare .td-grid {gap:9px 6px;grid-template-columns:26px repeat(2,minmax(0,1fr))}
+      #transou-depth-compare .td-hz {display:none}
+      #transou-depth-compare .td-layer {font-size:12px}
+      #transou-depth-compare .td-layer[data-tight] {font-size:11px}
+      #transou-depth-compare .td-unit {display:block}
+      #transou-depth-compare .td-unit span {display:block}
+    }
+  </style>
+  <div class="td-intro">
+    <h1>Two soil profiles in the same map unit</h1>
+    <div class="text-muted text-small">Transou study · USDA SSURGO · ClB · Representative depths</div>
+  </div>
+  <div>
+    <div class="td-line">
+      <label for="transou-depth-control" class="form-label">Depth below ground</label>
+      <output for="transou-depth-control" id="transou-depth-value"></output>
+    </div>
+    <input class="form-range" type="range" id="transou-depth-control" min="0" max="200" step="1" value="135">
+  </div>
+  <div class="td-grid">
+    <div class="td-scale-unit text-muted text-small">cm</div>
+    <div class="td-unit"><strong>Clifford</strong> <span class="text-small text-muted">90% share</span></div>
+    <div class="td-unit"><strong>Westfield</strong> <span class="text-small text-muted">3% share</span></div>
+    <div class="td-scale text-small text-muted" aria-hidden="true"></div>
+    <div class="td-log" role="img" aria-label="Clifford"></div>
+    <div class="td-log" role="img" aria-label="Westfield"></div>
+    <div class="td-detail" aria-live="polite">
+      <div class="td-read"></div>
+      <div class="td-read"></div>
+    </div>
+  </div>
+  <div class="text-small text-muted">Ksat in µm/s · Saturated hydraulic conductivity · USDA low and high values in parentheses</div>
+</div>
+<script>
+(() => {
+  const root=document.getElementById("transou-depth-compare");
+  const depth=root.querySelector("input");
+  const scale=root.querySelector(".td-scale");
+  const logs=root.querySelectorAll(".td-log");
+  const readouts=root.querySelectorAll(".td-read");
+  const pct=cm=>cm/203*100+"%";
+  const data=[
+    [[0,15,"Ap","Sandy loam",1,16,28,14,42,12.5],
+     [15,25,"BA","Sandy loam",1,24,14,4,28,18],
+     [25,119,"Bt","Clay",2,25,12,4,14,52.5],
+     [119,145,"BC","Clay loam",2,13,6,4,14,30],
+     [145,203,"CB","Loam",3,16,9,4,42,17.5]],
+    [[0,15,"Ap","Sandy loam",1,16,28,14,42,12.5],
+     [15,71,"Bt","Clay",2,25,9,4,14,47],
+     [71,89,"BC","Gravelly sandy clay loam",4,21,9,4,14,29],
+     [89,122,"C","Gravelly loam",4,12,18,4,42,18],
+     [122,203,"Cr","Weathered bedrock",5,24,0.03,0.01,0.06,null]]
+  ];
+  for(let d=0;d<=200;d+=25){
+    const s=document.createElement("span");
+    s.style.top=pct(d);
+    s.textContent=d;
+    scale.append(s);
+  }
+  const nodes=data.map((rows,i)=>{
+    const log=logs[i];
+    log.setAttribute("aria-label",log.getAttribute("aria-label")+" in centimeters. "+rows.map(([a,b,h,t])=>a+" to "+b+" "+t).join(". "));
+    const bands=rows.map(([a,b,h,t,color,strength])=>{
+      const block=document.createElement("div");
+      block.className="td-layer";
+      block.style.top=pct(a);
+      block.style.height=pct(b-a);
+      block.style.setProperty("--material","var(--viz-series-"+color+")");
+      block.style.setProperty("--strength",strength+"%");
+      if(t.length>17) block.setAttribute("data-tight","");
+      const code=document.createElement("span");
+      code.className="td-hz text-small";
+      code.textContent=h;
+      const label=document.createElement("span");
+      label.textContent=t;
+      block.append(code,label);
+      log.append(block);
+      return block;
+    });
+    const mark=document.createElement("div");
+    mark.className="td-mark";
+    log.append(mark);
+    return bands;
+  });
+  function update(){
+    const cm=depth.valueAsNumber;
+    const label=cm+" cm · "+(cm/30.48).toFixed(2)+" ft";
+    root.querySelector("output").textContent=label;
+    depth.setAttribute("aria-valuetext",label);
+    root.style.setProperty("--depth",pct(cm));
+    data.forEach((rows,i)=>{
+      const index=rows.findIndex(([a,b])=>cm>=a && cm<b);
+      const [a,b,h,t,,,k,low,high,clay]=rows[index];
+      nodes[i].forEach((node,j)=>node.toggleAttribute("data-inspected",index===j));
+      const parts=[t,h+" · "+a+"–"+b+" cm",clay===null?"Clay unreported":clay+"% clay","Ksat "+k+" ("+low+"–"+high+")"];
+      readouts[i].replaceChildren(...parts.map((s,j)=>{
+        const el=document.createElement(j?"span":"strong");
+        if(j)el.className="text-small";
+        el.textContent=s;
+        return el;
+      }));
+    });
+  }
+  depth.addEventListener("input",update);
+  update();
+})();
+</script>
+</main>
+</body>
+</html>

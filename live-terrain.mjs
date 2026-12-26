@@ -1,0 +1,637 @@
+import proj4 from "proj4";
+import { fromArrayBuffer } from "geotiff";
+import { loadGlobalTerrain, loadGlobalImagery } from "./global-terrain.mjs";
+
+import { sourcesForArea, loadRegionalTerrain, loadRegionalDetail, loadGemTerrain } from "./regional-terrain.mjs";
+
+const feetPerMeter = 1 / .3048;
+const noData = -32768;
+const maxCells = 1_300_000;
+const maxSpan = 100_000;
+const maxDetailPixels = 1024;
+const usElevationRequestFloor = .75;
+const usImageryRequestFloor = .15;
+const detailProviders = new WeakMap();
+
+function longitude(value) {
+  return ((value + 180) % 360 + 360) % 360 - 180;
+}
+
+function projectedSystem(lat, lon) {
+  if (lat > 84 || lat < -80) {
+    const north = lat > 0;
+    return {
+      epsg: north ? 32661 : 32761,
+      definition: "+proj=stere +lat_0=" + (north ? 90 : -90)
+        + " +lon_0=0 +k=0.994 +x_0=2000000 +y_0=2000000 +datum=WGS84 +units=m +no_defs"
+    };
+  }
+  const zone = Math.max(1, Math.min(60, Math.floor((longitude(lon) + 180) / 6) + 1));
+  return {
+    epsg: (lat >= 0 ? 32600 : 32700) + zone,
+    definition: "+proj=utm +zone=" + zone + (lat < 0 ? " +south" : "") + " +datum=WGS84 +units=m +no_defs"
+  };
+}
+
+function samePoint(a, b) {
+  return a[0] === b[0] && a[1] === b[1];
+}
+
+function properOutline(points) {
+  let area = 0;
+  const side = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+  const on = (a, b, c) => c.every((value, axis) => value >= Math.min(a[axis], b[axis]) && value <= Math.max(a[axis], b[axis]));
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    if (Math.hypot(a[0] - b[0], a[1] - b[1]) < .15) return false;
+    area += (b[0] - a[0]) * ((a[1] + b[1]) / 2 - points[0][1]);
+    for (let j = i + 2; j < points.length; j++) {
+      if (i === 0 && j === points.length - 1) continue;
+      const c = points[j];
+      const d = points[(j + 1) % points.length];
+      const ac = side(a, b, c), ad = side(a, b, d), ca = side(c, d, a), cb = side(c, d, b);
+      if ((ac * ad < 0 && ca * cb < 0) || (!ac && on(a, b, c)) || (!ad && on(a, b, d))
+          || (!ca && on(c, d, a)) || (!cb && on(c, d, b))) return false;
+    }
+  }
+  return Math.abs(area) >= 122;
+}
+
+function makeArea({ lat, lon, boundary }) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+    throw new Error("Choose valid latitude and longitude coordinates.");
+  }
+  const projection = projectedSystem(lat, lon);
+  const converter = proj4("EPSG:4326", projection.definition);
+  const toProjected = (lng, latitude) => converter.forward([longitude(lng), latitude]);
+  const toGeographic = (x, y) => {
+    const [lng, latitude] = converter.inverse([x, y]);
+    return [longitude(lng), latitude];
+  };
+  const [x, y] = toProjected(lon, lat);
+  let outline = [[x - 400, y - 400], [x + 400, y - 400], [x + 400, y + 400], [x - 400, y + 400]];
+  if (boundary) {
+    if (!Array.isArray(boundary)) throw new Error("Use one property outline with 3 to 1200 corners.");
+    const ring = boundary[0];
+    if (boundary.length !== 1 || !Array.isArray(ring) || ring.length < 3 || ring.length > 1201 ||
+        !ring.every(point => Array.isArray(point) && Number.isFinite(point[0]) && Number.isFinite(point[1]) &&
+          Math.abs(point[0]) <= 180 && Math.abs(point[1]) <= 90)) {
+      throw new Error("Use one property outline with 3 to 1200 corners.");
+    }
+    const points = samePoint(ring[0], ring.at(-1)) ? ring.slice(0, -1) : ring;
+    outline = points.map(([lng, latitude]) => toProjected(lng, latitude));
+    if (outline.some(point => !point.every(Number.isFinite)) || !properOutline(outline)) {
+      throw new Error("Choose a property outline of at least 0.03 acres with edges that do not cross.");
+    }
+  }
+  const xs = outline.map(point => point[0]);
+  const ys = outline.map(point => point[1]);
+  const lowX = Math.min(...xs);
+  const highX = Math.max(...xs);
+  const lowY = Math.min(...ys);
+  const highY = Math.max(...ys);
+  const span = Math.max(highX - lowX, highY - lowY);
+  if (span > maxSpan || !Number.isFinite(span)) throw new Error("Choose a study area less than 100 km across for this explorer.");
+  const pad = Math.max(60, span * .08);
+  return { lat, lon, epsg: projection.epsg, toProjected, toGeographic, outline,
+    x1: lowX - pad, x2: highX + pad, y1: lowY - pad, y2: highY + pad };
+}
+
+function makeFrame(area, minimumSpacing) {
+  const width = area.x2 - area.x1;
+  const height = area.y2 - area.y1;
+  const count = minimumSpacing >= 30 ? 640 : 1120;
+  const spacing = Math.max(minimumSpacing, Math.ceil(Math.max(width, height) / (count - 2)));
+  const west = Math.floor(area.x1 / spacing) * spacing;
+  const east = Math.ceil(area.x2 / spacing) * spacing;
+  const south = Math.floor(area.y1 / spacing) * spacing;
+  const north = Math.ceil(area.y2 / spacing) * spacing;
+  return { ...area, west, east, south, north, spacing, columns: (east - west) / spacing, rows: (north - south) / spacing };
+}
+
+function supportsUS({ lat, lon, epsg }) {
+  if (epsg < 32601 || epsg > 32660) return false;
+  return (lat >= 24 && lat <= 50 && lon >= -125 && lon <= -66)
+    || (lat >= 51 && lat <= 72 && (lon <= -129 || lon >= 172))
+    || (lat >= 18 && lat <= 23 && lon >= -161 && lon <= -154)
+    || (lat >= 17 && lat <= 19 && lon >= -68 && lon <= -64)
+    || (lat >= 13 && lat <= 21 && lon >= 144 && lon <= 146);
+}
+
+function endpoint(path, frame) {
+  const fields = ["epsg", "west", "south", "east", "north", "columns", "rows", "lat", "lon"];
+  const params = new URLSearchParams(fields.map(key => [key, String(frame[key])]));
+  if (frame.sourceIds) params.set("sourceIds", frame.sourceIds.join(","));
+  return path + "?" + params;
+}
+
+function headerMeters(headers, name) {
+  const value = Number(headers.get(name));
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function sourceIds(headers) {
+  const text = headers.get("X-Raster-Source-Ids");
+  if (!text || !/^[1-9]\d{0,9}(,[1-9]\d{0,9}){0,7}$/.test(text)) return undefined;
+  return text.split(",").map(Number);
+}
+
+function responseSignal(signal, duration) {
+  return signal ? AbortSignal.any([signal, AbortSignal.timeout(duration)]) : AbortSignal.timeout(duration);
+}
+
+async function loadUSElevation(frame, signal) {
+  const response = await fetch(endpoint("/api/us/elevation", frame), { signal: responseSignal(signal, 27_000) });
+  if (response.status === 404) {
+    await response.body?.cancel();
+    return null;
+  }
+  if (!response.ok || !response.headers.get("Content-Type")?.startsWith("image/tiff")) {
+    await response.body?.cancel();
+    throw new Error("USGS elevation is temporarily unavailable.");
+  }
+  const file = await fromArrayBuffer(await response.arrayBuffer());
+  const image = await file.getImage();
+  if (image.getWidth() !== frame.columns || image.getHeight() !== frame.rows) {
+    throw new Error("USGS returned an unexpected elevation grid.");
+  }
+  const [left, top] = image.getOrigin();
+  const [dx, dy] = image.getResolution();
+  const tolerance = .01;
+  if (Math.abs(left - frame.west) > tolerance || Math.abs(top - frame.north) > tolerance ||
+      Math.abs(dx - frame.spacing) > tolerance || Math.abs(dy + frame.spacing) > tolerance) {
+    throw new Error("USGS returned elevation outside the requested grid.");
+  }
+  const elevations = await image.readRasters({ samples: [0], interleave: true, signal });
+  const headers = response.headers;
+  return { elevations, nodata: image.getGDALNoData(), detail: { kind: "us", sourceIds: sourceIds(headers) }, source: {
+    name: headers.get("X-Terrain-Source") || "USGS 3D Elevation Program",
+    nativeSpacing: headerMeters(headers, "X-Terrain-Native-Meters"),
+    verticalDatum: headers.get("X-Terrain-Vertical-Datum"),
+    class: headers.get("X-Terrain-Quality") === "bare-earth" ? "bare-earth" : "reconnaissance",
+    date: headers.get("X-Acquisition-Date"),
+    link: "https://www.usgs.gov/3d-elevation-program"
+  } };
+}
+
+// The public exports are PNG or JPEG. Read only the header to report and verify
+// the delivered overview dimensions without decoding the full image twice.
+async function imageryDimensions(blob) {
+  const bytes = new DataView(await blob.slice(0, 128 * 1024).arrayBuffer());
+  if (bytes.byteLength < 24) return null;
+  if (bytes.getUint32(0) === 0x89504e47 && bytes.getUint32(4) === 0x0d0a1a0a && bytes.getUint32(12) === 0x49484452) {
+    return [bytes.getUint32(16), bytes.getUint32(20)];
+  }
+  if (bytes.getUint16(0) !== 0xffd8) return null;
+  for (let offset = 2; offset + 8 < bytes.byteLength;) {
+    if (bytes.getUint8(offset++) !== 255) return null;
+    while (offset < bytes.byteLength && bytes.getUint8(offset) === 255) offset++;
+    if (offset + 8 >= bytes.byteLength) break;
+    const marker = bytes.getUint8(offset++);
+    const length = bytes.getUint16(offset);
+    if (length < 2 || offset + length > bytes.byteLength) break;
+    if ([0xc0, 0xc1, 0xc2, 0xc3].includes(marker) && length >= 8) {
+      return [bytes.getUint16(offset + 5), bytes.getUint16(offset + 3)];
+    }
+    offset += length;
+  }
+  return null;
+}
+
+async function loadUSImagery(frame, signal, refine = false) {
+  const imageFrame = { ...frame };
+  const divisor = !refine && frame.columns % 2 === 0 && frame.rows % 2 === 0 && Math.max(frame.columns, frame.rows) > 820 ? 2 : 1;
+  imageFrame.columns /= divisor;
+  imageFrame.rows /= divisor;
+  const response = await fetch(endpoint("/api/us/imagery", imageFrame), { signal: responseSignal(signal, refine ? 27_000 : 10_000) });
+  if (!response.ok || !/^image\/(?:jpeg|png)\b/.test(response.headers.get("Content-Type") || "")) {
+    await response.body?.cancel();
+    return null;
+  }
+  const bytes = await response.blob();
+  if (!bytes.size) return null;
+  const dimensions = await imageryDimensions(bytes);
+  if (refine && (!dimensions || dimensions[0] !== imageFrame.columns || dimensions[1] !== imageFrame.rows)) return null;
+  const sampleSpacing = dimensions ? Math.max((frame.east - frame.west) / dimensions[0], (frame.north - frame.south) / dimensions[1]) : null;
+  return { blob: bytes, type: "Aerial imagery", sourceIds: sourceIds(response.headers), sampleSpacing, credit: response.headers.get("X-Imagery-Credit") || "USDA NAIP · USGS The National Map",
+    date: response.headers.get("X-Acquisition-Date"), nativeSpacing: headerMeters(response.headers, "X-Imagery-Native-Meters"),
+    coverage: response.headers.get("X-Imagery-Coverage") };
+}
+
+function normalizeElevation(data, frame) {
+  if (!data?.elevations || data.elevations.length !== frame.columns * frame.rows || data.elevations.length > maxCells) return null;
+  const feet = new Float32Array(data.elevations.length);
+  let valid = 0;
+  let low = Infinity;
+  let high = -Infinity;
+  for (let i = 0; i < feet.length; i++) {
+    const sample = data.elevations[i];
+    if (!Number.isFinite(sample) || sample === data.nodata || sample < -800 || sample > 9500) {
+      feet[i] = noData;
+      continue;
+    }
+    const z = sample * feetPerMeter;
+    feet[i] = z;
+    low = Math.min(low, z);
+    high = Math.max(high, z);
+    valid++;
+  }
+  if (valid < 4) return null;
+  return { feet, coverage: valid / feet.length, range: high - low };
+}
+
+async function findImagery(frame, initialFrame, earlyImagery, signal) {
+  const direct = await earlyImagery;
+  signal?.throwIfAborted();
+  if (direct) {
+    // Coarser fallback grids can shift the extent. Re-export only a successful
+    // lookup whose crop no longer fits, never repeat a failed NAIP request.
+    if (["west", "south", "east", "north"].every(key => frame[key] === initialFrame[key])) return direct;
+    const aligned = await loadUSImagery(frame, signal).catch(() => null);
+    if (aligned) return aligned;
+    signal?.throwIfAborted();
+  }
+  const image = await loadGlobalImagery({ frame, signal: responseSignal(signal, 29_000) }).catch(() => null);
+  return image ? { ...image, type: "Satellite imagery" } : null;
+}
+
+function validElevation(terrain, sample) {
+  return Number.isFinite(sample) && sample !== terrain.nodata && sample >= -800 && sample <= 9500;
+}
+
+function surveyQuality(terrain) {
+  const { source } = terrain;
+  return Number(source.class === "bare-earth" && source.nativeSpacing > 0 && source.nativeSpacing <= 3
+    && (source.effectiveSpacing ?? source.nativeSpacing) <= 3.01);
+}
+
+// Count data at cell centers inside the property. Its padded bounding box can include
+// neighboring surveys that never actually touch the field.
+function fieldSampleCounts(terrains, frame) {
+  const counts = terrains.map(() => 0);
+  if (!frame) {
+    return terrains.map(t => t.elevations.reduce((sum, z) => sum + Number(validElevation(t, z)), 0));
+  }
+  const { outline, columns, rows, west, north, spacing } = frame;
+  for (let row = 0; row < rows; row++) {
+    const y = north - (row + .5) * spacing;
+    const xs = [];
+    for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+      const [ax, ay] = outline[j], [bx, by] = outline[i];
+      if ((ay > y) !== (by > y)) xs.push(ax + (y - ay) * (bx - ax) / (by - ay));
+    }
+    xs.sort((a, b) => a - b);
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      const left = Math.max(0, Math.ceil((xs[k] - west) / spacing - .5));
+      const right = Math.min(columns, Math.ceil((xs[k + 1] - west) / spacing - .5));
+      for (let col = left; col < right; col++) {
+        const i = row * columns + col;
+        terrains.forEach((t, n) => { if (validElevation(t, t.elevations[i])) counts[n]++; });
+      }
+    }
+  }
+  return counts;
+}
+
+// Both rasters use metres on the exact same requested projected grid. A geographic
+// overlap alone does not establish that their vertical references agree.
+export function borderElevation(us, ca, frame) {
+  const terrains = [us, ca].filter(t => t?.elevations && (!frame || t.elevations.length === frame.columns * frame.rows));
+  const counts = fieldSampleCounts(terrains, frame);
+  const ranked = terrains.map((terrain, i) => ({ terrain, count: counts[i] }))
+    .filter(entry => entry.count >= 4)
+    .sort((a, b) => surveyQuality(b.terrain) - surveyQuality(a.terrain) || b.count - a.count);
+  if (!ranked.length) return null;
+  const base = ranked[0].terrain, other = ranked[1]?.terrain;
+  const note = seamNote => ({ ...base, source: { ...base.source, seamNote } });
+  if (!other || other.elevations.length !== base.elevations.length) {
+    return note("Only " + base.source.name + " supplied usable coverage on this border field.");
+  }
+  const datum = base.source.verticalDatum;
+  if (!["NAVD88", "CGVD2013", "CGVD28", "EGM2008"].includes(datum) || other.source.verticalDatum !== datum
+      || surveyQuality(base) !== surveyQuality(other) || base.source.class !== other.source.class) {
+    return note("Using " + base.source.name + ". Source quality or vertical datums differ or are unconfirmed. Uncovered cells remain empty.");
+  }
+  let matches = 0, maxDifference = 0, added = 0;
+  const heights = base.elevations.slice();
+  for (let i = 0; i < heights.length; i++) {
+    const z = other.elevations[i];
+    if (!validElevation(other, z)) continue;
+    if (validElevation(base, heights[i])) {
+      matches++;
+      maxDifference = Math.max(maxDifference, Math.abs(heights[i] - z));
+    } else {
+      heights[i] = z;
+      added++;
+    }
+  }
+  if (matches < 4 || maxDifference > .5) return note("Using " + base.source.name + ". The overlap could not establish continuity within 0.5 m.");
+  if (!added) return note(base.source.name + " covers the available samples. No gap filling was needed.");
+  return {
+    elevations: heights, nodata: base.nodata, source: {
+      ...base.source, name: base.source.name + " + " + other.source.name,
+      nativeSpacing: Math.max(base.source.nativeSpacing, other.source.nativeSpacing),
+      effectiveSpacing: Math.max(base.source.effectiveSpacing || base.source.nativeSpacing, other.source.effectiveSpacing || other.source.nativeSpacing),
+      date: [base.source.date, other.source.date].filter(Boolean).join(" / "),
+      credit: [base.source.credit, other.source.credit].filter(Boolean).join(" · "),
+      seamNote: added + " gap cells filled from " + other.source.name + " in " + datum + " using " + matches
+        + " common samples (maximum difference " + maxDifference.toFixed(2) + " m)."
+    }
+  };
+}
+
+export async function surveyAtPoint({ lat, lon, signal }) {
+  const area = makeArea({ lat, lon });
+  const [x, y] = area.toProjected(lon, lat);
+  Object.assign(area, { x1: x - 8, x2: x + 8, y1: y - 8, y2: y + 8, outline: [[x, y]] });
+  const frame = makeFrame(area, 2);
+  const candidates = await sourcesForArea(area);
+  const ca = candidates.find(source => source.id === "ca");
+  const useUS = supportsUS(area) && (!ca || ca.crossesBorder);
+  const surfaces = await Promise.all([
+    useUS ? loadUSElevation(frame, signal).catch(() => null) : null,
+    candidates.length ? loadRegionalTerrain(frame, signal, () => {}, candidates).catch(() => null) : null
+  ]);
+  signal?.throwIfAborted();
+  const i = Math.floor((frame.north - y) / frame.spacing) * frame.columns + Math.floor((x - frame.west) / frame.spacing);
+  // Each result is a point measurement in its own published datum, with no averaging.
+  const surface = surfaces.filter(t => t && validElevation(t, t.elevations[i])).sort((a, b) => surveyQuality(b) - surveyQuality(a))[0];
+  return surface ? { meters: surface.elevations[i], source: surface.source } : null;
+}
+
+export async function loadLiveProperty({ lat, lon, name, boundary, signal, onProgress = () => {} }) {
+  const area = makeArea({ lat, lon, boundary });
+  const regional = await sourcesForArea(area).catch(() => []);
+  signal?.throwIfAborted();
+  const canada=regional.find(source=>source.id==="ca");
+  const border=Boolean(canada?.crossesBorder && supportsUS(area));
+  const useUS = supportsUS(area) && (!canada || border);
+  let frame = makeFrame(area, useUS || regional.length ? 2 : 15);
+  let terrain;
+  let values;
+  let earlyImagery;
+  const initialFrame = frame;
+  if (useUS) {
+    onProgress("Checking USGS elevation coverage…");
+    earlyImagery = loadUSImagery(frame, signal).catch(() => null);
+    try {
+      terrain = await loadUSElevation(frame, signal);
+    } catch {
+      signal?.throwIfAborted();
+      onProgress("Retrying the U.S. elevation provider…");
+      terrain = await loadUSElevation(frame, signal).catch(() => null);
+    }
+    signal?.throwIfAborted();
+    if (!border) values = normalizeElevation(terrain, frame);
+  }
+  if (border) {
+    onProgress("Checking both U.S. and Canadian terrain at the border…");
+    const canadian=await loadRegionalTerrain(frame,signal,onProgress,[canada]);
+    signal?.throwIfAborted();
+    terrain = borderElevation(terrain, canadian, frame);
+    values=normalizeElevation(terrain,frame);
+  }
+  if (!border && !values && regional.length) {
+    terrain = await loadRegionalTerrain(frame, signal, onProgress, regional);
+    values = normalizeElevation(terrain, frame);
+  }
+  if (!values) {
+    onProgress("Checking Google GEM-15 terrain coverage…");
+    frame = makeFrame(area, 15);
+    terrain = await loadGemTerrain(frame, responseSignal(signal, 32_000)).catch(() => null);
+    signal?.throwIfAborted();
+    values = normalizeElevation(terrain, frame);
+  }
+  if (!values) {
+    onProgress("Checking Copernicus elevation coverage…");
+    frame = makeFrame(area, 30);
+    terrain = await loadGlobalTerrain({ frame, signal: responseSignal(signal, 42_000), onProgress });
+    values = normalizeElevation(terrain, frame);
+  }
+  signal?.throwIfAborted();
+  if (!values) throw new Error("No usable elevation covers this area. Move the pin inland or import a local elevation grid.");
+  if (border && !terrain.source.seamNote) {
+    terrain.source.seamNote = "Local U.S. and Canadian surveys did not cover this field. Showing the regional elevation model.";
+  }
+  onProgress("Aligning overhead imagery to the terrain…");
+  const imagery = await findImagery(frame, initialFrame, earlyImagery, signal);
+  signal?.throwIfAborted();
+
+  const width = (frame.east - frame.west) * feetPerMeter;
+  const height = (frame.north - frame.south) * feetPerMeter;
+  const outline = frame.outline.map(([x, y]) => [(x - frame.west) * feetPerMeter, (frame.north - y) * feetPerMeter]);
+  const source = terrain.source ?? {};
+  const planningAllowed = source.class === "bare-earth" && source.nativeSpacing > 0 && source.nativeSpacing <= 3
+    && (source.effectiveSpacing ?? source.nativeSpacing) <= 3.01 && frame.spacing <= 3;
+  const minimumInterval = Math.max(5, values.range / 140, planningAllowed ? 5 : frame.spacing >= 60 ? 80 : frame.spacing >= 30 ? 40 : 20);
+  const coverage = [[0, 0], [width, 0], [width, height], [0, height]];
+  const dataset = {
+    live: true, planningAllowed, source, referenceFrame: [frame.west, frame.south, frame.east, frame.north],
+    toGeographic: (xFt, yFt) => frame.toGeographic(frame.west + xFt / feetPerMeter, frame.north - yFt / feetPerMeter),
+    toLocal: (lon, lat) => {
+      const [x, y] = frame.toProjected(lon, lat);
+      return [(x - frame.west) * feetPerMeter, (frame.north - y) * feetPerMeter];
+    },
+    columns: frame.columns, rows: frame.rows, spacing: frame.spacing * feetPerMeter,
+    width, height, coverage, elevations: values.feet, elevationOffset: 0, elevationScale: 1, noData,
+    dataPercent: values.coverage * 100, minimumInterval, crs: "EPSG:" + frame.epsg,
+    aerial: imagery?.blob ? URL.createObjectURL(imagery.blob) : imagery?.url,
+    aerialCredit: imagery?.credit, aerialDate: imagery?.date, aerialNativeSpacing: imagery?.nativeSpacing, aerialType: imagery?.type,
+    imageryCoverage: imagery?.coverage, aerialPartial: true
+  };
+  registerDetail(dataset, frame, terrain, imagery);
+  return {
+    name: name || "Selected property",
+    location: lat.toFixed(5) + "°, " + lon.toFixed(5) + "°",
+    center: { lat, lon, name }, boundary: outline, dataset
+  };
+}
+
+export { makeArea, makeFrame, normalizeElevation };
+
+function registerDetail(dataset, frame, terrain, imagery) {
+  const nativeElevation = terrain.source?.nativeSpacing;
+  const overviewElevation = Math.max(frame.spacing, terrain.source?.effectiveSpacing ?? 0);
+  const nativeImagery = imagery?.nativeSpacing;
+  const overviewImagery = imagery?.sampleSpacing;
+  const elevation = terrain.detail;
+  const elevationLimit = elevation?.kind === "us" ? Math.max(usElevationRequestFloor, nativeElevation ?? 0) : nativeElevation;
+  let readElevation;
+  if (Number.isFinite(nativeElevation) && nativeElevation > 0 && elevationLimit < overviewElevation * .99) {
+    if (elevation?.kind === "us" && elevation.sourceIds) {
+      readElevation = async (crop, signal) => {
+        const result = await loadUSElevation({ ...crop, sourceIds: elevation.sourceIds }, signal);
+        return result && compatibleIds(elevation.sourceIds, result.detail.sourceIds)
+          && result.source.verticalDatum === terrain.source.verticalDatum
+          && result.source.nativeSpacing === nativeElevation
+          && (!terrain.source.date || result.source.date === terrain.source.date) ? result : null;
+      };
+    } else if (elevation?.kind === "regional") {
+      readElevation = (crop, signal) => loadRegionalDetail(crop, signal, elevation);
+    } else if (elevation?.kind === "copernicus") {
+      readElevation = (crop, signal) => loadGlobalTerrain({ frame: crop, signal, tiles: elevation.tiles });
+    } else if (elevation?.kind === "gem") {
+      readElevation = loadGemTerrain;
+    }
+  }
+  const imageryLimit = imagery?.sourceIds ? Math.max(usImageryRequestFloor, nativeImagery ?? 0) : nativeImagery;
+  let readImagery;
+  if (Number.isFinite(nativeImagery) && nativeImagery > 0 && imageryLimit < overviewImagery * .99) {
+    if (imagery.sourceIds) {
+      readImagery = async (crop, signal) => {
+        const result = await loadUSImagery({ ...crop, sourceIds: imagery.sourceIds }, signal, true);
+        return result && compatibleIds(imagery.sourceIds, result.sourceIds)
+          && result.nativeSpacing === nativeImagery && (!imagery.date || result.date === imagery.date)
+          ? result : null;
+      };
+    } else if (imagery.scenes?.length) {
+      readImagery = (crop, signal, pixels) =>
+        loadGlobalImagery({ frame: crop, signal, scenes: imagery.scenes, pixels, textureOnly: true });
+    }
+  }
+  const elevationSpacing = readElevation ? elevationLimit * feetPerMeter : null;
+  const imagerySpacing = readImagery ? imageryLimit * feetPerMeter : null;
+  dataset.detailSource = Object.freeze({
+    elevationSpacing,
+    overviewElevationSpacing: overviewElevation * feetPerMeter,
+    imagerySpacing,
+    overviewImagerySpacing: Number.isFinite(overviewImagery) ? overviewImagery * feetPerMeter : null,
+  });
+  if (readElevation || readImagery) {
+    detailProviders.set(dataset, { frame, readElevation, readImagery });
+  }
+}
+
+function compatibleIds(overview, subset) {
+  if (!subset?.length) return false;
+  let previous = -1;
+  return subset.every(id => {
+    const index = overview.indexOf(id);
+    if (index <= previous) return false;
+    previous = index;
+    return true;
+  });
+}
+
+function detailBounds(dataset, bounds) {
+  if (!Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(Number.isFinite)) return null;
+  const [left, top, right, bottom] = bounds;
+  const result = [Math.max(0, left), Math.max(0, top), Math.min(dataset.width, right), Math.min(dataset.height, bottom)];
+  return result[2] > result[0] && result[3] > result[1] ? result : null;
+}
+
+export function projectDetailFrame(frame, bounds, pixels, nativeFeet, overviewFeet) {
+  if (!(nativeFeet > 0 && overviewFeet > 0)) return null;
+  const [left, top, right, bottom] = bounds.map(value => value / feetPerMeter);
+  const width = right - left, height = bottom - top;
+  const spacing = Math.max(nativeFeet / feetPerMeter, Math.max(width, height) / pixels);
+  const outputColumns = Math.min(pixels, Math.floor(width / spacing + 1e-8));
+  const outputRows = Math.min(pixels, Math.floor(height / spacing + 1e-8));
+  if (outputColumns < 2 || outputRows < 2 || Math.max(width / outputColumns, height / outputRows) * feetPerMeter >= overviewFeet * .99) {
+    return null;
+  }
+  const columns = Math.min(pixels, Math.ceil(width / spacing - 1e-8));
+  const rows = Math.min(pixels, Math.ceil(height / spacing - 1e-8));
+  const west = frame.west + left, north = frame.north - top;
+  const east = west + columns * spacing, south = north - rows * spacing;
+  const [lon, lat] = frame.toGeographic((west + east) / 2, (south + north) / 2);
+  return { ...frame, west, north, east, south, spacing, columns, rows, lat, lon, outputColumns, outputRows, width, height };
+}
+
+export function registeredDetailElevation(data, crop) {
+  if (!data?.elevations || data.elevations.length !== crop.columns * crop.rows) return null;
+  const { elevations, nodata } = data;
+  const { outputColumns: columns, outputRows: rows } = crop;
+  const values = new Float32Array(columns * rows).fill(NaN);
+  const xScale = crop.width / (columns * crop.spacing), yScale = crop.height / (rows * crop.spacing);
+  let observed = false;
+  const valid = z => Number.isFinite(z) && z !== nodata && z >= -800 && z <= 9500;
+  for (let row = 0; row < rows; row++) {
+    const y = Math.max(0, Math.min(crop.rows - 1, (row + .5) * yScale - .5));
+    const top = Math.floor(y), bottom = Math.min(crop.rows - 1, top + 1);
+    const v = y - top;
+    for (let col = 0; col < columns; col++) {
+      const x = Math.max(0, Math.min(crop.columns - 1, (col + .5) * xScale - .5));
+      const left = Math.floor(x), right = Math.min(crop.columns - 1, left + 1);
+      const u = x - left;
+      const a = elevations[top * crop.columns + left];
+      const b = elevations[top * crop.columns + right];
+      const c = elevations[bottom * crop.columns + left];
+      const d = elevations[bottom * crop.columns + right];
+      if (!valid(a) || (u > 1e-8 && !valid(b)) || (v > 1e-8 && !valid(c)) || (u > 1e-8 && v > 1e-8 && !valid(d))) continue;
+      const upper = u > 1e-8 ? a * (1 - u) + b * u : a;
+      const lower = u > 1e-8 ? c * (1 - u) + d * u : c;
+      values[row * columns + col] = (v > 1e-8 ? upper * (1 - v) + lower * v : upper) * feetPerMeter;
+      observed = true;
+    }
+  }
+  return observed ? { columns, rows, values } : null;
+}
+
+function releaseImage(image) {
+  if (image?.close) image.close();
+  else if (image?.getContext) image.width = image.height = 0;
+}
+
+async function registeredDetailImage(data, crop, signal) {
+  if (!data) return null;
+  const input = data.image ?? (data.blob ? await createImageBitmap(data.blob) : null);
+  if (!input) return null;
+  let output;
+  try {
+    signal?.throwIfAborted();
+    const scaleX = crop.width / (crop.columns * crop.spacing);
+    const scaleY = crop.height / (crop.rows * crop.spacing);
+    if (Math.abs(scaleX - 1) < 1e-8 && Math.abs(scaleY - 1) < 1e-8
+        && input.width === crop.outputColumns && input.height === crop.outputRows) {
+      output = input;
+      return output;
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = crop.outputColumns;
+    canvas.height = crop.outputRows;
+    const context = canvas.getContext("2d");
+    if (!context) return null;
+    context.drawImage(input, 0, 0, input.width * scaleX, input.height * scaleY, 0, 0, canvas.width, canvas.height);
+    output = canvas;
+    return output;
+  } finally {
+    if (output !== input) releaseImage(input);
+  }
+}
+
+/** Return display-only detail registered to the clipped study bounds. */
+export async function requestPropertyDetail(dataset, request, signal) {
+  signal?.throwIfAborted();
+  const bounds = detailBounds(dataset, request.bounds);
+  if (!bounds || !Number.isSafeInteger(request.pixels) || request.pixels < 1 || request.pixels > maxDetailPixels) return null;
+  if (request.pixels === 1) return { bounds };
+  const provider = detailProviders.get(dataset);
+  if (!provider) return { bounds };
+  const { frame, readElevation, readImagery } = provider;
+  const { elevationSpacing, overviewElevationSpacing, imagerySpacing, overviewImagerySpacing } = dataset.detailSource;
+  const demFrame = request.elevation && readElevation
+    ? projectDetailFrame(frame, bounds, request.pixels, elevationSpacing, overviewElevationSpacing) : null;
+  const photoFrame = request.imagery && readImagery
+    ? projectDetailFrame(frame, bounds, request.pixels, imagerySpacing, overviewImagerySpacing) : null;
+  const [dem, photo] = await Promise.allSettled([
+    demFrame && Promise.resolve().then(async () => {
+      const data = await readElevation(demFrame, responseSignal(signal, 29_000));
+      signal?.throwIfAborted();
+      if (data?.source?.effectiveSpacing * feetPerMeter >= overviewElevationSpacing * .99) return null;
+      return registeredDetailElevation(data, demFrame);
+    }),
+    photoFrame && Promise.resolve().then(async () => {
+      const data = await readImagery(photoFrame, responseSignal(signal, 29_000), request.pixels);
+      return registeredDetailImage(data, photoFrame, signal);
+    }),
+  ]);
+  const elevation = dem.status === "fulfilled" ? dem.value : null;
+  const image = photo.status === "fulfilled" ? photo.value : null;
+  if (signal?.aborted) {
+    releaseImage(image);
+    signal.throwIfAborted();
+  }
+  return { bounds, ...(elevation && { elevation }), ...(image && { image, close: () => releaseImage(image) }) };
+}

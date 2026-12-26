@@ -1,0 +1,473 @@
+#landscape-tools .ls-modes button[data-do="mode:atlas"] {
+  grid-column: 1/-1;
+  order: -2;
+  color: white;
+  border: 0;
+  background: linear-gradient(105deg, #143e33, #1c604e);
+  min-height: 40px;
+  font-size: 14px;
+}
+#landscape-tools .ls-modes[data-count="14"] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+#landscape-tools .ls-modes[data-count="14"] button {
+  padding-inline: 1px;
+}
+#landscape-tools .pa {
+  --fir: #173f36;
+  --paper: #f5f8f4;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.pa-head,
+.pa-controls,
+.pa-buttons,
+.pa-pair,
+.pa-sample,
+.pa-chart,
+.pa-legend,
+.pa-water button,
+.pa-book button,
+#atlas-caption > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+#landscape-tools .pa h2 {
+  font:
+    normal 28px/1.15 Georgia,
+    serif;
+  letter-spacing: -0.8px;
+  color: var(--fir);
+  margin: 2px 0 11px;
+}
+#landscape-tools .pa button {
+  margin: 0;
+}
+#landscape-tools .pa :is(.pa-head, .pa-check) button {
+  background: none;
+  border: 0;
+  color: var(--tone);
+  padding: 3px 0;
+  min-height: 25px;
+}
+#landscape-tools .pa .pa-head button:last-child {
+  color: var(--fir);
+  background: #edf3eb;
+  border-radius: 15px;
+  padding: 4px 10px;
+}
+.pa-nav {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+#landscape-tools .pa-nav button {
+  display: flex;
+  gap: 5px;
+  justify-content: center;
+  align-items: center;
+  min-height: 37px;
+  padding: 6px 1px;
+  font-size: 12px;
+}
+.pa-nav svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  stroke-width: 1.9;
+  width: 16px;
+  height: 16px;
+}
+#landscape-tools .pa button[aria-pressed="true"],
+#landscape-tools .pa button.pa-main {
+  background: var(--tone);
+  border-color: var(--tone);
+  color: white;
+}
+#landscape-tools .pa label {
+  margin: 6px 0;
+}
+#landscape-tools .pa-pick label {
+  margin: 12px 0 9px;
+  color: #37584b;
+}
+#landscape-tools .pa-pick select {
+  width: 78%;
+}
+#landscape-tools .pa h3.pa-description {
+  font-size: 14px;
+  margin: 6px 0 11px;
+  font-weight: 600;
+  line-height: 1.43;
+}
+.pa-kicker {
+  font-size: 10px;
+  font-weight: 750;
+  text-transform: uppercase;
+  color: var(--tone);
+  letter-spacing: 1.15px;
+  margin-bottom: 7px;
+}
+#landscape-tools .pa-water button,
+#landscape-tools .pa-book button {
+  border: 0;
+  border-radius: 0;
+  padding: 10px 0;
+  width: 100%;
+  text-align: left;
+  color: var(--fir);
+  border-bottom: 1px solid #d8e3da;
+}
+#landscape-tools .pa-water button b {
+  color: var(--tone);
+  flex: 0 0 28%;
+}
+.pa-water span {
+  font-weight: 500;
+  flex: auto;
+}
+.pa-water {
+  margin: 5px 0 10px;
+}
+.pa-book button span {
+  font-size: 13px;
+}
+.pa-book small {
+  display: block;
+  font-weight: 400;
+  font-size: 11px;
+  color: #476354;
+  margin-top: 4px;
+}
+.pa-book button b {
+  color: #346253;
+  white-space: nowrap;
+  font-size: 11px;
+}
+.pa-toggles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 6px;
+  margin: 6px 0;
+}
+#landscape-tools .pa-toggles label {
+  justify-content: flex-start;
+  margin: 4px 0;
+  min-height: 24px;
+}
+.pa-toggles input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.pa input {
+  accent-color: var(--tone);
+  min-width: 0;
+}
+.pa input[type="range"] {
+  flex: auto;
+  width: 40%;
+  margin: 0;
+  min-height: 24px;
+}
+.pa-range output {
+  color: var(--tone);
+}
+.pa-sample,
+.pa-pair > div,
+.pa-check,
+.pa-time,
+.pa-storm {
+  border-radius: 8px;
+  background: var(--paper);
+  padding: 11px;
+  margin: 10px 0;
+}
+.pa-sample b {
+  color: var(--tone);
+  text-align: right;
+}
+.pa-pair > div {
+  flex: 1;
+  font-size: 11px;
+  color: #496755;
+  margin-bottom: 2px;
+}
+.pa-pair b {
+  display: block;
+  font-size: 23px;
+  color: var(--tone);
+}
+.pa-buttons {
+  margin: 7px 0;
+}
+#landscape-tools .pa-buttons button {
+  flex: 1;
+  padding-inline: 4px;
+}
+.pa-footer {
+  padding-top: 8px;
+}
+#landscape-tools .pa-check {
+  border-left: 3px solid var(--tone);
+  border-radius: 0 7px 7px 0;
+}
+#landscape-tools .pa-check p,
+#landscape-tools .pa-time p {
+  margin-bottom: 0;
+}
+.pa-check b {
+  color: var(--fir);
+}
+#landscape-tools .pa-controls button {
+  padding-inline: 7px;
+  min-width: 30px;
+}
+.pa-controls strong {
+  font: 700 15px/1.2 var(--body);
+  color: var(--tone);
+  text-align: center;
+}
+.pa-storm > strong {
+  color: var(--tone);
+  font-size: 24px;
+}
+#landscape-tools .pa-storm > p {
+  margin: 0 0 5px;
+}
+.pa-chart {
+  flex-wrap: wrap;
+  margin: 10px 0;
+  gap: 4px;
+  font-size: 11px;
+}
+.pa-chart > div {
+  display: flex;
+  width: 100%;
+  gap: 2px;
+  height: 61px;
+  background: linear-gradient(to top, #d6e4dc 1px, transparent 1px);
+  background-size: 100% 50%;
+}
+.pa-chart b {
+  flex: 1;
+  position: relative;
+}
+.pa-chart i {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: var(--tone);
+  opacity: 0.76;
+  border-radius: 2px 2px 0 0;
+}
+.pa-chart i.focus {
+  background: #bc7125;
+  opacity: 1;
+}
+.pa-data {
+  max-height: 270px;
+  overflow: auto;
+}
+.pa-data caption {
+  font-weight: bold;
+  text-align: left;
+  padding: 6px 0;
+}
+.pa-months {
+  display: grid;
+  gap: 3px;
+}
+.pa-months > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(12, 4.3%) 13%;
+  gap: 2px;
+  align-items: center;
+  font-size: 10px;
+}
+.pa-months span {
+  line-height: 1.1;
+}
+.pa-months b {
+  text-align: center;
+  font-weight: 600;
+}
+.pa-months b:last-child {
+  text-align: right;
+}
+.pa-months i {
+  height: 17px;
+  border-radius: 2px;
+}
+.pa-months .active {
+  outline: 1px solid var(--fir);
+  outline-offset: 0;
+}
+.pa .missing {
+  background: repeating-linear-gradient(130deg, #f9faf8 0 3px, #c7d5ce 3px 4px);
+}
+.pa-access a,
+.pa a {
+  color: #11676d;
+  text-decoration: underline;
+}
+.pa-legend {
+  justify-content: flex-start;
+  gap: 5px 9px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  line-height: 1.25;
+  margin: 6px 0;
+}
+.pa-legend i {
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 4px;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px #0e2b2b24;
+}
+.pa-legend i.dashed {
+  height: 4px;
+  width: 14px;
+  mask-image: repeating-linear-gradient(90deg, black 0 5px, transparent 5px 8px);
+}
+.pa-legend em {
+  display: inline-block;
+  width: 70px;
+  height: 9px;
+  border-radius: 3px;
+  margin: 0 6px;
+}
+#atlas-caption:not([hidden]) {
+  position: absolute;
+  bottom: 80px;
+  left: 13px;
+  z-index: 3;
+  pointer-events: none;
+  color: #153f34;
+  background: #fffff7ed;
+  box-shadow: 0 2px 12px #14352c20;
+  max-width: min(316px, 58%);
+  padding: 10px 13px;
+  border-radius: 9px;
+  font: 500 12px/1.3 var(--body);
+}
+#atlas-caption b {
+  margin-left: 6px;
+}
+#atlas-caption strong {
+  font-size: 15px;
+}
+#atlas-caption .pa-legend {
+  margin-bottom: 0;
+}
+#atlas-caption:not([hidden]) ~ .map-badge,
+#map-stage:has(.map-instruction:not([hidden])) #atlas-caption {
+  display: none;
+}
+#map-stage:has(#atlas-caption:not([hidden])) .ls-credit {
+  bottom: 55px;
+}
+@media (max-width: 800px) {
+  #atlas-caption:not([hidden]) {
+    bottom: 52px;
+    left: 6px;
+    padding: 6px 9px;
+    max-width: 64%;
+    font-size: 10px;
+  }
+  #atlas-caption strong {
+    font-size: 12px;
+  }
+  #atlas-caption .pa-legend {
+    display: none;
+  }
+  #map-stage:has(#atlas-caption:not([hidden])) .ls-credit {
+    bottom: 38px;
+  }
+  #landscape-tools .pa .pa-nav button {
+    min-height: 40px;
+  }
+  #landscape-tools .pa select {
+    max-width: 70%;
+  }
+}
+@media (max-width: 360px) {
+  .pa-nav svg {
+    display: none;
+  }
+}
+@media (max-height: 490px) {
+  #atlas-caption:not([hidden]) {
+    display: none;
+  }
+}
+#landscape-tools .pa label.pa-range {
+  display: flex;
+  gap: 9px;
+}
+#landscape-tools .pa .pa-range input[type="range"] {
+  width: 36%;
+  margin: 0;
+}
+.pa-sample span {
+  white-space: nowrap;
+}
+.pa-sample b {
+  text-align: right;
+}
+#map-stage:has(#flow-control:not([hidden])) #atlas-caption:not([hidden]) {
+  bottom: 132px;
+  left: 10px;
+}
+@media (max-width: 800px) {
+  #map-stage:has(#flow-control:not([hidden])) #atlas-caption:not([hidden]) {
+    bottom: auto;
+    top: 56px;
+    left: 6px;
+  }
+  #map-stage:has(#flow-control:not([hidden])):has(#terrain-3d:not([hidden])) #atlas-caption:not([hidden]) {
+    top: 98px;
+  }
+}
+#open-atlas {
+  margin-top: 6px;
+  background: #184637;
+  color: white;
+}
+#open-atlas:hover {
+  background: #10372a;
+}
+.pa-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 5px;
+}
+#landscape-tools .pa-title button {
+  border: none;
+  font-size: 12px;
+  background: transparent;
+  color: var(--tone);
+  padding: 3px;
+}
+@media (max-width: 355px) {
+  #landscape-tools .pa h2 {
+    font-size: 24px;
+  }
+}
+.pa-access code {
+  display: block;
+  margin: 8px 0;
+  padding: 8px;
+  font:
+    12px/1.5 ui-monospace,
+    monospace;
+  user-select: all;
+  background: var(--paper);
+}

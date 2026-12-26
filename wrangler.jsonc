@@ -1,0 +1,23 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "landform-planner-explorer",
+  "main": "./worker/index.mjs",
+  "compatibility_date": "2026-12-11",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "upload_source_maps": true,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/tour/landform.mp4", "/tour/mobile.mp4"],
+    "html_handling": "auto-trailing-slash"
+  },
+  "vars": {
+    "ADDRESS_SEARCH": "photon-browser"
+  },
+  "ratelimits": [
+    { "name": "GEOCODER_RATE", "namespace_id": "9172041", "simple": { "limit": 6, "period": 10 } },
+    { "name": "RASTER_RATE", "namespace_id": "9172042", "simple": { "limit": 100, "period": 60 } }
+  ]
+}

@@ -12,6 +12,8 @@ Read README.md and [the platform plan](docs/platform-plan.md) first. For evidenc
 
 Use Node 24, `npm ci`, `npm run typecheck`, `npm test`, `npm run check:cloudflare`, `npm run test:browser` and `git diff --check`. Test private projects with isolated local D1, including nonmember, viewer, editor, stale revision and revocation cases. Run `npm run schema` after changing scene or annotation validators. Run `npm run test:projects` for shared-client and Worker changes. With JDK 17, the Android SDK and Playwright available, run `npm run test:collaboration` when the Worker or either client changes the shared protocol. Use [the service guide](docs/project-service.md) for D1 migrations and retention. Run the native checks in [the Quest guide](docs/quest.md) for headset changes. Verify actual hardware separately from host tests. Report missing coverage explicitly. Only publish, deploy, or install with task authorization.
 
+The optional [site reconstruction lab](explorations/site-reconstruction/README.md) runs separately from the deployed planner. For changes there, run its Python and browser tests with synthetic inputs. Keep captures, target coordinates, training bundles and exported views out of public assets and version control.
+
 ## Keep the field and Quest guides current
 
 - Treat onboarding as part of any change to navigation, layers, permissions, field alignment, voice or sharing. Update the registered lessons, controls, availability rules, help text, tests and corresponding docs in the same change. Reuse live study labels and capabilities. Never request a sensor from a tour step.

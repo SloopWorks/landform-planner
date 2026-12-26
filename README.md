@@ -4,6 +4,8 @@ Search for an address or GPS coordinates in a zoomable world map, outline the st
 
 Browse the [design studies and interactive explorations](explorations/README.md) or [run the planner locally](#run-the-cloudflare-preview). The bundled public study includes real geographic data. Keep private project exports, field notes and credentials outside the repository.
 
+Try the separate [site capture prototype](explorations/site-reconstruction/README.md) to reconstruct a small scene from photos or video, check surveyed marks and explore a colored point cloud locally. The [design study](explorations/site-reconstruction/design.md) covers photographic rendering and placement in a study.
+
 ## Public deployment
 
 Open [Landform Planner](https://landform-planner-explorer.patjackson52.workers.dev/).

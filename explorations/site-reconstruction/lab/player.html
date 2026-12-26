@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'"
+  />
+  <title>Site player · Landform</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    body {
+      margin: 0;
+      background: #112f3d;
+      color: #effafa;
+      font:
+        15px/1.35 "Avenir Next",
+        Trebuchet MS,
+        sans-serif;
+    }
+    canvas {
+      width: 100vw;
+      height: 100dvh;
+      display: block;
+      touch-action: none;
+      cursor: grab;
+    }
+    canvas:active {
+      cursor: grabbing;
+    }
+    header,
+    footer,
+    #open {
+      position: absolute;
+      text-align: center;
+      left: 0;
+      width: 100%;
+      padding: 12px 8px;
+      pointer-events: none;
+    }
+    header {
+      top: 0;
+    }
+    footer {
+      bottom: 0;
+    }
+    #open {
+      top: 25%;
+      pointer-events: auto;
+      padding: 20px;
+    }
+    button {
+      font: inherit;
+      font-weight: 600;
+      background: #112f3dee;
+      color: inherit;
+      min-height: 42px;
+      border: 1px solid #8eb3b6;
+      border-radius: 7px;
+      padding: 7px 12px;
+      cursor: pointer;
+      pointer-events: auto;
+    }
+    button[aria-pressed="true"] {
+      background: #ffe0a6;
+      color: #112f3d;
+      border-color: transparent;
+    }
+    button:hover {
+      border-color: #fff;
+    }
+    p {
+      max-width: 48ch;
+      margin: 10px auto;
+    }
+    #detail,
+    #help,
+    #message,
+    span {
+      display: inline-block;
+      background: #112f3de6;
+      padding: 4px 8px;
+      border-radius: 5px;
+      font-size: 13px;
+    }
+    #message {
+      color: #ffe0a6;
+    }
+    #message:empty {
+      display: none;
+    }
+    #stops {
+      margin-bottom: 6px;
+    }
+    @media (max-width: 420px) {
+      button {
+        font-size: 14px;
+        padding: 6px 9px;
+      }
+      header,
+      footer {
+        padding: 8px 2px;
+      }
+    }
+  </style>
+  <canvas id="stage" aria-label="Derived point cloud"></canvas>
+  <section id="open">
+    <h1>Landform site player</h1>
+    <p>
+      Open a private 3D view saved by the capture lab. Files stay on this device. Use only your own checked
+      exports.
+    </p>
+    <button id="pick">Open 3D view</button>
+    <input type="file" accept=".json" id="file" hidden />
+  </section>
+  <header hidden id="bar">
+    <button id="table">Tabletop</button>
+    <button id="walk">First person</button>
+    <button id="vr" hidden>Enter VR</button>
+    <br />
+    <div id="detail"></div>
+    <span id="bearing"></span>
+  </header>
+  <footer>
+    <div id="stops" hidden>
+      <button id="prev" aria-label="Previous camera">‹</button>
+      <span id="station"></span>
+      <button id="next" aria-label="Next camera">›</button>
+    </div>
+    <div id="help" hidden></div>
+    <div id="message" role="status"></div>
+  </footer>
+  <script>
+    "use strict";
+    const $ = (id) => document.getElementById(id);
+    const canvas = $("stage");
+    const gl = canvas.getContext("webgl2", { antialias: true, alpha: false });
+    let program,
+      data,
+      walking = false,
+      index = 0,
+      yaw,
+      pitch,
+      distance,
+      session,
+      anchor,
+      space;
+    const pointers = new Map();
+    function note(message) {
+      $("message").textContent = message;
+    }
+    function finite3(p) {
+      return Array.isArray(p) && p.length === 3 && p.every((n) => Number.isFinite(n) && Math.abs(n) < 1e6);
+    }
+    function norm(v) {
+      return Math.hypot(...v);
+    }
+    function load(d) {
+      if (!gl) throw Error("WebGL 2 is unavailable on this browser.");
+      if (
+        !d ||
+        !Number.isInteger(d.count) ||
+        d.count < 1 ||
+        d.count > 240000 ||
+        !Number.isFinite(d.span) ||
+        d.span <= 0 ||
+        d.span > 1e5 ||
+        typeof d.geometry !== "string" ||
+        d.geometry.length !== 20 * d.count ||
+        typeof d.demo !== "boolean" ||
+        !Number.isInteger(d.checks) ||
+        d.checks < 2 ||
+        d.checks > 32 ||
+        !Array.isArray(d.maximum) ||
+        d.maximum.length !== 2 ||
+        d.maximum.some((n) => !Number.isFinite(n) || n < 0 || n > 0.3) ||
+        !Array.isArray(d.stations) ||
+        !d.stations.length ||
+        d.stations.length > 48 ||
+        !d.stations.every(
+          (c) =>
+            finite3(c.eye) &&
+            norm(c.eye) < 5 * d.span &&
+            finite3(c.forward) &&
+            Math.abs(norm(c.forward) - 1) < 0.001,
+        )
+      )
+        throw Error("Choose a checked 3D view from the capture lab.");
+      const bytes = Uint8Array.from(atob(d.geometry), (ch) => ch.charCodeAt(0));
+      if (
+        bytes.length !== 15 * d.count ||
+        !new Float32Array(bytes.buffer, 0, d.count * 3).every(
+          (n) => Number.isFinite(n) && Math.abs(n) <= d.span,
+        )
+      )
+        throw Error("Invalid point coordinates.");
+      data = d;
+      const vertex = `#version 300 es
+    layout(location=0) in vec3 pos;
+    layout(location=1) in vec3 color;
+    uniform mat4 clip;
+    uniform float size;
+    out vec3 rgb;
+    void main(){
+      gl_Position=clip*vec4(pos,1.);
+      gl_PointSize=clamp(size/max(.01,gl_Position.w),1.5,15.);
+      rgb=color;
+    }`;
+      const fragment = `#version 300 es
+    precision mediump float;
+    in vec3 rgb;
+    out vec4 outColor;
+    void main(){
+      if(length(gl_PointCoord-.5)>.5)discard;
+      outColor=vec4(rgb,1.);
+    }`;
+      program = gl.createProgram();
+      for (const [type, src] of [
+        [gl.VERTEX_SHADER, vertex],
+        [gl.FRAGMENT_SHADER, fragment],
+      ]) {
+        const shader = gl.createShader(type);
+        gl.shaderSource(shader, src);
+        gl.compileShader(shader);
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw Error("Shader unavailable.");
+        gl.attachShader(program, shader);
+      }
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error("Cannot start point renderer.");
+      gl.useProgram(program);
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+      gl.vertexAttribPointer(1, 3, gl.UNSIGNED_BYTE, true, 0, 12 * d.count);
+      gl.clearColor(0.0667, 0.1843, 0.2392, 1);
+      gl.enable(gl.DEPTH_TEST);
+      $("open").hidden = true;
+      $("bar").hidden = $("help").hidden = false;
+      $("detail").textContent =
+        (d.demo ? "Synthetic · " : "Local · ") +
+        d.count.toLocaleString() +
+        " derived points · " +
+        d.checks +
+        " checks";
+      index = Math.floor(d.stations.length / 2);
+      note("");
+      mode(false);
+      navigator.xr
+        ?.isSessionSupported("immersive-vr")
+        .then((ok) => {
+          $("vr").hidden = !ok;
+          guide();
+        })
+        .catch(() => {});
+    }
+    function multiply(a, b) {
+      const r = new Float32Array(16);
+      for (let j = 0; j < 4; j++)
+        for (let i = 0; i < 4; i++) for (let k = 0; k < 4; k++) r[4 * j + i] += a[4 * k + i] * b[4 * j + k];
+      return r;
+    }
+    function direction(y, p) {
+      return [Math.sin(y) * Math.cos(p), Math.sin(p), -Math.cos(y) * Math.cos(p)];
+    }
+    function translation([x, y, z]) {
+      return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
+    }
+    function draw(matrix, x, y, w, h, focal) {
+      gl.viewport(x, y, w, h);
+      gl.uniformMatrix4fv(gl.getUniformLocation(program, "clip"), false, matrix);
+      gl.uniform1f(gl.getUniformLocation(program, "size"), (focal * data.span * 2.0) / Math.sqrt(data.count));
+      gl.drawArrays(gl.POINTS, 0, data.count);
+    }
+    function render() {
+      if (!data || session) return;
+      const degrees = ((Math.round((yaw * 180) / Math.PI) % 360) + 360) % 360;
+      $("bearing").textContent = degrees + "° grid";
+      const density = Math.min(2, devicePixelRatio);
+      const w = Math.ceil(canvas.clientWidth * density),
+        h = Math.ceil(canvas.clientHeight * density);
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      const f = 1.76,
+        ratio = w / h,
+        far = data.span * 24,
+        near = Math.min(0.03, data.span / 100);
+      const proj = [
+        f / ratio,
+        0,
+        0,
+        0,
+        0,
+        f,
+        0,
+        0,
+        0,
+        0,
+        (far + near) / (near - far),
+        -1,
+        0,
+        0,
+        (2 * far * near) / (near - far),
+        0,
+      ];
+      const forward = direction(yaw, pitch),
+        up = direction(yaw, pitch + Math.PI / 2),
+        right = [Math.cos(yaw), 0, Math.sin(yaw)];
+      const eye = walking
+        ? data.stations[index].eye
+        : forward.map((n) => (-n * distance) / Math.min(1, ratio));
+      const rotate = [
+        right[0],
+        up[0],
+        -forward[0],
+        0,
+        0,
+        up[1],
+        -forward[1],
+        0,
+        right[2],
+        up[2],
+        -forward[2],
+        0,
+        0,
+        0,
+        0,
+        1,
+      ];
+      const view = multiply(rotate, translation(eye.map((n) => -n)));
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      draw(multiply(proj, view), 0, 0, w, h, f * h * 0.5);
+    }
+    function guide() {
+      $("help").textContent =
+        (walking
+          ? "Drag to look around. Step between camera positions."
+          : "Drag to orbit. Pinch or scroll to zoom.") +
+        ($("vr").hidden ? "" : " In VR, select to " + (walking ? "advance." : "turn."));
+    }
+    function mode(first) {
+      walking = first;
+      const [x, y, z] = data.stations[index].forward;
+      yaw = first ? Math.atan2(x, -z) : -0.38;
+      pitch = first ? Math.asin(Math.max(-1, Math.min(1, y))) : -0.51;
+      distance = data.span * 1.18;
+      $("table").setAttribute("aria-pressed", !first);
+      $("walk").setAttribute("aria-pressed", first);
+      $("stops").hidden = !first;
+      $("station").textContent = "Camera " + (index + 1) + " / " + data.stations.length;
+      guide();
+      render();
+    }
+    function hop(delta) {
+      index = (index + data.stations.length + delta) % data.stations.length;
+      mode(true);
+    }
+    $("table").onclick = () => mode(false);
+    $("walk").onclick = () => mode(true);
+    $("prev").onclick = () => hop(-1);
+    $("next").onclick = () => hop(1);
+    window.onresize = render;
+    window.onkeydown = (e) => {
+      if (!data || session || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+      const sign = e.key === "ArrowLeft" ? -1 : 1;
+      if (walking) hop(sign);
+      else {
+        yaw += sign * 0.15;
+        render();
+      }
+    };
+    function zoom(factor) {
+      if (!walking) distance = Math.max(data.span * 0.35, Math.min(data.span * 5, distance * factor));
+      render();
+    }
+    canvas.onwheel = (e) => {
+      if (data && !walking) {
+        e.preventDefault();
+        zoom(Math.exp(e.deltaY * 0.001));
+      }
+    };
+    canvas.onpointerdown = (e) => {
+      canvas.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, [e.clientX, e.clientY]);
+    };
+    canvas.onlostpointercapture = (e) => pointers.delete(e.pointerId);
+    canvas.onpointermove = (e) => {
+      const old = pointers.get(e.pointerId);
+      if (!old || !data) return;
+      const other = [...pointers].find(([id]) => id !== e.pointerId)?.[1];
+      pointers.set(e.pointerId, [e.clientX, e.clientY]);
+      if (other) {
+        const separation = (x, y) => Math.max(1, Math.hypot(x - other[0], y - other[1]));
+        zoom(separation(...old) / separation(e.clientX, e.clientY));
+      } else {
+        yaw -= (e.clientX - old[0]) * 0.006;
+        pitch = Math.max(-1.52, Math.min(1.52, pitch + (e.clientY - old[1]) * 0.006));
+        render();
+      }
+    };
+    function xrFrame(time, frame) {
+      if (frame.session !== session) return;
+      session.requestAnimationFrame(xrFrame);
+      const layer = session.renderState.baseLayer;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      const pose = frame.getViewerPose(space);
+      if (!pose || session.visibilityState !== "visible") {
+        anchor = null;
+        return;
+      }
+      if (!anchor) {
+        const m = pose.transform.matrix;
+        anchor = { eye: [m[12], m[13], m[14]], heading: Math.atan2(-m[8], m[10]) };
+      }
+      const k = walking ? 1 : 1.15 / data.span,
+        turn = yaw - anchor.heading;
+      const c = k * Math.cos(turn),
+        s = k * Math.sin(turn);
+      const shift = walking ? [0, 0, 0] : direction(anchor.heading, -0.3).map((n) => n * 1.5);
+      const origin = anchor.eye.map((v, i) => v + shift[i]);
+      const model = multiply(
+        [c, 0, -s, 0, 0, k, 0, 0, s, 0, c, 0, ...origin, 1],
+        translation(walking ? data.stations[index].eye.map((n) => -n) : [0, 0, 0]),
+      );
+      for (const eye of pose.views) {
+        const rect = layer.getViewport(eye),
+          proj = eye.projectionMatrix;
+        draw(
+          multiply(proj, multiply(eye.transform.inverse.matrix, model)),
+          rect.x,
+          rect.y,
+          rect.width,
+          rect.height,
+          k * rect.height * proj[5] * 0.5,
+        );
+      }
+    }
+    $("vr").onclick = async () => {
+      try {
+        session = await navigator.xr.requestSession("immersive-vr");
+        session.addEventListener(
+          "end",
+          () => {
+            session = anchor = null;
+            render();
+          },
+          { once: true },
+        );
+        await gl.makeXRCompatible();
+        space = await session.requestReferenceSpace("local");
+        space.addEventListener("reset", () => {
+          anchor = null;
+        });
+        session.updateRenderState({
+          baseLayer: new XRWebGLLayer(session, gl),
+          depthNear: 0.03,
+          depthFar: Math.max(25, data.span * 10),
+        });
+        session.addEventListener("select", () => {
+          if (walking) {
+            hop(1);
+            anchor = null;
+          } else yaw += Math.PI / 8;
+        });
+        session.requestAnimationFrame(xrFrame);
+      } catch {
+        await session?.end();
+        note("VR unavailable. Use the screen controls.");
+      }
+    };
+    $("pick").onclick = () => $("file").click();
+    $("file").onchange = async () => {
+      const f = $("file").files[0];
+      if (!f) return;
+      try {
+        if (f.size > 6e6) throw Error();
+        load(JSON.parse(await f.text()));
+      } catch {
+        note("Cannot read this view. Choose an intact lab export and check WebGL 2.");
+      }
+    };
+    if (parent !== window) {
+      $("open").hidden = true;
+      window.onmessage = (e) => {
+        if (e.origin === location.origin && e.source === parent && !data) {
+          try {
+            load(e.data);
+          } catch (error) {
+            note(error.message);
+          }
+        }
+      };
+    }
+  </script>
+</html>

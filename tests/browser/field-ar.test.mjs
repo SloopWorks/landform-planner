@@ -307,7 +307,10 @@ test("spatial phone panel moves, resizes, survives reload and rotation, and rese
   await page.getByRole("button", { name: "Place a tabletop" }).tap();
   assert.match(await page.locator("#far-lesson").innerText(), /Low tabletop.*Move or Size/);
   await page.getByRole("button", { name: "Turn and inspect" }).tap();
-  assert.match(await page.locator("#far-lesson").innerText(), /Twist.*gold highlight.*Pin legend/);
+  assert.match(
+    await page.locator("#far-lesson").innerText(),
+    /Twist.*push or pull.*gold highlight.*Keep details open.*Pin legend/,
+  );
   assert.equal(await page.evaluate(() => !!window.overlay), false);
   await tap("done");
   await launch();
@@ -375,7 +378,7 @@ test("spatial phone panel moves, resizes, survives reload and rotation, and rese
   await tap("end");
 });
 
-test("spatial touch can turn and zoom the tabletop, then pin and recall the independent legend", async (t) => {
+test("spatial touch can turn, zoom and pull the tabletop, then pin and recall the independent legend", async (t) => {
   const { page, tap } = await start(t);
   await page.addInitScript(mockOverlay);
   const tools = page.locator("#far-xr-tools");
@@ -418,16 +421,20 @@ test("spatial touch can turn and zoom the tabletop, then pin and recall the inde
     touch("pointerup", 1, 90, 400);
   });
   await step();
-  assert.match(await status(), /200% · 90°/);
+  assert.match(await status(), /200% · 90°.*1\.05 m away/);
   await command("menu");
   await command("turn");
   await command("turn-left");
   await command("zoom-out");
+  await command("nearer");
   await step();
-  assert.match(await status(), /160% · 75°/);
+  assert.match(await status(), /160% · 75°.*0\.90 m away/);
+  await command("farther");
+  await step();
+  assert.match(await status(), /160% · 75°.*1\.05 m away/);
   await command("fit-table");
   await step();
-  assert.match(await status(), /100% · 0°/);
+  assert.match(await status(), /100% · 0°.*1\.20 m away/);
   await command("layers");
   await command("legend");
   await command("pin");

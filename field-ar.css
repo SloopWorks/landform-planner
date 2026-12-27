@@ -818,6 +818,13 @@ dialog.far {
 #far-xr-legend button {
   grid-column: auto;
 }
+#far-xr-tools:has(.far-xr-shortcut) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+#far-xr-tools button.far-xr-shortcut {
+  grid-column: auto;
+  overflow-wrap: anywhere;
+}
 #far-xr-legend [data-command="pin"] {
   grid-column: 1 / -1;
 }

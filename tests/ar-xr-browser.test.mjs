@@ -50,12 +50,24 @@ test(
       function count() {
         const pixels = new Uint8Array(640 * 320 * 4);
         gl.readPixels(0, 0, 640, 320, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-        const stats = { left: 0, right: 0, labels: 0, alpha: 0, mesh: 0, fieldTint: 0, gold: 0 };
+        const stats = {
+          left: 0,
+          right: 0,
+          labels: 0,
+          alpha: 0,
+          mesh: 0,
+          fieldTint: 0,
+          gold: 0,
+          centeredGold: 0,
+        };
         for (let i = 0; i < pixels.length; i += 4) {
           const [r, g, b, a] = pixels.subarray(i, i + 4);
           if (r > 205 && g < 50 && b > 75) stats[(i / 4) % 640 >= 320 ? "right" : "left"]++;
           if (a && i > 640 * 4 * 179) stats.labels++;
-          if (r > 210 && g > 160 && b < 90 && i < 640 * 4 * 179) stats.gold++;
+          if (r > 210 && g > 160 && b < 90 && i < 640 * 4 * 179) {
+            stats.gold++;
+            if (Math.abs(i / (640 * 4) - 160) < 8) stats.centeredGold++;
+          }
           if (a) stats.alpha++;
           if (g > 130 && r < 40 && b < 50) stats.mesh++;
           if (g > 75 && r < 15 && b < 15 && a <= 115) stats.fieldTint++;
@@ -386,6 +398,22 @@ test(
         ...cfg,
         tabletop: true,
         layoutScope: "synthetic",
+        layers: [
+          {
+            ...cfg.layers[0],
+            paths: [
+              ...cfg.layers[0].paths,
+              {
+                id: "K2",
+                points: [
+                  [0, 7.5, 10],
+                  [10, 7.5, 10],
+                ],
+              },
+            ],
+          },
+          cfg.layers[1],
+        ],
         onLayers: (layers) => enabled.push(layers.has("keylines")),
       };
       const low = await FieldXR.startXR(lowConfig);
@@ -474,6 +502,34 @@ test(
       send("selectend");
       look(0, 0);
       const locked = messages.at(-1);
+      // Blank card regions and clear space leave the page and selection alone.
+      pick(0, 0);
+      pick(0, -0.8);
+      look(0, -1.4);
+      const hovered = count().centeredGold;
+      const stillFirst = messages.at(-1);
+      // Return to a blank part of the HUD before the next animation frame.
+      // The release was over K2 so it must replace K1, not hit the panel.
+      send("selectstart");
+      send("select");
+      send("selectend");
+      look(0, 0);
+      const second = messages.at(-1);
+      look(0, -1.4);
+      l.gripSpace.matrix = matrix(-0.1, 1, 0);
+      r.gripSpace.matrix = matrix(0.1, 1, 0);
+      hand(l, "selectstart");
+      hand(r, "selectstart");
+      look(0, -1.4);
+      l.gripSpace.matrix = matrix(0, 1.2, -0.5);
+      r.gripSpace.matrix = matrix(0, 1, -0.1);
+      look(0, -0.8);
+      const moved = messages.at(-1);
+      session.dispatchEvent(Object.assign(new Event("inputsourceschange"), { removed: [l] }));
+      hand(r, "select");
+      hand(r, "selectend");
+      look(0, -0.8);
+      const released = messages.at(-1);
       pick(-0.37, 0.23); // close details
       pick(0, 0);
       pick(0.28, -0.315); // Legend
@@ -494,17 +550,49 @@ test(
       // Two fingers can finish just before a browser maps the last contact
       // to a single select. It must not open the feature under the reticle.
       setup(false);
-      const touch = await FieldXR.startXR(lowConfig);
+      const touch = await FieldXR.startXR({
+        ...lowConfig,
+        credit:
+          "Synthetic study with a long survey credit that spills over to the next page on a narrow card.",
+      });
       look(0, -1.05);
-      const pointer = (type, pointerId, x) =>
+      root.style.height = "600px";
+      const content = tools.parentElement;
+      content.style.cssText = "width: 180px; height: 96px; overflow-y: auto";
+      const pointer = (type, pointerId, x, y = 220) =>
         root.dispatchEvent(
           new PointerEvent(type, {
             pointerType: "touch",
             pointerId,
             clientX: x,
-            clientY: 220,
+            clientY: y,
           }),
         );
+      pick(0, -1.05);
+      press("farther");
+      look(0, -1.05);
+      const firstCard = tools.innerText;
+      content.scrollTop = content.scrollHeight;
+      const scrolled = content.scrollTop > 0;
+      tools.querySelector('[data-command="more-detail"]').focus();
+      press("more-detail");
+      const pageVisible = scrolled && content.scrollTop === 0 && tools.innerText !== firstCard;
+      press("nearer");
+      pick(0, -1.4);
+      const secondCard = tools.innerText;
+      pointer("pointerdown", 1, 100);
+      pointer("pointerdown", 2, 200);
+      pointer("pointermove", 1, 100, 100);
+      pointer("pointermove", 2, 200, 100);
+      look(0, -1.05);
+      const dragged = messages.at(-1);
+      pointer("pointerup", 1, 100, 100);
+      pointer("pointerup", 2, 200, 100);
+      send("select");
+      look(0, -1.05);
+      const retainedCard = tools.innerText;
+      touch.reset();
+      look(0, -1.05);
       pointer("pointerdown", 1, 100);
       pointer("pointerdown", 2, 200);
       pointer("pointermove", 2, 300);
@@ -535,6 +623,16 @@ test(
         highlighted,
         preview,
         locked,
+        hovered,
+        stillFirst,
+        second,
+        moved,
+        released,
+        firstCard,
+        pageVisible,
+        secondCard,
+        dragged,
+        retainedCard,
         pinned,
         visibleKey,
         hiddenLegend,
@@ -713,6 +811,18 @@ test(
     assert.ok(highlighted.gold > 50 && highlighted.left && highlighted.right);
     assert.match(preview, /Keylines.*K1.*Horizontal length 10 ft/);
     assert.equal(locked, preview);
+    const { hovered, stillFirst, second, moved, released, firstCard, secondCard, dragged, retainedCard } =
+      output.interaction;
+    assert.equal(stillFirst, locked);
+    assert.ok(hovered > 50, "the gold line follows K2 while details remain on K1");
+    assert.match(second, /Keylines.*K2/);
+    assert.match(moved, /K2.*200% · 90°.*1\.50 m away/);
+    assert.equal(released, second);
+    assert.equal(output.interaction.pageVisible, true);
+    assert.match(firstCard, /Keylines.*K1/);
+    assert.match(secondCard, /Keylines.*K2/);
+    assert.match(dragged, /K2.*100% · 0°.*1\.50 m away/);
+    assert.equal(retainedCard, secondCard);
     assert.deepEqual(rounded(pinned), { x: 0.47, y: 0.15, width: 0.81, height: 0.55 });
     assert.ok(visibleKey.labels > hiddenLegend.labels + 200);
     assert.deepEqual(output.enabled, [false, true, false, false, true]);

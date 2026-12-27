@@ -56,7 +56,7 @@ const lessons: Lesson[] = [
     title: "Turn and inspect",
     text: ({ spatial }) =>
       spatial
-        ? "Pinch with both hands or touch with two fingers outside the panels. Twist to turn the tabletop and spread to zoom. Turn & zoom has buttons too. Look at a line or pin for a gold highlight. Select it for details. Choose Legend, then Pin legend to keep the movable key beside the model."
+        ? "Pinch with both hands outside the panels. Twist to turn, spread to zoom and push or pull to move the tabletop. On a phone, drag two fingers up to push away or down to bring it closer. Turn & zoom has buttons too. Look for the gold highlight and select a line or pin. Keep details open while moving the model or selecting another feature. Choose Legend, then Pin legend to keep the movable key beside the model."
         : "In preview, use the line arrows to choose a feature and tap its distance for details. Open Layers to read the key. A spatial browser also supports tabletop rotation, zoom and a movable legend.",
     action: ["spatial", "Spatial AR"],
   },

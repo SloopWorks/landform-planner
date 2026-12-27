@@ -433,7 +433,10 @@ export function xrRenderer(gl: WebGLRenderingContext, spec: SceneSpec, dom: bool
     const legend = panelTexture();
     return {
       show(state: DrawState, view: Eye) {
-        main.show(state.panel, view, state.menu, state.message, state.hint);
+        // Menu text is fixed until the page changes. Updating a table's
+        // distance or heading behind it should not re-upload the texture.
+        if (state.menu) main.show(state.panel, view, state.menu);
+        else main.show(state.panel, view, undefined, state.message, state.hint);
         legend.show(state.panel?.legend, view, state.legend);
       },
       destroy() {

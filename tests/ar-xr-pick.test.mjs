@@ -29,7 +29,11 @@ test("hover follows zoom and rotation, gives stable feature identity and measure
   assert.equal(hit.path, path);
   assert.equal(hit.title, "Paths · Suggested route");
   assert.equal(hit.summary, "Horizontal length 1.22 m");
-  assert.deepEqual(hit.details, ["Ground elevation 91.44 m – 91.74 m", "Relief along line 0.30 m", layer.note]);
+  assert.deepEqual(hit.details, [
+    "Ground elevation 91.44 m – 91.74 m",
+    "Relief along line 0.30 m",
+    layer.note,
+  ]);
   assert.equal(hit.first, 0);
   assert.equal(hit.count, 6);
   assert.equal(pick(down(0, 0.33), origin), undefined);
@@ -61,6 +65,16 @@ test("long notes and source records remain readable on successive selection page
   const hit = pick(down(0.2, -0.3), origin);
   const pages = detailPages(hit, source);
   assert.ok(pages.length > 2);
+  assert.equal(pages[0].actions.length, 0, "field mode has no tabletop controls");
+  for (const menu of detailPages(hit, source, true)) {
+    assert.deepEqual(
+      menu.actions.map(({ id }) => id),
+      ["turn-left", "turn-right", "zoom-in", "zoom-out", "nearer", "farther"],
+    );
+    for (const cell of menu.cells) {
+      assert.equal(hitMenu(menu, cell.x + cell.w / 2, cell.y + cell.h / 2), cell.button.id);
+    }
+  }
   const content = pages.flatMap((page) => page.controls.map((control) => control.sample.label));
   assert.equal(content.join(" "), [hit.summary, ...hit.details, source].join(" "));
   for (const page of pages) {

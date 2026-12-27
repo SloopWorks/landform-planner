@@ -44,12 +44,14 @@ static Inputs aim(V target, Source source, bool click) {
         pointer.grip = origin;
     return in;
 }
-static void button(World& w, int key) {
+static V onControl(const World& w, int key) {
     auto q = w.display();
     auto box = control(key);
-    V p = q.center + q.right * ((box.x + box.w * .5f) / panelPixels.w - .5f) +
-          q.top * (.5f - (box.y + box.h * .5f) / panelPixels.h);
-    w.step(aim(p, RightTouch, true), .014f);
+    return q.center + q.right * ((box.x + box.w * .5f) / panelPixels.w - .5f) +
+           q.top * (.5f - (box.y + box.h * .5f) / panelPixels.h);
+}
+static void button(World& w, int key) {
+    w.step(aim(onControl(w, key), RightTouch, true), .014f);
 }
 static int strokes(const World& w, V color, float width) {
     return std::count_if(w.dynamic.begin(), w.dynamic.end(), [&](const auto& line) {
@@ -92,6 +94,121 @@ static void pathsAndMarkers() {
     w.layers[0].visible = false;
     w.step(aim(road, RightTouch, true), .014f);
     assert(w.hud["headline"] == "Terrain" && w.outbox.empty());
+}
+
+static void switchSelections(bool passthrough) {
+    World w(passthrough, true);
+    start(w, scene());
+    const V road = w.placement.world({9, 37, 8});
+    const V gate = w.placement.world({4, 37, 8});
+    const V bench = w.placement.world({16, 37, 14});
+    w.step(aim(gate, LeftTouch, true), .014f);
+    button(w, 27);
+    const auto story = w.hud["story"];
+    const auto panel = w.display();
+
+    // The map previews the new target while the current reading stays put.
+    // Even a controller parked on Close must not take over from the hand.
+    auto hover = aim(road, RightHand, false);
+    hover.pointers[LeftTouch] = aim(onControl(w, 30), LeftTouch, false).pointers[LeftTouch];
+    w.step(hover, .014f);
+    assert(w.hud["story"] == story && w.hud["page"] == 2 && w.hud["hover"] == -1);
+    assert(strokes(w, gold, 5) == 2);
+    w.step(aim(road, RightHand, true), .014f);
+    assert(w.hud["story"] == story);
+    w.step(aim(road, RightHand, false), .014f);
+    assert(w.hud["tab"] == Details && w.hud["page"] == 1 && w.hud["headline"] == "Roads · Alder Way");
+    w.step(aim(bench, RightTouch, true), .014f);
+    assert(w.hud["headline"] == "Pin · Bench");
+    w.step(aim(gate, LeftTouch, true), .014f);
+    assert(w.hud["headline"] == "Roads · Gate" && (w.display().center - panel.center).length() < .001f);
+
+    // Begin an inspection, then add the second hand over the panel.
+    // The gesture must neither change the selection nor activate Close.
+    w.step(aim(road, LeftHand, true), .014f);
+    auto grip = aim(road, LeftHand, true);
+    grip.pointers[LeftHand].click = false;
+    grip.pointers[RightHand] = aim(onControl(w, 30), RightHand, true).pointers[RightHand];
+    w.step(grip, .014f);
+    assert(w.holdingTable());
+    const auto initial = w.placement;
+    grip.pointers[RightHand].click = false;
+    for (auto side : {LeftHand, RightHand})
+        grip.pointers[side].grip = V{0, 1.25f, -.78f} + V{side == LeftHand ? -.3f : .3f, 0, 0}.spin(.5f);
+    for (int i = 0; i < 30; ++i)
+        w.step(grip, .014f);
+    grip.pointers[RightHand] = {};
+    w.step(grip, .014f);
+    w.step(home(), .014f);
+    assert(w.hud["headline"] == "Roads · Gate" && !w.holdingTable());
+    assert(std::abs(w.placement.anchor.z - initial.anchor.z + .3f) < .001f);
+    assert(std::abs(w.placement.yaw - .5f) < .001f &&
+           std::abs(w.placement.scale / initial.scale - 1.5f) < .001f);
+    assert((w.display().center - panel.center).length() < .001f);
+    auto stick = home();
+    stick.north = 1;
+    w.step(stick, .014f);
+    assert(w.placement.anchor.z < initial.anchor.z - .3f);
+    w.step(aim(w.placement.world({9, 37, 8}), RightTouch, true), .014f);
+    assert(w.hud["headline"] == "Roads · Alder Way" && w.outbox.empty());
+
+    // A lost pinch cannot replace the selection after tracking resumes.
+    w.step(aim(w.placement.world({16, 37, 14}), LeftHand, true), .014f);
+    w.step(home(), .014f);
+    w.step(aim(w.placement.world({16, 37, 14}), LeftHand, false), .014f);
+    assert(w.hud["headline"] == "Roads · Alder Way");
+    button(w, 11);
+    w.step(aim(w.placement.anchor, RightTouch, true), .014f);
+    assert(w.hud["tab"] == Layers && w.outbox.empty());
+}
+
+static void panelShieldsTerrain() {
+    World w(true, true);
+    start(w, scene());
+    w.step(aim(w.placement.world({9, 37, 8}), RightTouch, true), .014f);
+    auto layout = w.layout();
+    layout.panel.y = -.60f;
+    w.restoreLayout(layout);
+    w.placement.anchor.z = -2.75f;
+    const auto before = w.placement.transform().m;
+    const V behind = w.placement.world({4, 37, 8});
+    auto input = aim(behind, RightHand, true);
+    const auto ray = *input.pointers[RightHand].ray;
+    assert(w.display().target(ray) && w.terrain.intersect(w.placement.local(ray)));
+    w.step(input, .014f);
+    assert(w.hud["hover"] == -1); // Noninteractive body text over the gate.
+    input.pointers[RightHand].click = false;
+    input.pointers[LeftHand] = aim(behind, LeftHand, true).pointers[LeftHand];
+    w.step(input, .014f);
+    assert(!w.holdingTable());
+    w.step(home(), .014f);
+    // The same pair can also start in a single input frame.
+    input.pointers[RightHand].click = true;
+    w.step(input, .014f);
+    input.pointers[RightHand].click = input.pointers[LeftHand].click = false;
+    for (auto side : {LeftHand, RightHand})
+        input.pointers[side].grip->z -= .2f;
+    w.step(input, .014f);
+    assert(!w.holdingTable());
+    w.step(home(), .014f);
+    assert(w.placement.transform().m == before && w.hud["headline"] == "Roads · Alder Way");
+    // An active panel handle owns its ray outside the rectangle as well.
+    auto drag = aim(onControl(w, MovePanel), RightHand, true);
+    w.step(drag, .014f);
+    auto move = aim(onControl(w, MovePanel) + V{.18f, .72f, 0}, RightHand, true);
+    move.pointers[RightHand].click = false;
+    w.step(move, .014f);
+    w.step(aim(behind, RightHand, false), .014f);
+    assert(!w.display().target(ray) && w.hud["headline"] == "Roads · Alder Way");
+    w.step(aim(behind, RightTouch, true), .014f);
+    assert(w.hud["headline"] == "Roads · Gate");
+    auto head = aim(w.placement.anchor, RightHand, true);
+    head.forward = (w.placement.anchor - head.head).unit();
+    head.headAim = true;
+    w.step(head, .014f);
+    head.headAim = false;
+    w.step(head, .014f);
+    assert(w.hud["headAim"] == true && w.hud["headline"] == "Roads · Gate" && w.outbox.empty());
 }
 
 static void snappedLocation() {
@@ -175,6 +292,9 @@ static void missingAndDense() {
 
 int main() {
     pathsAndMarkers();
+    switchSelections(true);
+    switchSelections(false);
+    panelShieldsTerrain();
     snappedLocation();
     roomChanges();
     missingAndDense();

@@ -22,6 +22,18 @@ function systemButtons(): XRButton[] {
   ];
 }
 
+const orientation: XRButton[] = [
+  { id: "turn-left", label: "Turn left · 15°" },
+  { id: "turn-right", label: "Turn right · 15°" },
+  { id: "zoom-in", label: "Zoom in" },
+  { id: "zoom-out", label: "Zoom out" },
+];
+const distance: XRButton[] = [
+  { id: "nearer", label: "Nearer" },
+  { id: "farther", label: "Farther" },
+];
+const shortcuts = [...orientation, ...distance];
+
 export function xrMenu(
   layers: ARLayer[],
   shown: Set<string>,
@@ -46,16 +58,12 @@ export function xrMenu(
   if (options?.tabletop && options.turning) {
     return menuPage(
       rows,
-      [
-        { id: "turn-left", label: "Turn left · 15°" },
-        { id: "turn-right", label: "Turn right · 15°" },
-        { id: "zoom-in", label: "Zoom in" },
-        { id: "zoom-out", label: "Zoom out" },
-      ],
+      orientation,
       [
         { id: "layers", label: "Layers" },
         { id: "fit-table", label: "Reset view" },
       ],
+      distance,
     );
   }
   if (legendPage >= 0 && legend.length) return legendMenu(legend, legendPage, options?.pinned, rows);
@@ -93,7 +101,7 @@ export function legendMenu(
   return menuPage(rows, controls, nav);
 }
 
-export function detailPages(feature: PickResult, source?: string) {
+export function detailPages(feature: PickResult, source?: string, tabletop = false) {
   const lines = [feature.summary, ...feature.details, source ?? ""].flatMap(panelLines);
   const total = Math.ceil(lines.length / 4);
   return Array.from({ length: total }, (_, page) => {
@@ -104,7 +112,7 @@ export function detailPages(feature: PickResult, source?: string) {
     }));
     const nav: XRButton[] = [{ id: "layers", label: "Layers" }];
     if (total > 1) nav.push({ id: "more-detail", label: "More · " + (page + 1) + " / " + total });
-    return menuPage(systemButtons(), controls, nav);
+    return menuPage(systemButtons(), controls, nav, tabletop ? shortcuts : []);
   });
 }
 
@@ -122,11 +130,13 @@ function header(h: number) {
   return grips.map((button, i) => ({ button, x: i / 3, y: 0, w: 1 / 3, h }));
 }
 const statusCells = header(0.31);
-function menuPage(rows: XRButton[], controls: XRButton[], nav: XRButton[]) {
+function menuPage(rows: XRButton[], controls: XRButton[], nav: XRButton[], actions: XRButton[] = []) {
   const headerHeight = 0.11;
   const rowHeight = 0.135;
   const top = headerHeight + (rows.length / 3) * rowHeight;
-  const h = (1 - top) / 5;
+  const columns = Math.min(3, actions.length) || 1;
+  const actionRows = Math.ceil(actions.length / columns);
+  const h = (1 - top) / (5 + actionRows);
   const cells = [
     ...header(headerHeight),
     ...rows.map((button, i) => ({
@@ -137,15 +147,22 @@ function menuPage(rows: XRButton[], controls: XRButton[], nav: XRButton[]) {
       h: rowHeight,
     })),
     ...controls.map((button, i) => ({ button, x: 0, y: top + h * i, w: 1, h })),
+    ...actions.map((button, i) => ({
+      button,
+      x: (i % columns) / columns,
+      y: top + (4 + Math.floor(i / columns)) * h,
+      w: 1 / columns,
+      h,
+    })),
     ...nav.map((button, i) => ({
       button,
       x: i / nav.length,
-      y: top + 4 * h,
+      y: top + (4 + actionRows) * h,
       w: 1 / nav.length,
       h,
     })),
   ];
-  return { rows, controls, nav, cells };
+  return { rows, controls, actions, nav, cells };
 }
 
 export function hitMenu(menu: Menu | undefined, u: number, v: number) {

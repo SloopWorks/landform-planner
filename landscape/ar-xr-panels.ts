@@ -126,14 +126,14 @@ export function headsetPanels(scope: string) {
     return { pose, width, height, hover, dragging: active?.handle };
   }
 
-  function frame(viewer: Float32Array, menu?: Menu, legend?: Menu): HeadsetPanel {
+  function frame(viewer: Float32Array, menu?: Menu, legend?: Menu, inspecting = false): HeadsetPanel {
     const active = menu ? "controls" : "status";
     if (active !== kind || (grab?.kind === "legend" && !legend)) recenter();
     kind = active;
     const heading = tableHeading(viewer);
-    // Keep status reachable when walking or turning to find the second flag.
+    // Keep status and the inspector reachable as the wearer walks or turns.
     // Never chase a deliberate gaze adjustment or latch a vertical start pose.
-    if (basis && heading && !menu && !grab) {
+    if (basis && heading && (!menu || inspecting) && !grab) {
       const facing = basis[0] * heading[0] + basis[2] * heading[1];
       const travel = Math.hypot(viewer[12] - basis[12], viewer[13] - basis[13], viewer[14] - basis[14]);
       if (facing < 0.5 || travel > 0.65) basis = undefined;
@@ -199,8 +199,7 @@ export function headsetPanels(scope: string) {
     pending = undefined;
     return same;
   }
-  function end(event: Event) {
-    const source = input(event);
+  function drop(source?: object) {
     held.delete(source);
     if (grab?.source === source) grab = undefined;
   }
@@ -209,7 +208,8 @@ export function headsetPanels(scope: string) {
     begin,
     select,
     acceptsSelect,
-    end,
+    end: (event: Event) => drop(input(event)),
+    drop,
     recenter,
     reset,
     get inUse() {

@@ -257,12 +257,14 @@ async function openXR(config: XRConfig): Promise<XRControls> {
   let placed = false,
     expanded = false,
     turning = false;
-  const table = config.tabletop
-    ? tableGestures(config.root, () => placed && !menu && !expanded && !panels?.inUse)
-    : undefined;
+  // The detail card remains open as the wearer explores. Only tools and
+  // panel hits take priority over the model, including non-interactive rows.
+  const mapAvailable = () => placed && (!!details || (!menu && !expanded)) && !panels?.inUse;
+  const table = config.tabletop ? tableGestures(config.root, mapAvailable) : undefined;
   const legendTools = dom ? config.root.querySelector?.<HTMLElement>("#far-xr-legend") : null;
   const pinnedPanel = legendTools?.closest<HTMLElement>(".far-xr-panel");
   const side = () => (placed && !menu && !expanded ? pinned : undefined);
+  const panelFrame = (matrix: Float32Array) => panels?.frame(matrix, menu, side(), !!details);
   function refreshLegend(draw: ReturnType<typeof xrRenderer>) {
     entries = legendRows(draw.hasTint ? (config.legend ?? []) : [], draw.retained, config.designKey);
     pinPage = Math.max(0, Math.min(pinPage, Math.ceil(entries.length / 4) - 1));
@@ -278,12 +280,13 @@ async function openXR(config: XRConfig): Promise<XRControls> {
       })
     );
   }
-  function buttonsFor(container: HTMLElement, buttons: XRButton[]) {
+  function buttonsFor(container: HTMLElement, buttons: XRButton[], shortcuts?: XRButton[]) {
     const focus = container.contains(document.activeElement)
       ? (document.activeElement as HTMLElement).dataset.command
       : null;
     container.replaceChildren(
-      ...buttons.map(({ id, label, pressed, sample }) => {
+      ...buttons.map((button) => {
+        const { id, label, pressed, sample } = button;
         if (sample) {
           const row = document.createElement("div");
           row.className = "far-key-row layer-key";
@@ -293,6 +296,7 @@ async function openXR(config: XRConfig): Promise<XRControls> {
         }
         const btn = document.createElement("button");
         btn.dataset.command = id;
+        if (shortcuts?.includes(button)) btn.className = "far-xr-shortcut";
         btn.textContent = label;
         if (pressed !== undefined) btn.setAttribute("aria-pressed", String(pressed));
         btn.onclick = () => command(id, container === legendTools);
@@ -307,19 +311,19 @@ async function openXR(config: XRConfig): Promise<XRControls> {
       button?.scrollIntoView({ block: "nearest" });
     }
   }
-  function renderTools() {
+  function renderTools(scrollToTop = false) {
     if (!tools) return;
     tools.hidden = !placed;
-    const { rows, controls, nav } = model();
+    const { rows, controls, actions, nav } = model();
     const showToolsFirst = !turning && !details && legendPage < 0;
-    const buttons = expanded
-      ? [...rows.slice(3), ...(showToolsFirst ? [...nav, ...controls] : [...controls, ...nav])]
-      : [];
+    const content = showToolsFirst ? [...nav, ...controls] : [...controls, ...nav];
+    const buttons = expanded ? [...rows.slice(3), ...content, ...actions] : [];
     buttons.unshift({
       id: "menu",
       label: expanded ? "Back to model" : table ? "Layers & tabletop" : "Layers",
     });
-    buttonsFor(tools, buttons);
+    buttonsFor(tools, buttons, details ? actions : undefined);
+    if (scrollToTop && tools.parentElement) tools.parentElement.scrollTop = 0;
     if (pinnedPanel && legendTools) {
       const key = side();
       pinnedPanel.hidden = !key;
@@ -357,7 +361,7 @@ async function openXR(config: XRConfig): Promise<XRControls> {
     if (id === "layers") layersPage();
     if (id === "legend") legendPage = 0;
     if (id === "turn" && table) turning = true;
-    if (turning) table?.view.command(id);
+    if (turning || details) table?.view.command(id);
     if (details && id === "more-detail") details.page = (details.page + 1) % details.pages.length;
     if (id === "prior-key" || id === "next-key") {
       const total = Math.ceil(entries.length / 4);
@@ -380,7 +384,7 @@ async function openXR(config: XRConfig): Promise<XRControls> {
       config.onLayers?.(new Set(shown));
     }
     if (menu) menu = model();
-    renderTools();
+    renderTools(id === "more-detail");
   }
   function releaseView() {
     selected = displayed = undefined;
@@ -423,11 +427,20 @@ async function openXR(config: XRConfig): Promise<XRControls> {
     if (panels?.select(event) || table?.select(event)) return;
     // Lock the exact feature highlighted when select completed. The next
     // headset pose may be aimed at another line or already looking up.
+    if (displayed && panels && !panels.acceptsSelect()) return;
     if (placed || previous || panels) selected = { feature: displayed };
   }
   function endSelect(event: Event) {
     panels?.end(event);
     table?.end(event);
+  }
+  function sourcesChanged(event: Event) {
+    // A disconnected input cannot send another selectend. Release only
+    // that source so the other hand still needs to let go before re-grip.
+    for (const source of (event as Event & { removed: object[] }).removed) {
+      table?.drop(source);
+      panels?.drop(source);
+    }
   }
   function before(event: Event) {
     if (
@@ -450,6 +463,7 @@ async function openXR(config: XRConfig): Promise<XRControls> {
     session.removeEventListener("select", select);
     session.removeEventListener("selectstart", begin);
     session.removeEventListener("selectend", endSelect);
+    session.removeEventListener("inputsourceschange", sourcesChanged);
     session.removeEventListener("squeeze", reset);
     session.removeEventListener("visibilitychange", onVisibility);
     local?.removeEventListener("reset", reset);
@@ -562,15 +576,17 @@ async function openXR(config: XRConfig): Promise<XRControls> {
         }
         lost = undefined;
         const matrix = viewer.transform.matrix;
-        let panel = panels?.frame(matrix, menu, side());
+        let panel = panelFrame(matrix);
         const hover = panel?.legend?.hover ?? panel?.hover;
-        if (selected && (table?.active || (panels && !panels.acceptsSelect()))) selected = undefined;
-        if (selected && hover === "reset-layout") {
+        if (selected && table?.active) selected = undefined;
+        if (selected && !selected.feature && panels && !panels.acceptsSelect()) selected = undefined;
+        if (selected && !selected.feature && hover === "reset-layout") {
           panels?.reset();
-          panel = panels?.frame(matrix, menu, side());
+          panel = panelFrame(matrix);
           selected = undefined;
         }
-        if ((!placed && hover !== undefined) || hover === "move" || hover === "size") selected = undefined;
+        if (!selected?.feature && ((!placed && hover !== undefined) || hover === "move" || hover === "size"))
+          selected = undefined;
         const need = config.tabletop ? 1 : 2;
         if (low && !marks.length) {
           const start = lowTable(matrix);
@@ -599,7 +615,10 @@ async function openXR(config: XRConfig): Promise<XRControls> {
         previous = target?.point;
         let overlay: Float32Array | undefined, message: string;
         if (marks.length === need) {
-          table?.update(frame, space);
+          if (heading && table) {
+            table.view.track(marks[0].at, matrix, heading);
+            table.update(frame, space);
+          }
           const match =
             heading && table
               ? { matrix: table.view.matrix(marks[0].at, heading) }
@@ -611,7 +630,9 @@ async function openXR(config: XRConfig): Promise<XRControls> {
             overlay = match.matrix;
             const method = marks.every((m) => m.anchor) ? "XR anchors" : "Local tracking";
             message =
-              (table ? "Tabletop · " + table.view.label() : "Field preview · verify flags") +
+              (table
+                ? "Tabletop · " + table.view.label(dom || table.active)
+                : "Field preview · verify flags") +
               " · " +
               method +
               (draw.truncated ? " · Some features omitted" : "");
@@ -632,19 +653,18 @@ async function openXR(config: XRConfig): Promise<XRControls> {
           renderTools();
         }
         if (interact && placed) {
-          if (panel?.legend?.hover !== undefined) command(panel.legend.hover, true);
-          else if (interact.feature) {
+          if (interact.feature) {
             const { feature } = interact;
-            details = { feature, pages: detailPages(feature, config.credit), page: 0 };
+            details = { feature, pages: detailPages(feature, config.credit, config.tabletop), page: 0 };
             if (dom) expanded = true;
             else menu = model();
-            renderTools();
-          } else if (panels) {
-            if (!menu || hover === undefined) {
-              // Selecting clear space recalls the controls with their saved offsets.
-              panels.recenter();
-              menu = model();
-            } else if (hover) command(hover);
+            renderTools(true);
+          } else if (panel?.legend?.hover !== undefined) command(panel.legend.hover, true);
+          else if (hover !== undefined) command(hover);
+          else if (panels && !details) {
+            // Clear space recalls the controls unless a selection is pinned.
+            panels.recenter();
+            menu = model();
           }
           if (closed) return;
           if (!placed) {
@@ -652,16 +672,14 @@ async function openXR(config: XRConfig): Promise<XRControls> {
             next();
             return;
           }
-          panel = panels?.frame(matrix, menu, side());
+          panel = panelFrame(matrix);
         }
-        displayed =
-          overlay && !menu && !expanded && !panels?.inUse && !table?.active
-            ? draw.pick(matrix, overlay)
-            : undefined;
+        displayed = overlay && mapAvailable() && !table?.active ? draw.pick(matrix, overlay) : undefined;
         const feature = details?.feature ?? displayed;
         if (feature) {
           message = feature.title + " · " + feature.summary;
           if (!table) message += " · Verify flags";
+          else if (table.active) message += " · " + table.view.label();
           if (dom && !expanded) message += " · Tap for details";
         }
         if (overlay && backdrop !== "Room") message += " · " + backdrop + " VR";
@@ -673,7 +691,8 @@ async function openXR(config: XRConfig): Promise<XRControls> {
           overlay,
           backdrop,
           menu,
-          feature,
+          // Preview the next target without changing the selected card.
+          feature: displayed ?? feature,
           legend: side(),
           hint: feature
             ? "Select for details"
@@ -691,6 +710,7 @@ async function openXR(config: XRConfig): Promise<XRControls> {
     session.addEventListener("select", select);
     session.addEventListener("selectstart", begin);
     session.addEventListener("selectend", endSelect);
+    session.addEventListener("inputsourceschange", sourcesChanged);
     session.addEventListener("squeeze", reset);
     session.addEventListener("visibilitychange", onVisibility);
     config.root.addEventListener("beforexrselect", before);

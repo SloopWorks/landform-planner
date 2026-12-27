@@ -116,13 +116,22 @@ class World {
     V forward{0, 0, -1}, head;
     bool needsReset = true, menuOpen = false, useHands = false, headAim = false;
     int activePointer = RightHand;
-    HandZoom handZoom;
+    TabletopGesture tabletopGesture;
     optional<V> inspectOnRelease;
     int inspectionHand = RightHand;
     Panels panels;
     Mode mode;
     Tool tool = Tool::Look;
     bool table() const { return mode == Mode::Table || mode == Mode::Studio; }
+    PanelMode panelMode() const {
+        if (!menuOpen)
+            return PanelMode::Strip;
+        // Head aim is panel-only. A live editing or placement tool should
+        // never act on the map while the user is reading a record.
+        if (tab == Details && tool == Tool::Look && !headAim && !aligning())
+            return PanelMode::Inspector;
+        return PanelMode::Modal;
+    }
     bool aligning() const { return mode == Mode::AlignA || mode == Mode::AlignB; }
     bool writable() const {
         auto role = state.value("role", "");
@@ -133,10 +142,11 @@ class World {
         return sceneVersion > 0 && sceneVersion == state.value("sceneVersion", int64_t{0}) &&
                !terrain.indices.empty();
     }
-    string fieldDistance() const {
-        long dm = std::lround((*flagB - *flagA).planar() * metres * 10);
+    static string distanceLabel(float distanceMetres) {
+        const long dm = std::lround(distanceMetres * 10);
         return to_string(dm / 10) + "." + to_string(dm % 10) + " m";
     }
+    string fieldDistance() const { return distanceLabel((*flagB - *flagA).planar() * metres); }
     bool canAlign() const {
         return fieldEligible && hasMR && hasStage && ready() && flagA && flagB &&
                (*flagB - *flagA).planar() * metres >= 3;
@@ -182,7 +192,7 @@ class World {
         noticeDuration = 0;
     }
     void recenter() {
-        handZoom.stop();
+        tabletopGesture.stop();
         inspectOnRelease.reset();
         if (tool != Tool::Path)
             clearTool();
@@ -344,7 +354,8 @@ class World {
             aimed = inspect(sample);
     }
     void drawInspection() {
-        if (menuOpen || !showVectors() || tool != Tool::Look || zooming() || panels.adjusting())
+        if (panelMode() == PanelMode::Modal || !showVectors() || tool != Tool::Look || holdingTable() ||
+            panels.adjusting())
             return;
         // Selection survives closing Details. A new aim takes precedence so
         // the map only carries one emphasis stroke at a time.
@@ -1073,11 +1084,13 @@ class World {
                     sub = to_string(terrain.vertices.size()) + " terrain nodes · " +
                           to_string(layers.size()) + " layers";
                 }
-                cell("Back to map");
+                const bool inspector = panelMode() == PanelMode::Inspector;
+                cell(inspector ? "Close details" : "Back to map");
                 if (selection && page >= 1 && size_t(page) <= inspectionCount) {
                     note = "Selection   " + to_string(page) + " / " + to_string(inspectionCount);
-                    sub = size_t(page) < inspectionCount ? "Next · more about this selection"
-                                                        : "Next · study records";
+                    sub = size_t(page) < inspectionCount ? "Next for more" : "Next for study records";
+                    if (inspector)
+                        sub = "Select another point on the map · " + sub;
                 } else
                     note = (entry.legend.empty() ? "Property details   " : "Legend   ") + position;
                 if (!entry.legend.empty() && entry.layer < 0)
@@ -1326,14 +1339,15 @@ class World {
             help = useHands ? "Middle pinch for menu · Hold for head aim"
                             : "A menu · B back · Y fit · Select for details";
         if (table() && useHands && tool == Tool::Look && ready()) {
-            if (zooming()) {
+            if (holdingTable()) {
                 info = "Zoom   " +
-                       to_string(int(std::round(100 * placement.scale * terrain.span / 1.35f))) + "%";
-                help = "Spread to zoom · Twist to turn";
+                       to_string(int(std::round(100 * placement.scale * terrain.span / 1.35f))) +
+                       "%   ·   " + distanceLabel((placement.anchor - head).planar()) + " away";
+                help = "Spread, turn or push and pull";
             } else if (inBothHands && noticeDuration <= 0)
-                help = "Pinch both · Spread or turn";
+                help = "Pinch both · Spread, turn, push or pull";
         }
-        if (aimed && !zooming() && mode != Mode::Field && noticeDuration <= 0)
+        if (aimed && !holdingTable() && mode != Mode::Field && noticeDuration <= 0)
             help = useHands ? "Pinch index for details · Middle for menu" : "Trigger for details · A for menu";
         const string switchLabel = table() && hasMR && ready() ? (mode == Mode::Table ? "VR" : "AR") : "";
         if (hud.value("hint", "") != info || hud.value("help", "") != help ||
@@ -1354,7 +1368,7 @@ class World {
     int backdrop = 0;
     bool guideRequested = false, guideDismissed = false, startVoice = false;
     bool handControlPressed = false;
-    bool zooming() const { return handZoom.active(); }
+    bool holdingTable() const { return tabletopGesture.active(); }
     void receiveVoice(const string& event) { voiceEvent(event); }
     bool asking() const { return menuOpen && tab == Ask; }
     bool canShowGuide() const { return ready() && !menuOpen && !aligning(); }
@@ -1376,7 +1390,7 @@ class World {
     // a tabletop, edit or guide just because a permission dialog appeared.
     void interrupt() {
         panels.cancel();
-        handZoom.stop();
+        tabletopGesture.stop();
         inspectOnRelease.reset();
         if (!table())
             reset();
@@ -1512,7 +1526,7 @@ class World {
     Quad legendDisplay() const { return panels.surface(SurfaceKind::Legend); }
     vector<Label> labels() const {
         vector<Label> list;
-        if (!showVectors() || menuOpen)
+        if (!showVectors() || panelMode() == PanelMode::Modal)
             return list;
         int i = 0;
         for (const auto& p : people) {
@@ -1589,12 +1603,15 @@ class World {
         else if (in.finish && tool == Tool::Path && draft.size() > 1)
             save();
         const Quad main = display();
+        const auto focus = panelMode();
+        const bool modal = focus == PanelMode::Modal;
         const auto floating = showLegend() ? optional<Quad>{legendDisplay()} : std::nullopt;
         const bool legendPaged = floating && keyPages() > 1;
-        const int source = captured >= 0 ? captured
-                                         : in.pointingAt(main, menuOpen, activePointer,
-                                                         [&](int key) { return enabled(key); },
-                                                         floating ? &*floating : nullptr, legendPaged);
+        const int source = captured >= 0
+                               ? captured
+                               : in.pointingAt(
+                                     main, focus, activePointer, [&](int key) { return enabled(key); },
+                                     floating ? &*floating : nullptr, legendPaged);
         const bool looking = menuOpen && headAim;
         const bool hand = source >= LeftHand;
         const bool sameHand = hand && source == activePointer && !looking;
@@ -1619,19 +1636,25 @@ class World {
             uv = onKey;
         const int key = atLegend ? (uv ? legendAt(*uv) : -1) : controlAt(uv, click && sameHand);
         hover = dockHover = legendHover = -1;
-        const bool bothHeld = in.pointers[LeftHand].held && in.pointers[RightHand].held;
-        if (hand && table() && !menuOpen && tool == Tool::Look &&
-            (bothHeld || (handZoom.untilRelease() && in.pointers[source].held)))
+        const auto& left = in.pointers[LeftHand];
+        const auto& right = in.pointers[RightHand];
+        const bool bothHeld = left.held && right.held;
+        const bool canGrab = table() && ready() && !modal && tool == Tool::Look;
+        // A press on panel text is consumed too. Test before suppressing
+        // simultaneous clicks so a pair starting on Details cannot grab the
+        // land behind it. A second pinch joining a map grip can cross the UI.
+        const bool panelPress = click && uv && (!hand || !bothHeld || (left.click && right.click));
+        if (hand && canGrab && (bothHeld || (tabletopGesture.untilRelease() && in.pointers[source].held)))
             click = false;
         const bool handlePress = click && (key == MovePanel || key == SizePanel);
         const bool adjusting = captured >= 0 || handlePress;
-        const bool allowZoom = table() && ready() && !menuOpen && tool == Tool::Look && !in.menu &&
-                               !in.headAim && !in.back && !in.reset && !in.pointers[LeftTouch].click &&
-                               !in.pointers[RightTouch].click && !adjusting;
-        bool spreading = handZoom.update(in, allowZoom, dt, terrain.span, placement.scale, placement.yaw);
-        if (!allowZoom || handZoom.untilRelease() || !in.pointers[inspectionHand].ray)
+        const bool allowGesture = canGrab && !in.menu && !in.headAim && !in.back && !in.reset &&
+                                  !in.pointers[LeftTouch].click && !in.pointers[RightTouch].click &&
+                                  !adjusting && !panelPress;
+        const bool moving = tabletopGesture.update(in, allowGesture, dt, terrain.span, placement);
+        if (!allowGesture || tabletopGesture.untilRelease() || !in.pointers[inspectionHand].ray)
             inspectOnRelease.reset();
-        if (table() && !menuOpen && !spreading && !adjusting) {
+        if (table() && !modal && !moving && !adjusting && !panelPress) {
             auto axis = [](float s) { return std::abs(s) < .16f ? 0.f : s; };
             placement.yaw += axis(in.turn) * dt;
             placement.scale = std::clamp(placement.scale * std::exp(axis(in.zoom) * dt), .3f / terrain.span,
@@ -1639,20 +1662,20 @@ class World {
             placement.anchor = placement.anchor +
                                (cross(forward, up) * axis(in.east) + forward * axis(in.north)) * dt * .58f;
         }
-        if (table() && ready()) {
+        if (table() && ready() && !moving) {
             V offset = placement.anchor - head;
             if (offset.planar() > 3.0f)
                 placement.anchor = head + offset.flat() * 3.0f + up * offset.y;
         }
         if (pointer) {
             Ray ray = *pointer;
-            click = click && !(allowZoom && hand && handZoom.untilRelease());
+            click = click && !(allowGesture && hand && tabletopGesture.untilRelease());
             if (handlePress) {
                 panels.begin(source, key, atLegend ? SurfaceKind::Legend : mainSurface(), ray.at(uv->z));
                 handControlPressed = hand;
                 click = false;
             }
-            const bool ui = menuOpen || uv || captured >= 0;
+            const bool ui = modal || uv || captured >= 0;
             V end = ray.at(1.85f);
             bool hit = false;
             if (panels.adjusting()) {
@@ -1666,8 +1689,6 @@ class World {
                 legendHover = hit ? key : -1;
                 if (click && hit) {
                     handControlPressed = hand;
-                    if (hand)
-                        handZoom.stop();
                     if (key == ToggleLegend)
                         panels.layout.pinned = false;
                     else
@@ -1679,8 +1700,6 @@ class World {
                 end = ray.at(uv->z);
                 if (click && hit) {
                     handControlPressed = hand;
-                    if (hand)
-                        handZoom.stop();
                     if (dockHover == 0) {
                         panel();
                         if (tool == Tool::Path)
@@ -1692,7 +1711,7 @@ class World {
                     else
                         switchTable(!passthrough());
                 }
-            } else if (menuOpen) {
+            } else if (modal || uv) {
                 if (auto plane = surface.project(ray))
                     end = ray.at(std::min(plane->z, 4.f));
                 if (uv) {
@@ -1717,10 +1736,10 @@ class World {
                 if (auto p = terrain.intersect(placement.local(ray))) {
                     end = placement.world(*p);
                     hit = true;
-                    if (!adjusting && !spreading && !handZoom.untilRelease())
+                    if (!adjusting && !tabletopGesture.untilRelease())
                         aimInspection(*p);
-                    if (click && allowZoom && hand && in.pointers[source].held) {
-                        // Either hand can start a spread. An ordinary pinch still
+                    if (click && allowGesture && hand && in.pointers[source].held) {
+                        // Either hand can start a grab. An ordinary pinch still
                         // inspects the original point when the finger opens.
                         inspectOnRelease = *p;
                         inspectionHand = source;
@@ -1751,7 +1770,7 @@ class World {
                     end = ray.at(uv->z);
                 else if (auto legendHit = floating ? floating->target(ray) : optional<V>{})
                     end = ray.at(legendHit->z);
-                else if (menuOpen) {
+                else if (modal) {
                     if (auto plane = surface.project(ray))
                         end = ray.at(std::min(plane->z, 4.f));
                 } else if (aligning()) {
@@ -1771,17 +1790,17 @@ class World {
             inspectOnRelease.reset();
             choose(selected);
         }
-        if (spreading) {
+        if (moving) {
             V a = *in.pointers[LeftHand].grip, b = *in.pointers[RightHand].grip;
             pointers.push_back({a, b, gold, 3});
             for (V point : {a, b})
                 cursor(pointers, point, cross(forward, up), up, .012f, gold);
-            dockHover = -1;
+            hover = dockHover = legendHover = -1;
             noticeDuration = 0;
         }
         if (mode == Mode::AlignB)
             flag(dynamic, realA, gold, .3f);
-        if (showVectors() && !menuOpen) {
+        if (showVectors() && panelMode() != PanelMode::Modal) {
             float size = table() ? .062f : .8f;
             if (flagA && (tool == Tool::ConfirmFlags || mode == Mode::Field))
                 flag(dynamic, placement.world(*flagA), gold, size);

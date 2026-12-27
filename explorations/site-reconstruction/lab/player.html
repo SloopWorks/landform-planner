@@ -350,7 +350,7 @@
           ? ""
           : walking
             ? " In VR, select to advance."
-            : " In VR, look down. Hold both triggers or pinch with both hands to turn and zoom. Select once to turn a step.");
+            : " In VR, look down. Hold both triggers or pinch with both hands. Push or pull to move the table, spread to zoom and twist to turn. Select once to turn a step.");
     }
     function mode(first) {
       walking = first;
@@ -412,17 +412,27 @@
         render();
       }
     };
-    // This viewer is a standalone file. A grip is relative to the two
-    // positions at pickup, keeping the miniature centered as the viewer moves.
+    function viewerHeading(matrix, fallback = 0) {
+      // The head's -Z axis has no reliable yaw when looking straight down.
+      return Math.hypot(matrix[8], matrix[10]) > 0.04 ? Math.atan2(-matrix[8], matrix[10]) : fallback;
+    }
+    // This standalone viewer measures the grip relative to pickup. Keep
+    // reach in room metres, independent of model scale, yaw and head motion.
     function tabletopInput(xr, base) {
       const held = new Set();
       const consumed = new WeakSet();
       let initial,
+        blocked = false,
         zoom = 1;
       function cancel() {
         for (const source of held) consumed.add(source);
-        held.clear();
+        // Re-pinching one side cannot start a new gesture while the other
+        // side is still down. A lost pose also needs an actual release.
+        blocked = held.size > 0;
         initial = null;
+      }
+      function release(source) {
+        if (held.delete(source)) cancel();
       }
       xr.addEventListener("selectstart", ({ inputSource: source }) => {
         if (!source || (!source.hand && !source.gripSpace && source.targetRayMode !== "tracked-pointer"))
@@ -433,19 +443,20 @@
         if (held.size === 2) {
           for (const other of held) consumed.add(other);
         }
-        if (held.size > 2 || !anchor || xr.visibilityState !== "visible") cancel();
+        if (blocked || held.size > 2 || !anchor || xr.visibilityState !== "visible") cancel();
       });
-      xr.addEventListener("selectend", ({ inputSource }) => {
-        if (held.delete(inputSource)) cancel();
-      });
+      xr.addEventListener("selectend", ({ inputSource }) => release(inputSource));
       xr.addEventListener("inputsourceschange", ({ removed }) => {
-        if (removed.some((source) => held.has(source))) cancel();
+        for (const source of removed) {
+          consumed.add(source);
+          release(source);
+        }
       });
       xr.addEventListener("select", ({ inputSource }) => {
         // Keep a finished pair consumed through either select/selectend order.
         // Only a fresh selectstart may rearm either source.
-        if (anchor && xr.visibilityState === "visible" && !consumed.has(inputSource) && held.size < 2)
-          yaw += Math.PI / 8;
+        if (!anchor || blocked || held.size > 1 || xr.visibilityState !== "visible") return;
+        if (!consumed.has(inputSource)) yaw += Math.PI / 8;
       });
 
       function horizontal(frame, source) {
@@ -455,10 +466,10 @@
           joint && frame.getJointPose ? frame.getJointPose(joint, base) : grip && frame.getPose(grip, base);
         if (!pose || pose.emulatedPosition) return;
         const m = pose.transform.matrix;
-        if (Number.isFinite(m[12]) && Number.isFinite(m[14])) return [m[12], m[14]];
+        if (m.every(Number.isFinite)) return [m[12], m[14]];
       }
-      function update(frame) {
-        if (held.size !== 2) return zoom;
+      function update(frame, viewer) {
+        if (blocked || held.size !== 2) return zoom;
         const [left, right] = held;
         const a = horizontal(frame, left),
           b = horizontal(frame, right);
@@ -474,7 +485,27 @@
           return zoom;
         }
         const bearing = Math.atan2(dz, dx);
-        initial ??= { length, bearing, yaw, zoom };
+        const midX = (a[0] + b[0]) / 2,
+          midZ = (a[1] + b[1]) / 2;
+        const origin = anchor.origin;
+        if (!initial) {
+          const [x, , z] = origin;
+          const toX = x - viewer[12],
+            toZ = z - viewer[14];
+          const reach = Math.hypot(toX, toZ);
+          const heading = reach < 0.001 ? viewerHeading(viewer, anchor.heading) : Math.atan2(toX, -toZ);
+          const axisX = Math.sin(heading), axisZ = -Math.cos(heading);
+          initial = { length, bearing, yaw, zoom, midX, midZ, x, z, reach, axisX, axisZ, travel: 0 };
+        }
+        const { axisX, axisZ, reach } = initial;
+        const motion = (midX - initial.midX) * axisX + (midZ - initial.midZ) * axisZ;
+        // Allow a smooth return from outside the reach limits. Once back
+        // inside, reversing the same gesture must respect both bounds.
+        const near = Math.min(initial.travel, 0.45 - reach),
+          far = Math.max(initial.travel, 3 - reach);
+        initial.travel = Math.max(near, Math.min(far, motion));
+        origin[0] = initial.x + axisX * initial.travel;
+        origin[2] = initial.z + axisZ * initial.travel;
         zoom = Math.min(3, Math.max(0.5, (initial.zoom * length) / initial.length));
         // The model matrix maps +X to (cos(turn), -sin(turn)) in XZ.
         yaw = initial.yaw - (bearing - initial.bearing);
@@ -490,24 +521,31 @@
       gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       const pose = frame.getViewerPose(space);
-      if (!pose || session.visibilityState !== "visible") {
+      if (
+        !pose ||
+        !pose.transform.matrix.every(Number.isFinite) ||
+        (!walking && pose.emulatedPosition) ||
+        session.visibilityState !== "visible"
+      ) {
         tableGrip?.cancel();
         anchor = null;
         return;
       }
+      const m = pose.transform.matrix;
       if (!anchor) {
-        const m = pose.transform.matrix;
-        anchor = { eye: [m[12], m[13], m[14]], heading: Math.atan2(-m[8], m[10]) };
+        // Match the planner's low table without following the viewer's pitch.
+        const heading = viewerHeading(m);
+        const origin = walking
+          ? [m[12], m[13], m[14]]
+          : [m[12] + 1.2 * Math.sin(heading), m[13] - 0.9, m[14] - 1.2 * Math.cos(heading)];
+        anchor = { origin, heading };
       }
-      const k = walking ? 1 : (1.15 * tableGrip.update(frame)) / data.span,
+      const k = walking ? 1 : (1.15 * tableGrip.update(frame, m)) / data.span,
         turn = yaw - anchor.heading;
       const c = k * Math.cos(turn),
         s = k * Math.sin(turn);
-      // Match the planner's low table without following the viewer's pitch.
-      const shift = walking ? [0, 0, 0] : [1.2 * Math.sin(anchor.heading), -0.9, -1.2 * Math.cos(anchor.heading)];
-      const origin = anchor.eye.map((v, i) => v + shift[i]);
       const model = multiply(
-        [c, 0, -s, 0, 0, k, 0, 0, s, 0, c, 0, ...origin, 1],
+        [c, 0, -s, 0, 0, k, 0, 0, s, 0, c, 0, ...anchor.origin, 1],
         translation(walking ? data.stations[index].eye.map((n) => -n) : [0, 0, 0]),
       );
       for (const eye of pose.views) {

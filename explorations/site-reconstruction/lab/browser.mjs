@@ -110,13 +110,16 @@ try {
   await page.addInitScript(() => {
     const eye = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
     const projection = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, -1, 0, 0, -0.06, 0]);
-    const eyes = [0, 1].map((i) => {
-      const matrix = eye.slice();
-      matrix[12] = i === 0 ? 0.03 : -0.03;
-      return { i, projectionMatrix: projection, transform: { inverse: { matrix } } };
-    });
+    const eyes = [0, 1].map((i) => ({
+      i,
+      projectionMatrix: projection,
+      transform: { inverse: { matrix: eye.slice() } },
+    }));
     class TestSession extends EventTarget {
       visibilityState = "visible";
+      viewer = [0, 0, 0];
+      orientation = eye;
+      emulatedPosition = false;
       constructor(options) {
         super();
         this.optionalFeatures = options.optionalFeatures;
@@ -127,8 +130,8 @@ try {
       input(type, inputSource) {
         this.dispatchEvent(Object.assign(new Event(type), { inputSource }));
       }
-      // Read the model in the last eye's actual clip matrix. This fixture
-      // has unit focal lengths, no head rotation and only an eye X offset.
+      // Read the model from the last eye's actual clip matrix. We sample
+      // with unit focal lengths, level eyes and a 3 cm eye X offset.
       model() {
         const gl = this.renderState.baseLayer.gl;
         const program = gl.getParameter(gl.CURRENT_PROGRAM);
@@ -149,7 +152,21 @@ try {
         this.dispatchEvent(new Event("end"));
       }
       tick(tracked = true) {
-        const pose = { transform: { matrix: eye }, views: eyes };
+        const matrix = this.orientation.slice();
+        matrix.set(this.viewer, 12);
+        const [x, y, z] = this.viewer;
+        for (const view of eyes) {
+          const inverse = view.transform.inverse.matrix;
+          for (let i = 0; i < 3; i++) {
+            const [a, b, c] = matrix.subarray(4 * i);
+            inverse[i] = a;
+            inverse[4 + i] = b;
+            inverse[8 + i] = c;
+            inverse[12 + i] = -(a * x + b * y + c * z);
+          }
+          inverse[12] += view.i === 0 ? 0.03 : -0.03;
+        }
+        const pose = { transform: { matrix }, views: eyes, emulatedPosition: this.emulatedPosition };
         const locate = (grip) => {
           if (!grip.position) return null;
           const matrix = eye.slice();
@@ -212,8 +229,13 @@ try {
         s.tick();
         return s.model();
       };
-      const left = { position: [-0.2, 0, -0.5] };
-      const right = { position: [0.2, 0, -0.5] };
+      const left = {},
+        right = {};
+      function grip(x, z, dx = 0.4, dz = 0, lift = 0) {
+        left.position = [x - dx / 2, 0, z - dz / 2];
+        right.position = [x + dx / 2, lift, z + dz / 2];
+      }
+      grip(0, -0.5);
       const controllers = [left, right].map((gripSpace) => ({ gripSpace }));
       const hands = [left, right].map((tip) => ({
         hand: new Map([["index-finger-tip", tip]]),
@@ -231,31 +253,113 @@ try {
         s.input("select", b);
         return sample();
       }
+      const straight = s.orientation;
+      function reset() {
+        s.viewer = [0, 0, 0];
+        s.orientation = straight;
+        grip(0, -0.5);
+        s.space.dispatchEvent(new Event("reset"));
+        return sample();
+      }
       const checks = { result, initial, optionalFeatures: s.optionalFeatures };
       begin(controllers);
-      right.position = [-0.2, 0.6, 0.3]; // +90° in XZ and double the distance. Ignore lift.
+      grip(0.2, -0.5, 0, 0.8, 0.6); // +90° in XZ, double the separation. Ignore lateral motion and lift.
       checks.spread = sample();
+      grip(0.2, -0.8, 0, 0.8); // Same hold, now push 30 cm.
+      checks.push = sample();
       if (mode === "table") {
         checks.released = end(controllers);
         begin(hands);
-        right.position = [0.2, 0, -0.5]; // Return by pinching with tracked fingertips.
+        grip(0, -0.5); // Pull back while shrinking and turning with both index fingers.
         checks.pinch = end(hands);
-        for (const loss of ["joint", "head", "reset", "removed"]) {
+        begin(hands);
+        grip(0, 0.4);
+        checks.near = sample();
+        grip(0, -2.5);
+        checks.far = sample();
+        grip(0, -0.5);
+        checks.restored = end(hands);
+
+        // A viewer can approach the table or step back between pickups.
+        // A grip outside either limit can only move back toward the interval.
+        s.viewer = [0, 0, -1];
+        begin(controllers);
+        grip(0, -0.4);
+        checks.inside = sample();
+        grip(0, -0.9);
+        checks.nearEntered = sample();
+        grip(0, -0.5);
+        checks.nearReturn = end(controllers);
+        reset();
+        s.viewer = [0, 0, 2.1];
+        begin(controllers);
+        grip(0, -0.6);
+        checks.outside = sample();
+        grip(0, 0);
+        checks.farEntered = sample();
+        grip(0, -0.5);
+        checks.farReturn = end(controllers);
+        reset();
+
+        // From the table's right side, pushing means moving toward -X.
+        // Returning the head to its starting pose during the grip must not steer it.
+        s.viewer = [1.2, 0, -1.2];
+        begin(hands);
+        s.viewer = [0, 0, 0];
+        grip(-0.3, -0.8);
+        checks.side = end(hands);
+        checks.recentered = reset();
+
+        // At the center, use the viewer's yaw or the original placement
+        // heading if looking straight down. Both stay fixed after pickup.
+        const facingRight = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1]);
+        const facingDown = new Float32Array([1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1]);
+        for (const [name, orientation] of [["yaw", facingRight], ["placement", facingDown]]) {
+          s.viewer = [0, 0, -1.2];
+          s.orientation = orientation;
+          begin(hands);
+          s.viewer = [0, 0, 0];
+          s.orientation = straight;
+          grip(0.4, -0.8);
+          checks[name] = end(hands);
+          reset();
+        }
+
+        begin(hands);
+        s.input("selectend", hands[0]);
+        s.input("selectstart", hands[0]);
+        s.tick();
+        grip(0.2, -0.8, 0, 0.8);
+        checks.repinch = end(hands);
+        grip(0, -0.5);
+        begin(hands);
+        grip(0, -0.8);
+        checks.newPair = end(hands);
+        reset();
+        for (const loss of ["joint", "head", "reset", "emulated", "invalid", "removed"]) {
           begin(hands);
           if (loss === "joint") {
             right.position = null;
             s.tick();
           } else if (loss === "head") s.tick(false);
           else if (loss === "reset") s.space.dispatchEvent(new Event("reset"));
-          else
-            s.dispatchEvent(
-              Object.assign(new Event("inputsourceschange"), {
-                removed: [hands[0]],
-              }),
-            );
-          right.position = [-0.2, 0, 0.3];
-          checks[loss] = end(hands);
-          right.position = [0.2, 0, -0.5];
+          else if (loss === "removed") {
+            s.dispatchEvent(Object.assign(new Event("inputsourceschange"), { removed: [hands[0]] }));
+          } else {
+            if (loss === "emulated") s.emulatedPosition = true;
+            else s.viewer[1] = NaN;
+            checks[loss + "Eyes"] = s.tick();
+            s.viewer[1] = 0;
+            s.emulatedPosition = false;
+          }
+          grip(0.2, -0.8, 0, 0.8);
+          if (loss === "removed") {
+            // Removed sources may never send selectend.
+            s.input("selectend", hands[1]);
+            s.input("select", hands[1]);
+            checks[loss] = sample();
+          } else checks[loss] = end(hands);
+          grip(0, -0.5);
         }
       }
       const before = document.querySelector("#station").textContent;
@@ -277,16 +381,42 @@ try {
       close(spread.scale, 2 * initial.scale);
       close(spread.turn, initial.turn - Math.PI / 2);
       assert.deepEqual(spread.center, initial.center);
-      assert.deepEqual(pixels.released, spread);
-      for (const key of ["pinch", "joint", "head", "reset", "removed"]) {
+      close(pixels.push.center[2], 1.5);
+      close(pixels.push.center[1], initial.center[1]);
+      close(pixels.push.center[0], initial.center[0]);
+      close(pixels.push.scale, spread.scale);
+      close(pixels.push.turn, spread.turn);
+      assert.deepEqual(pixels.released, pixels.push);
+      close(pixels.near.center[2], 0.45);
+      close(pixels.far.center[2], 3);
+      close(pixels.inside.center[2], 0.2);
+      close(pixels.nearEntered.center[2], 0.6);
+      close(pixels.nearReturn.center[2], 0.45);
+      close(pixels.outside.center[2], 3.3);
+      close(pixels.farEntered.center[2], 2.8);
+      close(pixels.farReturn.center[2], 3);
+      close(pixels.side.center[0], initial.center[0] - 0.3);
+      close(pixels.side.center[1], initial.center[1]);
+      close(pixels.side.center[2], initial.center[2]);
+      close(pixels.yaw.center[0], initial.center[0] + 0.4);
+      close(pixels.yaw.center[2], initial.center[2]);
+      close(pixels.placement.center[0], initial.center[0]);
+      close(pixels.placement.center[2], initial.center[2] + 0.3);
+      close(pixels.newPair.center[2], initial.center[2] + 0.3);
+      assert.deepEqual(pixels.emulatedEyes, [0, 0]);
+      assert.deepEqual(pixels.invalidEyes, [0, 0]);
+      const unchanged = ["pinch", "restored", "recentered", "repinch", "joint", "head", "reset",
+                         "emulated", "invalid", "removed"];
+      for (const key of unchanged) {
         close(pixels[key].scale, initial.scale);
         close(pixels[key].turn, initial.turn);
-        assert.deepEqual(pixels[key].center, initial.center);
+        pixels[key].center.forEach((value, axis) => close(value, initial.center[axis]));
       }
       close(single.turn, initial.turn + Math.PI / 8);
       assert.equal(pixels.advanced, false);
     } else {
       assert.deepEqual(spread, initial);
+      assert.deepEqual(pixels.push, initial);
       assert.equal(pixels.advanced, true);
       close(initial.scale, 1);
       close(single.scale, 1);

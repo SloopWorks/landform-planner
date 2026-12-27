@@ -250,7 +250,7 @@ async function annotations(req: Request, db: DB, user: Session, row: Row, target
     const result = await db.batch([
       db
         .prepare(
-          `INSERT OR IGNORE INTO annotations SELECT ?,?,?,?,?,?,? WHERE ${writable}
+          `INSERT OR IGNORE INTO annotations(project,id,author,label,color,points,created) SELECT ?,?,?,?,?,?,? WHERE ${writable}
         AND EXISTS(SELECT 1 FROM projects WHERE id=? AND revision=?) AND (SELECT count(*) FROM annotations WHERE project=?)<100`,
         )
         .bind(

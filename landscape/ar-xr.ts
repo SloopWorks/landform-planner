@@ -1,3 +1,5 @@
+import { legendSample, type LegendItem, type LegendSection } from "./legend.ts";
+import { legendRows } from "./ar-legend.ts";
 import { xrMenu, hitMenu, backdrops, type Backdrop, type FloatingMenu } from "./ar-xr-menu.ts";
 import type { ARLayer, ARPoint } from "./ar-contract.ts";
 import { type Eye, type SceneSpec, type Surface, xrRenderer } from "./ar-xr-gl.ts";
@@ -18,6 +20,8 @@ export interface XRConfig extends SceneSpec {
   root: HTMLElement;
   signal?: AbortSignal;
   available?: ARLayer[];
+  legend?: LegendSection[];
+  designKey?: readonly LegendItem[];
   onLayers?: (shown: Set<string>) => void;
   report: (message: string) => void;
   end: () => void;
@@ -213,16 +217,24 @@ async function openXR(config: XRConfig): Promise<XRControls> {
   const canHide = config.tabletop && session.environmentBlendMode === "alpha-blend";
   const choices = config.available ?? config.layers;
   const shown = new Set(config.layers.map((l) => l.id));
+  // Derive the key only at session entry and after layer toggles. Both
+  // menu renderers consume the same four rows and navigation commands.
+  const visible = () => choices.filter((l) => shown.has(l.id));
+  let entries: ReturnType<typeof legendRows> = [];
+  function refreshLegend(draw: ReturnType<typeof xrRenderer>) {
+    entries = legendRows(draw.hasTint ? config.legend ?? [] : [], draw.retained, config.designKey);
+  }
+  let legendPage = -1;
   let placed = false,
     expanded = false;
   function model() {
-    return xrMenu(choices, shown, canHide ? backdrop : undefined, page);
+    return xrMenu(choices, shown, canHide ? backdrop : undefined, page, entries, legendPage);
   }
   function renderTools() {
     if (!tools) return;
     tools.hidden = !placed;
-    const { rows, controls } = model();
-    const buttons = expanded ? [...rows.slice(3), ...controls] : [];
+    const { rows, controls, nav } = model();
+    const buttons = expanded ? [...rows.slice(3), ...controls, ...nav] : [];
     buttons.unshift({
       id: "menu",
       label: expanded ? "Hide controls" : canHide ? "Layers & background" : "Layers",
@@ -231,7 +243,14 @@ async function openXR(config: XRConfig): Promise<XRControls> {
       ? (document.activeElement as HTMLElement).dataset.command
       : null;
     tools.replaceChildren(
-      ...buttons.map(({ id, label, pressed }) => {
+      ...buttons.map(({ id, label, pressed, sample }) => {
+        if (sample) {
+          const row = document.createElement("div");
+          row.className = "far-key-row layer-key";
+          if (sample.color) row.append(legendSample({ ...sample, color: sample.color }));
+          row.append(sample.title === label ? label : sample.title + " · " + label);
+          return row;
+        }
         const btn = document.createElement("button");
         btn.dataset.command = id;
         btn.textContent = label;
@@ -257,13 +276,22 @@ async function openXR(config: XRConfig): Promise<XRControls> {
       return;
     }
     if (id === "menu") expanded = !expanded;
+    if (id === "legend") legendPage = 0;
+    if (id === "layers") legendPage = -1;
+    if (id === "prior-key" || id === "next-key") {
+      const total = Math.ceil(entries.length / 4);
+      if (total) legendPage = (legendPage + (id === "next-key" ? 1 : -1) + total) % total;
+    }
     if (id === "next") page = (page + 1) % Math.max(1, Math.ceil(choices.length / 4));
     if (canHide && backdrops.includes(id as Backdrop)) backdrop = id as Backdrop;
     if (id.startsWith("layer-")) {
       const key = id.slice(6);
       if (shown.has(key)) shown.delete(key);
       else shown.add(key);
-      renderer?.setLayers(choices.filter((l) => shown.has(l.id)));
+      if (renderer) {
+        renderer.setLayers(visible());
+        refreshLegend(renderer);
+      }
       config.onLayers?.(new Set(shown));
     }
     if (menu) Object.assign(menu, model());
@@ -272,6 +300,7 @@ async function openXR(config: XRConfig): Promise<XRControls> {
   function releaseView() {
     menu = undefined;
     backdrop = "Room";
+    legendPage = -1;
     placed = expanded = false;
     if (tools) tools.hidden = true;
   }
@@ -381,6 +410,7 @@ async function openXR(config: XRConfig): Promise<XRControls> {
     if (!source && session.enabledFeatures && !session.enabledFeatures.includes("plane-detection"))
       throw Error("Spatial AR needs surface detection. Check permissions or use Camera.");
     const draw = (renderer = xrRenderer(gl, config, !!session.domOverlayState));
+    refreshLegend(draw);
     function place(frame: Frame, target: Target) {
       const mark: Mark = { at: target.point };
       marks.push(mark);

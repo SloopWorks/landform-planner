@@ -4,6 +4,17 @@ window.LandformIrrigation = (() => {
   const acre = 43560;
   const soils = { "Clay loam": [50, 3.25], "Silty clay loam": [65, 3.4], "Silt loam": [90, 3.75], "Loam": [140, 4], "Sandy loam": [210, 4.25] };
   const palette = { levee: "#b35a18", well: "#285f9a", pipe: "#3f75ba", main: "#254989", lateral: "#007f85", installed: "#73756f", outlet: "#784c9c", control: "#9e4764", exclusion: "#ad5943", zone: "#69619f", spill:"#1584aa", breach:"#b9482b" };
+  const alignmentLabels = {
+    levee:"Proposed levee", well:"Irrigation well", pipe:"Supply pipe", main:"Proposed collector",
+    lateral:"Proposed lateral", installed:"Recorded tile", outlet:"Tile outlet", control:"Proposed control",
+    exclusion:"No tile", zone:"Spacing zone", spill:"Spill or controlled overflow", breach:"Breach",
+  };
+  function alignmentLabel(r) {
+    if (r.dashed && (r.kind === "main" || r.kind === "lateral")) return "Rejected pipe";
+    if (r.kind === "zone" && r.color === palette.exclusion) return alignmentLabels.exclusion;
+    if (r.kind === "spill" && r.derived && r.color !== palette.spill) return "Overtopped or eroding crest";
+    return alignmentLabels[r.kind] || "Field alignment";
+  }
   const leveeDefaults = { style: "Curved", surface: "Existing ground", interval: 1, smooth: 0, turn: 0, mode:"Off", height:1, rain:2, rainBaseline:"Filled paddies", hours:2, soak:.02, pump:1000, washout:false, spillDepth:.25 };
   const tileDefaults = { pattern: "Parallel", soil: "Silt loam", spacing: 90, depth: 3.75, cover: .5, maxDepth: 12, grade: .15, outletDepth: 4, coefficient: .375, price: 1.5, priceByDiameter: true, price5: 1.85, price6: 2.25, price8: 3.1, price10: 4.25, price12: 5.75,
     price15: 8, price18: 11, price24: 16, price30: 25, price36: 35, price48: 55, outletType: "Gravity", zoneLayout:"Parallel", control: false, rise: 2, bearing: 90, curve: false, coverage: 100, storm: 1, hours: 24, recoveryHours: 96, soak: 0, recoveryCase:"With tile", xray:true, azimuth:35, exaggeration:3 };
@@ -857,7 +868,7 @@ window.LandformIrrigation = (() => {
       const level = (lower + upper) / 2;
       for (const cell of cells) {
         const depth = level - cell.z;
-        if (depth <= .001) continue;
+        if (depth <= paddyMinimum) continue;
         depths[cell.i] = depth;
         elevation[cell.i] = level;
         wet += area;
@@ -908,16 +919,29 @@ window.LandformIrrigation = (() => {
     };
   }
 
+  const paddyMinimum = .001, paddyCap = 1.25;
+  function paddyColor(depth) {
+    const t = Math.min(1, depth / paddyCap);
+    return [28, Math.round(145 - 66*t), Math.round(194 - 50*t), Math.round(75 + 95*t)];
+  }
+  function paddyLegend(U, rgba) {
+    return {
+      id:"field-paddies", title:"Simulated paddy depth",
+      ramp:[
+        { at:0, color:rgba(paddyColor(paddyMinimum)), label:">" + U.format(paddyMinimum * 12, "in", 3) },
+        { at:1, color:rgba(paddyColor(paddyCap)), label:"≥" + U.format(paddyCap * 12, "in", 1) }
+      ],
+    };
+  }
   function waterRaster(g, array) {
     const canvas=document.createElement("canvas");canvas.width=g.cols;canvas.height=g.rows;
     const ctx=canvas.getContext("2d"),img=ctx.createImageData(g.cols,g.rows);
     for(const c of g.cells){
-      const depth=array[c.i];if(!(depth>.001))continue;
-      const t=Math.min(1,depth/1.25),i=c.i*4;
-      img.data.set([28,Math.round(145-66*t),Math.round(194-50*t),Math.round(75+95*t)],i);
+      const depth=array[c.i];if(!(depth>paddyMinimum))continue;
+      img.data.set(paddyColor(depth), c.i * 4);
     }
     ctx.putImageData(img,0,0);
-    return {canvas,href:canvas.toDataURL(),left:g.left,top:g.top,width:g.cols*g.step,height:g.rows*g.step};
+    return {canvas,href:canvas.toDataURL(),left:g.left,top:g.top,width:g.cols*g.step,height:g.rows*g.step,legend:paddyLegend};
   }
 
   function tileRecoverySurface(grid, result, config, minutes) {
@@ -947,7 +971,19 @@ window.LandformIrrigation = (() => {
       recovered: count && config.storm > 0 ? cleared / count : null };
   }
 
-  function recoveryRaster(grid, frame) {
+  const recoveryMinimum = .001;
+  const recoveryColor = fraction => [34, 102, 170, Math.round(25 + 140 * fraction)];
+  function recoveryLegend(storm, comparison) {
+    return (U, rgba) => ({
+      id:"field-recovery", title:"Storm water remaining",
+      ramp:[
+        { at:0, color:rgba(recoveryColor(recoveryMinimum)), label:">" + (100 * recoveryMinimum) + "%" },
+        { at:1, color:rgba(recoveryColor(1)), label:"100%" }
+      ],
+      note:comparison + ". Blue shows the modeled fraction of " + U.format(storm, "in", 2) + " remaining."
+    });
+  }
+  function recoveryRaster(grid, frame, config) {
     const canvas = document.createElement("canvas");
     canvas.width = grid.cols; canvas.height = grid.rows;
     const ctx = canvas.getContext("2d");
@@ -955,11 +991,12 @@ window.LandformIrrigation = (() => {
     const pixels = ctx.createImageData(grid.cols,grid.rows);
     for (let i = 0; i < frame.wet.length; i++) {
       const fraction = frame.wet[i];
-      if (fraction <= .001) continue;
-      pixels.data.set([34,102,170,Math.round(25+140*fraction)],i*4);
+      if (fraction <= recoveryMinimum) continue;
+      pixels.data.set(recoveryColor(fraction), i * 4);
     }
     ctx.putImageData(pixels,0,0);
-    return { canvas, href:canvas.toDataURL(), left:grid.left, top:grid.top, width:grid.cols*grid.step, height:grid.rows*grid.step };
+    return { canvas, href:canvas.toDataURL(), left:grid.left, top:grid.top, width:grid.cols*grid.step, height:grid.rows*grid.step,
+      legend:config.storm > 0 ? recoveryLegend(config.storm, config.recoveryCase) : undefined };
   }
 
   function tilePerspective(g,result,params) {
@@ -1312,7 +1349,7 @@ window.LandformIrrigation = (() => {
         ? tileRecoverySurface(result.grid,result,configTile,time.tile) : null;
       result.recovery=frame;
       const water = frame && configTile.xray && configTile.storm > 0 ? rasterLookup(result.grid,frame.water) : null;
-      api.setRaster?.("tile",frame ? recoveryRaster(result.grid,frame) : null,null,{water});
+      api.setRaster?.("tile",frame ? recoveryRaster(result.grid,frame,configTile) : null,null,{water});
       summary.textContent = frame ? "Water remaining after " + formatMinutes(time.tile) + " · without tile " +
         U.format(frame.drained,"in",2) + " · with tile " + U.format(frame.withTile,"in",2) + "." +
         (frame.recovered === null ? "" : " Water table at least " + U.format(1,"ft",2) + " below ground across " +
@@ -1340,7 +1377,7 @@ window.LandformIrrigation = (() => {
     }
     function writeOverlay(id, routes) {
       api.setOverlay(id, routes.flatMap(r => {
-        const stroke = { ...r, id:identity(r), width:r.width + (identity(r)===selected[id]?1:0) };
+        const stroke = { ...r, id:identity(r), legendLabel:alignmentLabel(r), width:r.width + (identity(r)===selected[id]?1:0) };
         if (id !== "tile" || !config.tile.xray) return [stroke];
         if (r.sceneElevations && r.runs) {
           return r.runs.map((run,i)=>({

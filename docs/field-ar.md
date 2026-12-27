@@ -41,6 +41,8 @@ Simulated and coarse terrain are limited to previews and tabletop. Camera alignm
 6. On a georeferenced study, **Use GPS** is an alternative for approximate walking reconnaissance with an absolute heading. The camera hides the overlay without a usable heading, current fix and mapped terrain. Fixes older than 15 seconds or reporting uncertainty above 25 m do not qualify. Smaller reported uncertainty still permits substantial error.
 7. On devices offering immersive AR, choose **Spatial AR** or **View → Spatial AR**. Use **Place model** on a detected surface for tabletop inspection, or **Align to flags** for full scale. Use the physical locations defined in Flags, in order. Squeeze or choose **Reset** to clear placement. Change line layers in the session controls. Tabletop also offers solid backgrounds on compatible devices.
 
+In **Layers**, scroll the [surface legend](layer-legends.md) for ranges and units. Line and point samples appear beside each group's switch. In a spatial session, open **Legend** once the model is placed.
+
 ## What the display represents
 
 The preview, camera and spatial views share the planner's horizontal grid and absolute terrain elevations. The handheld view uses a perspective projection of the bare-earth elevation model with a depth test and the selected line emphasized. The locator points to grid north. The camera lens angle is an estimate. Changes in lens, crop, electronic stabilization, magnetic interference and sensor drift can affect alignment. The mesh simplifies the elevation grid for display. Trees, structures and people in real video cannot hide a virtual line reliably. Use a third known point to check placement and re-align if the view disagrees.

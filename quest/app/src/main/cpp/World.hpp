@@ -21,6 +21,10 @@ inline uint32_t argb(const string& s) {
     return s.size() == 7 && s[0] == '#' ? 0xff000000u | uint32_t(std::strtoul(s.c_str() + 1, nullptr, 16))
                                         : 0xff95efce;
 }
+inline uint32_t swatchColor(V base) {
+    auto channel = [](float v) { return uint32_t(std::lround(v * 255)); };
+    return 0xff000000u | channel(base.x) << 16 | channel(base.y) << 8 | channel(base.z);
+}
 inline V rgb(uint32_t c) {
     return V{float((c >> 16) & 255), float((c >> 8) & 255), float(c & 255)} * (1.f / 255.f);
 }
@@ -53,8 +57,13 @@ struct Layer {
     uint32_t color;
     bool visible;
     Lines lines;
-    vector<V> markers;
-    vector<string> markerNames;
+    struct Marker {
+        V point;
+        uint32_t color;
+        string name;
+    };
+    vector<Marker> markers;
+    vector<Swatch> legend;
     // Ranges avoid a copy of the feature name on every small line segment.
     struct Path {
         size_t begin, end;
@@ -87,6 +96,8 @@ class World {
     string lastPoint, voiceNote;
     bool voiceAvailable = false, speechPending = false;
     int dockHover = -1, lastLayer = -1;
+    vector<std::pair<size_t, size_t>> visibleSymbols;
+    vector<Swatch> contextSymbols;
     string pendingDelete, notice, terrainNote;
     bool fieldEligible = false;
     float noticeDuration = 0;
@@ -168,6 +179,8 @@ class World {
         if (tool != Tool::Path)
             clearTool();
         priorTable.reset();
+        if (tab == LegendView)
+            section(Layers);
         if (tab == Guide) {
             guideDismissed = true;
             tab = View;
@@ -201,13 +214,21 @@ class World {
     void section(int destination, int start = 0) {
         if (tab == Guide && destination != Guide)
             guideDismissed = true;
+        if (tab == LegendView) {
+            visibleSymbols.clear();
+            contextSymbols.clear();
+        }
         tab = destination;
+        if (tab == LegendView)
+            indexVisible();
         page = std::clamp(start, 0, pages() - 1);
         pendingDelete.clear();
     }
     void panel() {
         if (menuOpen && tab == Guide)
             section(View);
+        if (menuOpen && tab == LegendView)
+            section(Layers);
         menuOpen = !menuOpen;
         pendingDelete.clear();
         headAim = false;
@@ -269,8 +290,8 @@ class World {
                         auto& segment = layer.lines[n];
                         test(segment.start, segment.end, path.name);
                     }
-                for (size_t n = 0; n < layer.markers.size(); n++)
-                    test(layer.markers[n], layer.markers[n], layer.markerNames[n]);
+                for (const auto& marker : layer.markers)
+                    test(marker.point, marker.point, marker.name);
             }
         for (const auto& pin : pins) {
             auto& pts = pin.at("points");
@@ -383,6 +404,7 @@ class World {
                                                 : to_string(cover.treeCount) + " canopy clusters and " +
                                                       to_string(cover.buildingCount) + " buildings. " +
                                                       cover.note + ". Shapes are illustrative."});
+        legendPages(readings, "3D landscape", modelKey(false));
         readings.insert(readings.end(), summary.begin() + 1, summary.end());
         const char* sections[] = {"Plan", "Water", "Soil & rock", "Context"};
         for (int c = 0; c < 4; c++) {
@@ -394,20 +416,97 @@ class World {
                 if (count++ % 6 == 0)
                     groups.push_back({sections[c], {}});
                 groups.back().rows.push_back(int(i));
+                // One standard color is already keyed by the toggle. Add pages
+                // for per-feature colors or a mixture of lines and points.
+                if (layer.legend.size() > 1 ||
+                    (!layer.legend.empty() && layer.legend.front().color != layer.color))
+                    legendPages(readings, layer.title, layer.legend, int(i));
                 string body =
                     layer.note.empty() ? "No source note was included with this overlay." : layer.note;
                 paragraphs(readings, layer.title, body, int(i));
                 if (layer.id == "wells")
-                    for (auto& marker : layer.markerNames)
-                        paragraphs(readings, "Well record", marker, int(i));
+                    for (const auto& marker : layer.markers)
+                        paragraphs(readings, "Well record", marker.name, int(i));
             }
         }
+    }
+    vector<Swatch> modelKey(bool visibleOnly) const {
+        vector<Swatch> items;
+        if (visibleOnly && !showTerrain())
+            return items;
+        if (cover.treeCount && (!visibleOnly || cover.treesVisible))
+            items.push_back({swatchColor(cover.leaf), Symbol::Area, "Canopy clusters · illustrative shading"});
+        if (!visibleOnly || cover.buildingsVisible) {
+            if (cover.estimatedCount)
+                items.push_back({swatchColor(cover.estimatedRoof), Symbol::Area, "Estimated roof height"});
+            if (cover.buildingCount > cover.estimatedCount)
+                items.push_back({swatchColor(cover.mappedRoof), Symbol::Area, "Mapped roof height"});
+        }
+        return items;
+    }
+    bool legendTab() const { return tab == LegendView || (tab == Layers && page == 0); }
+    size_t symbolCount() const { return visibleSymbols.size() + contextSymbols.size(); }
+
+    // Index the saved keys only on entry. Neither the scene geometry nor its
+    // labels need to be copied or walked again as the wearer changes pages.
+    void indexVisible() {
+        if (showVectors()) {
+            for (size_t i = 0; i < layers.size(); ++i) {
+                const auto& l = layers[i];
+                if (!l.visible)
+                    continue;
+                for (size_t j = 0; j < l.legend.size(); ++j)
+                    if (tool != Tool::ConfirmFlags || l.legend[j].symbol != Symbol::Point)
+                        visibleSymbols.emplace_back(i, j);
+            }
+        }
+        refreshContext();
+    }
+    // Reflect the view on returning to the model. Flags and avatars themselves
+    // yield to the panel while it is open. Room updates can change their key.
+    void refreshContext() {
+        contextSymbols = modelKey(true);
+        if (!showVectors())
+            return;
+        auto point = [&](uint32_t color, string label) {
+            contextSymbols.push_back({color, Symbol::Point, std::move(label)});
+        };
+        if (mode == Mode::Field || tool == Tool::ConfirmFlags) {
+            if (flagA)
+                point(swatchColor(gold), "Reference flag A");
+            if (flagB)
+                point(swatchColor(aqua), "Reference flag B");
+        }
+        if (candidate)
+            point(swatchColor(gold), "Proposed reference mark");
+        if (!draft.empty()) {
+            point(swatchColor(gold), "Draft vertex");
+            if (draft.size() > 1)
+                contextSymbols.push_back({swatchColor(gold), Symbol::Line, "Draft path"});
+        }
+        Legend marks;
+        for (const auto& pin : pins) {
+            const auto count = pin.at("points").size();
+            if (!count)
+                continue;
+            auto color = argb(pin.value("color", ""));
+            auto label = pin.value("label", "Mark");
+            marks.add(color, Symbol::Point, (count > 1 ? "Start flag · " : "Pin · ") + label);
+            if (count > 1)
+                marks.add(color, Symbol::Line, "Path · " + label);
+        }
+        contextSymbols.insert(contextSymbols.end(), marks.items.begin(), marks.items.end());
+        for (const auto& peer : people)
+            if (peer.point || table())
+                point(peer.color, (peer.point ? "Pointer · " : "Participant · ") + peer.name);
     }
     int pages() const {
         if (tab == View)
             return table() ? 4 : 1;
         if (tab == Layers)
             return 1 + int(groups.size());
+        if (tab == LegendView)
+            return std::max(1, int((symbolCount() + legendRows - 1) / legendRows));
         if (tab == Details)
             return std::max(1, int(readings.size()));
         if (tab == Guide)
@@ -487,7 +586,7 @@ class World {
             vectorsDirty = true;
             if (id == "soil" || id == "wells") {
                 for (size_t j = 0; j < readings.size(); ++j)
-                    if (readings[j].layer == int(i)) {
+                    if (readings[j].layer == int(i) && readings[j].legend.empty()) {
                         if (j + 1 < readings.size() && readings[j + 1].layer == int(i) &&
                             (id == "wells" || readings[j + 1].text.find("Representative") != string::npos))
                             ++j;
@@ -564,6 +663,13 @@ class World {
             return;
         }
         if (key >= 10 && key < 10 + int(std::size(tabs))) {
+            if (key == 10 + Details && legendTab()) {
+                if (tab == LegendView)
+                    page = 0;
+                else
+                    section(LegendView);
+                return;
+            }
             if (key == 10 + Details && tab == Layers && page > 0) {
                 // Details follows the last layer changed on this page.
                 auto& rows = groups.at(page - 1).rows;
@@ -595,6 +701,11 @@ class World {
                 else
                     panel();
             }
+        } else if (tab == LegendView) {
+            if (i == 4)
+                section(Layers);
+            else if (i == 5)
+                section(Details);
         } else if (tab == Details) {
             int layer = readings.at(page).layer;
             if (i == 4 && layer >= 0)
@@ -738,8 +849,14 @@ class World {
             cells.push_back(
                 {{"text", label}, {"on", on && enabled}, {"enabled", enabled}, {"color", color}});
         };
+        auto layerCell = [&](const Layer& layer, const string& text) {
+            const auto& key = layer.legend;
+            cell(text, layer.visible, true, key.empty() ? layer.color : key.front().color);
+            if (key.size() > 1)
+                cells.back()["accent"] = key[1].color;
+        };
         const string position = to_string(page + 1) + " / " + to_string(pages());
-        if (tab == Guide || tab == Details) {
+        if (tab == Guide || tab == Details || tab == LegendView) {
             for (int k = 0; k < 4; k++)
                 cells.push_back(nullptr);
             if (tab == Guide) {
@@ -750,13 +867,22 @@ class World {
                 cell(page + 1 == pages() ? "Finish tour" : "Continue  ›", true);
                 note = "Getting started   " + position;
                 sub = "Close to skip · Guide to replay";
+            } else if (tab == LegendView) {
+                headline = "Visible layers";
+                if (!symbolCount())
+                    story = "No overlay colors to show. Open Layers and turn on an available overlay.";
+                cell("Back to Layers");
+                cell("Sources");
+                note = "Legend   " + position;
+                sub = mode == Mode::Field ? "Advisory placement · verify against known marks"
+                                          : "Shading varies with lighting. Select ground for elevation.";
             } else if (!readings.empty()) {
                 auto& entry = readings.at(page);
                 headline = entry.title;
                 story = entry.text;
                 if (entry.layer >= 0) {
                     auto& layer = layers[entry.layer];
-                    cell(layer.visible ? "Hide layer" : "Show layer", layer.visible, true, layer.color);
+                    layerCell(layer, layer.visible ? "Hide layer" : "Show layer");
                     sub = to_string(layer.paths.size()) +
                           (layer.paths.size() == 1 ? " path · " : " paths · ") +
                           to_string(layer.markers.size()) +
@@ -767,7 +893,9 @@ class World {
                           to_string(layers.size()) + " layers";
                 }
                 cell("Back to map");
-                note = "Property details   " + position;
+                note = (entry.legend.empty() ? "Property details   " : "Legend   ") + position;
+                if (!entry.legend.empty() && entry.layer < 0)
+                    sub = "Lighting changes the shade. Select ground for elevation.";
             }
         } else if (tab == Ask) {
             cell(speechPending    ? "Listening…"
@@ -833,10 +961,15 @@ class World {
             if (!page) {
                 cell(cover.treeCount ? "Canopy clusters · " + to_string(cover.treeCount)
                                      : "No canopy model",
-                     cover.treesVisible, showTerrain() && cover.treeCount > 0);
+                     cover.treesVisible, showTerrain() && cover.treeCount > 0,
+                     cover.treeCount ? swatchColor(cover.leaf) : 0);
+                const V roof = cover.estimatedCount ? cover.estimatedRoof : cover.mappedRoof;
                 cell(cover.buildingCount ? "3D buildings · " + to_string(cover.buildingCount)
                                          : "No building model",
-                     cover.buildingsVisible, showTerrain() && cover.buildingCount > 0);
+                     cover.buildingsVisible, showTerrain() && cover.buildingCount > 0,
+                     cover.buildingCount ? swatchColor(roof) : 0);
+                if (cover.estimatedCount && cover.estimatedCount < cover.buildingCount)
+                    cells.back()["accent"] = swatchColor(cover.mappedRoof);
                 cell("Plan only");
                 cell("Water only", false, std::any_of(layers.begin(), layers.end(), [](auto& l) {
                          return category(l.id) == 1;
@@ -844,21 +977,22 @@ class World {
                 cell("Hide overlays");
                 cell("Saved overlays");
                 note = "Layers   " + position + "   ·   " + to_string(total) + " vector overlays on";
-                sub = hover == 20 || hover == 21
-                          ? (cover.note.empty() ? "No 3D cover in this save" : cover.note)
-                          : (pages() > 1 ? "Next · browse each overlay by topic"
-                                         : "No vector layers in this save");
+                if (hover == 20 || hover == 21)
+                    sub = cover.note.empty() ? "No 3D cover in this save" : cover.note;
+                else
+                    sub = pages() > 1 ? "Legend for visible colors · Next for overlays"
+                                      : "Legend for visible colors";
             } else {
                 auto& group = groups.at(page - 1);
                 for (int k : group.rows) {
                     auto& l = layers[k];
                     if (hover == 20 + int(cells.size()))
                         sub = l.note.substr(0, l.note.find('\n'));
-                    cell(l.title, l.visible, true, l.color);
+                    layerCell(l, l.title);
                 }
                 note = group.title + "   " + position + "   ·   " + to_string(total) + " active";
                 if (sub.empty())
-                    sub = "Aim for a source note · Details for more";
+                    sub = "Toggle a layer · Details shows colors and sources";
             }
         } else if (tab == 2) {
             cell("Place a pin", tool == Tool::Pin, writable());
@@ -902,6 +1036,37 @@ class World {
                {"title", title},     {"hover", hover},     {"cells", cells},       {"pages", pages() > 1},
                {"note", note},       {"sub", sub},         {"headline", headline}, {"story", story},
                {"page", page},       {"total", pages()}};
+        auto row = [&](const Swatch& item, const string& title = "") {
+            const char* shape = item.symbol == Symbol::Line    ? "line"
+                                : item.symbol == Symbol::Point ? "point"
+                                                               : "area";
+            auto label = item.example ? "Includes " + item.label : item.label;
+            if (!title.empty() && title != label)
+                label = title + " · " + label;
+            hud["legend"].push_back({{"color", item.color}, {"symbol", shape}, {"label", label}});
+        };
+        if (legendTab())
+            hud["legendTab"] = true;
+        if (tab == LegendView) {
+            hud["tab"] = Details;
+            bool showNote = mode != Mode::Field;
+            size_t first = page * legendRows;
+            for (size_t i = first; i < std::min(first + legendRows, symbolCount()); ++i) {
+                if (i < visibleSymbols.size()) {
+                    auto [layer, index] = visibleSymbols[i];
+                    const auto& l = layers[layer];
+                    row(l.legend[index], l.title);
+                    // These records carry study-specific intervals, grades or runoff thresholds.
+                    if (showNote && !l.note.empty() && (l.id == "contours" || l.id == "graded" || l.id == "flow")) {
+                        hud["sub"] = l.title + " · " + l.note;
+                        showNote = false;
+                    }
+                } else
+                    row(contextSymbols[i - visibleSymbols.size()]);
+            }
+        } else if (tab == Details && !readings.empty())
+            for (const auto& item : readings[page].legend)
+                row(item);
     }
     void hint(bool inBothHands) {
         string info = modeName() + "   ·   " + title, help = "A   Menu      B   Cancel      Y   Recenter";
@@ -1024,30 +1189,42 @@ class World {
                           : "";
         if (terrainNote.empty())
             terrainNote = "Overview only · field placement unavailable";
+        if (tab == LegendView)
+            section(Layers);
         layers.clear();
+        lastLayer = -1;
         for (const auto& source : j.at("layers")) {
             Layer layer{source.at("title"), argb(source.value("color", "")),
                         source.value("visible", false)};
             layer.id = source.value("id", "");
+            if (layer.title.empty())
+                layer.title = layer.id;
             layer.note = source.value("note", "");
             layer.initial = layer.visible;
             float width = source.value("id", "") == "keylines"   ? 4.4f
                           : source.value("id", "") == "contours" ? 1.25f
                                                                  : 2.6f;
+            Legend legend;
+            auto feature = [&](const Json& item, Symbol symbol) {
+                const auto color = item.find("color");
+                auto ink = color != item.end() && color->is_string() ? argb(*color) : layer.color;
+                auto label = item.value("label", "");
+                legend.add(ink, symbol, symbolLabel(layer.id, symbol, ink, label.empty() ? layer.title : label));
+                return std::pair{ink, label.empty() ? layer.title : layer.title + " · " + label};
+            };
             for (const auto& path : source.at("paths")) {
                 const auto& pts = path.at("points");
+                auto [ink, name] = feature(path, Symbol::Line);
                 size_t first = layer.lines.size();
                 for (size_t i = 1; i < pts.size(); i++)
-                    layer.lines.push_back(
-                        {fromWire(pts[i - 1]), fromWire(pts[i]),
-                         rgb(path.contains("color") ? argb(path.value("color", "")) : layer.color), width});
-                layer.paths.push_back(
-                    {first, layer.lines.size(), layer.title + " · " + path.value("label", "")});
+                    layer.lines.push_back({fromWire(pts[i - 1]), fromWire(pts[i]), rgb(ink), width});
+                layer.paths.push_back({first, layer.lines.size(), std::move(name)});
             }
             for (const auto& pin : source.at("pins")) {
-                layer.markers.push_back(fromWire(pin.at("point")));
-                layer.markerNames.push_back(layer.title + " · " + pin.value("label", ""));
+                auto [ink, name] = feature(pin, Symbol::Point);
+                layer.markers.push_back({fromWire(pin.at("point")), ink, std::move(name)});
             }
+            layer.legend = std::move(legend.items);
             layers.push_back(std::move(layer));
         }
         indexStudy();
@@ -1071,6 +1248,8 @@ class World {
         people.clear();
         pins.clear();
         if (!ready()) {
+            if (tab == LegendView)
+                section(Layers);
             reset();
             return;
         }
@@ -1088,6 +1267,10 @@ class World {
         }
         if (!writable() && (tool == Tool::Pin || tool == Tool::Path))
             clearTool();
+        if (tab == LegendView) {
+            refreshContext();
+            page = std::min(page, pages() - 1);
+        }
         if (notice.rfind("Saving", 0) == 0)
             notify(state.value("status", ""));
     }
@@ -1139,7 +1322,9 @@ class World {
         dynamic.clear();
         noticeDuration -= dt;
         if (in.back) {
-            if (menuOpen)
+            if (menuOpen && tab == LegendView)
+                section(Layers);
+            else if (menuOpen)
                 panel();
             else if (aligning() || ((mode == Mode::Field || mode == Mode::Walk) &&
                                     (tool == Tool::Look || tool == Tool::Teleport)))
@@ -1322,8 +1507,8 @@ class World {
                 flag(dynamic, placement.world(*candidate), gold, size);
             for (auto& layer : layers)
                 if (layer.visible && tool != Tool::ConfirmFlags)
-                    for (auto p : layer.markers)
-                        flag(dynamic, placement.world(p), rgb(layer.color), size);
+                    for (const auto& marker : layer.markers)
+                        flag(dynamic, placement.world(marker.point), rgb(marker.color), size);
             for (auto& pin : pins) {
                 V color = rgb(argb(pin.value("color", "")));
                 auto& pts = pin.at("points");

@@ -112,7 +112,9 @@ test("manual trace controls are available before placement, and layer and grade 
   await id("layers-button").click();
   await id("grade-number").fill("0.4");
   assert.equal(await pin.count(), 0);
-  assert.equal(await id("legend-manual").evaluate(el => el.hidden), true);
+  await page.locator(".atlas-legend > summary").click();
+  assert.doesNotMatch(await id("map-legend").innerText(), /Manual trace/);
+  await page.locator(".atlas-legend > summary").click();
   await id("back-to-plan").click();
   await page.locator("[data-line-kind=keylines]").click();
   await id("plan-line-action").click();

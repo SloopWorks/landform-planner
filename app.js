@@ -195,6 +195,41 @@
 
   let cachedSceneLines, studyDrainage = false, projectWorkspace, teamRoutes = [], teamCursor;
   let currentStudy = state.site;
+  const legend = workspace.querySelector(".atlas-legend");
+  let animatedFlow = false, flowSource;
+  function drawLegend(print = false) {
+    if ((!print && !legend.open) || !window.LandformLandscape) return;
+    const {dataset} = state.site;
+    const flat = print || state.view === "map";
+    const render = flat ? undefined : terrainView?.legendState();
+    // The section renderer replaces the stroke pass. A depth slice also
+    // replaces the entire terrain texture with the soil layer.
+    const slice = render?.slice;
+    const soilOnly = slice && render.scene?.subsurface?.mode === "depth";
+    const manual = !slice && !state.setup && state.mode === "manual" && layers.manual && state.trace?.distance;
+    const studyFlow = studyDrainage && Boolean(landscape?.getFlowLinks()?.length) && !state.setup;
+    const lines = Object.fromEntries(Object.entries(planColors)
+      .filter(([key]) => !slice && !state.setup && layers[key] && state.plan?.[key].length));
+    const sections = soilOnly ? [] : window.LandformLandscape.mapLegend({
+      flat, layers:slice ? {slope:layers.slope} : layers, lines, manual, surface:surfaceFor(state.view),
+      aerialStatus:flat ? undefined : canvas.dataset.aerialStatus,
+      range:flat ? undefined : terrainView?.reliefRange()?.map(n => U.format(n, "ft", 1)),
+      slopeBands:terrain.slopeBands, interval:U.format(state.interval, "ft", 2),
+      gaps:!dataset || Boolean(map.querySelector('[data-layer="noData"]')),
+      parcels:dataset?.parcels?.length || dataset?.addressParcel?.length,
+      selected:state.selectedId && ["keylines","guides"].includes(state.inspectKind) && lines[state.inspectKind],
+      destination:state.trace?.target, checks:state.trace?.events?.length,
+      reference:state.grade !== 0 && state.reference?.points?.length,
+      flow:print ? (studyFlow ? "print" : undefined) : flowSource,
+      team:print || slice || state.setup ? [] : teamRoutes
+    });
+    const view = flat ? "map" : slice ? "surface" : "terrain";
+    const design = soilOnly ? [] : fieldWorkspace?.getLegend(view, !print && animatedFlow, render?.scene) ?? [];
+    const study = landscape?.legend(flat, print, studyFlow, render) ?? [];
+    window.LandformLandscape.renderLegend(byId(print ? "sheet-legend" : "map-legend"),
+      render?.empty ? [] : [...study, ...design, ...sections], print);
+  }
+  legend.addEventListener("toggle", () => drawLegend());
   function updateTerrainView() {
     // Keep the chosen terrain on Plan and Info. Never mix the unmodified
     // study with a modified drainage surface or fill a dry storm with paths.
@@ -210,7 +245,11 @@
       studyDrainage ? "study" : fieldWorkspace?.getFlowSource(), crossings);
     const animated = Boolean(flowControl && links != null);
     fieldWorkspace?.renderMap(map, animated);
-    if (state.view !== "terrain" || !terrainView) return;
+    animatedFlow = animated;
+    flowSource = flow ? (studyDrainage ? "study" : fieldWorkspace?.getFlowSource()) : undefined;
+    if (state.view !== "terrain" || !terrainView) return drawLegend();
+    const currentScene = landscape?.scene();
+    if (currentScene?.subsurface) flowSource = undefined;
     const trace = state.mode === "manual" && layers.manual ? state.trace : null;
     const designs = fieldWorkspace?.getRoutes(animated);
     if (!cachedSceneLines || cachedSceneLines.base !== state.overlays || cachedSceneLines.designs !== designs || cachedSceneLines.trace !== trace || cachedSceneLines.crossings !== crossings) {
@@ -229,7 +268,8 @@
     terrainView.render({ dataset: state.site.dataset, boundary: state.site.boundary, layers: sceneLayers, overlays, flow,
       exaggeration: Number(byId("exaggeration").value), interval: state.interval, selection: state.selectedId,
       focus: landscape?.focus() ?? fieldWorkspace?.getInspectionPoint() ?? visibleProfilePoint(),
-      landscape: landscape?.scene(), reliefOverlay: landscape?.texture(fieldWorkspace?.field.getSurface()) ?? fieldWorkspace?.field.getSurface(), surfaceElevation: fieldWorkspace?.getElevation(), scene: fieldWorkspace?.getScene(), waterElevation: fieldWorkspace?.getWater() });
+      landscape: currentScene, reliefOverlay: landscape?.texture(fieldWorkspace?.field.getSurface()) ?? fieldWorkspace?.field.getSurface(), surfaceElevation: fieldWorkspace?.getElevation(), scene: fieldWorkspace?.getScene(), waterElevation: fieldWorkspace?.getWater() });
+    drawLegend();
   }
 
   function setView(view) {
@@ -777,7 +817,6 @@
     const trace = state.trace;
     const placingStart = state.tool === "draw" || state.tool === "move";
     const level = state.lineType === "level";
-    byId("legend-manual").hidden = !layers.manual || state.mode !== "manual" || !trace?.distance;
     byId("editor-empty").hidden = Boolean(state.start);
     byId("empty-draw").hidden = placingStart;
     byId("line-results").hidden = !trace;
@@ -1006,20 +1045,9 @@
     const hillshadeControl = byId("layer-hillshade");
     hillshadeControl.checked = activeSurface === "relief";
     byId("manual-layer-control").hidden = state.mode !== "manual";
-    for (const legend of document.querySelectorAll(".boundary-legend")) legend.hidden = !layers.boundary;
     refreshSurfaceLabel();
-    byId("slope-legend").hidden = !layers.slope;
-    byId("parcel-legend").hidden = dataset !== imported || !layers.parcels;
-    byId("contour-legend").hidden = !layers.contours;
-    byId("contour-legend").textContent = U.format(state.interval,"ft",2) + " contours";
-    for (const key of Object.keys(planColors)) {
-      byId("legend-" + key).hidden = !layers[key] || !state.plan?.[key].length || Boolean(state.setup);
-    }
-    byId("legend-keypoints").hidden = byId("legend-keylines").hidden;
     const hasGaps = !dataset || Boolean(map.querySelector('[data-layer="noData"]'));
     byId("gap-layer-control").hidden = state.view === "terrain" || !hasGaps;
-    byId("legend-gap").hidden = !hasGaps || (state.view === "map" && !layers.noData);
-    byId("legend-manual").hidden = !layers.manual || state.mode !== "manual" || !state.trace?.distance;
     updateTerrainView();
   }
 
@@ -1273,14 +1301,7 @@
     byId("sheet-title").textContent = state.site.name;
     byId("sheet-location").textContent = state.site.location + " · " + U.format(terrain.acreage(state.site.boundary),"acres",1);
     byId("sheet-status").textContent = byId("site-type").textContent;
-    byId("sheet-parcel-legend").hidden = dataset !== imported || !layers.parcels;
-    for (const kind of ["keylines", "guides", "transects"]) {
-      byId("sheet-legend-" + kind).hidden = !layers[kind] || !state.plan[kind].length;
-    }
-    byId("sheet-scenario-legend").hidden = !layers.graded || !state.plan.graded.length;
-    byId("sheet-manual-legend").hidden = !layers.manual || state.mode !== "manual" || !state.trace?.distance;
-    byId("sheet-interval").hidden = !layers.contours;
-    byId("sheet-interval").textContent = U.format(state.interval,"ft",2) + " contours";
+    drawLegend(true);
     renderDefinitionList(byId("sheet-quality"), qualityRows(dataset, true).slice(0, 5));
     renderDefinitionList(byId("sheet-metrics"), [
       ["Transects", state.plan.transects.length],
@@ -1305,7 +1326,10 @@
     saveLayers();
     refreshLayerControls();
   });
-  canvas.addEventListener("aerialstatuschange", refreshSurfaceLabel);
+  canvas.addEventListener("aerialstatuschange", () => {
+    refreshSurfaceLabel();
+    drawLegend();
+  });
   canvas.addEventListener("terraindetailchange", refreshSurfaceLabel);
   map.addEventListener("aerialdetailchange", refreshSurfaceLabel);
   byId("exaggeration").addEventListener("change", updateTerrainView);
@@ -1920,7 +1944,10 @@
       contours: terrain.contourData(state.site.dataset, state.interval).lines, interval: state.interval,
       trace: state.mode === "manual" ? state.trace : null, design: fieldWorkspace.getRoutes(false),
       selected: state.mode === "manual" ? "manual" : state.selectedId, inGap: terrain.inGap,
-      designSurface: fieldWorkspace.field.getSurface()
+      designSurface: fieldWorkspace.field.getSurface(),
+      designLegend: fieldWorkspace.getLegend("surface", false),
+      designKey: fieldWorkspace.getRouteLegend(),
+      slopeBands: terrain.slopeBands
     }),
     restorePlan: restorePlanLayers,
     exploreWell: at => explorer?.openWell(at),

@@ -550,12 +550,24 @@ const guideFragment = `
   void main(){gl_FragColor=vec4(vColor,1.);}
 `;
 
+// The same log can be visible in one cut and completely removed in the
+// next. Keep the visible guide symbols with this particular scene only.
+interface SectionMarks {
+  logs: Set<string>;
+  probe: boolean;
+  trace: boolean;
+  flux: boolean;
+}
+const sectionMarks = new WeakMap<SubsurfaceScene, SectionMarks>();
+export const displayedSection = (spec: SubsurfaceScene) => sectionMarks.get(spec);
+
 export function guides(
   mesh: Mesh,
   shape: Ring[][],
   spec: SubsurfaceScene,
   drape: Drape,
   endpoints?: GuidePoint[],
+  visible?: SectionMarks,
 ) {
   const out: number[] = [];
   const max = spec.maxDepthCm;
@@ -623,6 +635,7 @@ export function guides(
       });
     }
   }
+  if (visible) visible.trace = trace.length > 0;
   if (trace.length) endpoints?.push(trace[0][0], trace[trace.length - 1][1]);
   // Complete the underlay first, otherwise every mesh join draws a dark cap.
   for (const [u, v] of trace) line(u, v, "#26332d", 2);
@@ -637,12 +650,14 @@ export function guides(
     if (!(from < to)) continue;
     line(point(p, from), point(p, to), "#183129", 3.5);
     line(point(p, from), point(p, to), log.color, 2.2);
+    visible?.logs.add(log.color);
   }
   const p = mesh.drape(...spec.probe, 0);
   if (
     p &&
     (inside(spec.probe) || (spec.cut !== "off" && distance(spec.probe, spec.section) < mesh.span * 1e-5))
   ) {
+    if (visible) visible.probe = true;
     const start = cutDepth(p[1], mesh, spec);
     const x = point(p, start);
     const y = point(p, Math.max(start, spec.depthCm));
@@ -765,7 +780,11 @@ export function createSubsurfaceRenderer(gl: WebGLRenderingContext, compile: Com
     if (mode !== "surface" && (colorsChanged || planChanged || slice !== sliceKey))
       paint(cap, sliceImage(mesh, spec, frame));
     endpoints.length = 0;
-    const pins = guides(mesh, shape, spec, drape, endpoints);
+    const visible: SectionMarks = {
+      logs: new Set(), trace: false, probe: false, flux: sides.length > 0 && hasVisibleFlux(spec, flow),
+    };
+    const pins = guides(mesh, shape, spec, drape, endpoints, visible);
+    sectionMarks.set(spec, visible);
     markerCount = pins.length / 14;
     upload(markers, pins);
     sliceKey = slice;

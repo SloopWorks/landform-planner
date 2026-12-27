@@ -1,3 +1,4 @@
+import symbols from "../shared/legend-symbols.json" with { type: "json" };
 import type { ARLayer, ARPoint } from "./ar-contract.ts";
 import type { ViewState } from "./view.ts";
 import type { Dataset, Route } from "./model.ts";
@@ -479,7 +480,7 @@ function atlasLayers(v: ViewState, e: ARExtras, out: ARLayer[]) {
     if (l.id === "usgs3dhp" && features.some((f) => f.dashed)) note += " Violet links show modeled routing.";
     const layer = group(v, e, "atlas-" + l.id, title, color(features[0].color) ?? "#ace5be", note);
     features.forEach((f, i) => {
-      const ink = l.id === "usgs3dhp" && f.dashed ? "#c09aff" : f.color;
+      const ink = l.id === "usgs3dhp" && f.dashed ? symbols.connector.color : f.color;
       for (const line of f.paths) {
         if (f.kind === "point") {
           for (const p of line) layer.pin(p, f.label, ink);
@@ -494,7 +495,7 @@ function atlasLayers(v: ViewState, e: ARExtras, out: ARLayer[]) {
     planting.paths.forEach((p, i) => trees.path(p, "planting-" + i, "Tree row"));
     planting.trees.forEach((t, i) => trees.pin(t.point, "Tree " + (i + 1)));
     if (planting.stage)
-      planting.conflicts.forEach((c) => trees.pin(c.point, "Check · " + c.reason, "#ff897b"));
+      planting.conflicts.forEach((c) => trees.pin(c.point, "Check · " + c.reason, symbols.conflict.color));
     trees.publish(out);
   }
 }
@@ -522,7 +523,12 @@ export function arLayers(v: ViewState, e: ARExtras = {}): ARLayer[] {
     2.5,
   );
   channels(v.water?.links ?? []).forEach(({ line, partial }, i) =>
-    flow.path(line, "flow-" + i, partial ? "Runoff · edge" : "Runoff", partial ? "#a6caff" : undefined),
+    flow.path(
+      line,
+      "flow-" + i,
+      partial ? "Runoff · edge" : "Runoff",
+      partial ? symbols.incomplete.color : undefined,
+    ),
   );
   flow.publish(out);
   const checks = create(
@@ -597,7 +603,14 @@ export function arLayers(v: ViewState, e: ARExtras = {}): ARLayer[] {
     s.rings.forEach((r) => soil.path(r, "soil-" + i, s.symbol + " · " + s.name, undefined, true)),
   );
   soil.publish(out);
-  const flood = create("flood", "Flood zones", "#79acf9", "Mapped flood zones. Water levels may vary.");
+  const flood = create(
+    "flood",
+    "Flood zones",
+    "#79acf9",
+    soils.zones.some((z) => z.zone === "Modeled river flood")
+      ? "Modeled river flooding. Check local coverage and conditions."
+      : "Mapped flood zones. Water levels may vary.",
+  );
   soils.zones.forEach((s, i) =>
     s.rings.forEach((r) => flood.path(r, "flood-" + i, "Zone " + s.zone, undefined, true)),
   );

@@ -115,9 +115,9 @@ window.LandformTerrain3D = (() => {
       }
       if (uUseSlope && vWall < 0.5) {
         float grade = length(vNormal.xz) / max(0.001, vNormal.y * uExaggeration);
-        if (grade >= 0.25) surface = mix(surface, vec3(0.69, 0.34, 0.19), 0.60);
-        else if (grade >= 0.12) surface = mix(surface, vec3(0.77, 0.48, 0.20), 0.53);
-        else if (grade >= 0.05) surface = mix(surface, vec3(0.87, 0.71, 0.34), 0.36);
+        ${terrain.slopeBands.slice().reverse().map(({min, mesh: [r,g,b,a]}) =>
+          `if (grade >= ${min / 100}) surface = mix(surface, vec3(${r}, ${g}, ${b}), ${a});`
+        ).join(" else ")}
       }
       #ifdef DETAIL_CONTOURS
       if (uDetailContours && vWall < 0.5) {
@@ -334,7 +334,8 @@ window.LandformTerrain3D = (() => {
         }
       }
     }
-    if (!Number.isFinite(min)) min = max = 0;
+    const hasElevation = Number.isFinite(min);
+    if (!hasElevation) min = max = 0;
     const low = frame?.low ?? min,
       high = frame?.high ?? max;
     const floor = frame?.floor ?? -Math.max(0.023, Math.min(0.062, ((high - low) / span) * 0.28));
@@ -467,6 +468,7 @@ window.LandformTerrain3D = (() => {
       low,
       high,
       floor,
+      hasElevation,
       relief: (high - low) / span,
       bounds,
       drape,
@@ -1810,6 +1812,15 @@ window.LandformTerrain3D = (() => {
         camera.panX = x; camera.panY = y; camera.zoom = Math.max(camera.zoom,2);
         schedule();
       },
+      legendState: () => ({
+        xray: Boolean(settings?.scene?.xray),
+        slice: Boolean(slice),
+        empty: Boolean(slice?.empty()),
+        scene: settings?.landscape
+      }),
+      hasWater: () => waterCount > 0,
+      reliefRange: () => overview?.hasElevation
+        ? [overview.low, overview.low + Math.max(.0001, overview.relief) * overview.span] : undefined,
       getCamera: () => ({ ...camera }),
       setCamera: view => {
         camera = { ...defaultView, ...view };
@@ -1859,6 +1870,9 @@ window.LandformTerrain3D = (() => {
       zoom(factor) {
         renderer?.zoom(factor);
       },
+      legendState: () => renderer?.legendState?.(),
+      hasWater: () => Boolean(renderer?.hasWater?.()),
+      reliefRange: () => renderer?.reliefRange?.(),
       setVisible(active) { renderer?.setVisible(active); },
       focusAt(point) { renderer?.focusAt?.(point); },
       pan(dx,dy) { renderer?.pan(dx,dy); },

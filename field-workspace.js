@@ -2,6 +2,32 @@
 
 window.LandformFieldWorkspace = (() => {
   const NS = "http://www.w3.org/2000/svg";
+  const routeTitles = {
+    drainage:"Drainage design", grading:"Grading lines", pond:"Pond design",
+    tile:"Drain tile", levees:"Levees and irrigation", profile:"Field profile",
+  };
+  const rgba = ([r, g, b, a]) => "rgba(" + [r, g, b, +(a / 255).toFixed(3)].join(",") + ")";
+  // Routes can number in the thousands. Group published styles once per
+  // frame, then format intervals in the viewer's current display units.
+  const groupedRoutes = new WeakMap();
+  function routeItems(routes, U) {
+    if (!groupedRoutes.has(routes)) {
+      const groups = new Map();
+      for (const route of routes) {
+        if (!route.points?.length) continue;
+        const color = route.color || "#006e77";
+        const symbol = route.points.length === 1 ? "point" : route.dashed ? "dash" : "line";
+        const label = route.legendLabel || route.name;
+        if (!label) continue;
+        groups.set([color, symbol, label].join("|"), { color, symbol, label, interval:route.legendInterval });
+      }
+      groupedRoutes.set(routes, [...groups.values()]);
+    }
+    return groupedRoutes.get(routes).map(({interval, ...item}) => {
+      if (interval) item.label += " · " + U.format(interval, "ft", 2);
+      return item;
+    });
+  }
   function mount({
     map,
     localKey = key => key,
@@ -385,6 +411,29 @@ window.LandformFieldWorkspace = (() => {
       if (animatedFlow && current.annotations) return current.annotations;
       return current.routes || emptyRoutes;
     }
+    /** @returns {import("./landscape/legend.ts").LegendSection[]} */
+    function getLegend(view, animatedFlow, scene) {
+      const sections = field?.getLegend() ?? [];
+      if (!site || !designShown()) return sections;
+      const U = window.LandformFieldUnits;
+      const current = result();
+      const raster = current.raster?.legend?.(U, rgba, current.raster.painted);
+      if (raster) sections.unshift(raster);
+      // Field AR paints this same composite canvas but extracts its own
+      // clipped paths and markers. Never put desktop strokes on that key.
+      if (view === "surface") return sections;
+      const items = routeItems(getRoutes(animatedFlow), U);
+      if (view === "terrain" && current.water && !scene?.groundwater && !scene?.subsurface && camera?.hasWater?.()) {
+        items.push({
+          color:window.LandformEngineeringScene.waterColor,
+          label:workflow === "tile" ? "Modeled water table" : "Modeled water surface",
+        });
+      }
+      if (items.length) {
+        sections.push({ id:"field-" + workflow + "-routes", title:routeTitles[workflow], items });
+      }
+      return sections;
+    }
     function renderMap(svg, animatedFlow = svg === map && mapFlowActive) {
       if (svg === map) mapFlowActive = animatedFlow;
       if (!site) return;
@@ -597,6 +646,8 @@ window.LandformFieldWorkspace = (() => {
         irrigation.refresh();
       },
       getRoutes,
+      getLegend,
+      getRouteLegend: () => routeItems(getRoutes(false), window.LandformFieldUnits),
       getFlowLinks: () => designShown() ? result().flowLinks ?? null : null,
       getFlowSource: () => designShown() ? result().flowSource ?? null : null,
       getScene: () => designShown() ? result().scene : null,

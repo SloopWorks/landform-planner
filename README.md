@@ -65,6 +65,8 @@ Run `npm run typecheck` and `npm test` for the model, data and export tests. Run
 
 Use **Plan**, **Landscape**, **Field design** and **Info** alongside the terrain. **Line profile** displays the selected line below the desktop map or in the mobile panel. **Focus map** expands the terrain view. The mouse wheel and touch pinch zoom about the pointer or gesture, and **Fit study area** returns to the outline. The field tools preview valid changes as you edit. [Workspace evaluation and GIS references](docs/map-workspace.md)
 
+Open **Legend & sources** to read the colors, symbols, units and value ranges for the layers on screen. Keep it open while changing layers or comparing dates. See [the layer guide](docs/layer-legends.md) for map, print, Field AR and tabletop views.
+
 Open **Layers → Hide all layers** to clear the map, including the field design, imagery, shading and separately sourced reference contours. Enabled reference maps also appear by name in the main Layers panel. In 3D, clearing the layers leaves a plain mesh that you can still orbit. You can then turn on individual layers. An explicit base-surface choice carries between the map, 3D and the field map preview.
 
 Choose **Display units** in Layers or Field design to change the map scale, elevations, contours, field inputs, profiles and printed maps together. Georeferenced GIS exports retain WGS84 coordinates. Elevation and distance columns carry their measurement units in the header.

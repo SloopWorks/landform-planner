@@ -2,17 +2,17 @@ import { atlasPainter } from "./atlas-paint.ts";
 import { frameFor, short, sources } from "./atlas.ts";
 import { slicePainter } from "./subsurface-section.ts";
 import { defaults, renderSurface, type Mode } from "./paint.ts";
-import { emptyEdits, groups, coverColors, coverNames } from "./model.ts";
-import { landformColors, landforms, wetnessLegend } from "./terrain-model.ts";
+import { emptyEdits } from "./model.ts";
+import type { LegendSection } from "./legend.ts";
+import { studyLegend } from "./legend-study.ts";
 import type { ViewState } from "./view.ts";
 import type { ARLayer } from "./ar-contract.ts";
 
-type Key = { label: string; color: string };
 export interface Surface {
   id: string;
   title: string;
   note: string;
-  legend?: Key[];
+  legend: () => LegendSection[];
   draw: () => HTMLCanvasElement;
 }
 export function imageAsset(v: ViewState, key: "aerial" | "hillshade" | "slope") {
@@ -31,43 +31,49 @@ export function readImage(src: string) {
   img.src = src;
   return img.decode().then(() => img);
 }
-export function surfaceChoices(v: ViewState, design?: HTMLCanvasElement | null) {
+export function surfaceChoices(
+  v: ViewState,
+  design?: HTMLCanvasElement | null,
+  designLegend: LegendSection[] = [],
+) {
   const { data: e, atlas: a } = v;
   const list: Surface[] = [];
-  const add = (id: string, title: string, note: string, mode: Mode, legend?: Key[]) => {
+  const add = (id: string, title: string, note: string, mode: Mode) => {
+    const maps = {
+      ...defaults(),
+      mode,
+      roofs: false,
+      trees: id === "canopy",
+      surfaces: id === "surfaces",
+      flood: id === "flood",
+      suggestions: true,
+    };
+    const atlas =
+      mode === "atlas"
+        ? {
+            ...a,
+            id,
+            index: id === a.id ? a.index : (a.layers[id].frames?.length ?? 1) - 1,
+            pin: -1,
+            visible: [id],
+            opacity: 100,
+            lens: "field" as const,
+          }
+        : a;
+    // Use exactly the isolated state the tabletop paints, independent of
+    // toggles and any pinned comparison left open on the main map.
+    const view = { ...v, maps, atlas, edits: emptyEdits() };
     list.push({
       id,
       title,
       note,
-      legend,
+      legend: () => studyLegend(view, true, false),
       draw() {
-        const maps = {
-          ...defaults(),
-          mode,
-          roofs: false,
-          trees: id === "canopy",
-          surfaces: id === "surfaces",
-          flood: id === "flood",
-          suggestions: true,
-        };
-        const atlas =
-          mode === "atlas"
-            ? {
-                ...a,
-                id,
-                index: id === a.id ? a.index : (a.layers[id].frames?.length ?? 1) - 1,
-                pin: -1,
-                visible: [id],
-                opacity: 100,
-                lens: "field" as const,
-              }
-            : a;
-        const view = { ...v, maps, atlas };
         return renderSurface(
           v.site,
           e,
           maps,
-          emptyEdits(),
+          view.edits,
           v.water,
           v.checks,
           v.probe,
@@ -87,16 +93,10 @@ export function surfaceChoices(v: ViewState, design?: HTMLCanvasElement | null) 
       id: "design",
       title: "Map overlays",
       note: "Map references, relief and any visible design raster",
+      legend: () => designLegend,
       draw: () => design,
     });
-  if (e.cover.classes)
-    add(
-      "cover",
-      "Land cover",
-      "WorldCover · mapped classification",
-      "cover",
-      Object.entries(coverColors).map(([id, color]) => ({ color, label: coverNames[+id] })),
-    );
+  if (e.cover.classes) add("cover", "Land cover", "WorldCover · mapped classification", "cover");
   if (e.cover.water?.length || e.cover.roads.length || e.cover.parking?.length)
     add(
       "surfaces",
@@ -107,13 +107,7 @@ export function surfaceChoices(v: ViewState, design?: HTMLCanvasElement | null) 
   if (e.cover.canopy || e.lidar)
     add("canopy", "Tree canopy", e.lidar ? "LiDAR height above ground" : "Mapped canopy height", "land");
   if (e.soils.units.length) {
-    add(
-      "soil",
-      "Soil drainage groups",
-      "Mapped hydrologic group. Field conditions can vary.",
-      "soil",
-      Object.entries(groups).map(([label, color]) => ({ label, color })),
-    );
+    add("soil", "Soil drainage groups", "Mapped hydrologic group. Field conditions can vary.", "soil");
     add(
       "subsurface",
       "Soil section footprint",
@@ -121,29 +115,16 @@ export function surfaceChoices(v: ViewState, design?: HTMLCanvasElement | null) 
       "subsurface",
     );
   }
-  if (e.soils.zones.length) add("flood", "Flood zones", "Mapped flood screening", "land");
+  if (e.soils.zones.length) add("flood", "Flood zones", "Flood screening. Confirm local coverage.", "land");
   if (e.geology?.units.length)
-    add(
-      "geology",
-      "Geologic units",
-      "Generalized surface geology. Contacts are approximate.",
-      "geology",
-      e.geology.units.slice(0, 6).map((u) => ({ color: u.color, label: u.name })),
-    );
+    add("geology", "Geologic units", "Generalized surface geology. Contacts are approximate.", "geology");
   if (e.terrain) {
-    add(
-      "landforms",
-      "Landforms",
-      "Classified from local relief",
-      "landforms",
-      Object.entries(landformColors).map(([id, color]) => ({ color, label: landforms[+id] })),
-    );
+    add("landforms", "Landforms", "Classified from local relief", "landforms");
     add(
       "wetness",
       "Terrain wetness",
-      "Relative accumulation from terrain. Rainfall and water depths are unknown.",
+      "Derived from slope and upslope contributing area.",
       "wetness",
-      [...wetnessLegend],
     );
   }
   if (e.points) add("cloud", "LiDAR returns", "Point classes flattened to the ground", "cloud");
@@ -158,7 +139,6 @@ export function surfaceChoices(v: ViewState, design?: HTMLCanvasElement | null) 
       "Atlas · " + (short[layer.id] || sources[layer.id]?.name || layer.id),
       frame.date + " · " + layer.evidence + " · " + layer.credit,
       "atlas",
-      frame.grid.legend,
     );
   }
   return list;

@@ -89,9 +89,10 @@ export function fieldDialog() {
  <div class="far-row"><button data-act="plan">Plan</button><button data-act="water">Water</button><button data-act="all">All lines</button><button data-act="clear">Clear</button></div>
  <h3>Ground surface</h3>
  <select id="far-tint" aria-label="Ground surface"></select>
- <p id="far-note"></p><div id="far-key"></div>
+ <p id="far-note"></p><div id="far-key" tabindex="0" role="region" aria-label="Surface legend"></div>
  <label>Opacity <output></output><input type="range" id="far-opacity" min="5" max="100" value="52"></label>
  <h3>Lines and features</h3>
+ <p>The selected line appears gold in preview and on the locator. Tabletop uses the layer colors below.</p>
  <div class="far-row far-search"><input id="far-find" type="search" aria-label="Search lines and features" placeholder="Search lines and features">
  <button data-act="visible" aria-pressed="false">Visible</button></div>
  <p id="far-loading" role="status"></p><div id="far-layers"></div>

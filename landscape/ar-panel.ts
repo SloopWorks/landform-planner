@@ -1,10 +1,13 @@
+import { baseLegend, legendSample, renderLegend, slopeLegend, type LegendSection } from "./legend.ts";
+import { featureLegend } from "./ar-legend.ts";
+import type { ARInputs } from "./ar.ts";
 import type { ARLayer } from "./ar-contract.ts";
 import type { ViewState } from "./view.ts";
 import { imageAsset, readImage, surfaceChoices } from "./ar-surfaces.ts";
 
 export function layerPanel(
   root: HTMLDialogElement,
-  design: HTMLCanvasElement | null | undefined,
+  inputs: ARInputs,
   enabled: Set<string>,
   change: () => void,
   redraw: () => void,
@@ -20,13 +23,7 @@ export function layerPanel(
   let items: ReturnType<typeof surfaceChoices> = [],
     images = new Map<string, string>(),
     seq = 0;
-  function swatch(color: string, text: string) {
-    const span = document.createElement("span");
-    const dot = document.createElement("i");
-    dot.style.backgroundColor = color;
-    span.append(dot, text);
-    return span;
-  }
+  let sections: LegendSection[] = [];
   function hint(v: string) {
     legend.hidden = !v;
     legend.textContent = v;
@@ -40,7 +37,8 @@ export function layerPanel(
     note.textContent =
       item?.note ??
       (id ? "Study raster draped over mapped ground." : "Choose a single surface to compare with the lines.");
-    key.replaceChildren(...(item?.legend || []).map((k) => swatch(k.color, k.label)));
+    sections = [];
+    renderLegend(key, sections, true);
     alpha.disabled = !id;
     hint("");
     apply(undefined);
@@ -49,10 +47,18 @@ export function layerPanel(
       const result = src ? await readImage(src) : item?.draw();
       if (stamp !== seq || !root.open) return;
       if (!result) throw Error();
+      sections = item
+        ? item.legend()
+        : id === "slope" && inputs.slopeBands
+          ? [slopeLegend(inputs.slopeBands, true)]
+          : baseLegend(id === "hillshade" ? "relief" : id);
+      renderLegend(key, sections, true);
       apply(result);
       hint(title + " · " + alpha.value + "%");
     } catch {
       if (stamp === seq) {
+        sections = [];
+        renderLegend(key, sections, true);
         note.textContent = title + " could not be rendered.";
         hint(note.textContent);
         apply(undefined);
@@ -97,7 +103,7 @@ export function layerPanel(
   }
   function refresh(v: ViewState, layers: ARLayer[], available: boolean) {
     const id = menu.value;
-    items = surfaceChoices(v, design);
+    items = surfaceChoices(v, inputs.designSurface, inputs.designLegend);
     images = new Map();
     menu.replaceChildren(new Option("None", ""));
     for (const [name, title] of [
@@ -136,7 +142,19 @@ export function layerPanel(
         detail.textContent = l.note || "";
         detail.id = "far-source-" + l.id;
         if (l.note) input.setAttribute("aria-describedby", detail.id);
-        text.append(swatch(l.color, l.title), detail);
+        const entries = featureLegend(l, inputs.designKey);
+        if (entries.length === 1 && entries[0].label === l.title) {
+          const single = document.createElement("span");
+          single.className = "layer-key";
+          single.append(legendSample(entries[0]), l.title);
+          text.append(single);
+        } else {
+          text.append(l.title);
+          const samples = document.createElement("div");
+          renderLegend(samples, [{ id: l.id, title: "", items: entries }], true);
+          text.append(samples);
+        }
+        text.append(detail);
         row.append(input, text);
         return row;
       }),
@@ -157,6 +175,7 @@ export function layerPanel(
       if (menu.selectedIndex < 0) menu.selectedIndex = 0;
       void paint();
     },
+    legend: () => sections,
     opacity: () => +alpha.value / 100,
   };
 }

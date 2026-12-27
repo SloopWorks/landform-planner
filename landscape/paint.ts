@@ -52,6 +52,38 @@ export const defaults = (): Layers => ({
   chm: false,
   reference: false,
 });
+export const returnColors: Record<number, string> = {
+  2: "#dda878",
+  6: "#ffbd58",
+  5: "#80e896",
+  4: "#72c79e",
+  3: "#b8da7f",
+  13: "#bba9f4",
+};
+export const otherReturn = "#e6efe9";
+export const canopyBands = { lower: "#477848", upper: "#204639", splitFt: 60 };
+export const unknownGroup = "#8f9593";
+export const mappedColors = {
+  parking: "#b194c8",
+  water: "#4487d8",
+  road: "#344252",
+  flood: "#7650bd",
+};
+export const marks = {
+  field: "#fff88d",
+  mark: "#fc9f3d",
+  reference: "#94ffcb",
+  trace: "#fff9dc",
+  issue: "#ff503c",
+  check: "#ffb51e",
+  imageHit: "#ff62e0",
+  staticCheck: "#ffce64",
+  staticHit: "#ff8be9",
+  review: "#fff9d3",
+  reviewPoint: "#ffcc61",
+  roof: "#ffefca",
+};
+export const canopyFloor = (e: Evidence, l: Layers) => (canopy(e, l) === e.lidar ? 10 : 5 / 0.3048);
 export function canopy(e: Evidence, l: Layers) {
   return l.chm ? e.cover.canopy : (e.lidar ?? e.cover.canopy);
 }
@@ -200,13 +232,14 @@ export function renderSurface(
     fillGrid(c, prediction.classes, (v) => (coverColors[v] ? coverColors[v] + "d0" : undefined));
   if (l.mode === "soil")
     for (const u of soils.units)
-      polygon(c, u.rings, (groups[u.hsg || ""] || "#8f9593") + "c0", "#493e2f9c", 1.6 * step);
-  if (l.flood) for (const z of soils.zones) polygon(c, z.rings, "#7650bd69", "#673796", step * 2);
+      polygon(c, u.rings, (groups[u.hsg || ""] || unknownGroup) + "c0", "#493e2f9c", 1.6 * step);
+  if (l.flood)
+    for (const z of soils.zones) polygon(c, z.rings, mappedColors.flood + "69", "#673796", step * 2);
   if (l.surfaces) {
-    for (const b of cover.parking || []) polygon(c, b, "#b194c894", "#694569", 1.7 * step);
-    for (const b of cover.water || []) polygon(c, b, "#4487d89e", "#cfecff", 2 * step);
+    for (const b of cover.parking || []) polygon(c, b, mappedColors.parking + "94", "#694569", 1.7 * step);
+    for (const b of cover.water || []) polygon(c, b, mappedColors.water + "9e", "#cfecff", 2 * step);
     for (const road of cover.roads) {
-      stroke(c, road.points, "#344252", 4 * step);
+      stroke(c, road.points, mappedColors.road, 4 * step);
       c.setLineDash([7 * step, 4 * step]);
       stroke(c, road.points, "#ffefe1", 1.7 * step);
       c.setLineDash([]);
@@ -219,24 +252,22 @@ export function renderSurface(
   const trees = displayCanopy(e, l);
   if (flat && l.trees && trees) {
     // Matching creates a masked grid. Keep the threshold of its original source.
-    const minHeight = canopy(e, l) === e.lidar ? 10 : 5 / 0.3048;
-    fillGrid(c, trees, (v) => (v >= minHeight ? (v > 60 ? "#204639c9" : "#477848a6") : undefined));
+    const minHeight = canopyFloor(e, l);
+    fillGrid(c, trees, (v) =>
+      v >= minHeight
+        ? v > canopyBands.splitFt
+          ? canopyBands.upper + "c9"
+          : canopyBands.lower + "a6"
+        : undefined,
+    );
   }
   if (l.roofs && flat)
-    for (const b of cover.buildings) polygon(c, b.rings, "#ffefcae6", "#674824", step * 1.6);
+    for (const b of cover.buildings) polygon(c, b.rings, marks.roof + "e6", "#674824", step * 1.6);
   if (l.mode === "cloud" && flat && e.points) {
     c.fillStyle = "#0d263ad9";
     c.fillRect(0, 0, width, height);
-    const colors: Record<number, string> = {
-      2: "#dda878",
-      6: "#ffbd58",
-      5: "#80e896",
-      4: "#72c79e",
-      3: "#b8da7f",
-      13: "#bba9f4",
-    };
     for (let i = 0; i < e.points.length; i += 4) {
-      c.fillStyle = colors[e.points[i + 3]] || "#e6efe9";
+      c.fillStyle = returnColors[e.points[i + 3]] || otherReturn;
       c.fillRect(e.points[i], e.points[i + 1], step * 3, step * 3);
     }
   }
@@ -253,29 +284,29 @@ export function renderSurface(
     c.lineWidth = step * 3.4;
     c.stroke();
   }
-  if (edits.field) polygon(c, [edits.field], "#9cd67927", "#fff88d", step * 5);
+  if (edits.field) polygon(c, [edits.field], "#9cd67927", marks.field, step * 5);
   for (const p of edits.patches) polygon(c, [p.ring], patchColors[p.kind] + "a6", "#fff6d7", step * 2.5);
   if (l.checks) {
-    for (const r of assessment.results) for (const issue of r.issues) stroke(c, issue, "#ff503c", step * 9);
+    for (const r of assessment.results) for (const issue of r.issues) stroke(c, issue, marks.issue, step * 9);
   }
   if (l.flow ? staticFlow : l.checks)
-    for (const hit of assessment.checks) spot(c, hit.point, "#ffce64", step * 6);
+    for (const hit of assessment.checks) spot(c, hit.point, marks.staticCheck, step * 6);
   if (l.flow && staticFlow && (l.mode === "ai" || l.mode === "online" || l.mode === "water"))
-    for (const hit of imageCrossings(e, water, l.mode)) spot(c, hit.point, "#ff8be9", step * 9);
+    for (const hit of imageCrossings(e, water, l.mode)) spot(c, hit.point, marks.staticHit, step * 9);
   if (l.reference && e.reference) {
     stroke(c, e.reference, "#164432", step * 10);
-    stroke(c, e.reference, "#94ffcb", step * 6);
+    stroke(c, e.reference, marks.reference, step * 6);
   }
   if (l.mode === "online" && e.online) {
     const g = e.online.refined.classes;
-    c.strokeStyle = "#fff9d3";
+    c.strokeStyle = marks.review;
     c.lineWidth = step * 2;
     c.setLineDash([step * 7, step * 4]);
     c.strokeRect(g.left, g.top, g.width, g.height);
     c.setLineDash([]);
     if (flat)
       e.online.points.forEach((p, i) => {
-        spot(c, p, "#ffcc61", step * 16);
+        spot(c, p, marks.reviewPoint, step * 16);
         c.fillStyle = "#142d22";
         c.textAlign = "center";
         c.textBaseline = "middle";
@@ -292,12 +323,12 @@ export function renderSurface(
         [0, point[1]],
         [width, point[1]],
       ],
-      "#fff9dc",
+      marks.trace,
       step * 3,
     );
     c.setLineDash([]);
   }
-  for (const m of edits.marks) spot(c, m.point, "#fc9f3d", step * 8);
+  for (const m of edits.marks) spot(c, m.point, marks.mark, step * 8);
   return canvas;
 }
 export function surfaceLayer(
@@ -316,25 +347,25 @@ export function surfaceLayer(
     renderSurface(site, e, l, edits, water, assessment, point, true, staticFlow, slice);
   // Draw check points after the live water, in the map and scene's shared coordinates.
   const crossings = [];
+  let imageHits = false;
   if (l.flow) {
     crossings.push({
       marker: true,
       points: assessment.checks.map((h) => h.point),
       width: 6,
-      color: "#ffb51e",
+      color: marks.check,
     });
-    if (l.mode === "ai" || l.mode === "online" || l.mode === "water")
-      crossings.push({
-        marker: true,
-        points: imageCrossings(e, water, l.mode).map((h) => h.point),
-        width: 9,
-        color: "#ff62e0",
-      });
+    if (l.mode === "ai" || l.mode === "online" || l.mode === "water") {
+      const points = imageCrossings(e, water, l.mode).map((h) => h.point);
+      imageHits = points.length > 0;
+      crossings.push({ marker: true, points, width: 9, color: marks.imageHit });
+    }
   }
   let print: string | undefined;
   let png: string | undefined, prev: HTMLCanvasElement | undefined, combined: HTMLCanvasElement;
   return {
     crossings,
+    imageHits,
     map(svg: SVGElement, printFlow: boolean) {
       let image = svg.querySelector<SVGImageElement>("image[data-landscape]");
       if (!image) {

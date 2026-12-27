@@ -20,6 +20,10 @@ Default to the packaged example. Gate every live provider and project operation 
 
 Never commit invitation files, mail logs or email codes. See [project operations](docs/project-service.md). Run `node --test tests/email-login.test.mjs tests/platform.test.mjs tests/browser/demo-access.test.mjs` after a build, including guest, revoked, alias rotation, account switch and headset cases. The SloopWorks hub owns the product page, captions and separate verified waitlist. Keep those in sync with shipped access and video changes.
 
+## Keep legends aligned with rendering
+
+Use [the layer guide](docs/layer-legends.md) and the shared presentation model in `landscape/legend.ts`. Derive keys from the displayed layers and the renderer's color scales. Include missing data, units, clipped comparisons and any distinct print or tabletop symbols. Share spatial symbol meanings through `shared/legend-symbols.json`. Keep scene-local Quest keys in `Legend.hpp`. The catalog is a build input for both clients and stays outside the wire format. After building, run `node --test tests/legend-study.test.mjs tests/browser/{layer-legend,legend-field,field-ar}.test.mjs` and the applicable AR and Quest checks below.
+
 ## Keep the field and Quest guides current
 
 - Treat onboarding as part of any change to navigation, layers, permissions, field alignment, voice or sharing. Update the registered lessons, controls, availability rules, help text, tests and corresponding docs in the same change. Reuse live study labels and capabilities. Never request a sensor from a tour step.

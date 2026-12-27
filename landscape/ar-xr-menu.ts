@@ -1,3 +1,4 @@
+import type { legendRows } from "./ar-legend.ts";
 import type { ARLayer } from "./ar-contract.ts";
 
 // Both DOM overlays and headsets use the same paged layout and commands.
@@ -10,9 +11,17 @@ export interface XRButton {
   label: string;
   id: string;
   pressed?: boolean;
+  sample?: ReturnType<typeof legendRows>[number];
 }
 
-export function xrMenu(layers: ARLayer[], shown: Set<string>, backdrop: Backdrop | undefined, page: number) {
+export function xrMenu(
+  layers: ARLayer[],
+  shown: Set<string>,
+  backdrop: Backdrop | undefined,
+  page: number,
+  legend: ReturnType<typeof legendRows> = [],
+  legendPage = -1,
+) {
   const rows: XRButton[] = [];
   const pages = Math.max(1, Math.ceil(layers.length / 4));
   rows.push(
@@ -27,13 +36,31 @@ export function xrMenu(layers: ARLayer[], shown: Set<string>, backdrop: Backdrop
         }))
       : []),
   );
+  const nav: XRButton[] = [];
+  const total = Math.ceil(legend.length / 4);
+  if (legendPage >= 0 && total) {
+    const start = legendPage * 4;
+    const controls: XRButton[] = legend.slice(start, start + 4).map((sample) => ({
+      id: "",
+      label: sample.label,
+      sample,
+    }));
+    nav.push({ id: "layers", label: "Layers" });
+    if (total > 1)
+      nav.push(
+        { id: "prior-key", label: "Previous" },
+        { id: "next-key", label: "More · " + (legendPage + 1) + " / " + total },
+      );
+    return { rows, controls, nav };
+  }
   const controls: XRButton[] = layers.slice(page * 4, (page + 1) * 4).map((layer) => ({
     id: "layer-" + layer.id,
     label: layer.title,
     pressed: shown.has(layer.id),
   }));
-  if (pages > 1) controls.push({ id: "next", label: "More layers · " + (page + 1) + " / " + pages });
-  return { rows, controls };
+  if (total) nav.push({ id: "legend", label: "Legend" });
+  if (pages > 1) nav.push({ id: "next", label: "More layers · " + (page + 1) + " / " + pages });
+  return { rows, controls, nav };
 }
 
 export type Menu = ReturnType<typeof xrMenu>;
@@ -53,7 +80,17 @@ export function cells(menu: Menu) {
   }));
   const top = menu.rows.length === 6 ? 0.38 : 0.23;
   const h = (1 - top) / 5;
-  return [...layout, ...menu.controls.map((button, i) => ({ button, x: 0, y: top + h * i, w: 1, h }))];
+  return [
+    ...layout,
+    ...menu.controls.map((button, i) => ({ button, x: 0, y: top + h * i, w: 1, h })),
+    ...menu.nav.map((button, i) => ({
+      button,
+      x: i / menu.nav.length,
+      y: top + 4 * h,
+      w: 1 / menu.nav.length,
+      h,
+    })),
+  ];
 }
 
 export function hitMenu(menu: FloatingMenu, viewer: Float32Array) {
@@ -91,6 +128,31 @@ export function paintMenu(ctx: CanvasRenderingContext2D, menu: FloatingMenu) {
     width - 38,
   );
   for (const { button, x, y, w, h } of cells(menu)) {
+    if (button.sample) {
+      const { title, color, label, symbol } = button.sample;
+      const cy = height * (y + h / 2);
+      ctx.textAlign = "left";
+      if (title !== label) {
+        ctx.fillStyle = "#aff6d5";
+        ctx.font = "600 25px sans-serif";
+        ctx.fillText(title, 104, cy - 6, width - 132);
+      }
+      ctx.fillStyle = "#fff";
+      ctx.font = "600 32px sans-serif";
+      ctx.fillText(label, 104, cy + (title === label ? 11 : 28), width - 132);
+      if (color) {
+        ctx.fillStyle = color;
+        if (symbol === "point") {
+          ctx.beginPath();
+          ctx.arc(56, cy, 16, 0, 2 * Math.PI);
+          ctx.fill();
+        } else if (symbol === "dash") {
+          for (let i = 0; i < 3; i++) ctx.fillRect(24 + i * 24, cy - 4, 16, 8);
+        } else if (symbol === "line") ctx.fillRect(24, cy - 4, 64, 8);
+        else ctx.fillRect(24, cy - 18, 64, 36);
+      }
+      continue;
+    }
     const active = menu.hover === button.id;
     ctx.fillStyle = active ? "#ffd15a" : button.pressed ? "#aff6d5" : "#244b4f";
     ctx.fillRect(width * x + 6, height * y + 5, width * w - 12, height * h - 10);

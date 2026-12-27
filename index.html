@@ -255,20 +255,8 @@
       </div>
       <div class="atlas-probe" id="atlas-probe" aria-label="Map position" aria-live="off" hidden></div>
       <details class="atlas-legend">
-        <summary>Legend &amp; sources<svg class="od-icon" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
-        <div class="map-legend" id="map-legend" aria-label="Map legend">
-        <span class="boundary-legend"><i class="swatch boundary"></i>Study boundary</span>
-        <span id="legend-keylines"><i class="swatch keyline"></i>Candidate keyline</span>
-        <span id="legend-keypoints"><i class="swatch keypoint"></i>Valley break</span>
-        <span id="legend-guides"><i class="swatch guide"></i>Parallel guide</span>
-        <span id="legend-transects"><i class="swatch transect"></i>Scan grid</span>
-        <span id="legend-gap" hidden><i class="swatch gap"></i>No elevation</span>
-        <span id="legend-graded" hidden><i class="swatch graded"></i>Graded scenario</span>
-        <span id="legend-manual" hidden><i class="swatch candidate"></i>Manual trace</span>
-        <span id="parcel-legend" hidden><i class="swatch parcel"></i>County parcel</span>
-        <span class="legend-interval" id="contour-legend">10 ft contours</span>
-        <span id="slope-legend" class="slope-legend" hidden><i class="swatch slope"></i>Slope 5–25%+</span>
-        </div>
+        <summary><svg class="od-icon key-icon" aria-hidden="true" viewBox="0 0 20 20"><path d="M2 4h4m3 0h9M2 10h4m3 0h9M2 16h4m3 0h9"/></svg>Legend &amp; sources<svg class="od-icon" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+        <div id="map-legend" role="group" aria-label="Map legend"></div>
       </details>
     </section>
 
@@ -479,7 +467,7 @@
     <div class="sheet-map-wrap">
       <svg id="sheet-map" viewBox="0 0 1200 720" role="img" aria-label="Field map with study area and selected line"></svg>
     </div>
-    <div class="sheet-legend map-legend"><span class="boundary-legend"><i class="swatch boundary"></i>Study boundary</span><span id="sheet-legend-keylines"><i class="swatch keyline"></i>Candidate keyline</span><span id="sheet-legend-guides"><i class="swatch guide"></i>Parallel guide</span><span id="sheet-legend-transects"><i class="swatch transect"></i>Scan grid</span><span id="sheet-scenario-legend" hidden><i class="swatch graded"></i>Graded scenario</span><span id="sheet-manual-legend" hidden><i class="swatch manual"></i>Manual trace</span><span id="sheet-parcel-legend" hidden><i class="swatch parcel"></i>County parcel</span><span id="sheet-interval">10 ft contours</span></div>
+    <div class="sheet-legend" id="sheet-legend" role="group" aria-label="Field map legend"></div>
     <section class="sheet-section" id="sheet-engineering" hidden></section>
     <section class="sheet-section"><h3 id="sheet-profile-title">Property overview</h3><svg id="sheet-profile" viewBox="0 0 760 170" role="img" aria-label="Printed elevation profile" hidden></svg><dl id="sheet-metrics" class="sheet-metrics"></dl></section>
     <section class="sheet-section sheet-data">

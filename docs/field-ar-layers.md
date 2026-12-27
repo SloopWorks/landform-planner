@@ -11,6 +11,8 @@ Start with one keyline and its guides. Use the study outline to check orientatio
 | What has been measured? | Wells, logs and field marks | A well pin marks its surface location. The selected reading gives a date and water position relative to ground. A log reports a sampled depth interval at its recorded location. |
 | What needs verification? | Image checks, tree proposal, design, manual trace | AI review points and planned planting positions have separate controls. Coral planting pins identify conflicts. Design lines show horizontal alignments at ground level. |
 
+Read the [layer legend](layer-legends.md) next to the surface selector. Individual groups show colors from the clipped geometry. A green planting line represents a planned row and a green point represents a proposed tree. A gold keyline point marks a candidate valley break. Where several names share a symbol, inspect the feature for its individual label.
+
 ## Availability and interpretation
 
 The layer list reflects the current plan and data loaded for this study. A missing layer can mean that an input is still loading, that its geometry lies outside the study or that there is no usable ground under the features. Example patches and the reference alignment have separate controls. An empty view cannot establish that there are no wells, obstacles or flood hazards.

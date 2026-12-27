@@ -10,6 +10,8 @@ Use [Field AR](field-ar.md) to choose visible lines, point markers and one optio
 
 **After placement** select **Layers** or **Layers & background** on the phone. On a headset without on-screen buttons, use primary select (trigger or a pinch mapped to select by the browser). A menu opens where you were looking. Turn your head to highlight a button, then select to activate it. Select outside to bring the menu in front again. **More layers** cycles through groups. Changes also update the phone preview. Use **Back to model** to close controls.
 
+**Legend** opens the [key for the current surface and visible features](layer-legends.md). Read four entries at a time with **Previous** and **More**. Choose **Layers** to change groups. The key follows the paths and pins that fit the session's geometry limits. Line and dot samples distinguish a path from a marker of the same color.
+
 **Tabletop backgrounds** work on displays with alpha-blended passthrough. **Black VR** and **Pine VR** cover your surroundings in a solid color. Stay stationary and keep the system boundary active. **Show room** restores the room without moving the model. This changes the backdrop in the same spatial session. Field placement always keeps passthrough visible. Tracking loss, suspension and reset restore the room.
 
 **Reset or exit** using the on-screen controls when available. Without [DOM overlays](https://www.w3.org/TR/webxr-dom-overlays-1/), guidance appears in the headset. Use a controller squeeze to clear placement when supported, or use the system exit control and re-enter. Keep headset use to a clear, controlled space within the device's configured boundary. Follow [Meta's headset safety guidance](https://www.meta.com/legal/quest/health-and-safety-warnings/).

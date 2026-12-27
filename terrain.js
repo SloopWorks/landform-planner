@@ -461,6 +461,13 @@ window.LandformTerrain = (() => {
     return result;
   }
 
+  // Ascending lower bounds in percent grade. The SVG rasters use RGBA8,
+  // while the lit 3D surface blends in normalized shader colors.
+  const slopeBands = [
+    {min:5, map:[230,184,82,75], mesh:[.87,.71,.34,.36]},
+    {min:12, map:[191,119,49,100], mesh:[.77,.48,.20,.53]},
+    {min:25, map:[170,82,48,144], mesh:[.69,.34,.19,.60]}
+  ];
   function terrainRasters(dataset) {
     const canvas = document.createElement("canvas");
     const aspect = dataset ? dataset.width / dataset.height : 625 / 570;
@@ -497,8 +504,11 @@ window.LandformTerrain = (() => {
         const texture = ((Math.sin(column * 27.11 + row * 71.73) * 43758.5453) % 1) * 2.7;
         relief.data.set([231 + light - valley + texture, 236 + light - valley * .62 + texture, 212 + light - valley * .55 + texture, 255], index);
         const grade = 100 * Math.hypot(dx, dy);
-        const hue = grade >= 25 ? [170, 82, 48, 144] : grade >= 12 ? [191, 119, 49, 100] : grade >= 5 ? [230, 184, 82, 75] : [0, 0, 0, 0];
-        slope.data.set(hue, index);
+        for (let i = slopeBands.length - 1; i >= 0; i--) {
+          if (grade < slopeBands[i].min) continue;
+          slope.data.set(slopeBands[i].map, index);
+          break;
+        }
       }
     }
     context.putImageData(relief, 0, 0);
@@ -563,5 +573,5 @@ window.LandformTerrain = (() => {
       + '<g data-layer="contours">' + contours.paths + contours.labels + '</g>';
   }
 
-  return { width, height, grid, sample, places, aerialCredit, mapping, pilotBoundary, gap, acreage, inside, inGap, ground, trace, traceLeg, initialHeadings, pathFrom, coordList, baseLayers, contourData, clamp };
+  return { width, height, grid, slopeBands, sample, places, aerialCredit, mapping, pilotBoundary, gap, acreage, inside, inGap, ground, trace, traceLeg, initialHeadings, pathFrom, coordList, baseLayers, contourData, clamp };
 })();

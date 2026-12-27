@@ -19,7 +19,8 @@ const MAX_CROWNS = 16_384;
 const MAX_SAMPLES = 100_000;
 const MAX_BUILDING_NODES = 24_000;
 const SHADOW_SIZE = 512;
-const tint: Record<number, number[]> = {
+export const otherReturnTint = [0.78, 0.86, 0.92];
+export const returnTints: Record<number, number[]> = {
   2: [0.84, 0.66, 0.49], // terrain
   3: [0.86, 0.94, 0.49],
   4: [0.69, 0.9, 0.46],
@@ -43,7 +44,7 @@ export function returns(mesh: Surface, cloud: Float32Array, inside: Mask): Float
     if (!Number.isFinite(x + y + z) || !inside(x, y)) continue;
     const base = mesh.drape(x, y, 0);
     if (!base) continue;
-    const color = tint[cloud[i * 4 + 3]] ?? [0.78, 0.86, 0.92];
+    const color = returnTints[cloud[i * 4 + 3]] ?? otherReturnTint;
     result.set(base, offset);
     result[offset + 3] = (z - mesh.low) / mesh.span - base[1];
     result.set(color, offset + 4);

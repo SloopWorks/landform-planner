@@ -194,18 +194,6 @@
   color: var(--muted);
   font-size: 0.75rem;
 }
-.ft-color-key {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-variant-numeric: tabular-nums;
-}
-.ft-color-key i {
-  width: 90px;
-  height: 7px;
-  border-radius: 3px;
-  background: linear-gradient(90deg, #3c6b7d, #79a18e, #c7cf8d, #dcb779, #936a58);
-}
 .ft-map-key[hidden],
 .ft-render [hidden],
 .ft-panels [hidden] {

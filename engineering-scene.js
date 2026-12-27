@@ -85,6 +85,7 @@ window.LandformEngineeringScene = (() => {
     }
     return new Float32Array(vertices);
   }
+  const waterTint = [0.12, 0.56, 0.75, 0.55];
   function water(mesh, elevation) {
     if (!elevation) return new Float32Array(0);
     const { xs, ys } = mesh,
@@ -103,12 +104,13 @@ window.LandformEngineeringScene = (() => {
             [prior[c - 1], row[c - 1], prior[c]],
             [prior[c], row[c - 1], row[c]],
           ]) {
-            if (tri.every(Boolean)) for (const p of tri) vertices.push(...p, 0.12, 0.56, 0.75, 0.55);
+            if (tri.every(Boolean)) for (const p of tri) vertices.push(...p, ...waterTint);
           }
         }
       prior = row;
     }
     return new Float32Array(vertices);
   }
-  return { solids, water };
+  const waterColor = "rgba(" + waterTint.map((v, i) => i === 3 ? v : Math.round(255 * v)).join(",") + ")";
+  return { solids, water, waterColor };
 })();

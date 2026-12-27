@@ -1,4 +1,6 @@
 const paths = {
+  move: "M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4",
+  size: "M4 4 20 20M4 12V4h8M12 20h8v-8",
   close: "M6 6l12 12M6 18L18 6",
   camera:
     "M3 6h4l2-3h6l2 3h4a1 1 0 011 1v12a1 1 0 01-1 1H3a1 1 0 01-1-1V7a1 1 0 011-1z M16 13a4 4 0 11-8 0 4 4 0 018 0",
@@ -117,16 +119,27 @@ export function fieldDialog() {
  <p id="far-capability"></p>
  <div id="far-spatial">
  <h3>Tabletop</h3>
- <p>Place the study on a scanned horizontal surface. Select once to position it.</p>
- <button data-act="table" class="far-primary">Place model</button>
+ <p>Look down to see the study 90 cm below eye level. To use a real desk instead, scan it and select at the steady ring.</p>
+ <div class="far-row"><button data-act="table" class="far-primary">Low tabletop</button>
+ <button data-act="surface">Place on surface</button></div>
  <h3>Full scale</h3>
  <p>Set A and B in Flags first. Aim at the ground at A and select, then repeat at B. Clear a safe space and keep both markers in view.</p>
  <button data-act="field" class="far-primary">Align to flags</button>
- <p>After placement, use the controls or select to open the headset menu. Tabletop can hide your surroundings. Stay still, keep the boundary enabled and verify field alignment.</p>
+ <p>Look up for controls or select to open the headset menu. Hold Move or Size to adjust a panel. Tabletop can hide your surroundings. Stay still, keep the boundary enabled and verify field alignment.</p>
  </div>
  </div>
  </div></section>
- <div id="far-immersive" hidden><p role="status"></p><div id="far-xr-tools" hidden></div><div class="far-row"><button data-act="reset">Reset</button><button data-act="end">Exit AR</button></div></div>`;
+ <div id="far-immersive" hidden>
+ <div class="far-xr-space">
+ <section class="far-xr-panel" aria-label="Spatial AR controls">
+ <div class="far-xr-bar">
+ <button data-panel="move" aria-label="Move panel" title="Drag or use arrow keys to move the panel">${icon("move")} Move</button>
+ <button data-panel="reset">Reset layout</button>
+ </div>
+ <div class="far-xr-content"><p role="status"></p><div id="far-xr-tools" hidden></div></div>
+ <div class="far-row"><button data-act="reset">Reset</button><button data-act="end">Exit AR</button>
+ <button data-panel="size" aria-label="Size panel" title="Drag or use arrow keys to resize the panel">Size ${icon("size")}</button></div>
+ </section></div></div>`;
   document.body.append(root);
   root.showModal();
   return root;

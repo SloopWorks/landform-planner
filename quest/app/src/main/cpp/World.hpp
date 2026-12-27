@@ -1,5 +1,5 @@
 #pragma once
-#include "Pointing.hpp"
+#include "PanelLayout.hpp"
 #include "CoverModel.hpp"
 #include "FieldGuide.hpp"
 #include <nlohmann/json.hpp>
@@ -111,8 +111,7 @@ class World {
     HandZoom handZoom;
     optional<V> inspectOnRelease;
     int inspectionHand = RightHand;
-    V dockOrigin, dockForward;
-    Quad strip;
+    Panels panels;
     Mode mode;
     Tool tool = Tool::Look;
     bool table() const { return mode == Mode::Table || mode == Mode::Studio; }
@@ -188,28 +187,18 @@ class World {
         page = 0;
         if (!table() || (!hasMR && mode == Mode::Table))
             mode = hasMR ? Mode::Table : Mode::Studio;
-        placement = {terrain.center, head + forward * 1.2f - up * .48f, 1.35f / terrain.span,
+        // At eye height in LOCAL space we know no floor. STAGE permits a
+        // lower bound for seated users without changing field calibration.
+        const float drop = hasStage ? std::clamp(head.y - .25f, 0.f, .90f) : .90f;
+        placement = {terrain.center, head + forward * 1.2f - up * drop, 1.35f / terrain.span,
                      std::atan2(forward.x, -forward.z), 2.f};
         menuOpen = false;
         needsReset = false;
-        positionDock();
+        centerPanels();
     }
-    void positionDock() {
-        dockOrigin = head;
-        dockForward = forward;
-        // Stay still while the user looks from one end to the other.
-        // Below the default map. With a tracked floor, adjust for a seated
-        // user's eye height without changing the apparent size of the targets.
-        float scale = hasStage ? std::clamp((head.y - .20f) / 1.20f, .78f, 1.f) : 1.f;
-        V center = head + (forward * 1.72f - up * 1.20f) * scale;
-        V right = cross(forward, up);
-        strip = {center, right * (1.74f * scale), cross(right, center - head).unit() * (.19f * scale)};
-        dockHover = -1;
-    }
-    void positionPanel() {
-        // Leave space beyond an extended hand and preserve angular text size.
-        menuQuad = {head + forward * 1.85f - up * .20f, cross(forward, up) * 1.86f, up * 1.137f};
-        hover = -1;
+    void centerPanels() {
+        panels.center(head, forward);
+        hover = dockHover = -1;
     }
     void section(int destination, int start = 0) {
         if (tab == Guide && destination != Guide)
@@ -232,10 +221,8 @@ class World {
         menuOpen = !menuOpen;
         pendingDelete.clear();
         headAim = false;
-        if (menuOpen)
-            positionPanel();
-        else
-            positionDock();
+        panels.cancel();
+        hover = dockHover = -1;
     }
     void inspectPanel(int target) {
         if (!menuOpen)
@@ -636,7 +623,23 @@ class World {
                 return &*it;
         return nullptr;
     }
+    int controlAt(const optional<V>& uv, bool closingPinch) const {
+        if (!uv)
+            return -1;
+        int key = menuOpen ? buttonAt(*uv) : dockAt(*uv);
+        // A closing pinch may drift a few pixels into a gutter. Never jump
+        // to a different hand or override another button under the ray.
+        const int prior = menuOpen ? hover : dockHover;
+        if (closingPinch && key < 0 && prior >= 0) {
+            Rect box = menuOpen ? control(prior) : dockControl(prior);
+            if ((menuOpen ? panelPixels : stripPixels).covers(box, *uv, 12))
+                return prior;
+        }
+        return key;
+    }
     bool enabled(int key) const {
+        if (key == MovePanel || key == SizePanel)
+            return true;
         if (!menuOpen)
             return (key == 0 && !aligning()) || key == 1 || (key == 2 && table() && hasMR && ready());
         if (key == 26 || key == 27)
@@ -650,6 +653,11 @@ class World {
         return key >= 0;
     }
     void button(int key) {
+        if (key == ResetLayout) {
+            panels.layout = {};
+            centerPanels();
+            return;
+        }
         if (key == 30) {
             panel();
             return;
@@ -1148,7 +1156,8 @@ class World {
     Placement placement;
     Lines dynamic;
     Json hud = Json::object();
-    Quad menuQuad;
+    const PanelLayout& layout() const { return panels.layout; }
+    void restoreLayout(PanelLayout saved) { panels.layout = saved; }
     vector<Json> outbox;
     explicit World(bool mr, bool stage)
         : mode(mr ? Mode::Table : Mode::Studio), hasMR(mr), hasStage(stage) {}
@@ -1158,6 +1167,7 @@ class World {
     // A compositor interruption invalidates field placement. Do not throw away
     // a tabletop, edit or guide just because a permission dialog appeared.
     void interrupt() {
+        panels.cancel();
         handZoom.stop();
         inspectOnRelease.reset();
         if (!table())
@@ -1274,7 +1284,7 @@ class World {
         if (notice.rfind("Saving", 0) == 0)
             notify(state.value("status", ""));
     }
-    Quad display() const { return menuOpen ? menuQuad : strip; }
+    Quad display() const { return panels.surface(menuOpen); }
     vector<Label> labels() const {
         vector<Label> list;
         if (!showVectors() || menuOpen)
@@ -1311,18 +1321,14 @@ class World {
             panel();
             section(Guide);
         }
-        if (menuOpen) {
-            V toPanel = menuQuad.center - head;
-            V normal = cross(menuQuad.right, menuQuad.top).unit();
-            if (dot(toPanel.flat(), forward) < .71f || dot(head - menuQuad.center, normal) < 1.38f ||
-                toPanel.length() > 2.55f || std::abs(toPanel.y + .20f) > .45f)
-                positionPanel();
-        } else if (dot(dockForward, forward) < .78f || (head - dockOrigin).length() > .32f)
-            positionDock();
+        if (panels.outOfReach(head, forward))
+            centerPanels();
         dynamic.clear();
         noticeDuration -= dt;
         if (in.back) {
-            if (menuOpen && tab == LegendView)
+            if (panels.adjusting())
+                panels.cancel();
+            else if (menuOpen && tab == LegendView)
                 section(Layers);
             else if (menuOpen)
                 panel();
@@ -1341,18 +1347,43 @@ class World {
                 panel();
             if (in.headAim) {
                 headAim = true;
-                positionPanel();
+                centerPanels();
             }
             page = std::min(page, pages() - 1);
             if (menuOpen && tool == Tool::Path) {
                 section(Edit);
             }
         }
-        if (in.finish && tool == Tool::Path && draft.size() > 1)
+        const int captured = panels.source();
+        if (captured >= 0)
+            panels.update(in, menuOpen, headAim);
+        else if (in.finish && tool == Tool::Path && draft.size() > 1)
             save();
+        const Quad surface = display();
+        const int source = captured >= 0 ? captured
+                                         : in.pointingAt(surface, menuOpen, activePointer,
+                                                         [&](int key) { return enabled(key); });
+        const bool looking = menuOpen && headAim;
+        const bool hand = source >= LeftHand;
+        const bool sameHand = hand && source == activePointer && !looking;
+        optional<Ray> pointer;
+        if (source >= 0) {
+            activePointer = source;
+            useHands = hand;
+            pointer = in.pointers[source].ray;
+        }
+        if (looking)
+            pointer = Ray{head, in.forward.unit()};
+        bool click = captured < 0 && source >= 0 && in.pointers[source].click && !in.menu && !in.headAim &&
+                     !in.back && !in.reset;
+        auto uv = pointer ? surface.target(*pointer) : optional<V>{};
+        const int key = controlAt(uv, click && sameHand);
+        hover = dockHover = -1;
+        const bool handlePress = click && (key == MovePanel || key == SizePanel);
+        const bool adjusting = captured >= 0 || handlePress;
         const bool allowZoom = table() && ready() && !menuOpen && tool == Tool::Look && !in.menu &&
                                !in.headAim && !in.back && !in.reset && !in.pointers[LeftTouch].click &&
-                               !in.pointers[RightTouch].click;
+                               !in.pointers[RightTouch].click && !adjusting;
         bool spreading = handZoom.update(in, allowZoom, dt, terrain.span, placement.scale);
         if (!allowZoom || spreading || !in.pointers[inspectionHand].ray)
             inspectOnRelease.reset();
@@ -1360,7 +1391,7 @@ class World {
             choose(*inspectOnRelease);
             inspectOnRelease.reset();
         }
-        if (table() && !menuOpen && !spreading) {
+        if (table() && !menuOpen && !spreading && !adjusting) {
             auto axis = [](float s) { return std::abs(s) < .16f ? 0.f : s; };
             placement.yaw += axis(in.turn) * dt;
             placement.scale = std::clamp(placement.scale * std::exp(axis(in.zoom) * dt), .3f / terrain.span,
@@ -1373,35 +1404,24 @@ class World {
             if (offset.planar() > 3.0f)
                 placement.anchor = head + offset.flat() * 3.0f + up * offset.y;
         }
-        const Quad surface = display();
-        int source = in.pointingAt(surface, menuOpen, activePointer, [&](int key) { return enabled(key); });
-        bool looking = menuOpen && headAim;
-        bool hand = source >= LeftHand;
-        bool sameHand = hand && source == activePointer && !looking;
-        const int prior = menuOpen ? hover : dockHover;
-        hover = dockHover = -1;
-        if (source >= 0) {
-            activePointer = source;
-            useHands = hand;
-        }
-        if (source >= 0 || looking) {
-            Ray ray = looking ? Ray{head, in.forward.unit()} : *in.pointers[source].ray;
-            bool click = !(allowZoom && hand && handZoom.untilRelease()) && source >= 0 &&
-                         in.pointers[source].click && !in.menu && !in.headAim && !in.back && !in.reset;
-            auto uv = surface.target(ray);
-            bool ui = menuOpen || uv.has_value();
-            int key = uv ? (menuOpen ? buttonAt(*uv) : dockAt(*uv)) : -1;
-            // A closing pinch may drift a few pixels into the gutter. Never
-            // jump to another hand or override a different button under it.
-            if (click && sameHand && uv && key < 0 && prior >= 0) {
-                Rect box = menuOpen ? control(prior) : dockControl(prior);
-                int x = int(uv->x * (menuOpen ? 1152 : 1408)), y = int(uv->y * (menuOpen ? 704 : 144));
-                if (x >= box.x - 12 && x < box.x + box.w + 12 && y >= box.y - 12 && y < box.y + box.h + 12)
-                    key = prior;
+        if (pointer) {
+            Ray ray = *pointer;
+            click = click && !(allowZoom && hand && handZoom.untilRelease());
+            if (handlePress) {
+                panels.begin(source, key, menuOpen, ray.at(uv->z));
+                handControlPressed = hand;
+                handZoom.stop();
+                click = false;
             }
+            const bool ui = menuOpen || uv || captured >= 0;
             V end = ray.at(1.85f);
             bool hit = false;
-            if (uv && !menuOpen) {
+            if (panels.adjusting()) {
+                (menuOpen ? hover : dockHover) = panels.handle();
+                if (auto plane = surface.project(ray))
+                    end = ray.at(plane->z);
+                hit = true;
+            } else if (uv && !menuOpen) {
                 dockHover = enabled(key) ? key : -1;
                 hit = dockHover >= 0;
                 end = ray.at(uv->z);

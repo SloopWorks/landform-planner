@@ -1,6 +1,7 @@
 package com.sloopworks.landform;
 
 import android.app.Activity;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -21,6 +22,11 @@ public final class MainActivity extends Activity {
     private final XrHud hud = new XrHud();
     private final VoiceInput voice = new VoiceInput(this);
     private volatile int guideEdition;
+    private static final String LAYOUT_PREFS = "panel-layout-v1";
+    private static final String[] LAYOUT_KEYS = {
+        "stripX", "stripY", "stripWidth", "stripHeight", "panelX", "panelY", "panelWidth", "panelHeight"
+    };
+    private float[] panelLayout;
     private LandformSync sync;
     private volatile int lifecycle;
     private native boolean runXR();
@@ -29,6 +35,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         guideEdition = getSharedPreferences("guide", MODE_PRIVATE).getInt("edition", 0);
+        panelLayout = readLayout();
         sync = new LandformSync(this);
         new Thread(() -> {
             boolean completed = runXR();
@@ -87,6 +94,31 @@ public final class MainActivity extends Activity {
         if (edition <= guideEdition) return;
         guideEdition = edition;
         runOnUiThread(() -> getSharedPreferences("guide", MODE_PRIVATE).edit().putInt("edition", edition).apply());
+    }
+    // Read once before the render thread starts. Only completed adjustments
+    // cross JNI, and writes stay off the frame loop and project transport.
+    private float[] readLayout() {
+        SharedPreferences prefs = getSharedPreferences(LAYOUT_PREFS, MODE_PRIVATE);
+        float[] values = new float[LAYOUT_KEYS.length];
+        try {
+            for (int i = 0; i < values.length; ++i)
+                values[i] = prefs.getFloat(LAYOUT_KEYS[i], Float.NaN);
+            return values;
+        } catch (ClassCastException corrupt) {
+            return null;
+        }
+    }
+
+    private float[] layoutXR() { return panelLayout; }
+    private void saveLayoutXR(float[] values) {
+        if (values.length != LAYOUT_KEYS.length) return;
+        panelLayout = values;
+        runOnUiThread(() -> {
+            SharedPreferences.Editor prefs = getSharedPreferences(LAYOUT_PREFS, MODE_PRIVATE).edit();
+            for (int i = 0; i < values.length; ++i)
+                prefs.putFloat(LAYOUT_KEYS[i], values[i]);
+            prefs.apply();
+        });
     }
     private int stateXR() { return lifecycle; }
     private boolean displayXR(long scene, long version) { return sync.canDisplay(scene, version); }

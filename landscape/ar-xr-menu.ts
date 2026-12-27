@@ -1,9 +1,8 @@
 import type { legendRows } from "./ar-legend.ts";
 import type { ARLayer } from "./ar-contract.ts";
+import type { HeadsetPanel } from "./ar-xr-panels.ts";
 
 // Both DOM overlays and headsets use the same paged layout and commands.
-// Panel coordinates are in metres, relative to the viewer on menu open.
-export const panel = { width: 1.12, height: 0.72, depth: 1.4 };
 export const backdrops = ["Room", "Black", "Pine"] as const;
 export type Backdrop = (typeof backdrops)[number];
 
@@ -51,7 +50,7 @@ export function xrMenu(
         { id: "prior-key", label: "Previous" },
         { id: "next-key", label: "More · " + (legendPage + 1) + " / " + total },
       );
-    return { rows, controls, nav };
+    return menuPage(rows, controls, nav);
   }
   const controls: XRButton[] = layers.slice(page * 4, (page + 1) * 4).map((layer) => ({
     id: "layer-" + layer.id,
@@ -60,74 +59,87 @@ export function xrMenu(
   }));
   if (total) nav.push({ id: "legend", label: "Legend" });
   if (pages > 1) nav.push({ id: "next", label: "More layers · " + (page + 1) + " / " + pages });
-  return { rows, controls, nav };
+  return menuPage(rows, controls, nav);
 }
 
 export type Menu = ReturnType<typeof xrMenu>;
-export interface FloatingMenu extends Menu {
-  pose: Float32Array;
-  hover: string;
-}
 
-export function cells(menu: Menu) {
-  // A small header explains aim. Global controls sit above the layer rows.
-  const layout = menu.rows.map((button, i) => ({
-    button,
-    x: (i % 3) / 3,
-    y: 0.08 + Math.floor(i / 3) * 0.15,
-    w: 1 / 3,
-    h: 0.15,
-  }));
-  const top = menu.rows.length === 6 ? 0.38 : 0.23;
+const grips: XRButton[] = [
+  { id: "move", label: "Move · hold" },
+  { id: "reset-layout", label: "Reset layout" },
+  { id: "size", label: "Size · hold" },
+];
+
+// Build normalized rectangles once per menu change. Painting and targeting
+// use the same cells, independent of panel aspect ratio and eye projection.
+function header(h: number) {
+  return grips.map((button, i) => ({ button, x: i / 3, y: 0, w: 1 / 3, h }));
+}
+const statusCells = header(0.31);
+function menuPage(rows: XRButton[], controls: XRButton[], nav: XRButton[]) {
+  const headerHeight = 0.11;
+  const rowHeight = 0.135;
+  const top = headerHeight + (rows.length / 3) * rowHeight;
   const h = (1 - top) / 5;
-  return [
-    ...layout,
-    ...menu.controls.map((button, i) => ({ button, x: 0, y: top + h * i, w: 1, h })),
-    ...menu.nav.map((button, i) => ({
+  const cells = [
+    ...header(headerHeight),
+    ...rows.map((button, i) => ({
       button,
-      x: i / menu.nav.length,
+      x: (i % 3) / 3,
+      y: headerHeight + Math.floor(i / 3) * rowHeight,
+      w: 1 / 3,
+      h: rowHeight,
+    })),
+    ...controls.map((button, i) => ({ button, x: 0, y: top + h * i, w: 1, h })),
+    ...nav.map((button, i) => ({
+      button,
+      x: i / nav.length,
       y: top + 4 * h,
-      w: 1 / menu.nav.length,
+      w: 1 / nav.length,
       h,
     })),
   ];
+  return { rows, controls, nav, cells };
 }
 
-export function hitMenu(menu: FloatingMenu, viewer: Float32Array) {
-  // Project the centre of the current view onto the original menu plane.
-  const m = menu.pose;
-  const along = (i: number, offset: boolean) => {
-    let dot = 0;
-    for (let a = 0; a < 3; a++) dot += m[i + a] * (offset ? viewer[12 + a] - m[12 + a] : -viewer[8 + a]);
-    return dot;
-  };
-  const dz = along(8, false);
-  if (dz > -0.1) return "";
-  const distance = (-panel.depth - along(8, true)) / dz;
-  if (distance <= 0.15 || distance > 4) return "";
-  const u = 0.5 + (along(0, true) + distance * along(0, false)) / panel.width;
-  const v = 0.5 - (along(4, true) + distance * along(4, false)) / panel.height;
-  return (
-    cells(menu).find(
-      ({ x, y, w, h }) => u > x + 0.005 && u < x + w - 0.005 && v > y + 0.006 && v < y + h - 0.006,
-    )?.button.id || ""
-  );
+export function hitMenu(menu: Menu | undefined, u: number, v: number) {
+  // Distinguish outside (recenter) from a non-interactive part of the panel.
+  if (u < 0 || u > 1 || v < 0 || v > 1) return;
+  for (const { button, x, y, w, h } of menu?.cells ?? statusCells) {
+    if (u > x + 0.005 && u < x + w - 0.005 && v > y + 0.006 && v < y + h - 0.006) return button.id;
+  }
+  return "";
 }
 
-export function paintMenu(ctx: CanvasRenderingContext2D, menu: FloatingMenu) {
+export function paintPanel(
+  ctx: CanvasRenderingContext2D,
+  panel: HeadsetPanel,
+  menu: Menu | undefined,
+  message: string,
+  hint?: string,
+) {
   const { width, height } = ctx.canvas;
   ctx.fillStyle = "#102f31";
   ctx.fillRect(0, 0, width, height);
-  ctx.textAlign = "center";
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "600 28px sans-serif";
-  ctx.fillText(
-    "Look to highlight · Select to choose · Select outside to recenter",
-    width / 2,
-    36,
-    width - 38,
-  );
-  for (const { button, x, y, w, h } of cells(menu)) {
+  if (!menu) {
+    ctx.textAlign = "center";
+    ctx.font = "600 36px sans-serif";
+    ctx.fillStyle = "#f5ffff";
+    const words = message.split(" ");
+    let i = 1;
+    while (i < words.length && ctx.measureText(words.slice(0, i + 1).join(" ")).width < width - 34) i++;
+    ctx.fillText(words.slice(0, i).join(" "), width / 2, height * 0.49, width - 34);
+    ctx.fillText(words.slice(i).join(" "), width / 2, height * 0.68, width - 34);
+    ctx.fillStyle = "#ffda89";
+    ctx.font = "600 30px sans-serif";
+    ctx.fillText(
+      hint ?? "Squeeze to reset   •   System control to exit",
+      width / 2,
+      height * 0.9,
+      width - 34,
+    );
+  }
+  for (const { button, x, y, w, h } of menu?.cells ?? statusCells) {
     if (button.sample) {
       const { title, color, label, symbol } = button.sample;
       const cy = height * (y + h / 2);
@@ -153,13 +165,14 @@ export function paintMenu(ctx: CanvasRenderingContext2D, menu: FloatingMenu) {
       }
       continue;
     }
-    const active = menu.hover === button.id;
+    const active = (panel.dragging ?? panel.hover) === button.id;
     ctx.fillStyle = active ? "#ffd15a" : button.pressed ? "#aff6d5" : "#244b4f";
     ctx.fillRect(width * x + 6, height * y + 5, width * w - 12, height * h - 10);
     ctx.fillStyle = active || button.pressed ? "#102f31" : "#fff";
     ctx.textAlign = "center";
-    ctx.font = "600 38px sans-serif";
+    ctx.font = y === 0 ? "600 32px sans-serif" : "600 38px sans-serif";
     const prefix = button.id.startsWith("layer-") ? (button.pressed ? "On · " : "Off · ") : "";
-    ctx.fillText(prefix + button.label, width * (x + w / 2), height * (y + h / 2) + 12, width * w - 42);
+    const label = panel.dragging === button.id ? "Release to set" : prefix + button.label;
+    ctx.fillText(label, width * (x + w / 2), height * (y + h / 2) + 12, width * w - 42);
   }
 }

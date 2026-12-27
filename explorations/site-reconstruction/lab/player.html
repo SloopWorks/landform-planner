@@ -345,7 +345,7 @@
         (walking
           ? "Drag to look around. Step between camera positions."
           : "Drag to orbit. Pinch or scroll to zoom.") +
-        ($("vr").hidden ? "" : " In VR, select to " + (walking ? "advance." : "turn."));
+        ($("vr").hidden ? "" : walking ? " In VR, select to advance." : " In VR, look down and select to turn.");
     }
     function mode(first) {
       walking = first;
@@ -426,7 +426,8 @@
         turn = yaw - anchor.heading;
       const c = k * Math.cos(turn),
         s = k * Math.sin(turn);
-      const shift = walking ? [0, 0, 0] : direction(anchor.heading, -0.3).map((n) => n * 1.5);
+      // Match the planner's low table without following the viewer's pitch.
+      const shift = walking ? [0, 0, 0] : [1.2 * Math.sin(anchor.heading), -0.9, -1.2 * Math.cos(anchor.heading)];
       const origin = anchor.eye.map((v, i) => v + shift[i]);
       const model = multiply(
         [c, 0, -s, 0, 0, k, 0, 0, s, 0, c, 0, ...origin, 1],

@@ -11,7 +11,7 @@ inline constexpr const char* tabs[] = {"View", "Layers", "Edit", "Team", "Detail
 // Append a card to register it. Target a real panel, so "Try" always uses the
 // same actions and availability checks as normal navigation. Advance the
 // edition only for a material change to first-use controls or safety.
-inline constexpr int guideEdition = 2;
+inline constexpr int guideEdition = 3;
 struct Card {
     const char *title, *description, *action;
     Section destination;
@@ -23,9 +23,13 @@ inline constexpr Card guideCards[] = {
      "For head aim, hold a middle finger pinch, then release.",
      "Open view", View},
     {"Keep the map in reach",
-     "Tap thumb to middle finger or press A for controls. Ring finger or B goes back. "
-     "Home brings the map back. Close exits head aim.",
+     "Look down for the table and ahead for controls. Press A or tap a middle pinch for the menu. "
+     "B or a ring pinch goes back. Home fits the table.",
      "Move the table", View, 1},
+    {"Arrange your panels",
+     "Hold Move or Size on the strip or menu. Point to adjust and release to save here. Drag right for "
+     "width and down for height. Reset layout restores both.",
+     "Open view", View},
     {"Zoom with both hands",
      "Close this panel. Pinch each index finger to its thumb. Spread your hands to enlarge the table or "
      "bring them together to shrink it. Release both.",

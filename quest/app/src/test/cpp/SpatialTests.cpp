@@ -32,8 +32,8 @@ static void geometry() {
     auto hit = surface.intersect({{4, 20, 5}, {0, -1, 0}});
     assert(hit && hit->y == 7.f);
     assert(!surface.intersect({{14, 20, 5}, {0, -1, 0}}));
-    assert(buttonAt({.1f, .43f}) == 20);
-    assert(buttonAt({.8f, .43f}) == 21);
+    assert(buttonAt({.1f, .36f}) == 20);
+    assert(buttonAt({.8f, .36f}) == 21);
 }
 
 static Json sample() {
@@ -69,9 +69,9 @@ static void aim(World& w, V target) {
 static void button(World& w, int key) {
     auto box = control(key);
     int x = box.x + box.w / 2, y = box.y + box.h / 2;
-    assert(buttonAt({float(x) / 1152, float(y) / 704}) == key);
-    auto q = w.menuQuad;
-    V p = q.center + q.right * (float(x) / 1152 - .5f) + q.top * (.5f - float(y) / 704);
+    assert(buttonAt({float(x) / panelPixels.w, float(y) / panelPixels.h}) == key);
+    auto q = w.display();
+    V p = q.center + q.right * (float(x) / panelPixels.w - .5f) + q.top * (.5f - float(y) / panelPixels.h);
     aim(w, p);
 }
 static void transitions() {
@@ -174,19 +174,22 @@ static void transitions() {
     assert(!vr.hud["cells"][3]["enabled"]);
 }
 
+static V onStrip(const Quad& q, int key) {
+    auto box = dockControl(key);
+    return q.center + q.right * ((box.x + box.w / 2.f) / stripPixels.w - .5f);
+}
 static void dock(World& w, int key) {
     auto q = w.display();
-    auto box = dockControl(key);
     auto in = home();
     V hand = in.head + V{-.18f, -.30f, -.51f};
-    V target = q.center + q.right * ((box.x + box.w / 2.f) / 1408 - .5f);
+    V target = onStrip(q, key);
     in.pointers[LeftHand] = {Ray{hand, (target - hand).unit()}, true};
     w.step(in, .01f);
 }
 static V onPanel(const Quad& q, int key) {
     auto box = control(key);
-    return q.center + q.right * ((box.x + box.w * .5f) / 1152 - .5f) +
-           q.top * (.5f - (box.y + box.h * .5f) / 704);
+    return q.center + q.right * ((box.x + box.w * .5f) / panelPixels.w - .5f) +
+           q.top * (.5f - (box.y + box.h * .5f) / panelPixels.h);
 }
 static void reach() {
     World w(true, true);
@@ -194,6 +197,8 @@ static void reach() {
     w.snapshot(session());
     w.step(home(), .01f);
     auto strip = w.display();
+    assert(std::abs(strip.center.y - home().head.y) < .001f);
+    assert((w.placement.anchor - V{0, .7f, -1.2f}).length() < .001f);
     auto seated = home();
     seated.head.y = 1.12f;
     w.step(seated, .014f);
@@ -209,11 +214,17 @@ static void reach() {
     assert((strip.center - w.display().center).length() < .001f);
     menu(w);
     auto panel = w.display();
+    assert(std::abs(panel.center.y - home().head.y) < .001f);
     assert((panel.center - home().head).planar() >= 1.7f);
+    for (auto vertex : w.terrain.vertices) {
+        Ray ray{home().head, (w.placement.world(vertex.point) - home().head).unit()};
+        assert(!strip.target(ray) && !panel.target(ray));
+    }
     for (float side : {-1.f, 1.f}) {
         for (float reach : {.28f, .68f, .86f}) {
             auto hand = home().head + V{side * .24f, -.34f, -reach};
-            for (int key : {10, 11, 15, 20, 25, 26, 27, 28, 29, 30}) {
+            for (int key : {10, 11, 15, 20, 25, 26, 27, 28, 29, 30, int(MovePanel), int(SizePanel),
+                            int(ResetLayout)}) {
                 auto hit = panel.target({hand, (onPanel(panel, key) - hand).unit()});
                 assert(hit && buttonAt(*hit) == key);
             }
@@ -224,6 +235,195 @@ static void reach() {
     w.step(lean, .01f);
     assert((w.display().center - lean.head).planar() > 1.38f);
 }
+static Inputs pointing(Source source, V target, bool pressed, bool held) {
+    auto in = home();
+    bool left = source == LeftTouch || source == LeftHand;
+    V origin = in.head + V{left ? -.24f : .24f, -.32f, -.56f};
+    auto& pointer = in.pointers[source];
+    pointer.ray = Ray{origin, (target - origin).unit()};
+    pointer.held = held;
+    pointer.click = pressed;
+    if (held && source >= LeftHand)
+        pointer.grip = origin;
+    return in;
+}
+
+static void drag(World& world, Source source, int key, V delta) {
+    const auto saved = world.layout();
+    const bool strip = world.hud.contains("hint");
+    V start = strip ? onStrip(world.display(), key) : onPanel(world.display(), key);
+    world.step(pointing(source, start, true, true), .014f);
+    assert(world.hud[strip ? "dock" : "hover"] == key);
+    auto held = pointing(source, start + delta, false, true);
+    // No other source can steal the drag and no stick or spread can move the study.
+    auto other = source == LeftHand ? RightHand : LeftHand;
+    held.pointers[other] = pointing(other, world.placement.anchor, true, true).pointers[other];
+    held.zoom = held.turn = 1;
+    world.step(held, .014f);
+    assert(!world.zooming() && world.layout() == saved);
+    auto preview = world.display();
+    world.step(pointing(source, start + delta, false, false), .014f);
+    assert((world.display().center - preview.center).length() < .001f);
+    assert((world.display().right - preview.right).length() < .001f);
+    assert((world.display().top - preview.top).length() < .001f);
+    assert(world.layout() != saved);
+}
+
+static void panelLayout() {
+    auto seated = home();
+    seated.head.y = 1.02f;
+    for (bool stage : {true, false}) {
+        World vr(false, stage);
+        auto view = seated;
+        if (!stage)
+            view.head.y = 0; // LOCAL space has an arbitrary origin.
+        view.forward = {0, -.8f, -.6f};
+        vr.step(view, .014f);
+        assert(std::abs(vr.placement.anchor.y - (stage ? .25f : -.90f)) < .001f);
+        assert(std::abs(vr.display().center.y - view.head.y) < .001f);
+    }
+    World w(true, true);
+    w.load(sample());
+    w.snapshot(session());
+    w.step(home(), .014f);
+    const auto terrain = w.placement.transform().m;
+    auto strip = w.display();
+    V offset{.27f, -.12f, 0};
+    drag(w, LeftHand, MovePanel, offset);
+    drag(w, RightTouch, SizePanel, {.19f, .06f, 0});
+    assert((w.display().center - strip.center - offset).length() < .001f);
+    assert(w.display().right.length() > strip.right.length());
+    assert(w.display().top.length() < strip.top.length());
+    const PanelShape changedStrip = w.layout().strip;
+    assert(w.layout().panel == PanelShape{});
+    dock(w, 2); // Switching to VR keeps both layouts.
+    assert(!w.passthrough() && w.layout().strip == changedStrip);
+    dock(w, 0);
+    auto panel = w.display();
+    drag(w, LeftTouch, MovePanel, offset * -1.f);
+    drag(w, RightHand, SizePanel, {-.12f, -.09f, 0});
+    assert((w.display().center - panel.center + offset).length() < .001f);
+    assert(w.display().right.length() < panel.right.length());
+    assert(w.display().top.length() > panel.top.length());
+    assert(w.layout().strip == changedStrip);
+    assert(w.outbox.empty() && w.placement.transform().m == terrain);
+    auto saved = w.layout();
+    button(w, 28);
+    assert(w.hud["tab"] == Guide && saved == w.layout());
+    button(w, 14);
+    assert(w.hud["tab"] == Details && saved == w.layout());
+    button(w, 29); // Home fits the study without overwriting the layout.
+    assert(w.hud.contains("hint") && w.layout() == saved);
+
+    // Simulate an app restart with a different viewer position and heading.
+    World restored(true, true);
+    restored.restoreLayout(PanelLayout::restore(saved.values()));
+    restored.load(sample());
+    restored.snapshot(session());
+    auto view = home();
+    view.head = {2, 1.4f, 3};
+    view.forward = {1, 0, 0};
+    restored.step(view, .014f);
+    assert(restored.layout() == saved);
+    V center = view.head + view.forward * 1.85f;
+    assert((restored.display().center - center - offset.spin(pi / 2)).length() < .001f);
+    view.menu = true;
+    restored.step(view, .014f);
+    assert((restored.display().center - center + offset.spin(pi / 2)).length() < .001f);
+    assert(std::abs(restored.display().right.length() - panel.right.length() * saved.panel.width) < .001f);
+    assert(std::abs(restored.display().top.length() - panel.top.length() * saved.panel.height) < .001f);
+    restored.step(home(), .014f); // Tracking recovers from a large translation.
+    button(restored, ResetLayout);
+    assert(restored.layout() == PanelLayout{} && restored.outbox.empty());
+    assert((restored.display().center - panel.center).length() < .001f);
+    button(restored, 30);
+    assert((restored.display().center - strip.center).length() < .001f);
+    auto broken = saved.values();
+    broken[0] = INFINITY;
+    broken[7] = 0;
+    assert(PanelLayout::restore(broken) == PanelLayout{});
+    broken = saved.values();
+    broken[5] = NAN;
+    assert(PanelLayout::restore(broken).panel == PanelShape{});
+    assert(PanelLayout::restore(broken).strip == changedStrip);
+}
+
+static void panelCapture() {
+    World w(true, true);
+    w.load(sample());
+    w.snapshot(session());
+    w.step(home(), .014f);
+    menu(w);
+    button(w, 12);
+    button(w, 21);
+    aim(w, w.placement.anchor);
+    auto start = w.display();
+    auto grab = onStrip(start, MovePanel);
+    for (int cancel = 0; cancel < 3; ++cancel) {
+        w.step(pointing(LeftHand, grab, true, true), .014f);
+        w.step(pointing(LeftHand, grab + up * .25f, false, true), .014f);
+        assert(w.display().center.y > start.center.y);
+        if (cancel == 0)
+            w.interrupt();
+        else {
+            auto interrupt = home(); // No tracked ray, or an explicit cancel.
+            interrupt.back = cancel == 2;
+            w.step(interrupt, .014f);
+        }
+        assert((w.display().center - start.center).length() < .001f && w.layout() == PanelLayout{});
+    }
+    // A suspended controller action cannot commit, restart the drag, or
+    // select a vertex on reconnection until the trigger is released.
+    TouchTrigger trigger;
+    auto sampleTrigger = [&](V target, bool active, float value) {
+        auto input = pointing(RightTouch, target, false, false);
+        auto& pointer = input.pointers[RightTouch];
+        trigger.sample(pointer, active, value);
+        w.step(input, .014f);
+        return pointer;
+    };
+    assert(sampleTrigger(grab, true, .8f).click);
+    assert(sampleTrigger(grab + up * .3f, true, .45f).held);
+    assert(w.display().center.y > start.center.y);
+    assert(!sampleTrigger(grab, false, 0).ray);
+    assert(w.layout() == PanelLayout{} && w.display().center.y == start.center.y);
+    assert(!sampleTrigger(w.placement.anchor, true, .8f).click);
+    assert(!sampleTrigger(w.placement.anchor, true, .2f).held);
+    // A held trigger must not create points as the strip crosses the table.
+    drag(w, RightTouch, MovePanel, {.26f, -.40f, 0});
+    aim(w, w.placement.anchor + V{.12f, 0, 0});
+    dock(w, 0);
+    button(w, 21);
+    assert(w.outbox.size() == 1 && w.outbox.front()["points"].size() == 2);
+    auto headAim = home();
+    headAim.headAim = true;
+    w.step(headAim, .01f);
+    HandGestures gestures;
+    auto look = [&](V target, bool pinched) {
+        auto in = home();
+        in.forward = (target - in.head).unit();
+        in.pointers[RightHand].ray = Ray{{.2f, 1, -.4f}, {0, -1, 0}};
+        gestures.sample(in, RightHand, {.index = pinched}, .014f);
+        w.step(in, .014f);
+    };
+    auto point = onPanel(w.display(), MovePanel);
+    look(point, false);
+    look(point, true);
+    look(point + V{1, -.8f, 0}, true);
+    look(point + V{1, -.8f, 0}, false);
+    assert(w.layout().panel.x == .70f && w.layout().panel.y == -.60f);
+    point = onPanel(w.display(), SizePanel);
+    look(point, true);
+    look(point + V{.31f, -.28f, 0}, true);
+    look(point + V{.31f, -.28f, 0}, false);
+    assert(w.layout().panel.width == 1.25f && w.layout().panel.height == 1.25f);
+    auto enlarged = w.display();
+    look(onPanel(enlarged, SizePanel), false);
+    assert(w.hud["hover"] == SizePanel && (w.display().center - enlarged.center).length() < .001f);
+    look(onPanel(enlarged, ResetLayout), true);
+    assert(w.layout() == PanelLayout{} && w.hud["headAim"] == true);
+}
+
 static void handInput() {
     World w(true, true);
     w.load(sample());
@@ -251,7 +451,7 @@ static void handInput() {
     in.pointers[RightHand] = {miss};
     w.step(in, .014f);
     // Close the pinch in the small gap below the highlighted tab.
-    auto edge = onPanel(q, 11) - q.top * (44.f / 704);
+    auto edge = onPanel(q, 11) - q.top * (44.f / panelPixels.h);
     in.pointers[LeftHand] = {toward(edge), true};
     w.step(in, .014f);
     assert(w.hud["tab"] == Layers && w.handControlPressed);
@@ -442,7 +642,7 @@ static void navigation() {
     auto turn = home();
     turn.forward = {0, 0, 1};
     w.step(turn, .01f);
-    assert(w.menuQuad.center.z > 0);
+    assert(w.display().center.z > 0);
     w.step(home(), .01f);
     button(w, 11);
     button(w, 24);
@@ -720,6 +920,8 @@ int main(int argc, char** argv) {
     geometry();
     transitions();
     reach();
+    panelLayout();
+    panelCapture();
     handInput();
     headControl();
     twoHands();

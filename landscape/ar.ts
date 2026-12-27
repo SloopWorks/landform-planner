@@ -36,6 +36,7 @@ import { stations } from "./ar-stations.ts";
 import { createPhone, type PhoneState } from "./ar-phone.ts";
 import { drawLocator } from "./ar-map.ts";
 import { startXR, xrAvailable } from "./ar-xr.ts";
+import { bindOverlayPanel } from "./ar-overlay-panel.ts";
 
 import type { LegendItem, LegendSection, SlopeBand } from "./legend.ts";
 export type ARInputs = ARExtras & {
@@ -53,7 +54,7 @@ const panels = {
   spatial: "Spatial AR",
 };
 
-export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => void) {
+export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => void, layoutScope = "guest") {
   let v = state();
   const { site, u } = v,
     { dataset } = site;
@@ -503,7 +504,7 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
     root.classList.remove("far-in-xr");
     invalidate();
   }
-  async function spatial(tabletop: boolean) {
+  async function spatial(mode: "field" | "table" | "surface") {
     if (!immersive.hidden) return;
     open();
     phone.stop();
@@ -517,6 +518,7 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
     report("Starting spatial tracking…");
     immersive.hidden = false;
     root.classList.add("far-in-xr");
+    bindOverlayPanel(immersive, layoutScope, task.signal);
     try {
       const session = await startXR({
         signal: task.signal,
@@ -524,7 +526,9 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
         b: marks.b,
         center: origin,
         spanFt: span,
-        tabletop,
+        tabletop: mode !== "field",
+        surfacePlacement: mode === "surface",
+        layoutScope,
         root: immersive,
         report,
         end: () => {
@@ -599,7 +603,7 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
       return;
     }
     if (["plan", "water", "all", "clear"].includes(id)) return preset(id);
-    if (id === "field" || id === "table") void spatial(id === "table");
+    if (id === "field" || id === "table" || id === "surface") void spatial(id);
     if (id === "end") xrEnd();
     if (id === "reset") xr?.reset();
   }
@@ -659,7 +663,7 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
     get("xr").hidden = get("spatial").hidden = !ok;
     if (pane === "guide") guide.update();
     get("capability").textContent = ok
-      ? "WebXR is available. Placement requires positional tracking and a detected surface."
+      ? "WebXR is available. Surface and flag placement need a mapped surface."
       : "This browser does not offer immersive AR. Try Camera, or open on a compatible Android phone or headset using HTTPS.";
   });
   setupDrawing();

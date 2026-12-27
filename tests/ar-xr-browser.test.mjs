@@ -31,7 +31,7 @@ test(
     await page.route("https://field.test/", (route) =>
       route.fulfill({
         contentType: "text/html",
-        body: "<main><button>Reset</button><div id='far-xr-tools' hidden></div></main>",
+        body: "<main id='far-immersive'><div class='far-xr-panel'><span>Info</span><button>Reset</button><div id='far-xr-tools' hidden></div></div></main>",
       }),
     );
     await page.goto("https://field.test/");
@@ -172,9 +172,9 @@ test(
         title: "Contours",
         color: "#0088cc",
       });
-      function frame(x = 0, tracked = true, room = false, pitch = 0) {
+      function frame(x = 0, tracked = true, room = false, pitch = 0, offset = 0) {
         const hit = matrix(x, 0, -3),
-          viewer = matrix(0, 1.5, 0);
+          viewer = matrix(offset, 1.5, 0);
         if (room) {
           viewer[9] = Math.sin(Math.atan(0.5) + pitch);
           viewer[10] = Math.cos(Math.atan(0.5) + pitch);
@@ -187,6 +187,7 @@ test(
           inv[6] = viewer[9];
           inv[9] = viewer[6];
           inv[10] = viewer[10];
+          inv[12] = (view === views[0] ? -0.032 : 0.032) - offset;
           inv[13] = -1.5 * inv[5];
           inv[14] = -1.5 * inv[6];
         }
@@ -221,12 +222,38 @@ test(
         session.dispatchEvent(new Event("select"));
         frame(x, true, room);
       }
+      const button = {};
+      function send(type) {
+        session.dispatchEvent(Object.assign(new Event(type), { inputSource: button }));
+      }
+      // Shift sideways and pitch to hit x, y on the level panel plane,
+      // starting from a head pose pitched down over the terrain.
+      function look(x, y) {
+        frame(0, true, true, -Math.atan(0.5) - Math.atan(y / 1.4), x);
+      }
+      function pick(x, y) {
+        look(x, y);
+        send("selectstart");
+        send("select");
+        send("selectend");
+        look(x, y);
+      }
+      function drag(x, y, dx, dy) {
+        look(x, y);
+        send("selectstart");
+        look(x + dx, y + dy);
+        send("select");
+        send("selectend");
+        look(0, 0);
+      }
       setup(false);
       const active = new AbortController();
       const control = await FieldXR.startXR({ ...cfg, signal: active.signal });
-      const blocked = !document
-        .querySelector("button")
-        .dispatchEvent(new Event("beforexrselect", { cancelable: true, bubbles: true }));
+      const beforeSelect = (selector) =>
+        document
+          .querySelector(selector)
+          .dispatchEvent(new Event("beforexrselect", { cancelable: true, bubbles: true }));
+      const blocked = !beforeSelect("button") && !beforeSelect("span") && beforeSelect("main");
       aim(0);
       const one = count();
       await Promise.resolve();
@@ -279,6 +306,7 @@ test(
         ...cfg,
         onLayers: (layers) => enabled.push(layers.has("keylines")),
         tabletop: true,
+        surfacePlacement: true,
         center: [25, 25, 10],
         layers: cfg.layers.map((layer) => ({
           ...layer,
@@ -294,13 +322,19 @@ test(
         })),
         terrain: { ...cfg.terrain, width: 40, height: 40 },
       });
+      look(0, 0);
+      drag(-0.33, 0.25, 0, -0.86); // cover the placement ring with status
+      aim(0, true);
+      const blockedByStatus = count();
+      pick(0, -0.61); // restore the layout without accepting a surface hit
+      const resetBeforePlacement = count();
       aim(0, true);
       const tabletop = count();
       // Headset without DOM controls. Select opens a menu in front of the viewer.
       // Look toward Black then back to the first layer and the Back button.
       function menuAction(v) {
         session.dispatchEvent(new Event("select"));
-        frame(0, true, true, Math.atan(((v - 0.5) * 0.72) / 1.4));
+        frame(0, true, true, Math.atan(((v - 0.5) * 0.72) / 1.4) - Math.atan(0.5));
       }
       menuAction(0.5);
       menuAction(0.305);
@@ -327,6 +361,66 @@ test(
       setup(true);
       session.enabledFeatures = [];
       const missing = await FieldXR.startXR(cfg).catch((error) => error.message);
+
+      // The low tabletop needs neither room mapping nor a tap. Check both
+      // headset panels against a real WebGL frame and WebXR select events.
+      setup(true);
+      session.enabledFeatures = [];
+      ctx.fillRect(0, 0, 40, 40);
+      const lowConfig = {
+        ...cfg,
+        tabletop: true,
+        layoutScope: "synthetic",
+        onLayers: (layers) => enabled.push(layers.has("keylines")),
+      };
+      const low = await FieldXR.startXR(lowConfig);
+      frame(0, true, true);
+      const initial = count();
+      const lowOptions = options;
+      const key = "landform.xr.headset.1.synthetic";
+      drag(-0.33, 0.25, -0.15, 0.12); // move status
+      drag(0.18, 0.37, 0.08, -0.06); // reshape status
+      pick(0, -0.9); // controls must open on the horizon
+      pick(0, 0.14); // Black VR
+      const dark = count();
+      drag(-0.37, 0.32, 0.16, 0.09); // move controls
+      drag(0.53, 0.41, 0.22, 0.07); // reshape controls
+      pick(0.16, 0.128); // Keylines at their adjusted projected location
+      const saved = localStorage.getItem(key);
+      look(-0.29, 0.38);
+      send("selectstart");
+      look(-0.5, 0.39);
+      frame(0, false, true); // Tracking loss must cancel the preview.
+      frame(0, true, true);
+      send("select");
+      send("selectend");
+      const savedOnLoss = localStorage.getItem(key) === saved;
+      low.stop();
+
+      setup(true);
+      session.enabledFeatures = [];
+      const restart = await FieldXR.startXR(lowConfig);
+      frame(0, true, true);
+      pick(0, -0.9);
+      pick(0.16, 0.128);
+      pick(0.16, 0.38); // reset layout on moved controls
+      const resetLayout = localStorage.getItem(key) === null;
+      pick(0.16, 0.14); // recentered on the current viewer
+      const resetDark = count();
+      session.dispatchEvent(new Event("squeeze"));
+      frame(0, true, true);
+      const resetLow = count();
+      restart.stop();
+      const panels = {
+        initial,
+        lowOptions,
+        dark,
+        saved: JSON.parse(saved),
+        savedOnLoss,
+        resetLayout,
+        resetDark,
+        resetLow,
+      };
 
       // Abort before permission, then release the late grant. Never allocate
       // a layer or notify the next session's UI about this discarded attempt.
@@ -403,6 +497,8 @@ test(
         restored,
         cleared,
         tabletop,
+        blockedByStatus,
+        resetBeforePlacement,
         noFieldBlackout,
         firstKey,
         secondKey,
@@ -417,6 +513,7 @@ test(
         paused,
         resumed,
         missing,
+        panels,
         options,
         pending: !!frameCallback,
       };
@@ -433,7 +530,7 @@ test(
       spaces: 1,
       stoppedDuringSetup: true,
     });
-    assert.deepEqual(output.closes, [2, 3, 1, 4]);
+    assert.deepEqual(output.closes, [4, 3, 1, 6]);
     assert.ok(output.options.includes("plane-detection"));
     assert.match(output.firstKey, /Soil groups/);
     assert.match(output.secondKey, /Keylines/);
@@ -449,12 +546,25 @@ test(
     assert.equal(output.lost.alpha, 0);
     assert.ok(output.restored.left > 75);
     assert.equal(output.cleared.left, 0);
+    assert.equal(output.blockedByStatus.left, 0);
+    assert.equal(output.resetBeforePlacement.left, 0);
     assert.ok(output.tabletop.left > 30 && output.tabletop.labels > 50);
     assert.ok(output.tabletop.mesh > 100);
     assert.equal(output.noFieldBlackout, true);
     assert.equal(output.off.left, 0);
     assert.equal(output.black.alpha, 640 * 320);
-    assert.deepEqual(output.enabled, [false, true]);
+    const { initial, lowOptions, dark, saved, savedOnLoss, resetLayout, resetDark, resetLow } = output.panels;
+    assert.deepEqual(lowOptions, ["dom-overlay"]);
+    assert.ok(initial.left > 100 && initial.right > 100 && initial.labels > 50);
+    assert.equal(dark.alpha, 640 * 320);
+    const rounded = (rect) => Object.fromEntries(Object.entries(rect).map(([k, v]) => [k, +v.toFixed(3)]));
+    assert.deepEqual(rounded(saved.status), { x: -0.15, y: 0.28, width: 1.08, height: 0.32 });
+    assert.deepEqual(rounded(saved.controls), { x: 0.16, y: 0.09, width: 1.34, height: 0.65 });
+    assert.equal(savedOnLoss, true);
+    assert.equal(resetLayout, true);
+    assert.equal(resetDark.alpha, 640 * 320);
+    assert.ok(resetLow.alpha < resetDark.alpha && resetLow.mesh > 100);
+    assert.deepEqual(output.enabled, [false, true, false, false]);
     assert.equal(output.recovered.left, output.tabletop.left);
     assert.equal(output.interrupted.alpha, 0);
     assert.equal(output.recovered.alpha, output.tabletop.alpha);

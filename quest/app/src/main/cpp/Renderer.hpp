@@ -141,15 +141,22 @@ class Renderer {
     GLuint horizon{}, scenery{};
     int skyCount{};
     bool intro{}, voiceReady{}, askOpen{};
+    PanelLayout savedLayout;
     // Share hit rectangles with the bitmap painter only when the texture changes.
-    static Json withLayout(Json panel) {
+    static Json withLayout(Json panel, const PanelLayout& saved) {
         auto rect = [](Rect b) { return Json::array({b.x, b.y, b.w, b.h}); };
         Json layout = Json::object();
-        if (panel.contains("hint")) {
-            for (int k = 0; k < 3; ++k)
+        bool strip = panel.contains("hint");
+        const auto pixels = strip ? stripPixels : panelPixels;
+        const auto& shape = strip ? saved.strip : saved.panel;
+        panel["width"] = pixels.w;
+        panel["height"] = pixels.h;
+        panel["aspect"] = shape.width / shape.height;
+        if (strip) {
+            for (int k : stripKeys)
                 layout[to_string(k)] = rect(dockControl(k));
         } else {
-            for (int k = 10; k <= 30; ++k)
+            for (int k = 10; k <= ResetLayout; ++k)
                 layout[to_string(k)] = rect(control(k));
             panel["tabs"] = tabs;
             if (panel.value("legendTab", false))
@@ -174,6 +181,7 @@ class Renderer {
             if (next.scene) {
                 bool mr = world.hasMR;
                 world = std::move(*next.scene);
+                world.restoreLayout(savedLayout);
                 world.receiveVoice(voiceReady ? "ready" : "unavailable");
                 if (!mr && world.hasMR)
                     world.disableCamera();
@@ -194,6 +202,7 @@ class Renderer {
         bool image = false;
         if (scene) {
             world = World(world.hasMR, world.hasStage);
+            world.restoreLayout(savedLayout);
             image = bridge.texture(textures[0]);
         }
         auto state = bridge.read(bridge.snapshot, world.version);
@@ -235,7 +244,9 @@ class Renderer {
 
   public:
     World world;
-    Renderer(Bridge& b, bool mr, bool stage, bool srgb) : bridge(b), world(mr, stage) {
+    Renderer(Bridge& b, bool mr, bool stage, bool srgb)
+        : bridge(b), savedLayout(b.readLayout()), world(mr, stage) {
+        world.restoreLayout(savedLayout);
         intro = !bridge.guideSeen(guideEdition);
         sky.init(skyVS, lineFS, srgb);
         auto background = pineRidge();
@@ -343,8 +354,15 @@ class Renderer {
             world.vectorsDirty = false;
         }
         upload(buffers[3], world.dynamic, GL_ARRAY_BUFFER, GL_STREAM_DRAW);
-        if (world.hud != lastHUD) {
-            Json data = withLayout(world.hud);
+        // The preview only changes the quad. Commit preferences and fit the
+        // font once on release instead of uploading a texture on every frame.
+        const bool adjusted = world.layout() != savedLayout;
+        if (adjusted) {
+            savedLayout = world.layout();
+            bridge.saveLayout(savedLayout);
+        }
+        if (adjusted || world.hud != lastHUD) {
+            Json data = withLayout(world.hud, savedLayout);
             bridge.texture(textures[1], &data);
             lastHUD = world.hud;
         }

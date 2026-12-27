@@ -149,7 +149,7 @@ struct Controls {
     struct Hand {
         XrAction aim{}, trigger{}, stick{}, primary{}, secondary{};
         XrSpace space{};
-        bool down = false;
+        TouchTrigger select;
     };
     Hand hands[2]{};
     XrActionSet set{};
@@ -317,12 +317,7 @@ struct Controls {
             get.action = h.trigger;
             XrActionStateFloat t{XR_TYPE_ACTION_STATE_FLOAT};
             CHECK(xrGetActionStateFloat(session, &get, &t));
-            if (!t.isActive || t.currentState < .28f)
-                h.down = false;
-            else if (!h.down && t.currentState > .65f) {
-                h.down = true;
-                pointer.click = pointer.ray.has_value();
-            }
+            h.select.sample(pointer, t.isActive, t.currentState);
         }
         if (locateHand)
             sampleHands(input, origin, time, dt);

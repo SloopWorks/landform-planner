@@ -4,7 +4,7 @@ The [native Quest implementation](../docs/quest.md) now complements the web prot
 
 ## What to try today
 
-Open [Field AR](https://landform-planner-explorer.patjackson52.workers.dev/#ar) on a compatible device. Select keylines, drainage or another layer combination before entering **Spatial AR → Place model**. Aim at a horizontal surface and select when the placement ring stabilizes. Check the shape of a valley from above and then at eye level. The longest side spans 1.2 m and vertical and horizontal scales match. See [placement and tracking limits](../docs/field-ar-xr.md).
+Open [Field AR](https://landform-planner-explorer.patjackson52.workers.dev/#ar) on a compatible device. Select keylines, drainage or another layer combination before entering **Spatial AR → Low tabletop**. Look down at the model and up for controls. For a physical desk, choose **Place on surface** and select when the placement ring stabilizes. Check the shape of a valley from above and then at eye level. The longest side spans 1.2 m and vertical and horizontal scales match. See [placement and tracking limits](../docs/field-ar-xr.md).
 
 ## Which improvements need a native app?
 

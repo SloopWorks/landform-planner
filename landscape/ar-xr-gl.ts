@@ -1,6 +1,7 @@
 import type { ARLayer, ARPoint } from "./ar-contract.ts";
 import type { Sample } from "./ar-math.ts";
-import { panel, paintMenu, type Backdrop, type FloatingMenu } from "./ar-xr-menu.ts";
+import { paintPanel, type Backdrop, type Menu } from "./ar-xr-menu.ts";
+import { panelDepth, type HeadsetPanel } from "./ar-xr-panels.ts";
 import { gridMesh } from "./ar-render.ts";
 import { finite, metre, rotation, type XYZ } from "./ar-xr-fit.ts";
 
@@ -343,13 +344,13 @@ function xrGround(gl: WebGLRenderingContext, spec: SceneSpec) {
 }
 
 export interface DrawState {
-  viewer: Float32Array;
+  panel?: HeadsetPanel;
   flags: XYZ[];
   hit?: XYZ;
   overlay?: Float32Array;
   message: string;
   backdrop?: Backdrop;
-  menu?: FloatingMenu;
+  menu?: Menu;
   hint?: string;
 }
 export function xrRenderer(gl: WebGLRenderingContext, spec: SceneSpec, dom: boolean) {
@@ -377,8 +378,6 @@ export function xrRenderer(gl: WebGLRenderingContext, spec: SceneSpec, dom: bool
   function makeGuide() {
     const sign = program(gl, signVertex, signFragment);
     const canvas = document.createElement("canvas");
-    canvas.width = 1024;
-    canvas.height = 192;
     const ctx = canvas.getContext("2d");
     const label = texture(gl);
     if (!ctx) throw Error("Cannot show headset alignment guidance.");
@@ -386,43 +385,30 @@ export function xrRenderer(gl: WebGLRenderingContext, spec: SceneSpec, dom: bool
     const uv = gl.getAttribLocation(sign.p, "uv");
     const bounds = gl.getUniformLocation(sign.p, "bounds");
     let last = "";
+    let lastMenu: Menu | undefined;
     function show(state: DrawState, view: Eye) {
-      if (!ctx) return;
+      const panel = state.panel;
+      if (!ctx || !panel) return;
       gl.useProgram(sign.p);
       gl.bindTexture(gl.TEXTURE_2D, label);
-      const open = state.menu;
-      const stamp = open
-        ? JSON.stringify([open.rows, open.controls, open.nav, open.hover])
-        : state.message + state.hint;
-      if (open) gl.uniform4f(bounds, panel.width, panel.height, panel.height / 2, panel.depth);
-      else gl.uniform4f(bounds, 0.84, 0.1575, 0.36, 1.4);
-      if (stamp !== last) {
+      const { width, height, hover, dragging } = panel;
+      gl.uniform4f(bounds, width, height, height / 2, panelDepth);
+      const stamp = dragging
+        ? "drag-" + dragging
+        : [width, height, state.message, state.hint, hover].join("|");
+      if (stamp !== last || state.menu !== lastMenu) {
         last = stamp;
-        if (open) {
-          if (canvas.height !== 658) canvas.height = 658;
-          paintMenu(ctx, open);
-        } else {
-          if (canvas.height !== 192) canvas.height = 192;
-          ctx.clearRect(0, 0, 1024, 192);
-          ctx.fillStyle = "#102d39ef";
-          ctx.fillRect(0, 0, 1024, 192);
-          ctx.textAlign = "center";
-          ctx.font = "600 37px sans-serif";
-          ctx.fillStyle = "#f5ffff";
-          const words = state.message.split(" ");
-          let i = 1;
-          while (i < words.length && ctx.measureText(words.slice(0, i + 1).join(" ")).width < 990) i++;
-          ctx.fillText(words.slice(0, i).join(" "), 512, 53, 990);
-          ctx.fillText(words.slice(i).join(" "), 512, 100, 990);
-          ctx.fillStyle = "#ffda89";
-          ctx.font = "600 31px sans-serif";
-          ctx.fillText(state.hint || "Squeeze to reset   •   System control to exit", 512, 157, 990);
-        }
+        lastMenu = state.menu;
+        // Stretch the cached texture during a drag. Redraw at the new aspect
+        // ratio on release so type and symbols retain their proportions.
+        if (canvas.width !== Math.round(width * 1000)) canvas.width = Math.round(width * 1000);
+        if (canvas.height !== Math.round(height * 1000)) canvas.height = Math.round(height * 1000);
+        paintPanel(ctx, panel, state.menu, state.message, state.hint);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
       }
       gl.uniformMatrix4fv(sign.eye, false, view.transform.inverse.matrix);
       gl.uniformMatrix4fv(sign.projection, false, view.projectionMatrix);
-      gl.uniformMatrix4fv(sign.model, false, open?.pose ?? state.viewer);
+      gl.uniformMatrix4fv(sign.model, false, panel.pose);
       gl.bindBuffer(gl.ARRAY_BUFFER, strip.v);
       gl.enableVertexAttribArray(uv);
       gl.vertexAttribPointer(uv, 2, gl.FLOAT, false, 0, 0);

@@ -13,7 +13,7 @@ struct Bridge {
     jobject activity;
     JavaVM* vm;
     jmethodID state, display, snapshot, scene, image, label, command;
-    jmethodID listenAction, cancelAction, voiceEvent, seenGuide, doneGuide;
+    jmethodID listenAction, cancelAction, voiceEvent, seenGuide, doneGuide, getLayout, setLayout;
     void check() {
         if (env->ExceptionCheck()) {
             env->ExceptionClear();
@@ -35,6 +35,8 @@ struct Bridge {
         voiceEvent = env->GetMethodID(c, "voiceXR", "()Ljava/lang/String;");
         seenGuide = env->GetMethodID(c, "guideSeenXR", "(I)Z");
         doneGuide = env->GetMethodID(c, "guideDoneXR", "(I)V");
+        getLayout = env->GetMethodID(c, "layoutXR", "()[F");
+        setLayout = env->GetMethodID(c, "saveLayoutXR", "([F)V");
         env->DeleteLocalRef(c);
         check();
     }
@@ -58,6 +60,28 @@ struct Bridge {
         env->ReleaseStringUTFChars(result, chars);
         env->DeleteLocalRef(result);
         return event;
+    }
+    PanelLayout readLayout() {
+        auto raw = static_cast<jfloatArray>(env->CallObjectMethod(activity, getLayout));
+        check();
+        if (!raw)
+            return {};
+        PanelLayout::Values values{};
+        if (env->GetArrayLength(raw) == jsize(values.size()))
+            env->GetFloatArrayRegion(raw, 0, values.size(), values.data());
+        env->DeleteLocalRef(raw);
+        check();
+        return PanelLayout::restore(values);
+    }
+    void saveLayout(const PanelLayout& layout) {
+        const auto values = layout.values();
+        auto raw = env->NewFloatArray(values.size());
+        check();
+        env->SetFloatArrayRegion(raw, 0, values.size(), values.data());
+        check();
+        env->CallVoidMethod(activity, setLayout, raw);
+        env->DeleteLocalRef(raw);
+        check();
     }
     bool guideSeen(int edition) {
         bool seen = env->CallBooleanMethod(activity, seenGuide, jint(edition));

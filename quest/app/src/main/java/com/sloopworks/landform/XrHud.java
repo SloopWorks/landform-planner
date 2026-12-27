@@ -20,6 +20,16 @@ final class XrHud {
     private final Canvas pen = new Canvas();
     private Bitmap large, small;
     private int hover;
+    private float aspect;
+    private static final int MOVE = 31, SIZE = 32, RESET_LAYOUT = 33;
+
+    // Counteract non-uniform quad scaling. Fit glyphs on the shorter axis so
+    // even a narrow, tall panel keeps the same logical line and button bounds.
+    private void font(int size, boolean bold) {
+        brush.setTextSize(size * Math.min(1f, aspect));
+        brush.setTextScaleX(1f / aspect);
+        brush.setTypeface(bold ? BOLD : Typeface.DEFAULT);
+    }
 
     private void fill(float x, float y, float w, float h, float r, int color) {
         brush.setColor(color);
@@ -28,10 +38,9 @@ final class XrHud {
 
     private void text(String s, int x, int y, int max, int size, int color, boolean bold) {
         brush.setColor(color);
-        brush.setTextSize(size);
-        brush.setTypeface(bold ? BOLD : Typeface.DEFAULT);
+        font(size, bold);
         String fitted = TextUtils.ellipsize(s.replace('\n',' '), brush, max, TextUtils.TruncateAt.END).toString();
-        pen.drawText(fitted, x, y, brush);
+        pen.drawText(fitted, x, y - (size - brush.getTextSize()) / 3f, brush);
     }
 
     private JSONObject layout;
@@ -54,8 +63,7 @@ final class XrHud {
             if (accent != 0) swatchDot(x + 40, y + h / 2f, accent);
         }
         int size = key == 26 || key == 27 ? 54 : key < 3 ? 40 : cell ? 32 : 31;
-        brush.setTypeface(BOLD);
-        brush.setTextSize(size);
+        font(size, true);
         int left = cell ? (dot == 0 ? 23 : accent == 0 ? 64 : 86)
                 : Math.max(8, (int)(w - brush.measureText(label)) / 2);
         int inset = cell ? 16 : 6;
@@ -91,8 +99,7 @@ final class XrHud {
 
     private void paragraph(String value) {
         String rest = value.trim();
-        brush.setTypeface(Typeface.DEFAULT);
-        brush.setTextSize(31);
+        font(31, false);
         for (int row=0; row<4 && !rest.isEmpty(); row++) {
             int count = brush.breakText(rest, true, 1072, null);
             int record = rest.indexOf('\n');
@@ -106,9 +113,16 @@ final class XrHud {
         }
     }
 
+    private String layoutHint() {
+        if (hover == SIZE) return "Hold · Right wider, down taller";
+        if (hover == RESET_LAYOUT) return "Restore strip and panel";
+        return "Hold and drag · Release to save";
+    }
+
     Bitmap paint(String json) {
         try {
             JSONObject data = new JSONObject(json);
+            aspect = (float)data.optDouble("aspect", 1);
             if (data.has("avatar")) {
                 Bitmap avatar = Bitmap.createBitmap(400, 88, Bitmap.Config.ARGB_8888);
                 pen.setBitmap(avatar);
@@ -120,27 +134,31 @@ final class XrHud {
                 return avatar;
             }
             layout = data.getJSONObject("layout");
+            int pixelsWide = data.getInt("width"), pixelsHigh = data.getInt("height");
             if (data.has("hint")) {
-                if (small == null) small = Bitmap.createBitmap(1408, 144, Bitmap.Config.ARGB_8888);
+                if (small == null) small = Bitmap.createBitmap(pixelsWide, pixelsHigh, Bitmap.Config.ARGB_8888);
                 small.eraseColor(Color.TRANSPARENT);
                 pen.setBitmap(small);
                 hover = data.optInt("dock", -1);
-                fill(0, 0, 1408, 144, 30, 0xf70b292b);
+                fill(0, 0, pixelsWide, pixelsHigh, 30, 0xf70b292b);
                 boolean aligning = data.optBoolean("aligning");
                 button(0, "Menu", false, !aligning, 0);
                 button(1, "Home", false, true, 0);
                 String mode = data.optString("switch");
                 if (!mode.isEmpty()) button(2, mode, false, true, 0);
-                int width = mode.isEmpty() ? 980 : 810;
-                text(data.optString("hint"), 213, 61, width, 36, GOLD, true);
-                text(data.optString("help"), 213, 112, width, 31, FG, false);
+                button(MOVE, "Move", false, true, 0);
+                button(SIZE, "Size", false, true, 0);
+                int width = mode.isEmpty() ? 844 : 718;
+                text(data.optString("hint"), 342, 61, width, 35, GOLD, true);
+                String help = hover == MOVE || hover == SIZE ? layoutHint() : data.optString("help");
+                text(help, 342, 112, width, 30, FG, false);
                 return small;
             }
-            if (large == null) large = Bitmap.createBitmap(1152, 704, Bitmap.Config.ARGB_8888);
+            if (large == null) large = Bitmap.createBitmap(pixelsWide, pixelsHigh, Bitmap.Config.ARGB_8888);
             large.eraseColor(Color.TRANSPARENT);
             pen.setBitmap(large);
             hover = data.optInt("hover", -1);
-            fill(0, 0, 1152, 704, 41, INK);
+            fill(0, 0, pixelsWide, pixelsHigh, 41, INK);
             String aim = data.optBoolean("headAim") ? "HEAD AIM   /   Pinch index to select"
                     : data.optBoolean("hands") ? data.optString("mode") + "   /   Hold middle pinch for head aim"
                     : "LANDFORM   /   " + data.optString("mode");
@@ -177,6 +195,10 @@ final class XrHud {
                 button(26, "‹", false, true, 0);
                 button(27, "›", false, true, 0);
             }
+            button(MOVE, "Move", false, true, 0);
+            text(layoutHint(), 224, 750, 456, 28, MUTED, false);
+            button(RESET_LAYOUT, "Reset layout", false, true, 0);
+            button(SIZE, "Size", false, true, 0);
             return large;
         } catch (JSONException invalid) {
             throw new IllegalArgumentException("Malformed spatial controls", invalid);

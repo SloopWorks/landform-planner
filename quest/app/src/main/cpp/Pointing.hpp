@@ -9,7 +9,31 @@ struct Pointer {
     optional<Ray> ray;
     bool click{};
     optional<V> grip;
+    // A valid selection can continue through fingertip occlusion without a zoom grip.
+    bool held{};
 };
+
+// Losing the trigger action is not a release. Drop the unusable ray and keep
+// the latch so a held trigger cannot start a new action on reconnection.
+class TouchTrigger {
+    bool down{};
+
+  public:
+    void sample(Pointer& pointer, bool active, float value) {
+        if (!active) {
+            pointer.ray.reset();
+            return;
+        }
+        if (value < .28f)
+            down = false;
+        else if (!down && value > .65f) {
+            down = true;
+            pointer.click = pointer.ray.has_value();
+        }
+        pointer.held = down;
+    }
+};
+
 struct Inputs {
     V head, forward;
     std::array<Pointer, SourceCount> pointers{};
@@ -66,6 +90,7 @@ class HandGestures {
             auto& pointer = in.pointers[side];
             pointer.click = phase == Ready;
             pointer.grip = grip;
+            pointer.held = true;
             phase = HoldingIndex;
             return;
         }

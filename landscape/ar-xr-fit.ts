@@ -79,3 +79,14 @@ export function intersectPlane(
   if (!inside) return null;
   return [origin[0] + t * dir[0], origin[1] + t * dir[1], origin[2] + t * dir[2]];
 }
+
+/** A low, level miniature in front of the wearer, independent of head pitch.
+ * Survey alignment and explicit surface hits never pass through this transform.
+ */
+export function lowTable(viewer: Float32Array) {
+  const heading = tableHeading(viewer);
+  if (!heading) return;
+  const [cos, sin] = heading;
+  const point: XYZ = [viewer[12] + 1.2 * sin, viewer[13] - 0.9, viewer[14] - 1.2 * cos];
+  return { point, heading };
+}

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   baseline,
+  lowTable,
   metre,
   rotation,
   tableHeading,
@@ -11,6 +12,8 @@ import {
 import symbols from "../shared/legend-symbols.json" with { type: "json" };
 import { featureLegend, legendRows } from "../landscape/ar-legend.ts";
 import { overlayGeometry } from "../landscape/ar-xr-gl.ts";
+import { xrMenu } from "../landscape/ar-xr-menu.ts";
+import { headsetPanels } from "../landscape/ar-xr-panels.ts";
 import { startXR, xrAvailable } from "../landscape/ar-xr.ts";
 
 const a = [700, 950, 1770],
@@ -212,4 +215,98 @@ test("XR support checks require secure immersive AR, propagate rejected starts a
   session.environmentBlendMode = "alpha-blend";
   await assert.rejects(startXR({ ...spec, root }), /WebGL/);
   assert.equal(ended, 2);
+});
+
+test("low tabletop and menu share yaw regardless of head pitch, with vertical separation", () => {
+  const menu = xrMenu([segment], new Set(), "Room", 0);
+  for (const angle of [0, Math.PI / 2, -Math.PI / 2, Math.PI]) {
+    const viewer = rotation([3, 1.45, 2], Math.cos(angle), Math.sin(angle));
+    viewer[8] *= 0.6;
+    viewer[9] = 0.8;
+    viewer[10] *= 0.6;
+    const { point, heading } = lowTable(viewer);
+    near(point[0], 3 + 1.2 * Math.sin(angle));
+    near(point[1], 0.55);
+    near(point[2], 2 - 1.2 * Math.cos(angle));
+    const controls = headsetPanels("synthetic").frame(viewer, menu);
+    near(controls.pose[13], 1.45);
+    near(controls.pose[9], 0);
+    near(controls.pose[10], heading[0]);
+    near(controls.pose[2], heading[1]);
+    assert.equal(controls.hover, undefined);
+  }
+  const down = rotation([1, 2, 3]);
+  down[9] = 1;
+  down[10] = 0;
+  assert.equal(lowTable(down), undefined);
+  const panels = headsetPanels("synthetic");
+  panels.frame(down);
+  const back = rotation([1, 2, 3], -1, 0);
+  near(panels.frame(back).pose[10], -1); // first valid heading
+  const turn = rotation([1, 2, 3], 0, 1);
+  near(panels.frame(turn).pose[2], 1); // turning to find another flag
+  near(panels.frame(rotation([1, 2, 5], 0, 1)).pose[14], 5);
+});
+
+test("panel bounds, profile scope, interrupted gestures and blocked storage", (t) => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const key = "landform.xr.headset.1.synthetic";
+  const values = new Map();
+  const setStorage = (value) =>
+    Object.defineProperty(globalThis, "localStorage", { value, configurable: true });
+  setStorage({
+    getItem: (key) => values.get(key),
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key),
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous);
+    else delete globalThis.localStorage;
+  });
+  const menu = xrMenu([segment], new Set(), "Room", 0);
+  const origin = rotation([0, 0, 0]);
+  values.set(key, "{malformed");
+  const defaults = headsetPanels("synthetic").frame(origin, menu);
+  values.set(
+    key,
+    JSON.stringify({
+      controls: { x: 100, y: -100, width: -900, height: 3 },
+      status: { x: "0", y: 1, width: 1, height: 1 },
+    }),
+  );
+  const panels = headsetPanels("synthetic");
+  near(panels.frame(origin).pose[13], 0.16); // bad status record ignored independently
+  const restored = panels.frame(origin, menu);
+  near(restored.width, 0.9);
+  near(restored.height, 0.94);
+  near(restored.pose[12], 0.8);
+  near(restored.pose[13], -0.39);
+  assert.deepEqual(headsetPanels("other").frame(origin, menu), defaults);
+  panels.reset();
+  assert.equal(values.has(key), false);
+
+  const primary = { inputSource: {} };
+  const secondary = { inputSource: {} };
+  function move() {
+    assert.deepEqual(panels.frame(origin, menu), defaults);
+    assert.equal(panels.frame(rotation([-0.37, 0.32, 0]), menu).hover, "move");
+    panels.begin(primary);
+    panels.begin(secondary);
+    assert.ok(panels.select(secondary));
+    panels.end(secondary);
+    const preview = panels.frame(rotation([-0.27, 0.42, 0]), menu);
+    assert.equal(preview.dragging, "move");
+    near(preview.pose[12], 0.1);
+    near(preview.pose[13], 0.1);
+  }
+  move();
+  panels.end(primary); // interrupted before select
+  assert.equal(values.has(key), false);
+  move();
+  setStorage(undefined);
+  assert.ok(panels.select(primary));
+  panels.end(primary);
+  near(panels.frame(origin, menu).pose[13], 0.1);
+  panels.reset();
+  assert.deepEqual(panels.frame(origin, menu), defaults);
 });

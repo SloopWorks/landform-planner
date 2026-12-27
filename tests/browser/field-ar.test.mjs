@@ -220,3 +220,151 @@ test("permission denial leaves an interactive preview and a local import never l
   assert.match(await page.locator("#far-coords").innerText(), /Latitude/);
   assert.deepEqual(requests, []);
 });
+
+// Exercise the shipped dialog and its DOM overlay with a real WebGL context.
+// Each frame advances explicitly, independently of the browser's refresh rate.
+function mockOverlay() {
+  const identity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  const view = {
+    projectionMatrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, -1, 0, 0, -0.1, 0]),
+    transform: { inverse: { matrix: identity } },
+  };
+  class OverlaySession extends EventTarget {
+    visibilityState = "visible";
+    environmentBlendMode = "alpha-blend";
+    domOverlayState = { type: "screen" };
+    enabledFeatures = ["dom-overlay", "plane-detection"];
+    async requestReferenceSpace() {
+      return new EventTarget();
+    }
+    updateRenderState() {}
+    requestAnimationFrame(cb) {
+      this.frame = cb;
+      return 1;
+    }
+    cancelAnimationFrame() {
+      this.frame = undefined;
+    }
+    async end() {
+      this.dispatchEvent(new Event("end"));
+    }
+    step() {
+      this.frame(performance.now(), {
+        getViewerPose: () => ({ transform: { matrix: identity }, views: [view] }),
+        detectedPlanes: new Set(),
+      });
+    }
+  }
+  Object.defineProperty(navigator, "xr", {
+    value: {
+      isSessionSupported: async (mode) => mode === "immersive-ar",
+      requestSession: async () => (window.overlay = new OverlaySession()),
+    },
+  });
+  WebGLRenderingContext.prototype.makeXRCompatible = async () => {};
+  window.XRWebGLLayer = class {
+    framebuffer = null;
+    getViewport() {
+      return { x: 0, y: 0, width: 300, height: 150 };
+    }
+  };
+}
+
+test("spatial phone panel moves, resizes, survives reload and rotation, and resets independently", async (t) => {
+  const { page, tap } = await start(t);
+  await page.addInitScript(mockOverlay);
+  const panel = page.locator(".far-xr-panel");
+  const handle = (name) => panel.locator('[data-panel="' + name + '"]');
+  async function launch(mode = "table") {
+    await page.locator("#far-xr").tap();
+    await tap(mode);
+    await page.waitForFunction(() => window.overlay?.frame);
+    await page.evaluate(() => {
+      overlay.step();
+      overlay.step();
+    });
+    await panel.waitFor();
+  }
+  async function drag(name, dx, dy, cancel = false) {
+    const grip = handle(name);
+    const box = await grip.boundingBox();
+    const x = box.x + box.width / 2,
+      y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 5 });
+    if (cancel)
+      await grip.evaluate((el) => el.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 1 })));
+    await page.mouse.up();
+  }
+  await page.reload();
+  await page.locator("#far-xr").waitFor();
+  await tap("guide");
+  await page.getByRole("button", { name: "Place a tabletop" }).tap();
+  assert.match(await page.locator("#far-lesson").innerText(), /Low tabletop.*Move or Size/);
+  assert.equal(await page.evaluate(() => !!window.overlay), false);
+  await tap("done");
+  await launch();
+  const menu = page.locator("#far-xr-tools [data-command=menu]");
+  await menu.waitFor();
+  const original = await panel.boundingBox();
+  assert.ok(original.y + original.height < 804 / 2);
+  assert.deepEqual(
+    await panel.evaluate((el) =>
+      [el, el.querySelector("p"), el.parentElement].map((node) =>
+        node.dispatchEvent(new Event("beforexrselect", { bubbles: true, cancelable: true })),
+      ),
+    ),
+    [false, false, true],
+  );
+
+  await drag("size", -32, 95);
+  await drag("move", 12, 160);
+  const changed = await panel.boundingBox();
+  assert.ok(changed.width < original.width - 24 && changed.height > original.height + 80);
+  assert.ok(changed.x > original.x && changed.y > 150);
+  await drag("move", 0, -90, true);
+  assert.deepEqual(await panel.boundingBox(), changed);
+  await menu.tap();
+  await page.locator("#far-xr-tools [data-command=Pine]").tap();
+  await page.evaluate(() => overlay.step());
+  assert.match(await panel.locator("p").textContent(), /Pine/);
+  await tap("end");
+  await page.reload();
+  await launch();
+  assert.deepEqual(await panel.boundingBox(), changed);
+
+  await page.setViewportSize({ width: 640, height: 320 });
+  await page.waitForFunction(
+    () => document.querySelector(".far-xr-panel").getBoundingClientRect().bottom <= 320,
+  );
+  await handle("move").press("ArrowRight");
+  assert.ok((await panel.boundingBox()).x > changed.x);
+  await handle("size").press("ArrowRight");
+  assert.ok((await panel.boundingBox()).width > changed.width);
+  assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await menu.tap();
+  await page.locator("#far-xr-tools [data-command=Black]").tap();
+  await handle("reset").tap();
+  await page.evaluate(() => overlay.step());
+  assert.match(await panel.locator("p").textContent(), /Black/);
+  const landscape = await panel.boundingBox();
+  assert.ok(landscape.x + landscape.width < 640 / 2);
+  await tap("end");
+  await page.setViewportSize({ width: 360, height: 804 });
+  await launch("surface");
+  assert.ok(await menu.isHidden());
+  assert.equal((await panel.boundingBox()).y, original.y);
+  for (const width of [568, 480, 420]) {
+    await page.setViewportSize({ width, height: 320 });
+    await page.waitForFunction(() => {
+      const el = document.querySelector(".far-xr-panel");
+      return el.getBoundingClientRect().right < innerWidth / 2 && el.scrollWidth <= el.clientWidth;
+    });
+  }
+  await tap("end");
+  await page.setViewportSize({ width: 360, height: 804 });
+  await launch();
+  assert.deepEqual(await panel.boundingBox(), original);
+  await tap("end");
+});

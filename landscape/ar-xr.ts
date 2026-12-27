@@ -1,12 +1,14 @@
 import { legendSample, type LegendItem, type LegendSection } from "./legend.ts";
 import { legendRows } from "./ar-legend.ts";
-import { xrMenu, hitMenu, backdrops, type Backdrop, type FloatingMenu } from "./ar-xr-menu.ts";
+import { xrMenu, backdrops, type Backdrop, type Menu } from "./ar-xr-menu.ts";
+import { headsetPanels } from "./ar-xr-panels.ts";
 import type { ARLayer, ARPoint } from "./ar-contract.ts";
 import { type Eye, type SceneSpec, type Surface, xrRenderer } from "./ar-xr-gl.ts";
 import {
   baseline,
   finite,
   intersectPlane,
+  lowTable,
   position,
   registerFlags,
   rotation,
@@ -18,6 +20,8 @@ import {
 export interface XRConfig extends SceneSpec {
   b: ARPoint;
   root: HTMLElement;
+  surfacePlacement?: boolean;
+  layoutScope?: string;
   signal?: AbortSignal;
   available?: ARLayer[];
   legend?: LegendSection[];
@@ -193,9 +197,10 @@ async function openXR(config: XRConfig): Promise<XRControls> {
       throw Error("A tabletop model needs a valid study outline.");
   } else if (!finite(config.a) || !finite(config.b) || baseline(config.a, config.b) < 3)
     throw Error("Choose two ground flags at least 3 m apart.");
+  const low = config.tabletop && !config.surfacePlacement;
   // Do not await a capability query here. requestSession must consume the button's activation.
   const session = await xr.requestSession(mode, {
-    optionalFeatures: ["hit-test", "plane-detection", "anchors", "dom-overlay"],
+    optionalFeatures: low ? ["dom-overlay"] : ["hit-test", "plane-detection", "anchors", "dom-overlay"],
     domOverlay: { root: config.root },
   });
   if (signal?.aborted) {
@@ -211,8 +216,9 @@ async function openXR(config: XRConfig): Promise<XRControls> {
   const canvas = document.createElement("canvas");
   let backdrop: Backdrop = "Room",
     page = 0;
-  let menu: FloatingMenu | undefined;
+  let menu: Menu | undefined;
   const dom = !!session.domOverlayState;
+  const panels = dom ? undefined : headsetPanels(config.layoutScope ?? "guest");
   const tools = dom ? config.root.querySelector?.<HTMLElement>("#far-xr-tools") : null;
   const canHide = config.tabletop && session.environmentBlendMode === "alpha-blend";
   const choices = config.available ?? config.layers;
@@ -222,7 +228,7 @@ async function openXR(config: XRConfig): Promise<XRControls> {
   const visible = () => choices.filter((l) => shown.has(l.id));
   let entries: ReturnType<typeof legendRows> = [];
   function refreshLegend(draw: ReturnType<typeof xrRenderer>) {
-    entries = legendRows(draw.hasTint ? config.legend ?? [] : [], draw.retained, config.designKey);
+    entries = legendRows(draw.hasTint ? (config.legend ?? []) : [], draw.retained, config.designKey);
   }
   let legendPage = -1;
   let placed = false,
@@ -294,10 +300,11 @@ async function openXR(config: XRConfig): Promise<XRControls> {
       }
       config.onLayers?.(new Set(shown));
     }
-    if (menu) Object.assign(menu, model());
+    if (menu) menu = model();
     renderTools();
   }
   function releaseView() {
+    panels?.recenter();
     menu = undefined;
     backdrop = "Room";
     legendPage = -1;
@@ -326,13 +333,14 @@ async function openXR(config: XRConfig): Promise<XRControls> {
     lost = undefined;
     problem = "";
   }
-  function select() {
-    if (previous || (placed && !dom)) selected = true;
+  function select(event: Event) {
+    if (panels?.select(event)) return;
+    if (previous || panels) selected = true;
   }
   function before(event: Event) {
     if (
       event.target instanceof Element &&
-      event.target.closest("#far-xr-tools,button,input,a,select,[role=button]")
+      event.target.closest("#far-immersive .far-xr-panel,#far-xr-tools,button,input,a,select,[role=button]")
     )
       event.preventDefault();
   }
@@ -348,6 +356,10 @@ async function openXR(config: XRConfig): Promise<XRControls> {
     signal?.removeEventListener("abort", stop);
     session.removeEventListener("end", cleanup);
     session.removeEventListener("select", select);
+    if (panels) {
+      session.removeEventListener("selectstart", panels.begin);
+      session.removeEventListener("selectend", panels.end);
+    }
     session.removeEventListener("squeeze", reset);
     session.removeEventListener("visibilitychange", onVisibility);
     local?.removeEventListener("reset", reset);
@@ -396,7 +408,7 @@ async function openXR(config: XRConfig): Promise<XRControls> {
     session.updateRenderState({ baseLayer: surface, depthNear: 0.05, depthFar: config.tabletop ? 30 : 350 });
     const space = (local = await session.requestReferenceSpace("local"));
     check();
-    if (session.requestHitTestSource) {
+    if (!low && session.requestHitTestSource) {
       try {
         const viewer = await session.requestReferenceSpace("viewer");
         check();
@@ -407,7 +419,7 @@ async function openXR(config: XRConfig): Promise<XRControls> {
       }
     }
     check();
-    if (!source && session.enabledFeatures && !session.enabledFeatures.includes("plane-detection"))
+    if (!low && !source && session.enabledFeatures && !session.enabledFeatures.includes("plane-detection"))
       throw Error("Spatial AR needs surface detection. Check permissions or use Camera.");
     const draw = (renderer = xrRenderer(gl, config, !!session.domOverlayState));
     refreshLegend(draw);
@@ -459,8 +471,23 @@ async function openXR(config: XRConfig): Promise<XRControls> {
         }
         lost = undefined;
         const matrix = viewer.transform.matrix;
+        let panel = panels?.frame(matrix, menu);
+        if (selected && panel?.hover === "reset-layout") {
+          panels?.reset();
+          panel = panels?.frame(matrix, menu);
+          selected = false;
+        }
+        if ((!placed && panel?.hover !== undefined) || panel?.hover === "move" || panel?.hover === "size")
+          selected = false;
         const need = config.tabletop ? 1 : 2;
-        const target = marks.length < need ? ground(frame, matrix, space, source) : undefined;
+        if (low && !marks.length) {
+          const start = lowTable(matrix);
+          if (start) {
+            heading = start.heading;
+            marks.push({ at: start.point });
+          } else problem = "Tilt up a little so the model has a clear heading.";
+        }
+        const target = !low && marks.length < need ? ground(frame, matrix, space, source) : undefined;
         const stable = !!(target && previous && distance(target.point, previous) < 0.1);
         if (target && stable && selected) {
           problem = "";
@@ -512,12 +539,14 @@ async function openXR(config: XRConfig): Promise<XRControls> {
           placed = true;
           renderTools();
         }
-        if (menu) menu.hover = hitMenu(menu, matrix);
-        if (interact && placed) {
-          // The panel stays in space. A select outside it brings it back in front.
-          if (menu?.hover) command(menu.hover);
-          else menu = { ...model(), pose: matrix.slice(), hover: "" };
+        if (interact && placed && panels) {
+          if (!menu || panel?.hover === undefined) {
+            // Selecting outside recalls the controls with their saved offsets.
+            panels.recenter();
+            menu = model();
+          } else if (panel.hover) command(panel.hover);
           if (closed) return;
+          panel = panels.frame(matrix, menu);
           if (!placed) {
             draw.clear(surface);
             next();
@@ -527,13 +556,13 @@ async function openXR(config: XRConfig): Promise<XRControls> {
         if (overlay && backdrop !== "Room") message += " · " + backdrop + " VR";
         report(message);
         draw.draw(surface, viewer.views, {
-          viewer: matrix,
+          panel,
           flags: config.tabletop ? [] : marks.map((m) => m.at),
           hit: marks.length < need ? target?.point : undefined,
           overlay,
           backdrop,
           menu,
-          hint: placed ? "Select for controls   •   Squeeze to reset" : undefined,
+          hint: placed ? "Look + select for controls   •   Squeeze to reset" : undefined,
           message,
         });
         next();
@@ -543,6 +572,10 @@ async function openXR(config: XRConfig): Promise<XRControls> {
     }
     local.addEventListener("reset", reset);
     session.addEventListener("select", select);
+    if (panels) {
+      session.addEventListener("selectstart", panels.begin);
+      session.addEventListener("selectend", panels.end);
+    }
     session.addEventListener("squeeze", reset);
     session.addEventListener("visibilitychange", onVisibility);
     config.root.addEventListener("beforexrselect", before);

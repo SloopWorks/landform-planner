@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fieldSurvey } from "../landscape/ar-math.ts";
-import { xrMenu, hitMenu } from "../landscape/ar-xr-menu.ts";
+import { xrMenu } from "../landscape/ar-xr-menu.ts";
+import { headsetPanels } from "../landscape/ar-xr-panels.ts";
 import { rotation } from "../landscape/ar-xr-fit.ts";
 
 test("field eligibility follows the same survey restrictions as the exported spatial model", () => {
@@ -23,9 +24,10 @@ test("headset menu pages include every layer and keep the field transparent", ()
     false,
   );
   const pose = rotation([1, 2, 3]);
-  const floating = { ...pages[0], pose, hover: "" };
-  assert.equal(hitMenu(floating, rotation([1, 2, 3], -1, 0)), "");
-  assert.equal(hitMenu(floating, rotation([1, 2, 1.8], 1, 0)).startsWith("layer-"), true);
+  const panels = headsetPanels("guest");
+  panels.frame(pose, pages[0]);
+  assert.equal(panels.frame(rotation([1, 2, 3], -1, 0), pages[0]).hover, undefined);
+  assert.ok(panels.frame(rotation([1, 2, 1.8], 1, 0), pages[0]).hover.startsWith("layer-"));
 });
 
 test(

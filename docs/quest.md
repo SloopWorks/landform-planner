@@ -1,14 +1,24 @@
 # Landform on Quest 3 and 3S
 
-The native Android app opens the public Transou terrain offline. The first view places an aerial-textured, shaded relief model about 1.2 m ahead of you. Open **View** to change scale, exaggeration, height or mode. Unsupported passthrough falls back to the VR studio. The APK is a developer build for sideloading. Treat hardware usability, field placement and performance as experimental until you have completed the headset checks below.
+The native Android app opens the public Transou terrain offline. Look down to see the tabletop and look ahead for controls. The center of the model starts 1.2 m ahead and 90 cm below eye level in both passthrough and the VR studio. With a tracked floor, initial placement and Home keep the center at least 25 cm above it when seated. Open **View** to change scale, exaggeration, height or mode. Unsupported passthrough falls back to the VR studio. The APK is a developer build for sideloading. Treat hardware usability, field placement and performance as experimental until you have completed the headset checks below.
 
 ![Quest renderer showing the aerial terrain, tree clusters and buildings against Pine ridge](quest-previews/pine-ridge.png)
 
-The image above and the hand control examples use fixed camera views and simulated pointing on a Quest 3S GPU with the public sample. The forest skyline is a decorative VR background. Only the survey model and its overlays describe the study. [Welcome panel](quest-previews/guide.png) · [Soil details](quest-previews/soil.png) · [Ask panel](quest-previews/ask.png) · [Phone guide](quest-previews/phone-guide.png)
+The image above and the hand control examples show an earlier layout with fixed camera views and simulated pointing on a Quest 3S GPU with the public sample. The forest skyline is a decorative VR background. Only the survey model and its overlays describe the study. [Welcome panel](quest-previews/guide.png) · [Soil details](quest-previews/soil.png) · [Ask panel](quest-previews/ask.png) · [Phone guide](quest-previews/phone-guide.png)
 
 ## First session
 
-Use the headset in a clear, stationary space with tracking and the system boundary enabled. The ten-part guide opens on first use. Select **Continue** to walk through it, try a linked control or **Close** to skip. Reopen **Guide** at any time. The headset remembers dismissal locally.
+Use the headset in a clear, stationary space with tracking and the system boundary enabled. The eleven-part guide opens on first use. Select **Continue** to walk through it, try a linked control or **Close** to skip. Reopen **Guide** at any time. The headset remembers dismissal locally.
+
+### Arrange the controls
+
+The information strip and the expanded control panel start at eye level about 1.85 m ahead. Adjust them separately. **Guide**, **Legend**, **Details** and the other tabs share the expanded panel.
+
+1. Aim at **Move**. Hold either trigger or keep an index pinch closed. Point where you want the panel and release.
+2. Hold **Size** and point right for a wider panel or down for a taller one. Move left or up to shrink it. Release to save. With **Head aim** active, turn your head while holding the selection on the expanded panel.
+3. Use **Reset layout** on the expanded panel to restore both defaults without moving the terrain. **Home** refits the study and keeps your layout.
+
+The headset keeps the two offsets and sizes locally between modes, study changes and launches. It applies them relative to the current viewing direction when recentered. Interrupted drags are discarded. Panel adjustments never change a field alignment or a shared project.
 
 ### Selecting controls by hand
 
@@ -125,6 +135,8 @@ A sideloaded debug build with the native sources in `3e31f63` ran the public dem
 The later guide and 3D cover build also reached focused state on a Quest 3S and submitted two layers with zero initial GL errors. The app reported aerial, canopy and building buffers present. A separate, offscreen device test rendered the public study with its real GLES shaders, fixed viewpoints and no camera input. The bundled model produced 1,730 canopy clusters and 14 buildings. These checks do not evaluate human comfort or speech recognition quality.
 
 The hand control regression suite uses offset hand positions, seated and standing eye heights, both controller triggers, simultaneous input sources, pinch drift, interrupted tracking, missed targets and head aim. The offscreen checks exercise the production shaders and hit tests with synthetic input. For a physical check, point at both ends of the strip and at Layers with each hand, try with an idle Touch controller present, then select a tab with head aim. Close the panel, confirm both pointers and test spread, shrink, release and tracking recovery. A debug build reports the first tracked hand pointer, index pinch and accepted hand selection, paired pointers and two-hand zoom separately in the local Landform log. No button identities, poses or images are logged.
+
+Check the view seated and standing. Look down across the entire table, then up at the horizon. Move each surface to a different side with one hand and resize it with the opposite trigger. Check the corner buttons, legend and help text. Interrupt a drag by losing tracking. Switch AR and VR, use Home, reopen the app and check that the last completed adjustments survived. Verify **Reset layout** restores both surfaces and leaves the model and any draft path in place.
 
 The automated desktop, mobile and Java client journey covers pairing, access grants, shared edits and revocation. It runs on a host computer. Hardware tests still need to cover the Quest 3, physical alignment at independent landmarks, interaction comfort and multiple headsets in the same space.
 

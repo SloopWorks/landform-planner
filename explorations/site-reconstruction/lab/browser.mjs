@@ -174,15 +174,23 @@ try {
     await page.waitForFunction(() => window.sim?.fn);
     const pixels = await page.evaluate(() => {
       const s = window.sim;
-      const result = [s.tick(), s.tick(false)];
+      const result = [s.tick()];
+      const gl = s.renderState.baseLayer.gl;
+      const program = gl.getParameter(gl.CURRENT_PROGRAM);
+      const clip = gl.getUniform(program, gl.getUniformLocation(program, "clip"));
+      result.push(s.tick(false));
       s.dispatchEvent(new Event("select"));
       result.push(s.tick());
       s.end();
-      return result;
+      return { result, height: clip[13], depth: clip[15] };
     });
-    assert.ok(pixels[0].every((n) => n > 30));
-    assert.deepEqual(pixels[1], [0, 0]);
-    assert.ok(pixels[2].every((n) => n > 30));
+    if (mode === "table") {
+      assert.ok(Math.abs(pixels.height + 0.9) < 1e-5);
+      assert.ok(Math.abs(pixels.depth - 1.2) < 1e-5);
+    }
+    assert.ok(pixels.result[0].every((n) => n > 30));
+    assert.deepEqual(pixels.result[1], [0, 0]);
+    assert.ok(pixels.result[2].every((n) => n > 30));
   }
   assert.deepEqual(errors, []);
   console.log(

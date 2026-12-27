@@ -937,7 +937,8 @@ export function mount(api: Bridge) {
       if (!site || !plan || fieldAR) return;
       if (!site.dataset?.localImport) load();
       initialize(atlas, siteFrame(state()));
-      fieldAR = openAR(state, api.arInputs(), () => { fieldAR = undefined; });
+      const layoutScope = api.localKey("profile") || "guest";
+      fieldAR = openAR(state, api.arInputs(), () => { fieldAR = undefined; }, layoutScope);
     },
     config,
     pick,

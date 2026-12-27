@@ -203,6 +203,16 @@ struct Rect {
     int x, y, w, h;
     bool contains(int a, int b) const { return a >= x && a < x + w && b >= y && b < y + h; }
 };
+struct HudPixels {
+    int w, h;
+    bool covers(Rect box, V uv, int margin = 0) const {
+        Rect expanded{box.x - margin, box.y - margin, box.w + 2 * margin, box.h + 2 * margin};
+        return expanded.contains(int(uv.x * w), int(uv.y * h));
+    }
+};
+inline constexpr HudPixels panelPixels{1152, 804}, stripPixels{1536, 144};
+// Shared ids allow the two surfaces to use the same held-selection logic.
+enum LayoutControl { MovePanel = 31, SizePanel, ResetLayout };
 inline Rect control(int key) {
     if (key >= 10 && key < 16)
         return {32 + (key - 10) * 183, 140, 173, 80};
@@ -212,26 +222,37 @@ inline Rect control(int key) {
         return {866 + (key - 26) * 132, 580, 122, 92};
     if (key >= 28 && key <= 30)
         return {662 + (key - 28) * 154, 31, 146, 82};
+    if (key == MovePanel)
+        return {32, 699, 170, 82};
+    if (key == SizePanel)
+        return {950, 699, 170, 82};
+    if (key == ResetLayout)
+        return {700, 699, 232, 82};
     return {};
 }
 inline int buttonAt(V uv) {
-    for (int k = 10; k <= 30; ++k)
-        if (control(k).contains(int(uv.x * 1152), int(uv.y * 704)))
+    for (int k = 10; k <= ResetLayout; ++k)
+        if (panelPixels.covers(control(k), uv))
             return k;
     return -1;
 }
 inline Rect dockControl(int key) {
     if (key == 0)
-        return {14, 14, 172, 116};
+        return {14, 14, 144, 116};
     if (key == 1)
-        return {1222, 14, 172, 116};
+        return {1206, 14, 152, 116};
     if (key == 2)
-        return {1048, 14, 158, 116};
+        return {1080, 14, 112, 116};
+    if (key == MovePanel)
+        return {172, 14, 150, 116};
+    if (key == SizePanel)
+        return {1372, 14, 150, 116};
     return {};
 }
+inline constexpr std::array<int, 5> stripKeys{0, 1, 2, MovePanel, SizePanel};
 inline int dockAt(V uv) {
-    for (int k = 0; k < 3; ++k)
-        if (dockControl(k).contains(int(uv.x * 1408), int(uv.y * 144)))
+    for (int k : stripKeys)
+        if (stripPixels.covers(dockControl(k), uv))
             return k;
     return -1;
 }

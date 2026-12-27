@@ -48,8 +48,8 @@ const lessons: Lesson[] = [
     title: "Place a tabletop",
     text: ({ spatial }) =>
       spatial
-        ? "Scan a flat surface in Spatial AR. Select at the steady ring. Once placed, adjust layers or the background without moving the model. Reset places it again. Exit AR returns to the preview."
-        : "Spatial AR needs a compatible browser and tracked surfaces. On supported devices you can place a miniature terrain model on a desk. This device can explore the preview.",
+        ? "Open Low tabletop and look down, or choose Place on surface and select the steady ring. Look up for controls. Select to open the headset menu. Hold Move or Size to adjust a panel, then release to save. Reset layout restores the panels. Reset places the study again."
+        : "Spatial AR needs a compatible browser with positional tracking. On supported devices you can look down at a miniature terrain model or place it on a desk. This device can explore the preview.",
     action: ["spatial", "Spatial AR"],
   },
   {

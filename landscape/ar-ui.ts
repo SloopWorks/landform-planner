@@ -17,6 +17,18 @@ const paths = {
 };
 export const icon = (id: keyof typeof paths) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[id]}"/></svg>`;
+function xrPanel(legend: boolean) {
+  return ` <section class="far-xr-panel" aria-label="${legend ? "Pinned legend" : "Spatial AR controls"}" ${legend ? "hidden" : ""}>
+ <div class="far-xr-bar">
+ <button data-panel="move" aria-label="Move panel" title="Drag or use arrow keys to move the panel">${icon("move")} Move</button>
+ <button data-panel="reset">Reset layout</button>
+ </div>
+ <div class="far-xr-content">${legend ? '<div id="far-xr-legend"></div>' : '<p role="status"></p><div id="far-xr-tools" hidden></div>'}</div>
+ <div class="far-row">${legend ? "<strong>Legend</strong>" : '<button data-act="reset">Reset</button><button data-act="end">Exit AR</button>'}
+ <button data-panel="size" aria-label="Size panel" title="Drag or use arrow keys to resize the panel">Size ${icon("size")}</button></div>
+ </section>`;
+}
+
 export function fieldDialog() {
   const root = document.createElement("dialog");
   root.className = "far";
@@ -125,21 +137,16 @@ export function fieldDialog() {
  <h3>Full scale</h3>
  <p>Set A and B in Flags first. Aim at the ground at A and select, then repeat at B. Clear a safe space and keep both markers in view.</p>
  <button data-act="field" class="far-primary">Align to flags</button>
- <p>Look up for controls or select to open the headset menu. Hold Move or Size to adjust a panel. Tabletop can hide your surroundings. Stay still, keep the boundary enabled and verify field alignment.</p>
+ <p>Look at a line or pin to highlight it. Select for details, or select clear space to open controls. In Legend, choose Pin legend to keep the key beside the model. Hold Move or Size to adjust a panel.</p>
+ <p>On a tabletop, pinch with both hands and twist or spread, or use two fingers outside the phone controls. Turn &amp; zoom also works with one input. Tabletop can hide your surroundings. Stay still, keep the boundary enabled and verify field alignment.</p>
  </div>
  </div>
  </div></section>
  <div id="far-immersive" hidden>
  <div class="far-xr-space">
- <section class="far-xr-panel" aria-label="Spatial AR controls">
- <div class="far-xr-bar">
- <button data-panel="move" aria-label="Move panel" title="Drag or use arrow keys to move the panel">${icon("move")} Move</button>
- <button data-panel="reset">Reset layout</button>
- </div>
- <div class="far-xr-content"><p role="status"></p><div id="far-xr-tools" hidden></div></div>
- <div class="far-row"><button data-act="reset">Reset</button><button data-act="end">Exit AR</button>
- <button data-panel="size" aria-label="Size panel" title="Drag or use arrow keys to resize the panel">Size ${icon("size")}</button></div>
- </section></div></div>`;
+ <div class="far-xr-touch"></div>
+ ${xrPanel(false)}
+ ${xrPanel(true)}</div></div>`;
   document.body.append(root);
   root.showModal();
   return root;

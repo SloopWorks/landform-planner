@@ -5,8 +5,10 @@ Open **Legend & sources** on the map or 3D terrain. Each active layer has a head
 Read a sample in the context of its heading. Blue can mean mapped water, simulated depth, or proposed fill. Swatches show the source colors. Opacity, overlapping surfaces, shadows and 3D lighting change what you see. To check an ambiguous color, hide the layers above it and use the probe or the source record. Missing measurements remain unknown. On transparent layers the map underneath shows through.
 
 - In the [Property atlas](property-atlas.md), compare the dates headed **Left** and **Right**. Each has its own scale. The pinned frame is on the left. A side disappears from the key when the divider hides it completely. Other enabled layers keep their own groups. The short preview in the atlas can omit classes.
-- In [Field AR](field-ar.md), open **Layers**. Choose one ground tint and any available line and point groups. In [Spatial AR](field-ar-xr.md), open **Legend** after placement and use **More** and **Previous**. The key updates when you change the visible groups.
-- On [native Quest](quest.md#read-the-tabletop-legend), open **Layers → Legend** on the first Layers page. Browse the current symbols without changing visibility. On a topic page, **Details** opens the individual layer key and source note.
+- In [Field AR](field-ar.md), open **Layers**. Choose one ground tint and any available line and point groups. In [Spatial AR](field-ar-xr.md), open **Legend** after placement, then choose **Pin legend**. Use **More** and **Previous**. The key updates when you change the visible groups.
+- On [native Quest](quest.md#read-the-tabletop-legend), use **Legend** on the strip to toggle the floating key or **Layers → Legend** to browse inside the menu. On a topic page, **Details** opens the individual layer key and source note.
+
+Both immersive clients let you move and resize the floating key independently. Pin it while comparing the colors with the map. The key steps aside when the menu opens. The pin choice and layout stay local.
 
 ## Color and value inventory
 

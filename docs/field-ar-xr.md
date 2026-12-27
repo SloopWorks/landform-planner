@@ -12,17 +12,27 @@ Both tabletops point north away from you at placement. The study's longest side 
 
 **Spatial AR → Align to flags** shows the design at actual scale on a compatible phone. Choose two known positions A and B at least 3 m apart horizontally. Confirm the physical bases and the map points refer to the same places. With the ring centered on the ground at A, tap to mark it in amber. Repeat at B for cyan. Aim with the center of the view, even when using a controller. Flags are visual references you identify manually. The app does not recognize markers automatically. Keep still while using the display. Check the result against another known position and reset whenever it drifts. Use field measurements for layout, staking and earthwork.
 
+## Turn the table and inspect a feature
+
+At either tabletop, close the controls and hold two index pinches or both controller triggers over the model. Turn the line between your hands and spread them apart or bring them together. The model turns and scales around its center. Release both hands before the next gesture. On phones, twist and pinch two fingers in the space outside the panels.
+
+For one-handed use, open **Turn & zoom** from the layer controls. Turn left or right in 15° steps, zoom in or out, or select **Reset view** to restore the starting angle and scale at the same location. Tabletop transforms are unavailable during full-scale flag alignment.
+
+Aim the center of the view at a visible line or point. The feature turns gold and its name and a reading appear in the status area. Select once to open its details. A path shows horizontal length, elevation range and relief for the displayed portion. A point shows elevation and its position relative to the grid origin. Use **More** for additional notes and source information when available. **Back to model** resumes inspection.
+
 ## Arrange the panels
 
-**In a headset**, look toward the horizon for status. After placement, press a trigger or use a pinch mapped to select by the browser to open the menu. Turn your head to highlight a button, then select to activate it. Select outside the menu to bring it back in front of you. Choose **Back to model** to close it.
+**In a headset**, look toward the horizon for status. After placement, aim at clear space and press a trigger or use a pinch mapped to select by the browser to open the menu. Turn your head to highlight a button, then select to activate it. Select outside the menu to bring it back in front of you. Choose **Back to model** to close it.
 
-Aim at **Move**, hold select and look toward the new position. Release to save. Hold **Size** and look right to make the panel wider, or down to make it taller. Look left or up to shrink it. The status and control panels have separate positions and dimensions. The legend shares the control panel.
+Aim at **Move**, hold select and look toward the new position. Release to save. Hold **Size** and look right to make the panel wider, or down to make it taller. Look left or up to shrink it. The status, expanded controls and floating legend have independent positions and dimensions.
 
-**On a phone**, drag **Move** or the **Size** corner on the combined panel. With a keyboard, focus either handle and use the arrow keys. Scroll inside to reach more choices. The panel starts near the top, or to the side on a short landscape screen. Choose **Layers** or **Layers & background** after placement. **More layers** cycles through groups. Changes also update the phone preview.
+**On a phone**, drag **Move** or the **Size** corner on either panel. With a keyboard, focus either handle and use the arrow keys. Scroll inside to reach more choices. Controls start near the top, or to the side on a short landscape screen. Choose **Layers** or **Layers & tabletop** after placement. **More layers** cycles through groups. Changes also update the phone preview.
 
-**Reset layout** restores the default panel sizes and positions without disturbing the study. The browser remembers adjustments locally for the current profile if storage is available. These preferences hold only offsets and dimensions. They are separate from the headset app's preferences and from project data.
+**Reset layout** restores default sizes and positions without disturbing the study. The browser remembers offsets, dimensions and the legend pin preference locally for the current profile if storage is available. Phone and headset geometry are separate. The native app and project data are independent of these [preferences](decisions/002-immersive-panel-layouts.md).
 
 **Legend** opens the [key for the current surface and visible features](layer-legends.md). Read four entries at a time with **Previous** and **More**. Choose **Layers** to change groups. The key follows the paths and pins that fit the session's geometry limits. Line and dot samples distinguish a path from a marker of the same color.
+
+Choose **Pin legend** to close the controls and keep the key beside the model. It starts on the right in a headset or near the bottom on a portrait phone. Move, resize or page through it independently. It hides while controls or details are open and returns with the model if there are visible symbols. Choose **Unpin** to put it away.
 
 **Tabletop backgrounds** work on displays with alpha-blended passthrough. **Black VR** and **Pine VR** cover your surroundings in a solid color. Stay stationary and keep the system boundary active. **Show room** restores the room without moving the model. This changes the backdrop in the same spatial session. Field placement always keeps passthrough visible. Tracking loss, suspension and reset restore the room.
 
@@ -46,4 +56,6 @@ LANDFORM_OFFLINE_BROWSER=1 node --test tests/ar-xr*.test.mjs tests/ar-guide.test
 node --test tests/browser/field-ar.test.mjs
 ```
 
-The browser tests supply synthetic session events, poses and room geometry to real WebGL shaders. They check both eye viewports, translucent and opaque terrain, menu aiming, background changes, layer toggles and passthrough recovery, reject mis-spaced flags and verify tracking loss, reset, headset guidance and cleanup. They also exercise independent adjustments, cancellation, phone rotation and saved layouts after reentry. Hardware checks remain necessary for passthrough, permissions, tracking drift and frame rate. On Android, try a known pair and deliberately miss B. On Quest, try the low table and a mapped desk. On both, move and resize controls, check targeting at their edges, interrupt tracking, exit and relaunch. Confirm **Reset layout** keeps the study in place.
+The browser tests supply synthetic session events, poses and room geometry to real WebGL shaders. They check both eye viewports, translucent and opaque terrain, menu aiming, background changes, layer toggles and passthrough recovery, reject mis-spaced flags and verify tracking loss, reset, headset guidance and cleanup. They also exercise two-hand and touch gestures, highlight and selection, independent adjustments, cancellation, phone rotation and saved layouts after reentry.
+
+Hardware checks remain necessary for passthrough, permissions, tracking drift and frame rate. On Android, try a known pair and deliberately miss B. On Quest, try the low table and a mapped desk. On both, turn while spreading, release in either order and verify no menu opens. Inspect a line, switch layers and compare both keys. Move and resize the floating legend, check targeting at its edges, interrupt tracking, exit and relaunch. Confirm **Reset layout** keeps the study in place.

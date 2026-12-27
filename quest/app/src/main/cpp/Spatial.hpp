@@ -113,7 +113,7 @@ struct Terrain {
     std::vector<TerrainVertex> vertices;
     std::vector<uint16_t> indices;
     V center;
-    float span = 1.f;
+    float span = 1.f, highest = 0;
     // Misses stay empty. A single missing corner breaks a cell and leaves a visible hole.
     void build(const std::vector<float>& heights, int cols, int rows, float width, float height) {
         if (cols < 2 || rows < 2 || cols > 253 || rows > 253 || !(width > 0 && height > 0) ||
@@ -144,8 +144,10 @@ struct Terrain {
                 for (int i : {n - cols - 1, n - 1, n, n - cols - 1, n, n - cols})
                     indices.push_back(uint16_t(i));
             }
-        if (!indices.empty())
+        if (!indices.empty()) {
             center = {width / 2, (minY + maxY) * .5f, height / 2};
+            highest = maxY;
+        }
     }
 
     // Test precisely the triangles we draw, so a controller edit stays on the displayed DEM.
@@ -210,9 +212,9 @@ struct HudPixels {
         return expanded.contains(int(uv.x * w), int(uv.y * h));
     }
 };
-inline constexpr HudPixels panelPixels{1152, 804}, stripPixels{1536, 144};
-// Shared ids allow the two surfaces to use the same held-selection logic.
-enum LayoutControl { MovePanel = 31, SizePanel, ResetLayout };
+inline constexpr HudPixels panelPixels{1152, 804}, stripPixels{1716, 144}, legendPixels{800, 404};
+// Shared handles let all three surfaces use the same drag logic.
+enum LayoutControl { MovePanel = 31, SizePanel, ResetLayout, ToggleLegend };
 inline Rect control(int key) {
     if (key >= 10 && key < 16)
         return {32 + (key - 10) * 183, 140, 173, 80};
@@ -228,10 +230,12 @@ inline Rect control(int key) {
         return {950, 699, 170, 82};
     if (key == ResetLayout)
         return {700, 699, 232, 82};
+    if (key == ToggleLegend)
+        return {224, 699, 456, 82};
     return {};
 }
 inline int buttonAt(V uv) {
-    for (int k = 10; k <= ResetLayout; ++k)
+    for (int k = 10; k <= ToggleLegend; ++k)
         if (panelPixels.covers(control(k), uv))
             return k;
     return -1;
@@ -245,15 +249,37 @@ inline Rect dockControl(int key) {
         return {1080, 14, 112, 116};
     if (key == MovePanel)
         return {172, 14, 150, 116};
+    if (key == ToggleLegend)
+        return {1372, 14, 166, 116};
     if (key == SizePanel)
-        return {1372, 14, 150, 116};
+        return {1552, 14, 150, 116};
     return {};
 }
-inline constexpr std::array<int, 5> stripKeys{0, 1, 2, MovePanel, SizePanel};
+inline constexpr std::array<int, 6> stripKeys{0, 1, 2, MovePanel, SizePanel, ToggleLegend};
 inline int dockAt(V uv) {
     for (int k : stripKeys)
         if (stripPixels.covers(dockControl(k), uv))
             return k;
     return -1;
+}
+inline constexpr std::array<int, 5> legendKeys{MovePanel, 26, 27, ToggleLegend, SizePanel};
+inline Rect legendControl(int key) {
+    switch (key) {
+    case MovePanel: return {16, 14, 144, 82};
+    case 26: return {174, 14, 92, 82};
+    case 27: return {280, 14, 92, 82};
+    case ToggleLegend: return {386, 14, 240, 82};
+    case SizePanel: return {640, 14, 144, 82};
+    default: return {};
+    }
+}
+inline int legendAt(V uv) {
+    for (int k : legendKeys)
+        if (legendPixels.covers(legendControl(k), uv))
+            return k;
+    return -1;
+}
+inline bool legendEnabled(int key, bool paged) {
+    return key == ToggleLegend || key == MovePanel || key == SizePanel || (paged && (key == 26 || key == 27));
 }
 } // namespace land

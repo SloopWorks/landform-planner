@@ -441,7 +441,7 @@ static void handInput() {
     in.pointers[RightTouch] = {toward(onPanel(q, 10))};
     w.step(in, .014f);
     assert(w.hud["hover"] == 11 && w.hud["hands"] == true);
-    assert((w.dynamic.front().end - onPanel(q, 11)).length() < .0001f);
+    assert((w.pointers.front().end - onPanel(q, 11)).length() < .0001f);
     // An unavailable record must not steal aim from the other hand.
     in.pointers[LeftHand] = {toward(onPanel(q, 24))};
     in.pointers[RightHand] = {toward(onPanel(q, 11))};
@@ -472,7 +472,7 @@ static void handInput() {
     in.pointers[LeftHand] = {miss, true};
     w.step(in, .014f);
     assert(w.hud["tab"] == Ask && w.hud["hover"] == -1 && !w.handControlPressed);
-    assert(std::abs(w.dynamic.front().end.z - q.center.z) < .0001f);
+    assert(std::abs(w.pointers.front().end.z - q.center.z) < .0001f);
     button(w, 12);
     button(w, 20);
     auto strip = w.display();
@@ -527,8 +527,60 @@ static void headControl() {
     assert(w.hud["headAim"] == true);
     sampleHand({.ring = true});
     assert(w.hud.contains("hint"));
+    // After closing head aim, looking at the table cannot turn a missed
+    // hand pinch into a map inspection.
+    for (bool pressed : {true, false}) {
+        auto miss = pointing(RightHand, home().head + V{2, 0, 0}, pressed, pressed);
+        miss.forward = (w.placement.anchor - miss.head).unit();
+        w.step(miss, .014f);
+        assert(w.hud.contains("hint") && w.outbox.empty());
+    }
     menu(w);
     assert(w.hud["headAim"] == false);
+}
+static void turning() {
+    HandZoom gesture;
+    Inputs in = home();
+    auto& left = in.pointers[LeftHand];
+    auto& right = in.pointers[RightHand];
+    left.ray = right.ray = Ray{in.head, in.forward};
+    left.held = right.held = true;
+    float scale = .05f, yaw = .7f;
+    auto step = [&] { return gesture.update(in, true, .014f, 20.f, scale, yaw); };
+    auto pose = [&](float degrees, float distance, float lift) {
+        left.grip = V{.2f, 1.15f, -.5f};
+        right.grip = *left.grip + V{distance, lift, 0}.spin(degrees * pi / 180.f);
+    };
+    // A half-degree wobble and unequal hand heights leave the map steady.
+    pose(179, .3f, 0);
+    assert(step());
+    pose(179.5f, .3f, .1f);
+    for (int i = 0; i < 40; ++i)
+        assert(step());
+    assert(yaw == .7f && std::abs(scale - .05f) < .00001f);
+    // Crossing the angle seam moves by two degrees, never a whole turn.
+    pose(-179, .3f, -.1f);
+    assert(step());
+    assert(yaw > .7f && yaw < .7f + 2 * pi / 180.f);
+    for (int i = 0; i < 40; ++i)
+        assert(step());
+    assert(std::abs(yaw - .7f - 2 * pi / 180.f) < .0001f);
+    pose(170, .3f, 0);
+    for (int i = 0; i < 40; ++i)
+        assert(step());
+    assert(std::abs(yaw - .7f + 9 * pi / 180.f) < .0001f);
+    // With one hand above the other the bearing is ambiguous. Reappearing
+    // fingertips or returning to a wide grip must not restart the gesture.
+    const float lastYaw = yaw, lastScale = scale;
+    pose(0, .02f, .35f);
+    assert(!step() && gesture.untilRelease());
+    left.grip.reset();
+    right.grip.reset();
+    assert(!step() && gesture.untilRelease());
+    pose(90, .6f, 0);
+    assert(!step() && yaw == lastYaw && scale == lastScale);
+    left = right = {};
+    assert(!step() && !gesture.untilRelease());
 }
 static void twoHands() {
     World w(true, true);
@@ -537,7 +589,7 @@ static void twoHands() {
     w.step(home(), .014f);
     auto start = w.placement;
     HandGestures hands[2];
-    auto frame = [&](float span, bool left, bool right, bool loseLeft = false) {
+    auto frame = [&](float span, bool left, bool right, bool loseLeft = false, float angle = 0) {
         auto in = home();
         for (int i : {0, 1}) {
             auto side = i ? RightHand : LeftHand;
@@ -545,7 +597,7 @@ static void twoHands() {
                 hands[i].cancel();
                 continue;
             }
-            V tip = in.head + V{(i ? 1 : -1) * span / 2, -.30f, -.45f};
+            V tip = in.head + V{0, -.30f, -.45f} + V{(i ? 1 : -1) * span / 2, 0, 0}.spin(angle);
             in.pointers[side].ray = Ray{tip, (start.anchor - tip).unit()};
             hands[i].sample(in, side, {.index = i ? right : left}, .014f, tip);
         }
@@ -554,7 +606,7 @@ static void twoHands() {
     frame(.3f, false, false);
     // Distinct hand origins cast two visible rays before either pinch.
     int rays = 0;
-    for (auto& line : w.dynamic)
+    for (auto& line : w.pointers)
         if ((line.end - line.start).length() > .5f && std::abs(line.start.z + .45f) < .001f)
             rays++;
     assert(rays == 2);
@@ -563,25 +615,32 @@ static void twoHands() {
     frame(.3f, true, true);
     assert(w.zooming() && w.placement.scale == start.scale);
     for (int i = 0; i < 30; ++i)
-        frame(.6f, true, true);
+        frame(.6f, true, true, false, pi / 4);
     assert(std::abs(w.placement.scale / start.scale - 2) < .001f);
+    // The right side of the model follows the right pinch toward the wearer.
+    V east = w.placement.world(start.origin + V{1, 0, 0}) - start.anchor;
+    assert((east.unit() - V{1, 0, 1}.unit()).length() < .001f);
     assert(w.hud["hint"].get<string>().find("200%") != string::npos);
     assert((w.placement.anchor - start.anchor).length() < .0001f);
     for (int i = 0; i < 30; ++i)
-        frame(.15f, true, true);
+        frame(.15f, true, true, false, -pi / 3);
     assert(std::abs(w.placement.scale / start.scale - .5f) < .001f);
+    assert(std::abs(w.placement.yaw + pi / 3) < .001f);
+    float lastYaw = w.placement.yaw;
     float last = w.placement.scale;
     frame(.5f, true, false);
     frame(.5f, true, true);
-    assert(w.placement.scale == last && !w.zooming());
+    assert(w.placement.scale == last && w.placement.yaw == lastYaw && !w.zooming());
     frame(.2f, false, false);
     frame(.2f, true, true);
-    frame(.3f, true, true);
-    assert(w.placement.scale > last);
+    frame(.3f, true, true, false, .4f);
+    assert(w.placement.scale > last && w.placement.yaw > lastYaw);
+    lastYaw = w.placement.yaw;
     last = w.placement.scale;
     frame(.4f, true, true, true);
     frame(.5f, true, true);
     assert(!w.zooming() && w.placement.scale == last && w.outbox.empty());
+    assert(w.placement.yaw == lastYaw);
     frame(.3f, false, false);
     menu(w);
     assert(w.hud["tab"] == View); // No stray inspection from either first pinch.
@@ -592,7 +651,6 @@ static void twoHands() {
     menu(w);
     frame(.3f, true, false);
     frame(.3f, false, false);
-    menu(w);
     assert(w.hud["tab"] == Details);
 }
 static void navigation() {
@@ -671,7 +729,6 @@ static void navigation() {
     dock(w, 1);
     assert(w.placement.transform().m != prior);
     aim(w, w.placement.anchor);
-    dock(w, 0);
     assert(w.hud["tab"] == Details && w.hud["story"].get<string>().find("101 ft") != string::npos);
     button(w, 12);
     button(w, 21);
@@ -701,6 +758,109 @@ static Json visibleKey(World& w) {
     return rows;
 }
 
+static V onLegend(const World& w, int key) {
+    auto box = legendControl(key);
+    auto q = w.legendDisplay();
+    return q.center + q.right * ((box.x + box.w * .5f) / legendPixels.w - .5f) +
+           q.top * (.5f - (box.y + box.h * .5f) / legendPixels.h);
+}
+static void pinnedLegend() {
+    auto state = session();
+    state["pins"][0]["color"] = "#a6caff";
+    state["pins"][1]["color"] = "#559977";
+    state["pins"][1]["points"].push_back({7, 5, 101});
+    World w(true, true);
+    w.load(sample());
+    w.snapshot(state);
+    w.step(home(), .01f);
+    assert(!w.showLegend());
+    const auto map = w.placement.transform().m;
+    menu(w);
+    button(w, 11);
+    button(w, 14);
+    auto rows = w.hud["legend"];
+    button(w, ToggleLegend);
+    assert(w.showLegend() && w.legendHud["legend"] == rows && w.legendHud["total"] == 2);
+    assert(w.legendDisplay().center.y > w.display().center.y);
+    // A second hand can aim at a swatch while the active hand rests over
+    // the land, then either hand can take over by pointing at a control.
+    auto hands = pointing(LeftHand, w.placement.anchor, false, false);
+    w.step(hands, .014f);
+    const V swatches = w.legendDisplay().center;
+    hands.pointers[RightHand] = pointing(RightHand, swatches, false, false).pointers[RightHand];
+    w.step(hands, .014f);
+    assert((w.pointers.front().end - swatches).length() < .0001f && w.legendHud["hover"] == -1);
+    hands.pointers[LeftHand] = pointing(LeftHand, onLegend(w, 26), false, false).pointers[LeftHand];
+    w.step(hands, .014f);
+    assert(w.legendHud["hover"] == 26 && w.legendHud["page"] == 0);
+    hands.pointers[RightHand] = pointing(RightHand, onLegend(w, 27), true, true).pointers[RightHand];
+    w.step(hands, .014f);
+    assert(w.legendHud["hover"] == 27);
+    w.step(home(), .014f);
+    assert(w.legendHud["page"] == 1 && w.hud.contains("hint"));
+    aim(w, onLegend(w, 26));
+    assert(w.legendHud["page"] == 0);
+    auto adjust = [&](Source source, int button, V delta) {
+        const V start = onLegend(w, button);
+        w.step(pointing(source, start, true, true), .014f);
+        assert(w.legendHud["hover"] == button);
+        w.step(pointing(source, start + delta, false, true), .014f);
+        w.step(pointing(source, start + delta, false, false), .014f);
+    };
+    adjust(LeftHand, MovePanel, {-.85f, 0, 0});
+    adjust(RightTouch, SizePanel, {.16f, -.06f, 0});
+    assert(w.layout().legend.x < 0 && w.layout().legend.width > 1 && w.layout().legend.height > 1);
+    assert(w.layout().strip == PanelShape{} && w.layout().panel == PanelShape{});
+    assert(w.outbox.empty() && w.placement.transform().m == map);
+
+    // Another hand reaching toward a panel during a map turn must not
+    // activate it, toggle its visibility or dispatch the pending inspection.
+    auto start = pointing(LeftHand, w.placement.anchor, true, true);
+    w.step(start, .014f);
+    start.pointers[LeftHand].click = false;
+    start.pointers[RightHand] = pointing(RightHand, onLegend(w, ToggleLegend), true, true).pointers[RightHand];
+    w.step(start, .014f);
+    assert(w.zooming() && w.showLegend());
+    w.step(home(), .014f);
+    assert(w.showLegend() && w.hud.contains("hint"));
+    auto saved = w.layout();
+    auto old = saved.values();
+    std::fill(old.begin() + 8, old.end(), NAN);
+    assert(PanelLayout::restore(old) == PanelLayout{});
+    World restored(true, true);
+    restored.restoreLayout(PanelLayout::restore(saved.values()));
+    restored.load(sample());
+    restored.snapshot(state);
+    restored.step(home(), .014f);
+    assert(restored.showLegend() && restored.layout() == saved && restored.legendHud["legend"] == rows);
+    aim(restored, onLegend(restored, 27));
+    state["pins"] = state["people"] = Json::array();
+    restored.snapshot(state);
+    restored.step(home(), .014f);
+    assert(restored.legendHud["page"] == 0 && restored.legendHud["legend"].size() == 1);
+    // After a room update removes the second page, the disabled arrow must
+    // yield to the other hand hovering over an available control.
+    auto single = pointing(LeftHand, onLegend(restored, 27), false, false);
+    restored.step(single, .014f);
+    assert(restored.legendHud["hover"] == -1);
+    single.pointers[RightHand] =
+        pointing(RightHand, onLegend(restored, SizePanel), false, false).pointers[RightHand];
+    restored.step(single, .014f);
+    assert(restored.legendHud["hover"] == SizePanel);
+    aim(restored, restored.placement.anchor);
+    assert(!restored.showLegend() && restored.hud["tab"] == Details);
+    button(restored, ResetLayout);
+    button(restored, 30);
+    assert(restored.showLegend() && restored.layout().legend == PanelLayout{}.legend);
+    aim(restored, onLegend(restored, ToggleLegend));
+    assert(!restored.showLegend());
+    dock(restored, ToggleLegend);
+    assert(restored.showLegend());
+    state["sceneVersion"] = 2;
+    restored.snapshot(state);
+    restored.step(home(), .014f);
+    assert(!restored.showLegend() && restored.legendHud.empty());
+}
 static void activeKeys() {
     auto scene = sample();
     auto& layers = scene["layers"];
@@ -924,8 +1084,10 @@ int main(int argc, char** argv) {
     panelCapture();
     handInput();
     headControl();
+    turning();
     twoHands();
     navigation();
+    pinnedLegend();
     activeKeys();
     legends();
     demo(argv[1]);

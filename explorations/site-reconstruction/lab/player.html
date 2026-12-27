@@ -149,6 +149,7 @@
       distance,
       session,
       anchor,
+      tableGrip,
       space;
     const pointers = new Map();
     function note(message) {
@@ -345,7 +346,11 @@
         (walking
           ? "Drag to look around. Step between camera positions."
           : "Drag to orbit. Pinch or scroll to zoom.") +
-        ($("vr").hidden ? "" : walking ? " In VR, select to advance." : " In VR, look down and select to turn.");
+        ($("vr").hidden
+          ? ""
+          : walking
+            ? " In VR, select to advance."
+            : " In VR, look down. Hold both triggers or pinch with both hands to turn and zoom. Select once to turn a step.");
     }
     function mode(first) {
       walking = first;
@@ -407,6 +412,77 @@
         render();
       }
     };
+    // This viewer is a standalone file. A grip is relative to the two
+    // positions at pickup, keeping the miniature centered as the viewer moves.
+    function tabletopInput(xr, base) {
+      const held = new Set();
+      const consumed = new WeakSet();
+      let initial,
+        zoom = 1;
+      function cancel() {
+        for (const source of held) consumed.add(source);
+        held.clear();
+        initial = null;
+      }
+      xr.addEventListener("selectstart", ({ inputSource: source }) => {
+        if (!source || (!source.hand && !source.gripSpace && source.targetRayMode !== "tracked-pointer"))
+          return;
+        if (held.has(source)) return;
+        consumed.delete(source);
+        held.add(source);
+        if (held.size === 2) {
+          for (const other of held) consumed.add(other);
+        }
+        if (held.size > 2 || !anchor || xr.visibilityState !== "visible") cancel();
+      });
+      xr.addEventListener("selectend", ({ inputSource }) => {
+        if (held.delete(inputSource)) cancel();
+      });
+      xr.addEventListener("inputsourceschange", ({ removed }) => {
+        if (removed.some((source) => held.has(source))) cancel();
+      });
+      xr.addEventListener("select", ({ inputSource }) => {
+        // Keep a finished pair consumed through either select/selectend order.
+        // Only a fresh selectstart may rearm either source.
+        if (anchor && xr.visibilityState === "visible" && !consumed.has(inputSource) && held.size < 2)
+          yaw += Math.PI / 8;
+      });
+
+      function horizontal(frame, source) {
+        const joint = source.hand?.get("index-finger-tip");
+        const grip = source.gripSpace ?? source.targetRaySpace;
+        const pose =
+          joint && frame.getJointPose ? frame.getJointPose(joint, base) : grip && frame.getPose(grip, base);
+        if (!pose || pose.emulatedPosition) return;
+        const m = pose.transform.matrix;
+        if (Number.isFinite(m[12]) && Number.isFinite(m[14])) return [m[12], m[14]];
+      }
+      function update(frame) {
+        if (held.size !== 2) return zoom;
+        const [left, right] = held;
+        const a = horizontal(frame, left),
+          b = horizontal(frame, right);
+        if (!a || !b) {
+          cancel();
+          return zoom;
+        }
+        const dx = b[0] - a[0],
+          dz = b[1] - a[1];
+        const length = Math.hypot(dx, dz);
+        if (length < 0.065 || !Number.isFinite(length)) {
+          cancel();
+          return zoom;
+        }
+        const bearing = Math.atan2(dz, dx);
+        initial ??= { length, bearing, yaw, zoom };
+        zoom = Math.min(3, Math.max(0.5, (initial.zoom * length) / initial.length));
+        // The model matrix maps +X to (cos(turn), -sin(turn)) in XZ.
+        yaw = initial.yaw - (bearing - initial.bearing);
+        return zoom;
+      }
+      return { cancel, update };
+    }
+
     function xrFrame(time, frame) {
       if (frame.session !== session) return;
       session.requestAnimationFrame(xrFrame);
@@ -415,6 +491,7 @@
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       const pose = frame.getViewerPose(space);
       if (!pose || session.visibilityState !== "visible") {
+        tableGrip?.cancel();
         anchor = null;
         return;
       }
@@ -422,7 +499,7 @@
         const m = pose.transform.matrix;
         anchor = { eye: [m[12], m[13], m[14]], heading: Math.atan2(-m[8], m[10]) };
       }
-      const k = walking ? 1 : 1.15 / data.span,
+      const k = walking ? 1 : (1.15 * tableGrip.update(frame)) / data.span,
         turn = yaw - anchor.heading;
       const c = k * Math.cos(turn),
         s = k * Math.sin(turn);
@@ -448,31 +525,37 @@
     }
     $("vr").onclick = async () => {
       try {
-        session = await navigator.xr.requestSession("immersive-vr");
+        session = await navigator.xr.requestSession("immersive-vr", {
+          optionalFeatures: walking ? [] : ["hand-tracking"],
+        });
         session.addEventListener(
           "end",
           () => {
-            session = anchor = null;
+            session = anchor = tableGrip = null;
             render();
           },
           { once: true },
         );
         await gl.makeXRCompatible();
         space = await session.requestReferenceSpace("local");
-        space.addEventListener("reset", () => {
+        const recenter = () => {
+          tableGrip?.cancel();
           anchor = null;
-        });
+        };
+        space.addEventListener("reset", recenter);
+        session.addEventListener("visibilitychange", recenter);
         session.updateRenderState({
           baseLayer: new XRWebGLLayer(session, gl),
           depthNear: 0.03,
           depthFar: Math.max(25, data.span * 10),
         });
-        session.addEventListener("select", () => {
-          if (walking) {
+        if (walking) {
+          session.addEventListener("select", () => {
+            if (!anchor || session.visibilityState !== "visible") return;
             hop(1);
             anchor = null;
-          } else yaw += Math.PI / 8;
-        });
+          });
+        } else tableGrip = tabletopInput(session, space);
         session.requestAnimationFrame(xrFrame);
       } catch {
         await session?.end();

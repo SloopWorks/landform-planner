@@ -442,9 +442,15 @@ dialog.far {
   align-self: center;
   margin-top: 0;
 }
-#far-layers .lk-title:empty { display: none; }
-#far-layers .lk-items { margin-top: 7px; }
-#far-layers label > div { min-width: 0; }
+#far-layers .lk-title:empty {
+  display: none;
+}
+#far-layers .lk-items {
+  margin-top: 7px;
+}
+#far-layers label > div {
+  min-width: 0;
+}
 #far-key {
   max-height: 31dvh;
   overflow: auto;
@@ -492,6 +498,14 @@ dialog.far {
   position: absolute;
   inset: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) var(--edge)
     max(10px, env(safe-area-inset-left));
+}
+.far-xr-touch {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+}
+.far-xr-panel:has(#far-xr-legend) {
+  max-height: min(100%, max(210px, 40dvh));
 }
 .far-xr-panel {
   container-type: inline-size;
@@ -789,17 +803,26 @@ dialog.far {
   }
 }
 
-#far-xr-tools {
+:is(#far-xr-tools, #far-xr-legend) {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
   margin-top: 8px;
 }
-#far-xr-tools button {
+:is(#far-xr-tools, #far-xr-legend) button {
   grid-column: 1 / -1;
   border: 1px solid #ffffff55;
   white-space: normal;
   padding: 5px;
+}
+#far-xr-legend button {
+  grid-column: auto;
+}
+#far-xr-legend [data-command="pin"] {
+  grid-column: 1 / -1;
+}
+#far-xr-legend:has([data-command="prior-key"]) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 #far-xr-tools button[aria-pressed="true"] {
   color: var(--ink);

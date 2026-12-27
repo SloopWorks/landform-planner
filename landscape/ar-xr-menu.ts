@@ -1,4 +1,5 @@
-import type { legendRows } from "./ar-legend.ts";
+import { panelLines, type legendRows } from "./ar-legend.ts";
+import type { PickResult } from "./ar-xr-pick.ts";
 import type { ARLayer } from "./ar-contract.ts";
 import type { HeadsetPanel } from "./ar-xr-panels.ts";
 
@@ -13,6 +14,14 @@ export interface XRButton {
   sample?: ReturnType<typeof legendRows>[number];
 }
 
+function systemButtons(): XRButton[] {
+  return [
+    { id: "close", label: "Back to model" },
+    { id: "reset", label: "Place again" },
+    { id: "exit", label: "Exit AR" },
+  ];
+}
+
 export function xrMenu(
   layers: ARLayer[],
   shown: Set<string>,
@@ -20,13 +29,11 @@ export function xrMenu(
   page: number,
   legend: ReturnType<typeof legendRows> = [],
   legendPage = -1,
+  options?: { tabletop: boolean; turning: boolean; pinned: boolean },
 ) {
-  const rows: XRButton[] = [];
+  const rows = systemButtons();
   const pages = Math.max(1, Math.ceil(layers.length / 4));
   rows.push(
-    { id: "close", label: "Back to model" },
-    { id: "reset", label: "Place again" },
-    { id: "exit", label: "Exit AR" },
     ...(backdrop
       ? backdrops.map((label) => ({
           id: label,
@@ -36,30 +43,69 @@ export function xrMenu(
       : []),
   );
   const nav: XRButton[] = [];
-  const total = Math.ceil(legend.length / 4);
-  if (legendPage >= 0 && total) {
-    const start = legendPage * 4;
-    const controls: XRButton[] = legend.slice(start, start + 4).map((sample) => ({
-      id: "",
-      label: sample.label,
-      sample,
-    }));
-    nav.push({ id: "layers", label: "Layers" });
-    if (total > 1)
-      nav.push(
-        { id: "prior-key", label: "Previous" },
-        { id: "next-key", label: "More · " + (legendPage + 1) + " / " + total },
-      );
-    return menuPage(rows, controls, nav);
+  if (options?.tabletop && options.turning) {
+    return menuPage(
+      rows,
+      [
+        { id: "turn-left", label: "Turn left · 15°" },
+        { id: "turn-right", label: "Turn right · 15°" },
+        { id: "zoom-in", label: "Zoom in" },
+        { id: "zoom-out", label: "Zoom out" },
+      ],
+      [
+        { id: "layers", label: "Layers" },
+        { id: "fit-table", label: "Reset view" },
+      ],
+    );
   }
+  if (legendPage >= 0 && legend.length) return legendMenu(legend, legendPage, options?.pinned, rows);
   const controls: XRButton[] = layers.slice(page * 4, (page + 1) * 4).map((layer) => ({
     id: "layer-" + layer.id,
     label: layer.title,
     pressed: shown.has(layer.id),
   }));
-  if (total) nav.push({ id: "legend", label: "Legend" });
+  if (options?.tabletop) nav.push({ id: "turn", label: "Turn & zoom" });
+  if (legend.length) nav.push({ id: "legend", label: "Legend" });
   if (pages > 1) nav.push({ id: "next", label: "More layers · " + (page + 1) + " / " + pages });
   return menuPage(rows, controls, nav);
+}
+
+export function legendMenu(
+  legend: ReturnType<typeof legendRows>,
+  page: number,
+  pinned = true,
+  rows: XRButton[] = [],
+) {
+  const total = Math.ceil(legend.length / 4);
+  const controls = legend.slice(page * 4, page * 4 + 4).map((sample) => ({
+    id: "",
+    label: sample.label,
+    sample,
+  }));
+  const nav: XRButton[] = [];
+  if (rows.length) nav.push({ id: "layers", label: "Layers" });
+  nav.push({ id: "pin", label: pinned ? "Unpin" : "Pin legend" });
+  if (total > 1)
+    nav.push(
+      { id: "prior-key", label: "Previous" },
+      { id: "next-key", label: "More · " + (page + 1) + " / " + total },
+    );
+  return menuPage(rows, controls, nav);
+}
+
+export function detailPages(feature: PickResult, source?: string) {
+  const lines = [feature.summary, ...feature.details, source ?? ""].flatMap(panelLines);
+  const total = Math.ceil(lines.length / 4);
+  return Array.from({ length: total }, (_, page) => {
+    const controls = lines.slice(page * 4, page * 4 + 4).map((label, i) => ({
+      id: "",
+      label,
+      sample: { title: i ? label : feature.title, label },
+    }));
+    const nav: XRButton[] = [{ id: "layers", label: "Layers" }];
+    if (total > 1) nav.push({ id: "more-detail", label: "More · " + (page + 1) + " / " + total });
+    return menuPage(systemButtons(), controls, nav);
+  });
 }
 
 export type Menu = ReturnType<typeof xrMenu>;

@@ -11,6 +11,26 @@ export const clamp = (n: number, a: number, b: number) => Math.max(a, Math.min(b
 export const wrap = (a: number) => ((a % 360) + 360) % 360;
 export const delta = (a: number) => wrap(a + 180) - 180;
 export const distance = (a: ARPoint, b: ARPoint) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+// WebXR can stop partway through a path at its stroke limit. Count the
+// same valid pairs as the renderer, in survey feet, without bridging gaps.
+export function lineMeasurements(points: readonly ARPoint[], limit = Infinity) {
+  let length = 0,
+    low = Infinity,
+    high = -Infinity,
+    segments = 0;
+  for (let i = 1; i < points.length && segments < limit; ++i) {
+    const a = points[i - 1],
+      b = points[i];
+    if (!a.every(Number.isFinite) || !b.every(Number.isFinite)) continue;
+    length += distance(a, b);
+    low = Math.min(low, a[2], b[2]);
+    high = Math.max(high, a[2], b[2]);
+    segments++;
+  }
+  return segments ? { length, low, high, relief: high - low } : undefined;
+}
+
 export const bearing = (a: ARPoint, b: ARPoint) => wrap(Math.atan2(b[0] - a[0], a[1] - b[1]) / rad);
 export const raise = (p: ARPoint, ft: number): ARPoint => [p[0], p[1], p[2] + ft];
 export const look = (p: ARPoint, t: ARPoint) => ({

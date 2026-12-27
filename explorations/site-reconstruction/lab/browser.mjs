@@ -117,8 +117,27 @@ try {
     });
     class TestSession extends EventTarget {
       visibilityState = "visible";
+      constructor(options) {
+        super();
+        this.optionalFeatures = options.optionalFeatures;
+      }
       async requestReferenceSpace() {
-        return new EventTarget();
+        return (this.space = new EventTarget());
+      }
+      input(type, inputSource) {
+        this.dispatchEvent(Object.assign(new Event(type), { inputSource }));
+      }
+      // Read the model in the last eye's actual clip matrix. This fixture
+      // has unit focal lengths, no head rotation and only an eye X offset.
+      model() {
+        const gl = this.renderState.baseLayer.gl;
+        const program = gl.getParameter(gl.CURRENT_PROGRAM);
+        const m = gl.getUniform(program, gl.getUniformLocation(program, "clip"));
+        return {
+          scale: m[5],
+          turn: Math.atan2(m[8], m[0]),
+          center: [m[12], m[13], m[15]],
+        };
       }
       updateRenderState(s) {
         this.renderState = s;
@@ -131,7 +150,18 @@ try {
       }
       tick(tracked = true) {
         const pose = { transform: { matrix: eye }, views: eyes };
-        this.fn(1, { session: this, getViewerPose: () => (tracked ? pose : null) });
+        const locate = (grip) => {
+          if (!grip.position) return null;
+          const matrix = eye.slice();
+          matrix.set(grip.position, 12);
+          return { transform: { matrix }, emulatedPosition: grip.emulated };
+        };
+        this.fn(1, {
+          session: this,
+          getViewerPose: () => (tracked ? pose : null),
+          getPose: locate,
+          getJointPose: locate,
+        });
         const gl = this.renderState.baseLayer.gl;
         return eyes.map(({ i }) => {
           const rgba = new Uint8Array(144 * 144 * 4);
@@ -143,7 +173,7 @@ try {
     Object.defineProperty(navigator, "xr", {
       value: {
         isSessionSupported: async () => true,
-        requestSession: async () => (window.sim = new TestSession()),
+        requestSession: async (_, options) => (window.sim = new TestSession(options)),
       },
     });
     WebGL2RenderingContext.prototype.makeXRCompatible = async () => {};
@@ -172,21 +202,94 @@ try {
     await page.locator("#" + mode).click();
     await page.locator("#vr").click();
     await page.waitForFunction(() => window.sim?.fn);
-    const pixels = await page.evaluate(() => {
+    const pixels = await page.evaluate((mode) => {
       const s = window.sim;
       const result = [s.tick()];
-      const gl = s.renderState.baseLayer.gl;
-      const program = gl.getParameter(gl.CURRENT_PROGRAM);
-      const clip = gl.getUniform(program, gl.getUniformLocation(program, "clip"));
+      const initial = s.model();
       result.push(s.tick(false));
-      s.dispatchEvent(new Event("select"));
       result.push(s.tick());
+      const sample = () => {
+        s.tick();
+        return s.model();
+      };
+      const left = { position: [-0.2, 0, -0.5] };
+      const right = { position: [0.2, 0, -0.5] };
+      const controllers = [left, right].map((gripSpace) => ({ gripSpace }));
+      const hands = [left, right].map((tip) => ({
+        hand: new Map([["index-finger-tip", tip]]),
+      }));
+      function begin(pair) {
+        for (const source of pair) s.input("selectstart", source);
+        s.tick();
+      }
+      function end([a, b]) {
+        s.tick();
+        // Exercise both release orders. Neither source should turn a step.
+        s.input("select", a);
+        s.input("selectend", a);
+        s.input("selectend", b);
+        s.input("select", b);
+        return sample();
+      }
+      const checks = { result, initial, optionalFeatures: s.optionalFeatures };
+      begin(controllers);
+      right.position = [-0.2, 0.6, 0.3]; // +90° in XZ and double the distance. Ignore lift.
+      checks.spread = sample();
+      if (mode === "table") {
+        checks.released = end(controllers);
+        begin(hands);
+        right.position = [0.2, 0, -0.5]; // Return by pinching with tracked fingertips.
+        checks.pinch = end(hands);
+        for (const loss of ["joint", "head", "reset", "removed"]) {
+          begin(hands);
+          if (loss === "joint") {
+            right.position = null;
+            s.tick();
+          } else if (loss === "head") s.tick(false);
+          else if (loss === "reset") s.space.dispatchEvent(new Event("reset"));
+          else
+            s.dispatchEvent(
+              Object.assign(new Event("inputsourceschange"), {
+                removed: [hands[0]],
+              }),
+            );
+          right.position = [-0.2, 0, 0.3];
+          checks[loss] = end(hands);
+          right.position = [0.2, 0, -0.5];
+        }
+      }
+      const before = document.querySelector("#station").textContent;
+      const [source] = controllers;
+      s.input("selectstart", source);
+      s.input("select", source);
+      s.input("selectend", source);
+      checks.single = sample();
+      checks.advanced = document.querySelector("#station").textContent !== before;
       s.end();
-      return { result, height: clip[13], depth: clip[15] };
-    });
+      return checks;
+    }, mode);
+    const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-5, a + " != " + b);
+    const { initial, spread, single } = pixels;
     if (mode === "table") {
-      assert.ok(Math.abs(pixels.height + 0.9) < 1e-5);
-      assert.ok(Math.abs(pixels.depth - 1.2) < 1e-5);
+      assert.ok(pixels.optionalFeatures.includes("hand-tracking"));
+      close(initial.center[1], -0.9);
+      close(initial.center[2], 1.2);
+      close(spread.scale, 2 * initial.scale);
+      close(spread.turn, initial.turn - Math.PI / 2);
+      assert.deepEqual(spread.center, initial.center);
+      assert.deepEqual(pixels.released, spread);
+      for (const key of ["pinch", "joint", "head", "reset", "removed"]) {
+        close(pixels[key].scale, initial.scale);
+        close(pixels[key].turn, initial.turn);
+        assert.deepEqual(pixels[key].center, initial.center);
+      }
+      close(single.turn, initial.turn + Math.PI / 8);
+      assert.equal(pixels.advanced, false);
+    } else {
+      assert.deepEqual(spread, initial);
+      assert.equal(pixels.advanced, true);
+      close(initial.scale, 1);
+      close(single.scale, 1);
     }
     assert.ok(pixels.result[0].every((n) => n > 30));
     assert.deepEqual(pixels.result[1], [0, 0]);
@@ -194,7 +297,7 @@ try {
   }
   assert.deepEqual(errors, []);
   console.log(
-    "Desktop and phone-sized player, failed check, correction, export reopen and simulated stereo passed.",
+    "Desktop and phone player, export reopen, stereo, paired VR gestures and tracking recovery passed.",
   );
 } finally {
   if (await page.locator("#clear").isVisible()) await page.locator("#clear").click();

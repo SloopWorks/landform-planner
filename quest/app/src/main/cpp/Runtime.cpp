@@ -554,7 +554,7 @@ struct Runtime {
                     pairSeen = true;
                 }
                 if (!zoomSeen && world.zooming()) {
-                    LFLOG("Two-hand zoom engaged");
+                    LFLOG("Two-hand turn and zoom engaged");
                     zoomSeen = true;
                 }
                 if (!handSelected && world.handControlPressed) {

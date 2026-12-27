@@ -50,6 +50,21 @@ export function featureLegend(layer: ARLayer, designKey: readonly LegendItem[] =
   return [...entries.values()];
 }
 
+// Both feature details and legends page long notes into readable headset rows.
+export function panelLines(text: string) {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.split(/\s+/)) {
+    if (line.length + word.length > 50 && line) {
+      lines.push(line);
+      line = "";
+    }
+    line += (line ? " " : "") + word;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
 export function legendRows(sections: LegendSection[], layers: ARLayer[], designKey?: readonly LegendItem[]) {
   const rows: {
     title: string;
@@ -68,19 +83,7 @@ export function legendRows(sections: LegendSection[], layers: ARLayer[], designK
   for (const { title, items, ramp, note } of [...sections, ...groups]) {
     for (const stop of ramp ?? []) if (stop.label) rows.push({ title, label: stop.label, color: stop.color });
     for (const item of items ?? []) rows.push({ title, ...item });
-    // Keep interpretation legible at the fixed text size of the floating
-    // panel. Pages compose words into short rows without truncating notes.
-    if (note) {
-      let line = "";
-      for (const word of note.split(/\s+/)) {
-        if (line.length + word.length > 50 && line) {
-          rows.push({ title, label: line });
-          line = "";
-        }
-        line += (line ? " " : "") + word;
-      }
-      if (line) rows.push({ title, label: line });
-    }
+    if (note) for (const label of panelLines(note)) rows.push({ title, label });
   }
   return rows;
 }

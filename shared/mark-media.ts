@@ -7,7 +7,14 @@ export const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 export const VIDEO_TYPES = ["video/mp4", "video/webm"] as const;
 export const MEDIA_TYPES = [...IMAGE_TYPES, ...VIDEO_TYPES] as const;
 
+/** Advisory camera observation. The mark carries the only map coordinates. */
+export type FieldDetails = ({ placement: "gps"; accuracyM: number } | { placement: "map" | "mark" }) & {
+  capturedAt?: number;
+  bearing?: { degrees: number; source: "compass" | "manual" };
+};
+
 export interface MediaFile {
+  field?: FieldDetails;
   kind: "image" | "video";
   fileId: string;
   mime: string;

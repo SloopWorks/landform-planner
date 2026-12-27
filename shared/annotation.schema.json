@@ -121,11 +121,14 @@
                 "image/webp"
               ]
             },
-            "fileId": {
+            "field": {
               "$ref": "#/$defs/__schema3"
             },
+            "fileId": {
+              "$ref": "#/$defs/__schema6"
+            },
             "bytes": {
-              "$ref": "#/$defs/__schema4"
+              "$ref": "#/$defs/__schema7"
             }
           },
           "required": [
@@ -150,11 +153,14 @@
                 "video/webm"
               ]
             },
-            "fileId": {
+            "field": {
               "$ref": "#/$defs/__schema3"
             },
+            "fileId": {
+              "$ref": "#/$defs/__schema6"
+            },
             "bytes": {
-              "$ref": "#/$defs/__schema4"
+              "$ref": "#/$defs/__schema7"
             }
           },
           "required": [
@@ -168,6 +174,84 @@
       ]
     },
     "__schema3": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "placement": {
+              "type": "string",
+              "const": "gps"
+            },
+            "accuracyM": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 25
+            },
+            "capturedAt": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "bearing": {
+              "$ref": "#/$defs/__schema5"
+            }
+          },
+          "required": [
+            "placement",
+            "accuracyM"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "placement": {
+              "type": "string",
+              "enum": [
+                "map",
+                "mark"
+              ]
+            },
+            "capturedAt": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "bearing": {
+              "$ref": "#/$defs/__schema5"
+            }
+          },
+          "required": [
+            "placement"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "__schema4": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 8640000000000000
+    },
+    "__schema5": {
+      "type": "object",
+      "properties": {
+        "degrees": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 359
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "compass",
+            "manual"
+          ]
+        }
+      },
+      "required": [
+        "degrees",
+        "source"
+      ],
+      "additionalProperties": false
+    },
+    "__schema6": {
       "type": "string",
       "allOf": [
         {
@@ -178,7 +262,7 @@
         }
       ]
     },
-    "__schema4": {
+    "__schema7": {
       "type": "integer",
       "exclusiveMinimum": 0,
       "maximum": 25165824

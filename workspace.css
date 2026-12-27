@@ -824,3 +824,18 @@ body:not([data-demo]) .demo-only,
   }
   #edit-tools form[data-edit-form=mark] :is(input, textarea, select, button) { scroll-margin-bottom: 64px; }
 }
+
+/* Field photography is separate from importing an existing file. */
+.ed-camera-actions { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.ed-camera-actions .ed-camera { flex:1; }
+#edit-tools .ed-camera { display:flex; align-items:center; justify-content:center; gap:8px; min-height:44px; color:white; background:#193f35; border:1px solid #193f35; font-weight:650; }
+#edit-tools .ed-camera:hover { background:#225846; }
+.ed-files .ed-camera { width:100%; }
+#edit-tools .ed-field-meta { grid-column:1/-1; display:grid; gap:5px; padding:9px 11px; border-left:3px solid #638274; background:#eef4ef; }
+#edit-tools .ed-field-meta label { display:flex; gap:8px; align-items:center; font-size:14px; }
+#edit-tools .ed-field-meta input { margin:0; width:17px; height:17px; }
+#edit-tools .ed-field-meta .button { margin-top:4px; background:white; }
+#edit-tools .ed-field-meta .button[aria-pressed=true] { background:#dcebe3; color:#163c2f; }
+#edit-tools [data-field-summary] { display:block; line-height:1.5; font-variant-numeric:tabular-nums; }
+#edit-tools [data-field-summary][hidden], #edit-tools [data-edit=model-batch][hidden] { display:none; }
+@media print { .ed-camera-actions, .ed-field-meta { display:none !important; } }

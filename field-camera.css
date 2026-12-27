@@ -1,0 +1,162 @@
+/* The whole camera frame stays visible. Review uses the same footprint. */
+dialog.field-camera {
+  width: 100vw;
+  height: 100dvh;
+  max-height: none;
+  max-width: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  margin: auto;
+  overscroll-behavior: contain;
+  color: var(--ink);
+  background: var(--surface);
+}
+.field-camera[open] {
+  display: grid;
+  grid-template-rows: auto minmax(145px, 1fr) auto;
+}
+.field-camera::backdrop { background: rgb(8 25 18 / .78); }
+.field-camera [hidden] { display: none !important; }
+.field-camera header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: calc(env(safe-area-inset-top) + 5px) max(16px, env(safe-area-inset-left)) 5px;
+  border-bottom: 1px solid var(--border);
+}
+.field-camera h2 { font: 600 1.45rem/1.2 var(--display); letter-spacing: -.02em; outline: none; }
+.field-camera button {
+  min-height: 44px;
+  padding: 7px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--blue-deep);
+  font-size: .9rem;
+  font-weight: 650;
+  line-height: 1.3;
+  touch-action: manipulation;
+}
+.field-camera button:active { background: var(--blue-soft); }
+.field-camera button:disabled { color: var(--muted); opacity: .7; }
+.field-camera svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-linejoin: round; stroke-width: 1.7; flex: none; }
+.fc-stage {
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: #10221d;
+  color: white;
+}
+.fc-stage :is(video, img) {
+  position: absolute;
+  inset: 0;
+  object-fit: contain;
+  width: 100%;
+  height: 100%;
+}
+.fc-fallback { max-width: 36ch; padding: 12px; text-align: center; font-size: .92rem; }
+.fc-fallback svg { width: 35px; height: 35px; color: #deebdf; }
+.fc-fallback button { margin-top: 10px; color: white; border-color: #c6d7cb; }
+.fc-counter {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #ae2e22;
+  padding: 4px 16px;
+  border-radius: 4px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.fc-controls {
+  padding: 12px max(12px, env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + 4px);
+  min-width: 0;
+  color: var(--ink);
+}
+.fc-live, .fc-review { max-width: 475px; margin: auto; }
+.fc-live { display: grid; justify-items: center; gap: 8px; }
+.fc-live [role="status"], .fc-review small, .fc-details {
+  color: var(--muted);
+  font-weight: 450;
+  font-size: .83rem;
+  line-height: 1.35;
+}
+.fc-live [role="status"] { text-align: center; }
+.fc-sensors, .fc-modes { display: flex; justify-content: center; }
+.fc-sensors { width: 100%; gap: 10px; }
+.fc-sensors button {
+  flex: 1 1 0;
+  text-align: left;
+  align-items: center;
+  display: flex;
+  gap: 9px;
+  padding: 8px;
+  border-color: var(--border);
+  color: var(--ink);
+}
+.fc-sensors button[aria-pressed="true"] { color: var(--green); background: var(--green-soft); border-color: var(--green); }
+.fc-sensors small { display: block; color: var(--muted); font-size: .78rem; font-weight: 500; font-variant-numeric: tabular-nums; }
+.fc-modes { gap: 12px; }
+.fc-modes button { border: 0; border-radius: 0; color: var(--muted); border-bottom: 3px solid transparent; }
+.fc-modes button[aria-pressed="true"] { color: var(--green); border-color: currentColor; }
+.field-camera [data-camera="shutter"] {
+  height: 64px;
+  width: 64px;
+  padding: 4px;
+  border: 2px solid var(--green);
+  border-radius: 50%;
+  color: var(--green);
+}
+.field-camera [data-camera="shutter"]::before {
+  display: block;
+  content: "";
+  height: 100%;
+  width: 100%;
+  margin: auto;
+  background: currentColor;
+  border-radius: inherit;
+}
+.field-camera[data-mode="video"] [data-camera="shutter"] { color: #b72722; border-color: currentColor; }
+.field-camera[data-recording] [data-camera="shutter"]::before { width: 55%; height: 55%; border-radius: 5px; }
+.fc-review { display: grid; gap: 6px; }
+.fc-review label { font-size: .9rem; font-weight: 650; }
+.fc-details { padding-bottom: 7px; border-bottom: 1px solid var(--border); }
+.fc-bearing { display: flex; align-items: center; gap: 10px; font-size: .9rem; }
+.fc-bearing svg { color: var(--green); }
+.fc-bearing input { width: 96px; border: 1px solid #889c90; padding: 6px 10px; border-radius: 6px; min-height: 44px; font-size: 1rem; }
+.fc-placement { margin: 6px 0; font-size: .9rem; line-height: 1.4; }
+.fc-full { padding: 6px 9px; color: var(--amber); background: var(--amber-soft); font-size: .86rem; line-height: 1.4; }
+.fc-local { display: flex; align-items: center; justify-content: space-evenly; border-top: 1px solid var(--border); }
+.fc-local a, .fc-local button { font-size: .83rem; font-weight: 650; text-align: center; line-height: 1.3; }
+.fc-local a { display: inline-flex; align-items: center; min-height: 44px; }
+.fc-batch-note:empty { display: none; }
+.fc-actions { display: grid; gap: 8px; }
+.fc-actions button[data-camera="pick"] { border-color: var(--border); }
+.fc-actions button:is([data-camera="use"],.fc-primary):enabled { color: white; background: var(--blue); border-color: var(--blue); }
+.fc-actions button:disabled { background: var(--paper); }
+@media (min-width: 690px), (orientation: landscape) and (min-width: 520px) {
+  .field-camera[open] { grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr) clamp(265px, 34vw, 370px); }
+  .field-camera header { grid-column: 1 / -1; }
+  .fc-controls { display: grid; overflow: auto; padding: 18px max(16px, env(safe-area-inset-right)); }
+  .fc-live, .fc-review { width: 100%; gap: 12px; }
+  .fc-sensors { flex-direction: column; }
+  .fc-sensors button { padding-left: 15px; gap: 14px; }
+}
+@media (max-height: 610px) {
+  .fc-live, .fc-review { gap: 5px; }
+  .fc-sensors { flex-direction: row; }
+  .fc-sensors button { padding: 5px; gap: 4px; font-size: .8rem; }
+  .fc-sensors button svg { width: 18px; }
+  .fc-controls { padding-block: 6px max(6px, env(safe-area-inset-bottom)); }
+  .field-camera [data-camera="shutter"] { width: 53px; height: 53px; }
+  .fc-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fc-local button { padding: 4px; }
+  .fc-actions button[data-camera="retake"], .fc-actions:has([hidden]) > button { grid-column: 1 / -1; }
+  .fc-fallback svg { display: none; }
+}
+@media print { .field-camera[open] { display: none !important; } }

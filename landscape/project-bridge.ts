@@ -1,3 +1,4 @@
+import { fieldAngle, fieldPosition } from "./field-observation.ts";
 import { fineSurvey } from "../shared/survey.ts";
 import { editGrade, gradeInfo, gradeStrokes, replayGrade, surveyDataset } from "./grade.ts";
 import { mountWorkspace } from "./workspace.ts";
@@ -28,6 +29,8 @@ interface Host extends Omit<
   | "grade"
   | "gradeInfo"
   | "spacing"
+  | "positionFix"
+  | "gridBearing"
   | "capture"
   | "restore"
   | "name"
@@ -181,6 +184,13 @@ export function connectWorkspace(host: Host) {
     },
     spacing: () => host.site().dataset?.spacing ?? 3.125,
     checkPoint,
+    positionFix(fix) {
+      const site = host.site();
+      return fieldPosition(site.dataset, host.transform(site), (x, y) => checkPoint([x, y]), fix);
+    },
+    gridBearing(point, degrees) {
+      return fieldAngle(host.transform(host.site()), point, degrees);
+    },
     reviewPath(points) {
       return sampleDrawing(
         points.length === 1 ? "pin" : "line",

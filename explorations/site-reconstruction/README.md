@@ -6,6 +6,15 @@ This experiment is separate from the hosted planner, project API and native Ques
 
 For a second pass, follow [Registration across visits](registration.md). The local tools can recheck and combine measured visits or test new cameras against a frozen visual reference.
 
+## Bring field photos from Edit
+
+1. In Landform Planner, add selected JPEG captures to the **Model batch**. Move sideways between shots, keep the same lens and zoom, and overlap neighboring views. Include the measured targets and separate check points needed for registration.
+2. Open **Model batch** and review the photos. Use **Download ZIP** before switching study or account, reloading or closing the tab. Keep the ZIP private and transfer it to the computer running this lab.
+3. [Start the local lab](#try-it-locally) and choose **Choose media or capture ZIP**. Select `landform-field.zip` directly. If a batch is short, select additional photos or batches at the same time. Prepare at least five distinct overlapping views. The lab discards near duplicates and accepts at most 48 distinct views.
+4. Review the detected targets, confirm the measurements and check registration. Only a checked reconstruction can provide the calibrated views needed for Gaussian training. Field pins and camera direction do not establish alignment.
+
+Each batch holds up to 48 original JPEGs, 24 MiB per photo and 96 MiB total. The versioned archive uses numbered photos with no project IDs, account names, mark notes, GPS readings or camera headings added by the app. Original files may retain embedded metadata, including GPS. The lab reports the presence of location tags and strips them from prepared images. Adding a photo to the model batch is independent of sharing an attachment on a mark. Clearing one leaves the other intact.
+
 ## Try it locally
 
 Use Python 3.12 with [uv](https://docs.astral.sh/uv/) from the repository root. The first launch downloads the listed software dependencies. No account, GPU, model weights, external inference or API key is needed. With dependencies cached, add `--offline` after `uv run`.
@@ -92,6 +101,7 @@ Run the following from the lab directory. For the browser test, first run `npm c
 ```sh
 uv run --python 3.12 --with-requirements requirements.txt python -m unittest -v
 node browser.mjs
+node field-browser.mjs
 ```
 
 For camera and Gaussian changes run the [panel host checks](quest-capture/README.md#build-and-host-checks), then run the following from this directory with JDK 17 and the Brush-enabled lab. The first command exercises the actual Java ZIP writer and the checked camera solve with synthetic inputs. The second performs a real GPU training run and checks the downloaded viewer with a phone-sized viewport.
@@ -101,4 +111,4 @@ TEST_QUEST_ZIP=1 uv run --python 3.12 --with-requirements requirements.txt pytho
 TEST_BRUSH=1 node browser.mjs
 ```
 
-The Python tests generate camera views, encode video, mix video and stills, detect actual targets, exercise rejection cases, reopen a training export and verify a recovered camera. The browser journey checks a deliberately wrong height, successful correction, phone-sized layout, private export and reopening, two simulated WebXR viewports, tracking loss and selection. No site media is included. The [validation plan](design.md#validation-and-release) separates these tests from field and hardware work.
+The Python tests generate camera views, encode video, mix video and stills, detect actual targets, exercise rejection cases, reopen a training export and verify a recovered camera. The browser journey checks a deliberately wrong height, successful correction, phone-sized layout, private export and reopening, two simulated WebXR viewports, tracking loss and selection. The field browser journey transfers 16 synthetic photos through the phone batch review, opens the ZIP with a separate target file, verifies the required registration step and checks the resulting Gaussian training archive. No site media is included. The [validation plan](design.md#validation-and-release) separates these tests from field and hardware work.

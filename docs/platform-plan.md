@@ -44,6 +44,12 @@ The browser checks the study outline and terrain coverage before committing draw
 
 A new tool should produce a preview and a typed edit through the same commands used by the UI. For a future assistant, validate a proposed edit against the open property, display the affected layer or terrain and request review. Keep the signed-in actor and the server's current permissions and versions. No autonomous editor or model execution endpoint is enabled.
 
+### Field observations
+
+Edit opens a user-controlled camera. A new flag can reuse the field survey transform and a fresh in-bounds fix with valid ground. A file on an existing path retains the path. Capture freezes only the requested location and direction at the shutter. Review can replace or remove those details. Only a sampled flag and optional bounded observation data accompany the file. Project authorization and uploads use the existing mark path. Camera observations never modify terrain.
+
+An independent in-memory batch accepts selected JPEG originals and produces a local ZIP. The reconstruction lab checks the archive, extracts the photos and runs the existing controls, pose recovery and training export. The lab receives no app-supplied position or orientation. This keeps reconstruction optional, privately processed on a Mac and independent of the production Worker.
+
 ### Private mark files
 
 A first-party file is identified by a UUID, its media kind, MIME type and byte count. This keeps data in the mark and room responses small. Previewing a picked file uses a browser object URL. No sharing or external request occurs when selecting a file. A shared write follows the [project service](project-service.md#private-media-setup-and-cleanup) path below.

@@ -1,5 +1,7 @@
 # Field AR
 
+For field photographs and clips, use [Edit → Capture](workspace.md#capture-a-field-observation) on the map. That separate camera has its own controls for permissions, review and sharing. Field AR, headset passthrough, live sessions and guide lessons never supply imagery to a mark or model batch.
+
 Open [Field AR](https://landform-planner-explorer.patjackson52.workers.dev/#ar) or select **AR** beside **Map** and **3D** in an open study. The initial view is a terrain rehearsal, built from the same elevation, imagery and lines as the planner. Camera and location are separate actions. The feature is for inspection and discussion. Confirm layout with appropriate field measurements before staking or earthwork.
 
 ## Design decisions

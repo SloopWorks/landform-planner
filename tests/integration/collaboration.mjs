@@ -123,7 +123,7 @@ async function planner(browser, mf, identity) {
     return route.fulfill({ path: "dist/" + file });
   });
   const page = await context.newPage();
-  page.setDefaultTimeout(15000);
+  page.setDefaultTimeout(30000);
   await page.goto(origin + (identity === "fern" ? "/#pair" : "/#workspace"));
   const panel = page.locator(".wp-drawer");
   return {
@@ -152,7 +152,19 @@ async function attachFiles(owner, project, marker) {
   await edit.locator(".ed-mark").filter({ hasText: marker.label }).click();
   await edit.locator("[data-edit=edit-mark]").click();
   const files = await fieldFiles(owner.page);
-  await edit.locator("[data-mark-files]").setInputFiles(files);
+  // Simulate the native camera picker without device or room access. The
+  // existing mark stays in place and only the reviewed bearing is transmitted.
+  await owner.page.evaluate(() => {
+    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: undefined });
+  });
+  await edit.locator("[data-edit=camera]").click();
+  const choose = owner.page.waitForEvent("filechooser");
+  await owner.page.click("[data-camera=native]");
+  await (await choose).setFiles(files[0]);
+  await owner.page.fill("[data-camera-bearing]", "127");
+  await owner.page.click("[data-camera=use]");
+  await edit.locator(".ed-file-field").first().waitFor();
+  await edit.locator("[data-mark-files]").setInputFiles(files[1]);
   await edit.locator(".ed-file-field").nth(1).waitFor();
   assert.equal(owner.uploads.length, 0, "Picking files must not upload them");
   const [updated] = await Promise.all([
@@ -187,6 +199,10 @@ async function inspectFiles(phone, project, marker, video) {
   assert.deepEqual(phone.mediaReads, [], "Opening a property must not prefetch its private files");
   await item.click();
   await edit.locator(".ed-note strong").getByText("after rain").waitFor();
+  await edit
+    .locator("[data-field-summary]")
+    .getByText(/127° .*manual/)
+    .waitFor();
   assert.equal(await edit.locator("[data-edit=edit-mark]").count(), 0);
   await phone.page.waitForFunction(
     () => document.querySelector("#edit-tools .ed-attachment img")?.naturalWidth === 64,

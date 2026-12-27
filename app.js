@@ -2131,7 +2131,7 @@
         window.LandformLandscape.plotRoom(map,teamRoutes,state.magnification);
         updateTerrainView();
       },
-      draw(kind,{color,signal,coveredStroke,start,review,radius}){
+      draw(kind,{color,signal,coveredStroke,start,review,manualOnly,radius}){
         return new Promise((resolve,reject) => {
           const cancel = () => fieldWorkspace.cancelDraw();
           signal.addEventListener("abort",cancel,{once:true});
@@ -2144,7 +2144,7 @@
             min:point ? 1 : 2, max:point ? 1 : tool.kind === "shape" ? 2 : 256,
             initialPoints:start && !freehand && !point ? [start] : [],
             preview:review && !point && !freehand ? points => editOutline(kind, points) : undefined,
-            radius, review, freehand, explicitFinish:!point, color,
+            radius, review, manualOnly, freehand, explicitFinish:!point, color,
             accepts:(a,b) => a && tool.kind !== "shape" ? coveredStroke(a,b,state.site,pointAt) : !!pointAt(b),
             onDone(points){
               signal.removeEventListener("abort",cancel);
@@ -2162,7 +2162,8 @@
       checkPoint(point){
         if (!state.setup) return pointAt(point);
       },
-      focus([x,y]){
+      focus([x,y],mapOnly){
+        if (mapOnly && state.view !== "map") setView("map");
         if (state.view === "terrain") terrainView?.focusAt?.([x,y]);
         else { setMapCenter(x,y); updateViewport(); }
       },

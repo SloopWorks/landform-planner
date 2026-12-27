@@ -32,7 +32,7 @@ export async function uploadFiles(
       const response = await fetch("/api/v1/media/" + encodeURIComponent(id), {
         method: "POST",
         headers,
-        body: blob,
+        body: blob instanceof File ? blob.slice(0, blob.size, blob.type) : blob,
         redirect: "error",
         mode: "same-origin",
         cache: "no-store",

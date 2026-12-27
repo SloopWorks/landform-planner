@@ -268,6 +268,7 @@ window.LandformFieldWorkspace = (() => {
       watchButton.textContent = "Show live GPS";
     }
     watchButton.onclick = () => {
+      if (!drawing || drawing.manualOnly) return;
       if (watch !== null) {
         stopGPS();
         renderMap(map);
@@ -387,8 +388,9 @@ window.LandformFieldWorkspace = (() => {
         };
         syncTimeline();
         drawBar.querySelector("[data-undo]").textContent = drawing.freehand ? "Clear" : "Undo point";
-        drawBar.querySelector("[data-locate]").hidden = !!drawing.freehand;
-        watchButton.hidden = !!drawing.freehand;
+        const manualOnly = !!(drawing.freehand || drawing.manualOnly);
+        drawBar.querySelector("[data-locate]").hidden = manualOnly;
+        watchButton.hidden = manualOnly;
         drawBar.hidden = false;
         onPickMode(true);
         refreshDraw();
@@ -687,6 +689,7 @@ window.LandformFieldWorkspace = (() => {
     };
     drawBar.querySelector("[data-cancel]").onclick = () => cancelDraw(true);
     drawBar.querySelector("[data-locate]").onclick = () => {
+      if (!drawing || drawing.manualOnly) return;
       const conv = window.LandformIO.transform(site),
         target = drawing;
       if (!conv || !navigator.geolocation) {

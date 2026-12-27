@@ -6,7 +6,7 @@
     "schema": "node scripts/project-schema.mjs",
     "db:local": "wrangler d1 migrations apply landform-projects --local",
     "test:collaboration": "npm run build && cd quest && ./gradlew :app:verifyCollaboration",
-    "test:projects": "npm run build && node --test --test-concurrency=2 tests/platform*.test.mjs tests/project-scene.test.mjs tests/edit-tools.test.mjs tests/mark-media.test.mjs tests/grade.test.mjs tests/browser/edit-layers.test.mjs tests/browser/mark-files.test.mjs tests/browser/grade.test.mjs tests/browser/workspace.test.mjs tests/browser/project-grids.test.mjs",
+    "test:projects": "npm run build && node --test --test-concurrency=2 tests/platform*.test.mjs tests/project-scene.test.mjs tests/edit-tools.test.mjs tests/mark-media.test.mjs tests/field-observation.test.mjs tests/field-camera.test.mjs tests/field-model-batch.test.mjs tests/grade.test.mjs tests/browser/edit-layers.test.mjs tests/browser/mark-files.test.mjs tests/browser/field-capture.test.mjs tests/browser/grade.test.mjs tests/browser/workspace.test.mjs tests/browser/project-grids.test.mjs",
     "dev": "npm run build && wrangler dev --local --ip 127.0.0.1 --port 8789 --var LOCAL_TERRAIN:1",
     "test": "node --test tests/*.test.cjs tests/*.test.mjs",
     "check:cloudflare": "npm run build && wrangler deploy --dry-run",

@@ -134,7 +134,9 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
           ? ui.library(projects, active, joined)
           : (!active && (editor.pending() || editor.drafts())
               ? '<p class="wp-warning">Signing in reloads the planner and clears local drafts and files. To keep a copy, finish your mark, select Include drawings in Edit, then use Landscape → Save offline first.</p>'
-              : "") + ui.signIn(me, goal)),
+              : "") + (editor.hasBatch()
+                ? '<p class="wp-warning">Download your model batch before signing in. Reloading clears it. Offline studies exclude model batches.</p>'
+                : "") + ui.signIn(me, goal)),
       "",
     );
     const host = body.querySelector<HTMLElement>("[data-email-login]");
@@ -284,7 +286,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     const name = projects.find((p) => p.id === id)?.name || "this property";
     const approved = await confirmAction(
       "Open project?",
-      `Opening ${name} replaces your current map and any unsaved edits. Save your changes first if you want to keep them.`,
+      `Opening ${name} replaces your current map and clears unsaved edits and the private model batch. Save your changes first if you want to keep them.`,
       "Open project",
     );
     if (!approved) return;
@@ -414,7 +416,9 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
         previous ? "PUT" : "POST",
         { name, notes, revision: previous?.revision, drafts, ...capture },
       );
-      if (!previous) clearProject();
+      // First save keeps the same map and local reconstruction batch.
+      // Opening a different study or saving a copy still clears private files.
+      if (!previous && active) clearProject();
       active = { project, notes };
       bridge.saved?.();
       if (!previous) observe(false);

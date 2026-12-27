@@ -1,4 +1,5 @@
 import { openAR, type ARInputs } from "./ar.ts";
+import { studyLegend, type StudyDisplay } from "./legend-study.ts";
 import { groundControls } from "./groundwater-controller.ts";
 import { groundDefaults, groundPainter, groundScene } from "./groundwater.ts";
 import { groundCaption } from "./groundwater-view.ts";
@@ -46,6 +47,7 @@ import { section } from "./profile.ts";
 import { exportReview } from "./export.ts";
 import { readOffline, saveOffline } from "./offline.ts";
 
+export { renderLegend, mapLegend } from "./legend.ts";
 export * as scene from "./scene.ts";
 export { createFlowRenderer } from "./flow-gl.ts";
 export { mountFlow, flowTime } from "./flow.ts";
@@ -188,6 +190,7 @@ export function mount(api: Bridge) {
   let planningArea: Ring[] = [];
   const input = <T extends HTMLElement>(s: string) => root.querySelector<T>(s);
   const active = () => enabled && !root.hidden;
+  const panelOnly = () => maps.mode === "subsurface" || maps.mode === "atlas" || maps.mode === "groundwater";
   function clearInference() {
     modelJob?.abort();
     modelJob = undefined;
@@ -961,26 +964,21 @@ export function mount(api: Bridge) {
     getCrossings: () =>
       enabled && (maps.mode !== "atlas" || active()) && maps.flow ? surface?.crossings : undefined,
     focus: () => (active() ? { x: probe[0], y: probe[1] } : null),
+    legend(flat: boolean, print = false, showFlow = true, display: StudyDisplay = {}) {
+      if (!enabled || !surface || (panelOnly() && !active())) return [];
+      return studyLegend(state(), flat, true, { ...display, print, showFlow, imageHits: surface.imageHits });
+    },
     map(svg: SVGElement, printFlow = false) {
-      if ((maps.mode === "subsurface" || maps.mode === "atlas" || maps.mode === "groundwater") && !active()) {
+      if (panelOnly() && !active()) {
         svg.querySelector("[data-landscape]")?.remove();
         return;
       }
-      if (
-        (maps.mode === "subsurface" || maps.mode === "atlas" || maps.mode === "groundwater") &&
-        svg.hasAttribute("hidden") &&
-        enabled
-      )
-        return;
+      if (panelOnly() && svg.hasAttribute("hidden") && enabled) return;
       if (enabled && surface) surface.map(svg, printFlow);
       else svg.querySelector("[data-landscape]")?.remove();
     },
     texture: (base?: HTMLCanvasElement) =>
-      enabled &&
-      surface &&
-      ((maps.mode !== "subsurface" && maps.mode !== "atlas" && maps.mode !== "groundwater") || active())
-        ? surface.texture(base)
-        : base,
+      enabled && surface && (!panelOnly() || active()) ? surface.texture(base) : base,
     scene(): Scene | undefined {
       if (!enabled) return;
       if (maps.mode === "subsurface" && active() && site && plan)

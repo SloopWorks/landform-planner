@@ -14,11 +14,9 @@ import {
   coverNames,
   imageNames,
   groundValue,
-  groups,
   inRing,
   labels,
   markedAreas,
-  patchColors,
 } from "./model.ts";
 import { greenness, vegetationLegend } from "./spectral.ts";
 import { reviewPoint } from "./review.ts";
@@ -369,15 +367,6 @@ export function markup(v: ViewState, shares: { code: number; pct: number }[]) {
   const isCloud = l.mode === "cloud",
     isPass = l.mode === "passes";
   const survey = `${stats.soil}${e.soils.context ? `<p>${escape(e.soils.context)}</p>` : ""}`;
-  const legend =
-    l.mode === "soil"
-      ? Object.entries(groups)
-          .filter(([g]) => e.soils.units.some((s) => s.hsg === g))
-          .map(([g, col]) => swatch(col, "Group " + g))
-          .join("")
-      : isCloud
-        ? swatch("#80da92", "Trees") + swatch("#ffbd58", "Roofs") + swatch("#bb896d", "Ground")
-        : "";
   const controls = `<div class="ls-controls">
  ${toggle("trees", "Canopy", l.trees, isCloud || !canopy(e, l))}
  ${toggle("roofs", "Buildings", l.roofs, isCloud || !cover.buildings.length)}
@@ -399,7 +388,7 @@ export function markup(v: ViewState, shares: { code: number; pct: number }[]) {
        )
      : ""
  }
- <div class="ls-list">${legend}${l.surfaces ? swatch(patchColors.parking, "Parking") + swatch("#344252", "Road axis") + swatch(patchColors.water, "Water") : ""}${l.flood && e.soils.zones.length ? swatch("#8964be", e.soils.zones.some((z) => z.zone === "Modeled river flood") ? "River flood model" : "FEMA zones") : ""}${l.flow ? swatch("#008ce2", "Modeled flow") + (v.checks.checks.length ? swatch("#ffb51e", "Crossing") : "") : ""}</div>`;
+ <p>Open <strong>Legend &amp; sources</strong> for colors and ranges in this view.</p>`;
   const editor = `<details data-section="edits" ${l.mode === "cover" || edits.patches.length ? "open" : ""}><summary>Mark surfaces &amp; exclusions</summary>
  ${select("material", "Outline type", Object.entries(labels), "parking")}
  <div class="ls-actions">${btn("draw", "Draw outline") + btn("field", "Set working field")}</div><p>Recorded on this device. Drawn outlines supplement the original evidence.</p>

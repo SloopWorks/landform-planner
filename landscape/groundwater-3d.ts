@@ -9,6 +9,17 @@ interface Bore extends WellMarker {
   ground: number[];
 }
 
+// Only collars anchored to supported terrain can contribute to the
+// legend. Scene identity changes with the current study state.
+const rendered = new WeakMap<GroundwaterScene, readonly WellMarker[]>();
+export const displayedWells = (scene: GroundwaterScene) => rendered.get(scene);
+export function wellIntervals(depth: number | null, casing: number | null, water: number | null) {
+  const depthFt = positive(depth);
+  const within = (v: number | null) =>
+    v != null && Number.isFinite(v) && (depthFt == null || v <= depthFt) ? v : null;
+  return { depthFt, casingFt: within(positive(casing)), waterFt: within(water) };
+}
+
 /** The only interpolated position is the collar on the same triangle as the terrain.
  * Each recorded value can stand alone. Never turn a water level into a bore depth. */
 export function anchorWells(mesh: Mesh, wells: WellMarker[]): Bore[] {
@@ -17,16 +28,7 @@ export function anchorWells(mesh: Mesh, wells: WellMarker[]): Bore[] {
     if (!well.point.every(Number.isFinite)) continue;
     const ground = mesh.drape(...well.point, 0);
     if (!ground?.every(Number.isFinite)) continue;
-    const depthFt = positive(well.depthFt);
-    const within = (v: number | null) =>
-      v != null && Number.isFinite(v) && (depthFt == null || v <= depthFt) ? v : null;
-    bores.push({
-      ...well,
-      ground,
-      depthFt,
-      casingFt: within(positive(well.casingFt)),
-      waterFt: within(well.waterFt),
-    });
+    bores.push({ ...well, ground, ...wellIntervals(well.depthFt, well.casingFt, well.waterFt) });
   }
   return bores;
 }
@@ -406,6 +408,7 @@ export function createGroundwaterRenderer(gl: WebGLRenderingContext, compile: Co
       canvas.dataset.wellShafts = String(spec.xray ? bores.filter((b) => b.depthFt !== null).length : 0);
       canvas.dataset.wellXray = String(spec.xray);
     }
+    rendered.set(spec, bores);
     canvas.dataset.wellScale = String(scale);
   }
   function draw(matrix: Float32Array, ex: number, rect: DOMRect) {

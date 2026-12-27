@@ -1,12 +1,42 @@
 import type { AtlasFeature, AtlasFrame, AtlasGrid } from "./atlas-contract.ts";
-import { classify, frameFor, frames, proposed } from "./atlas.ts";
+import { classify, frameFor, frames, proposed, type AtlasState } from "./atlas.ts";
 import type { ViewState } from "./view.ts";
 import { bounds } from "./model.ts";
 import { paintCanopy } from "./atlas-canopy.ts";
 import type { SlicePainter } from "./paint.ts";
 
 const images = new WeakMap<AtlasGrid, HTMLCanvasElement>();
-const color = (c: string) => (/^#[0-9a-f]{6}$/i.test(c) ? c : "#328378");
+export const atlasInk = (c: string) => (/^#[0-9a-f]{6}$/i.test(c) ? c : "#328378");
+// Both the canvas and its key need the stroke actually drawn over the dark casing.
+export function featureInk(id: string, f: AtlasFeature) {
+  return f.kind === "line" && id === "usgs3dhp" ? (f.dashed ? "#c6b0ff" : "#65ebff") : atlasInk(f.color);
+}
+
+interface AtlasPass {
+  id: string;
+  frame?: AtlasFrame;
+  side?: "Left" | "Right";
+}
+export function atlasPasses(a: AtlasState) {
+  const comparison = a.visible.includes(a.id) ? frames(a)[a.pin] : undefined;
+  const rank = (id: string) =>
+    frameFor(a, id)?.grid
+      ? 0
+      : id === "usgs3dhp" || id === "ncstreams"
+        ? 2
+        : id === "barriers" || id === "crossings"
+          ? 3
+          : 1;
+  const passes: AtlasPass[] = [];
+  for (const id of [...a.visible].sort((x, y) => rank(x) - rank(y))) {
+    if (comparison && id === a.id) {
+      if (a.split > 0) passes.push({ id, frame: comparison, side: "Left" });
+      if (a.split < 100) passes.push({ id, frame: frameFor(a, id), side: "Right" });
+    } else passes.push({ id, frame: frameFor(a, id) });
+  }
+  return { comparison, passes };
+}
+
 function raster(g: AtlasGrid) {
   const saved = images.get(g);
   if (saved) return saved;
@@ -18,7 +48,7 @@ function raster(g: AtlasGrid) {
   for (let i = 0; i < g.values.length; i++) {
     const key = classify(g, g.values[i]);
     if (!key) continue;
-    const hex = parseInt(color(key.color).slice(1), 16);
+    const hex = parseInt(atlasInk(key.color).slice(1), 16);
     data.data.set([hex >> 16, (hex >> 8) & 255, hex & 255, 255], i * 4);
   }
   ctx.putImageData(data, 0, 0);
@@ -46,7 +76,7 @@ export function atlasPainter(v: ViewState, showProbe = true): SlicePainter {
         for (let i = 1; i < path.length; i++) c.lineTo(...path[i]);
         if (f.kind === "polygon") c.closePath();
       }
-      const ink = color(f.color);
+      const ink = atlasInk(f.color);
       if (f.kind !== "line") {
         c.fillStyle =
           ink +
@@ -58,14 +88,7 @@ export function atlasPainter(v: ViewState, showProbe = true): SlicePainter {
       c.strokeStyle = "#112d32a8";
       c.lineWidth = (w + 4) * k;
       c.stroke();
-      c.strokeStyle =
-        f.kind === "point"
-          ? "#fff5d2"
-          : f.kind === "line" && id === "usgs3dhp"
-            ? f.dashed
-              ? "#c6b0ff"
-              : "#65ebff"
-            : ink;
+      c.strokeStyle = f.kind === "point" ? "#fff5d2" : featureInk(id, f);
       c.lineWidth = w * k;
       c.stroke();
       c.restore();
@@ -82,30 +105,17 @@ export function atlasPainter(v: ViewState, showProbe = true): SlicePainter {
       }
       for (const f of frame?.features ?? a.layers[id]?.features ?? []) draw(f, id);
     }
-    const comparison = a.visible.includes(a.id) ? frames(a)[a.pin] : undefined;
-    const rank = (id: string) =>
-      frameFor(a, id)?.grid
-        ? 0
-        : id === "usgs3dhp" || id === "ncstreams"
-          ? 2
-          : id === "barriers" || id === "crossings"
-            ? 3
-            : 1;
-    for (const id of [...a.visible].sort((x, y) => rank(x) - rank(y))) {
-      if (comparison && id === a.id) {
+    const { comparison, passes } = atlasPasses(a);
+    for (const { id, frame, side } of passes) {
+      if (side) {
         c.save();
         c.beginPath();
-        c.rect(b.left, b.top, split - b.left, b.height);
+        if (side === "Left") c.rect(b.left, b.top, split - b.left, b.height);
+        else c.rect(split, b.top, b.width + b.left - split, b.height);
         c.clip();
-        layer(id, comparison);
-        c.restore();
-        c.save();
-        c.beginPath();
-        c.rect(split, b.top, b.width + b.left - split, b.height);
-        c.clip();
-        layer(id, frameFor(a, id));
-        c.restore();
-      } else layer(id, frameFor(a, id));
+      }
+      layer(id, frame);
+      if (side) c.restore();
     }
     c.save();
     if (comparison) {
@@ -128,7 +138,10 @@ export function atlasPainter(v: ViewState, showProbe = true): SlicePainter {
       c.lineWidth = 5 * k;
       c.strokeRect(a.anchor[0] - 17 * k, a.anchor[1] - 17 * k, 34 * k, 34 * k);
     }
-    if (!showProbe) { c.restore(); return; }
+    if (!showProbe) {
+      c.restore();
+      return;
+    }
     c.beginPath();
     c.arc(...v.probe, k * 13, 0, Math.PI * 2);
     c.strokeStyle = "#113931";

@@ -483,6 +483,183 @@ static void navigation() {
     assert(w.outbox.size() == 1 && w.outbox[0]["points"].size() == 2);
 }
 
+// Read the complete overview key with the actual controller targets. Paging
+// wraps to the first screen and leaves visibility, mode and geometry alone.
+static Json visibleKey(World& w) {
+    assert(w.hud["legendTab"] == true && w.hud["page"] == 0);
+    assert(w.hud["tab"] == Details && w.hud["headline"] == "Visible layers");
+    Json rows = Json::array();
+    int count = w.hud["total"];
+    for (int i = 0; i < count; ++i) {
+        assert(w.hud["page"] == i);
+        for (const auto& item : w.hud.value("legend", Json::array()))
+            rows.push_back(item);
+        if (count > 1)
+            button(w, 27);
+    }
+    assert(w.hud["page"] == 0);
+    return rows;
+}
+
+static void activeKeys() {
+    auto scene = sample();
+    auto& layers = scene["layers"];
+    layers[0]["id"] = "boundary";
+    layers[0]["color"] = "#80cc99";
+    auto stream = layers[0];
+    stream["id"] = "flow";
+    stream["title"] = "Drainage";
+    stream["note"] = "Synthetic flow threshold.";
+    stream["color"] = "#54d9ff";
+    auto edge = stream["paths"][0];
+    edge["color"] = "#a6caff";
+    stream["paths"].push_back(edge);
+    layers.push_back(stream);
+    auto soil = layers[0];
+    soil["id"] = "soil";
+    soil["title"] = "Soils";
+    soil["visible"] = false;
+    layers.push_back(soil);
+    auto state = session();
+    state["pins"] = Json::parse(R"([
+        {"label":"Gate","color":"#f5e211","points":[[3,4,101]]},
+        {"label":"Walk","color":"#69bacf","points":[[4,4,101],[6,7,101]]}
+    ])");
+    World w(true, true);
+    w.load(scene);
+    w.snapshot(state);
+    w.step(home(), .01f);
+    const auto placement = w.placement.transform().m;
+    menu(w);
+    button(w, 11);
+    assert(w.hud["legendTab"] == true);
+    button(w, 14);
+    const auto rows = visibleKey(w);
+    assert(w.hud["sub"] == "Drainage · Synthetic flow threshold.");
+    assert(rows.size() == 7 && rows[0]["label"] == "Edges");
+    assert(rows[1]["label"] == "Drainage · Modeled runoff");
+    assert(rows[2]["label"] == "Drainage · Incomplete catchment");
+    assert(rows[3]["label"] == "Pin · Gate" && rows[3]["color"] == 0xfff5e211u);
+    assert(rows[4]["label"] == "Start flag · Walk" && rows[4]["symbol"] == "point");
+    assert(rows[5]["symbol"] == "line" && rows[5]["color"] == 0xff69bacfu);
+    assert(rows[6]["label"] == "Pointer · Test guest" && rows[6]["color"] == 0xff559977u);
+    assert(w.layers[0].visible && w.layers[1].visible && !w.layers[2].visible);
+    assert(w.placement.transform().m == placement && w.outbox.empty());
+    button(w, 26);
+    assert(w.hud["page"] == 1);
+    state["pins"] = state["people"] = Json::array();
+    w.snapshot(state);
+    w.step(home(), .01f);
+    assert(visibleKey(w).size() == 3 && w.hud["pages"] == false);
+    button(w, 25);
+    assert(w.hud["tab"] == Details && w.hud["headline"] == "Survey and sources");
+    button(w, 11);
+    button(w, 22); // Plan only
+    button(w, 14);
+    assert(visibleKey(w).size() == 1);
+    auto back = home();
+    back.back = true;
+    w.step(back, .01f);
+    assert(w.hud["tab"] == Layers);
+    button(w, 23); // Water only
+    button(w, 14);
+    assert(visibleKey(w).size() == 3);
+    button(w, 24);
+    button(w, 24); // Hide overlays
+    button(w, 14);
+    assert(visibleKey(w).empty() && !w.hud["story"].get<string>().empty());
+    button(w, 24);
+    button(w, 25); // Saved overlays
+    button(w, 14);
+    assert(visibleKey(w).size() == 3);
+    auto resetScene = sample();
+    resetScene["cover"] = Json::parse(R"({"source":"mapped","crowns":[[4,4,25,6,1,1]],"buildings":[]})");
+    w.load(resetScene);
+    w.snapshot(state);
+    w.step(home(), .01f);
+    assert(!w.hud.contains("legend") && w.outbox.empty());
+    menu(w);
+    button(w, 11);
+    button(w, 14);
+    assert(visibleKey(w).size() == 2);
+    button(w, 10);
+    button(w, 23);
+    aim(w, w.placement.world({5, 101, 4}));
+    aim(w, {0, 0, -2});
+    aim(w, {10 * metres, 0, -2});
+    assert(w.showVectors() && !w.showTerrain() && w.passthrough());
+    menu(w);
+    button(w, 11);
+    button(w, 14);
+    auto field = visibleKey(w);
+    assert(field.size() == 3 && field[1]["label"] == "Reference flag A" && field[2]["label"] == "Reference flag B");
+    assert(w.passthrough() && !w.showTerrain());
+    state["sceneVersion"] = 2;
+    state["status"] = "Access changed";
+    w.snapshot(state);
+    w.step(home(), .01f);
+    assert(!w.showVectors() && !w.hud.contains("legend"));
+}
+
+static void legends() {
+    auto scene = sample();
+    auto& layer = scene["layers"][0];
+    layer["color"] = "#103050";
+    layer["note"] = "Synthetic edges.";
+    auto path = layer["paths"][0];
+    layer["paths"] = Json::array();
+    for (auto color : {"#981122", "#981122", "#124680", "#337799", "#742105"}) {
+        path["color"] = color;
+        path["label"] = "Class " + to_string(layer["paths"].size());
+        layer["paths"].push_back(path);
+    }
+    layer["pins"] = Json::parse(R"([
+        {"label":"Gate","point":[1,1,101],"color":"#981122"},
+        {"label":"Field check","point":[1,2,101]}
+    ])");
+    World w(true, true);
+    w.load(scene);
+    auto state = session();
+    state["pins"] = state["people"] = Json::array();
+    w.snapshot(state);
+    w.step(home(), .01f);
+    auto& edges = w.layers[0];
+    assert(edges.legend.size() == 6 && edges.lines.size() == 5);
+    assert(swatchColor(edges.lines[0].color) == 0xff981122u);
+    assert(edges.markers[0].color == 0xff981122u && edges.markers[1].color == edges.color);
+    assert(std::any_of(w.dynamic.begin(), w.dynamic.end(),
+                       [](const auto& line) { return swatchColor(line.color) == 0xff981122u; }));
+    menu(w);
+    button(w, 11);
+    button(w, 27);
+    assert(w.hud["cells"][0]["color"] == 0xff981122u && w.hud["cells"][0]["accent"] == 0xff124680u);
+    button(w, 20);
+    button(w, 14);
+    assert(w.hud["tab"] == Details && w.hud["headline"] == "Edges" && !edges.visible);
+    assert(w.hud["legend"].size() == 4 && w.hud["legend"][0]["symbol"] == "line");
+    assert(w.hud["legend"][0]["label"] == "Includes Class 0");
+    for (int i = 0; i < 4; i++)
+        assert(w.hud["legend"][i]["color"] == edges.legend[i].color);
+    button(w, 27);
+    assert(w.hud["legend"].size() == 2 && w.hud["legend"][0]["symbol"] == "point");
+    assert(w.hud["legend"][0]["color"] == edges.markers[0].color);
+    assert(w.hud["legend"][1]["color"] == edges.color);
+    button(w, 24);
+    assert(edges.visible && w.hud["legend"][0]["label"] == "Gate");
+    button(w, 27);
+    assert(!w.hud.contains("legend") && w.hud["story"] == "Synthetic edges.");
+    button(w, 26);
+    assert(w.hud["legend"].size() == 2 && w.outbox.empty());
+
+    // Old saves only need the color on the toggle and their original record.
+    w.load(sample());
+    w.snapshot(session());
+    w.step(home(), .01f);
+    assert(w.layers[0].legend.size() == 1);
+    assert(w.layers[0].legend[0].label == "Edges");
+    assert(!w.hud.contains("legend"));
+}
+
 static void demo(const char* file) {
     std::ifstream input(file);
     assert(input);
@@ -499,6 +676,40 @@ static void demo(const char* file) {
     w.step(home(), .01f);
     assert(w.showTerrain() && !w.terrain.indices.empty() && w.layers.size() >= 3);
     assert(w.terrain.vertices.size() == j.at("elevations").size());
+    for (const auto& layer : w.layers) {
+        for (const auto& line : layer.lines)
+            assert(std::any_of(layer.legend.begin(), layer.legend.end(), [&](const Swatch& swatch) {
+                return swatch.symbol == Symbol::Line && swatch.color == swatchColor(line.color);
+            }));
+        for (const auto& marker : layer.markers)
+            assert(std::any_of(layer.legend.begin(), layer.legend.end(), [&](const Swatch& swatch) {
+                return swatch.symbol == Symbol::Point && swatch.color == marker.color;
+            }));
+    }
+    menu(w);
+    button(w, 11);
+    assert(w.hud["cells"][0]["color"] == swatchColor(CoverModel::leaf));
+    button(w, 14);
+    const auto rows = visibleKey(w);
+    auto has = [](const Json& key, uint32_t color) {
+        return std::any_of(key.begin(), key.end(), [=](const auto& row) {
+            return row["symbol"] == "area" && row["color"] == color;
+        });
+    };
+    assert(has(rows, swatchColor(CoverModel::leaf)));
+    for (size_t i = 0; i < w.cover.blocks.size(); i += 3)
+        if (w.cover.blocks[i].lift && w.cover.blocks[i + 1].lift && w.cover.blocks[i + 2].lift)
+            assert(has(rows, swatchColor(w.cover.blocks[i].color)));
+    button(w, 24);
+    button(w, 20); // Hide trees, leaving roofs visible.
+    button(w, 14);
+    const auto withoutTrees = visibleKey(w);
+    assert(!has(withoutTrees, swatchColor(CoverModel::leaf)));
+    assert(has(withoutTrees, swatchColor(w.cover.blocks[0].color)));
+    button(w, 24);
+    button(w, 21);
+    button(w, 14);
+    assert(!has(visibleKey(w), swatchColor(w.cover.blocks[0].color)));
     auto hit = w.terrain.intersect({w.terrain.center + up * 3000, up * (-1)});
     assert(hit);
     std::cout << "Demo: " << w.terrain.vertices.size() << " vertices, " << w.terrain.indices.size() / 3
@@ -513,6 +724,8 @@ int main(int argc, char** argv) {
     headControl();
     twoHands();
     navigation();
+    activeKeys();
+    legends();
     demo(argv[1]);
     std::cout << "Spatial checks passed\n";
 }

@@ -47,7 +47,37 @@ window.LandformFieldTools = (() => {
     [212, 146, 75],
     [166, 90, 57]
   ];
+  // The shaded overlay uses the map's percent-grade breaks but colors
+  // gentle ground as well, and calculates its own lighting.
+  const slopeBreaks = terrain.slopeBands.map(({ min }) => min);
   const gray = [230, 230, 230];
+  // Use the same colors as reliefRaster before directional lighting, so a
+  // change in sun angle cannot imply a different elevation or grade.
+  function reliefLegend(state, U) {
+    const { mode, low, high, brightness, opacity } = state;
+    if (!opacity || mode === "off") return [];
+    const color = rgb => "rgb(" + rgb.map(channel => Math.min(255, Math.round(channel * brightness / 100))).join(",") + ")";
+    const section = { id:"field-relief", note:opacity + "% opacity. Shadows vary with the light." };
+    if (mode === "gray")
+      return [{ ...section, title:"Grayscale hillshade", note:opacity + "% opacity. Light and shade show terrain shape." }];
+    if (mode === "slope") {
+      return [{ ...section, title:"Shaded slope", items:slopeBands.map((band, i) => ({
+        color:color(band),
+        label:!i ? "<" + slopeBreaks[0] + "%" : i === slopeBreaks.length ? "≥" + slopeBreaks[i-1] + "%"
+          : slopeBreaks[i-1] + " to <" + slopeBreaks[i] + "%"
+      })) }];
+    }
+    const precision = Math.min(10, Math.max(2, Math.ceil(-Math.log10((high-low) * U.factor("ft") / 2))));
+    return [{
+      ...section, title:mode === "color" ? "Elevation colors" : "Elevation colors with relief",
+      note:mode === "color" ? opacity + "% opacity." : section.note,
+      ramp:stops.map((stop, i) => {
+        const at = i / (stops.length - 1);
+        const value = U.format(low + at * (high-low), "ft", precision);
+        return { at, color:color(stop), label:at === 0 ? "≤" + value : at === 1 ? "≥" + value : at === .5 ? value : undefined };
+      })
+    }];
+  }
   function sampleGrid(dataset) {
     const [width, height] = dimensions(dataset);
     const step = Math.max(dataset?.spacing ?? terrain.grid, Math.max(width, height) / 540);
@@ -161,7 +191,9 @@ window.LandformFieldTools = (() => {
           frac = 0;
         if (settings.mode === "slope") {
           const grade = Math.hypot(slopeX, slopeY) * 100;
-          a = b = slopeBands[grade >= 25 ? 3 : grade >= 12 ? 2 : grade >= 5 ? 1 : 0];
+          let band = 0;
+          while (band < slopeBreaks.length && grade >= slopeBreaks[band]) band++;
+          a = b = slopeBands[band];
         } else if (settings.mode === "gray") {
           a = b = gray;
         } else {
@@ -764,26 +796,24 @@ window.LandformFieldTools = (() => {
         return label;
       }));
     }
-    function describe() {
-      listActiveOverlays();
-      const sources = Array.from(choices.values())
+    function loadedSources() {
+      return Array.from(choices.values())
         .filter((item) => item.image)
         .map((item) => item.option);
-      const colored = state.mode === "color" || state.mode === "shaded";
-      legend.hidden = (!state.opacity || state.mode === "off") && !sources.length;
+    }
+    function getLegend() {
+      const sections = raster && composite ? reliefLegend(state, U) : [];
+      const sources = loadedSources();
+      if (sources.length)
+        sections.push({ id:"field-references", title:"Reference maps", note:sources.map(item => item.label).join(" · ") });
+      return sections;
+    }
+    function describe() {
+      listActiveOverlays();
+      // Keep the existing linked attribution alongside the active legend.
+      const sources = loadedSources();
+      legend.hidden = !sources.length;
       legend.replaceChildren();
-      if (state.mode !== "off" && state.opacity) {
-        const key = document.createElement("span");
-        if (colored) {
-          key.className = "ft-color-key";
-          key.append(U.format(state.low, "ft"));
-          const ramp = document.createElement("i");
-          ramp.setAttribute("aria-label", "Elevation color scale");
-          key.append(ramp, U.format(state.high, "ft"));
-        } else
-          key.textContent = state.mode === "gray" ? "Grayscale hillshade" : "Slope bands · <5%, 5–12%, 12–25%, ≥25%";
-        legend.append(key);
-      }
       for (const source of sources) {
         const credit = document.createElement("small");
         const link = document.createElement("a");
@@ -1024,7 +1054,7 @@ window.LandformFieldTools = (() => {
       describe();
     });
     if (referenceLayers) setReferences(referenceLayers, referenceImageUrl);
-    return { ...shell, setSite, hideOverlays, setReferences, setEngineeringRaster, applyMap, getSurface: () => sceneSurface };
+    return { ...shell, setSite, hideOverlays, setReferences, setEngineeringRaster, applyMap, getLegend, getSurface: () => sceneSurface };
   }
   return { mount };
 })();

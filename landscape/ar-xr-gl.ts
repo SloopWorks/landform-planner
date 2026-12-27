@@ -88,33 +88,42 @@ export function overlayGeometry(spec: SceneSpec) {
   }
   const maxPins = 300;
   const truncated = lines > limit || pins > maxPins;
+  // The legend follows the same priority, validity and budget decisions
+  // as the packed geometry, including partially drawn paths.
+  const retained: ARLayer[] = [];
   let priority = 0;
   const geometry = pack(Math.min(lines, limit) + Math.min(pins, maxPins) * 3, (pen, vertices) => {
     let remain = limit,
       left = maxPins;
     for (const layer of layers) {
+      const visible: ARLayer = { ...layer, paths: [], pins: [] };
       const weight = Math.max(2, Math.min(8, layer.weight ?? 4));
       for (const path of layer.paths) {
         if (!remain) break;
+        const start = vertices();
         const pts = path.points;
         for (let i = 1; i < pts.length && remain; i++, remain--) {
           pen(local(pts[i - 1]), local(pts[i]), path.color ?? layer.color, weight);
         }
+        if (vertices() > start) visible.paths.push(path);
       }
       for (const pin of layer.pins) {
         if (!left) break;
         left--;
+        const start = vertices();
         const p = local(pin.point),
           h = spec.tabletop ? 0.045 : 0.57,
           color = pin.color ?? layer.color;
         const tip: XYZ = [p[0], p[1] + h, p[2]];
         pen(p, tip, color, 4);
         cross(pen, tip, h * 0.22, color);
+        if (vertices() > start) visible.pins.push(pin);
       }
+      if (visible.paths.length || visible.pins.length) retained.push(visible);
       if (/keyline/i.test(layer.id)) priority = vertices();
     }
   });
-  return { geometry, priority, truncated };
+  return { geometry, priority, truncated, retained };
 }
 
 function target(tint: string, flag: boolean, table: boolean) {
@@ -357,7 +366,7 @@ export function xrRenderer(gl: WebGLRenderingContext, spec: SceneSpec, dom: bool
     return { v, n: data.length / stride };
   }
   const initial = overlayGeometry(spec);
-  let { priority, truncated } = initial;
+  let { priority, truncated, retained } = initial;
   const ground = xrGround(gl, spec);
   if (!initial.geometry.length && !ground)
     throw Error("Select a visible line, pin or overlay before starting spatial AR.");
@@ -383,7 +392,7 @@ export function xrRenderer(gl: WebGLRenderingContext, spec: SceneSpec, dom: bool
       gl.bindTexture(gl.TEXTURE_2D, label);
       const open = state.menu;
       const stamp = open
-        ? JSON.stringify([open.rows, open.controls, open.hover])
+        ? JSON.stringify([open.rows, open.controls, open.nav, open.hover])
         : state.message + state.hint;
       if (open) gl.uniform4f(bounds, panel.width, panel.height, panel.height / 2, panel.depth);
       else gl.uniform4f(bounds, 0.84, 0.1575, 0.36, 1.4);
@@ -481,12 +490,17 @@ export function xrRenderer(gl: WebGLRenderingContext, spec: SceneSpec, dom: bool
     overlay.n = next.geometry.length / stride;
     priority = next.priority;
     truncated = next.truncated;
+    retained = next.retained;
   }
   return {
     clear,
     draw,
     destroy,
     setLayers,
+    hasTint: Boolean(ground && spec.terrain?.tint && spec.terrain.opacity > 0),
+    get retained() {
+      return retained;
+    },
     get truncated() {
       return truncated;
     },

@@ -2,7 +2,6 @@ import { btn, rows, toggle, select, escape as e, fmt } from "./markup.ts";
 import {
   current,
   frames,
-  frameFor,
   menus,
   lensNames,
   short,
@@ -16,6 +15,8 @@ import {
   siteFrame,
   type AtlasState,
 } from "./atlas.ts";
+import { atlasPasses } from "./atlas-paint.ts";
+import { atlasSections } from "./legend-study-atlas.ts";
 import { envelope } from "./atlas-crops-raster.ts";
 import { importIds, importGuide } from "./atlas-import.ts";
 import { cropHistory } from "./atlas-crops.ts";
@@ -245,54 +246,31 @@ function symbol(color: string, label: string, dashed = false) {
   return `<span><i style="background:${/^#[0-9a-f]{6}$/i.test(color) ? color : "#165749"}" class="${dashed ? "dashed" : ""}"></i>${e(label)}</span>`;
 }
 function legend(a: AtlasState, compact = false) {
-  let list: string[] = [];
-  for (const id of a.visible) {
-    const layer = a.layers[id],
-      frame = frameFor(a, id);
-    if (!layer) continue;
-    if (frame?.grid) {
-      const g = frame.grid;
-      const values = new Map<number, number>();
-      if (!g.ramp) for (const n of g.values) if (n !== null) values.set(n, (values.get(n) ?? 0) + 1);
-      const entries = g.ramp
-        ? g.legend
-        : g.legend
-            .filter((k) => values.has(k.value))
-            .sort((x, y) => values.get(y.value)! - values.get(x.value)!);
-      if (compact && g.ramp)
-        list.push(
-          `<span>${e(g.legend[0]?.label)}<em style="background:linear-gradient(90deg,${g.legend
-            .filter((k) => /^#[0-9a-f]{6}$/i.test(k.color))
-            .map((k) => k.color)
-            .join(",")})"></em>${e(g.legend.at(-1)?.label)}</span>`,
-        );
-      else list.push(...entries.map((k) => symbol(k.color, k.label)));
-    }
-    if (!frame?.grid) {
-      const items = layer.legend ?? (frame?.features ?? layer.features ?? []).slice(0, 3);
-      list.push(...items.map((k) => symbol(k.color, k.label, k.dashed)));
-    }
-  }
-  list = Array.from(new Set(list));
-  if (!list.length) return "";
-  return `<div class="pa-legend">${list.slice(0, compact ? 5 : 50).join("")}</div>`;
+  const list = new Set<string>();
+  for (const section of atlasSections(a))
+    for (const item of section.items ?? [])
+      list.add(symbol(item.color, item.label, item.symbol === "dash"));
+  if (!list.size) return "";
+  const limit = compact ? 5 : 50;
+  const more = list.size > limit ? `<span>+${list.size - limit} in legend</span>` : "";
+  return `<div class="pa-legend">${[...list].slice(0, limit).join("")}${more}</div>`;
 }
 export function atlasCaption(v: ViewState) {
   const a = v.atlas,
-    active = a.visible.filter((id) => isSpatial(a.layers[id]));
+    active = a.opacity ? a.visible.filter((id) => isSpatial(a.layers[id])) : [];
   const primary = active.includes(a.id) ? a.id : active[0];
-  const f = frameFor(a, primary),
-    left = frames(a)[a.pin];
+  const panes = atlasPasses(a).passes.filter(({ id, frame }) => id === primary && frame);
+  const dates = panes.map(({ frame }) => frame?.date).join("  /  ");
   const label =
     a.lens === "plant" && a.line.length
       ? ["Baseline canopy", "Proposed saplings", "Proposed canopy"][a.stage]
       : !primary
         ? "Study terrain"
-        : !f && active.includes("usgs3dhp") && active.includes("nwi")
+        : !dates && active.includes("usgs3dhp") && active.includes("nwi")
           ? "Channels & wetlands"
           : name(primary);
-  const probe = readAt(f, v.probe);
-  return `<div><strong>${e(label)}</strong>${f ? "<b>" + e(left ? left.date + "  /  " + f.date : f.date) + "</b>" : ""}</div>${probe ? `<small>Probe · ${e(probe)}</small>` : ""}${legend(a, true)}`;
+  const probe = panes.map(({ frame }) => readAt(frame, v.probe)).filter(Boolean).join(" / ");
+  return `<div><strong>${e(label)}</strong>${dates ? "<b>" + e(dates) + "</b>" : ""}</div>${probe ? `<small>Probe · ${e(probe)}</small>` : ""}${legend(a, true)}`;
 }
 function layers(v: ViewState) {
   const a = v.atlas;

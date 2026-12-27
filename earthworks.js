@@ -47,19 +47,84 @@ window.LandformEarthworks = (() => {
       ? x.toLocaleString("en-US", { maximumFractionDigits: d })
       : "Unknown";
   const row = (...s) => '<div class="ew-row">' + s.join("") + "</div>";
+  // Opacity encodes modeled values. Use the same functions in the raster
+  // and its legend, including where the colors stop changing.
+  const cutFill = { min:40, max:210, gain:55 };
+  function gradeColor(delta) {
+    const alpha = Math.min(cutFill.max, cutFill.min + cutFill.gain * Math.abs(delta));
+    return delta < 0 ? [164, 77, 34, alpha] : [34, 120, 166, alpha];
+  }
+  function gradeLegend(U, rgba) {
+    const cap = (cutFill.max - cutFill.min) / cutFill.gain;
+    return {
+      id:"field-grading", title:"Proposed cut and fill",
+      ramp:[
+        { at:0, color:rgba(gradeColor(-cap)), label:"≤" + U.format(-cap, "ft", 2) },
+        { at:.5, color:rgba(gradeColor(-Number.EPSILON)) },
+        { at:.5, color:rgba(gradeColor(0)), label:"0" },
+        { at:1, color:rgba(gradeColor(cap)), label:"≥" + U.format(cap, "ft", 2) },
+      ],
+      note:"Brown shows cut (−), blue shows fill (+). Zero change is pale blue."
+    };
+  }
+  const stormScale = { threshold:.00005, min:60, max:225, gain:310 };
+  function stormColor(depth) {
+    return [17, 104, 194, Math.min(stormScale.max, stormScale.min + Math.sqrt(depth) * stormScale.gain)];
+  }
+  function stormLegend(U, rgba, painted) {
+    const cap = ((stormScale.max - stormScale.min) / stormScale.gain) ** 2;
+    const low = stormScale.threshold;
+    const section = { id:"field-storm", title:"Simulated surface depth" };
+    const threshold = U.format(low * 12, "in", 4);
+    if (!painted) return { ...section, note:"No modeled depth exceeds " + threshold + " at this minute." };
+    // Sample more finely near zero, where the square-root curve is steep.
+    return {
+      ...section,
+      ramp:Array.from({length:17}, (_, i) => {
+        const at = i <= 8 ? i * i / 128 : i / 16, depth = low + (cap - low) * at;
+        const label = !i ? ">" + threshold
+          : i === 8 ? U.format(depth * 12, "in", 2) : i === 16 ? "≥" + U.format(cap * 12, "in", 2) : undefined;
+        return { at, color:rgba(stormColor(depth)), label };
+      }),
+      note:"Blue deepens with the square root of water depth at the selected minute."
+    };
+  }
+  const depression = [38, 131, 187, 170], depressionThreshold = .1;
+  const basinColors = ["#168480", "#ca7f48", "#766eb8", "#4987a7", "#9c7641", "#aa6188", "#6a902d"].map(hex => {
+    const rgb = parseInt(hex.slice(1), 16);
+    return [rgb >> 16, (rgb >> 8) & 255, rgb & 255, 125];
+  });
+  const unknownOutlet = [95, 95, 95, 105];
+  function basinLegend(count, hasGaps) {
+    return (_units, rgba) => {
+      const items = basinColors.slice(0, count).map((color, i) => {
+        const groups = Math.ceil((count - i) / basinColors.length);
+        return { color:rgba(color), label:groups === 1 ? "1 outlet group" : groups + " outlet groups" };
+      });
+      if (hasGaps) items.push({ color:rgba(unknownOutlet), label:"Unknown outlet at terrain gap" });
+      return {
+        id:"field-basins", title:"Modeled outlet groups", items,
+        note:"Colors group land draining to nearby outlets. Colors repeat every " + basinColors.length + " groups."
+      };
+    };
+  }
+  const bank = [155, 100, 45, 150], bankThreshold = .1, pool = [27, 135, 184, 155];
   function bitmap(g, paint) {
     const canvas = document.createElement("canvas");
     canvas.width = g.cols;
     canvas.height = g.rows;
     const ctx = canvas.getContext("2d"),
       pixels = ctx.createImageData(g.cols, g.rows);
+    let painted = false;
     for (const c of g.cells) {
       const rgba = paint(c);
-      if (rgba) pixels.data.set(rgba, c.i * 4);
+      if (!rgba) continue;
+      painted = true;
+      pixels.data.set(rgba, c.i * 4);
     }
     ctx.putImageData(pixels, 0, 0);
     return {
-      canvas,
+      canvas, painted,
       href: canvas.toDataURL(),
       left: g.left,
       top: g.top,
@@ -134,6 +199,8 @@ window.LandformEarthworks = (() => {
           points,
           color,
           width: 1,
+          legendLabel:name + " contours",
+          legendInterval:interval,
           name: name + " " + level + " ft",
         });
       }
@@ -166,6 +233,7 @@ window.LandformEarthworks = (() => {
           color: "#007aab",
           width: 1.8,
           name: "Flow path",
+          legendLabel: "Potential drainage path",
           properties: { acres: accum[c.i] / 43560 },
         });
     }
@@ -576,12 +644,8 @@ window.LandformEarthworks = (() => {
         key("grading", "heading").value = plane.heading.toFixed(1);
       const mapColors = new Float64Array(g.cols * g.rows);
       for (const c of grade.samples) mapColors[c.i] = c.delta;
-      const raster = bitmap(g, (c) => {
-        const d = mapColors[c.i];
-        return d < 0
-          ? [164, 77, 34, Math.min(210, 40 + 55 * Math.abs(d))]
-          : [34, 120, 166, Math.min(210, 40 + 55 * Math.abs(d))];
-      });
+      const raster = bitmap(g, c => gradeColor(mapColors[c.i]));
+      raster.legend = gradeLegend;
       const r = split.map((points) => ({
         points,
         color: "#212c29",
@@ -650,15 +714,6 @@ window.LandformEarthworks = (() => {
         "text/csv",
       );
     }
-    const colors = [
-      "#168480",
-      "#ca7f48",
-      "#766eb8",
-      "#4987a7",
-      "#9c7641",
-      "#aa6188",
-      "#6a902d",
-    ];
     function readStormSettings(showIssue = false) {
       const inputs = [
         ["rain", "rain rate"],
@@ -805,22 +860,24 @@ window.LandformEarthworks = (() => {
       const raster = bitmap(g, (c) => {
         if (rain) {
           const d = rain.depth[c.i];
-          return d > 0.00005
-            ? [17, 104, 194, Math.min(225, 60 + Math.sqrt(d) * 310)]
-            : null;
+          return d > stormScale.threshold ? stormColor(d) : null;
         }
         if (basins) {
-          if (water.unknownExits.has(outlet[c.i])) return [95, 95, 95, 105];
+          if (water.unknownExits.has(outlet[c.i])) return unknownOutlet;
           const o = g.byIndex[outlet[c.i]],
             b = buckets.get(
               Math.floor(o.x / (g.step * 5)) +
                 "," +
                 Math.floor(o.y / (g.step * 5)),
-            ),
-            rgb = parseInt(colors[b.i % colors.length].slice(1), 16);
-          return [rgb >> 16, (rgb >> 8) & 255, rgb & 255, 125];
+            );
+          return basinColors[b.i % basinColors.length];
         }
-        return spill[c.i] - z[c.i] > 0.1 ? [38, 131, 187, 170] : null;
+        return spill[c.i] - z[c.i] > depressionThreshold ? depression : null;
+      });
+      raster.legend = rain ? stormLegend : basins ? basinLegend(buckets.size, unknownAcres > 0) : (U, rgba, painted) => painted && ({
+        id:"field-depressions", title:"Potential ponding",
+        items:[{ color:rgba(depression), label:"Depression depth >" + U.format(depressionThreshold, "ft", 4) }],
+        note:"Depth to the modeled spill level. Check for standing water on site."
       });
       const byType = {
         ditch: "#855716",
@@ -832,6 +889,7 @@ window.LandformEarthworks = (() => {
         const diameter = w.size/12;
         const r = {
           points:w.points,name:w.kind+" "+(index+1),color:byType[w.kind],width:3,kind:w.kind,
+          legendLabel:({ditch:"Proposed ditch",dam:"Proposed dam",culvert:"Proposed culvert",drain:"Proposed drain"})[w.kind],
           properties:{kind:w.kind,id:index+1,depth_ft:w.depth,width_ft:w.width,size_in:w.size,riser_ft:w.riser,out_depth_ft:w.outDepth},
         };
         if (w.kind === "dam") {
@@ -858,8 +916,8 @@ window.LandformEarthworks = (() => {
         r.occluded = true;
         r.properties.invert_in_ft = inlet;
         r.properties.invert_out_ft = out;
-        const mouth = {...r,points:[end],name:r.name+" outlet",kind:"outlet",elevations:[out+diameter/2],properties:{kind:"culvert outlet",id:index+1}};
-        return w.riser > 0 ? [r,mouth,{...r,points:[start],name:r.name+" riser",kind:"riser",occluded:false,
+        const mouth = {...r,points:[end],name:r.name+" outlet",legendLabel:"Culvert outlet or riser",kind:"outlet",elevations:[out+diameter/2],properties:{kind:"culvert outlet",id:index+1}};
+        return w.riser > 0 ? [r,mouth,{...r,points:[start],name:r.name+" riser",legendLabel:mouth.legendLabel,kind:"riser",occluded:false,
           elevations:[inlet],topElevation:inletGround+w.riser,properties:{kind:"culvert riser",id:index+1}}] : [r,mouth];
       });
       const summary = [...buckets.values()]
@@ -872,7 +930,7 @@ window.LandformEarthworks = (() => {
       const wet = rain?.depth;
       const surfaceWater = wet ? customElevation(g,(x,y)=>{
         const depth = lookup(g,wet,x,y);
-        return depth > .00005 ? lookup(g,z,x,y)+depth : NaN;
+        return depth > stormScale.threshold ? lookup(g,z,x,y)+depth : NaN;
       }) : null;
       const staticOutlets = [...buckets.values()].sort((a,b)=>b.count-a.count).slice(0,12).map(entry=>({
         index:entry.point.i,point:entry.point,acres:entry.count*g.step*g.step/43560,
@@ -886,7 +944,7 @@ window.LandformEarthworks = (() => {
       outletSelect.replaceChildren(new Option("Choose an outlet", ""),...flowOutlets.map((outlet,index)=>new Option(
         "Outlet "+(index+1)+" · "+(Number.isFinite(outlet.peak) ? U.format(outlet.peak,"ft³/s",3)+" peak" : U.format(outlet.acres,"acres",1)),String(outlet.index))));
       outletSelect.value = flowOutlets.some(item=>String(item.index)===selected) ? selected : "";
-      const outlets = flowOutlets.map((outlet,index)=>({points:[[outlet.point.x,outlet.point.y]],color:"#175885",name:"Outlet "+(index+1),
+      const outlets = flowOutlets.map((outlet,index)=>({points:[[outlet.point.x,outlet.point.y]],color:"#175885",name:"Outlet "+(index+1),legendLabel:"Modeled outlet",
         properties:{kind:"outlet",outlet_id:index+1,...(Number.isFinite(outlet.peak) ? {peak_cfs:outlet.peak,flow_cfs:outlet.flow} : {acres:outlet.acres})}}));
       const probeRoutes = [];
       const probeOutput = panel("drainage").querySelector("[data-flow-probe]");
@@ -989,7 +1047,7 @@ window.LandformEarthworks = (() => {
         }
         if (!run) {
           run = [a];
-          highlights.push({points:run, color:"#ffb344", width:10});
+          highlights.push({points:run, color:"#ffb344", width:10, legendLabel:"Inspected path under flow"});
         }
         run.push(b);
       }
@@ -1246,7 +1304,7 @@ window.LandformEarthworks = (() => {
       const mode = value("pond", "type");
       const model = on("pond", "surface");
       const reportPond = pond;
-      const r = reportPond.damRoutes.map(route=>({...route,kind:"dam",
+      const r = reportPond.damRoutes.map(route=>({...route,kind:"dam",legendLabel:"Proposed dam crest",
         elevations:model ? route.points.map(()=>reportPond.crest) : undefined,
         footprintWidth:model ? number("pond","width") : undefined}));
       const overflow = reportPond.spill ? pondOverflow(reportPond.spill) : [];
@@ -1257,13 +1315,25 @@ window.LandformEarthworks = (() => {
       poolLevel = level;
       const staged = curve.storageAt(level);
       const wet = (c) => pond.included.has(c.i) && c.z < level;
-      const raster = bitmap(g, (c) =>
-        pond.heights[c.i] > c.z + 0.1
-          ? [155, 100, 45, 150]
-          : wet(c)
-            ? [27, 135, 184, 155]
-            : null,
-      );
+      let hasBank = false, hasPool = false;
+      const raster = bitmap(g, c => {
+        if (pond.heights[c.i] > c.z + bankThreshold) {
+          hasBank = true;
+          return bank;
+        }
+        if (!wet(c)) return null;
+        hasPool = true;
+        return pool;
+      });
+      raster.legend = (U, rgba) => {
+        const items = [];
+        if (hasBank) items.push({ color:rgba(bank), label:"Embankment >" + U.format(bankThreshold, "ft", 4) + " above ground" });
+        if (hasPool) items.push({ color:rgba(pool), label:"Pool extent at " + U.format(level, "ft", 2) + " elevation" });
+        return {
+          id:"field-pool", title:"Proposed pond", items,
+          note:hasPool ? "Depth varies within the modeled pool." : "No pool shown at this stage."
+        };
+      };
       set(
         "pond",
         [
@@ -1734,7 +1804,7 @@ window.LandformEarthworks = (() => {
             );
             api.setOverlay(id, [
               ...(routes.profile || []),
-              { points: [p], color: "#ae5627" },
+              { points: [p], color: "#ae5627", legendLabel:"Ground probe" },
             ]);
           });
           return;

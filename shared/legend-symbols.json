@@ -1,0 +1,15 @@
+{
+  "keyline": { "layer": "keylines", "symbol": "line", "color": "*", "label": "Keylines" },
+  "keypoint": { "layer": "keylines", "symbol": "point", "color": "*", "label": "Valley keypoint" },
+  "guide": { "layer": "guides", "symbol": "point", "color": "*", "label": "Selected guide" },
+  "transect": { "layer": "transects", "symbol": "point", "color": "*", "label": "Selected transect" },
+  "graded": { "layer": "graded", "symbol": "point", "color": "*", "label": "Selected graded route" },
+  "manual": { "layer": "manual", "symbol": "point", "color": "*", "label": "Trace start or target" },
+  "contour": { "layer": "contours", "symbol": "line", "color": "*", "label": "Contours" },
+  "runoff": { "layer": "flow", "symbol": "line", "color": "*", "label": "Modeled runoff" },
+  "incomplete": { "layer": "flow", "symbol": "line", "color": "#a6caff", "label": "Incomplete catchment" },
+  "connector": { "layer": "atlas-usgs3dhp", "symbol": "line", "color": "#c09aff", "label": "Routing connector" },
+  "row": { "layer": "trees", "symbol": "line", "color": "*", "label": "Proposed row" },
+  "tree": { "layer": "trees", "symbol": "point", "color": "*", "label": "Proposed tree" },
+  "conflict": { "layer": "trees", "symbol": "point", "color": "#ff897b", "label": "Planting conflict" }
+}

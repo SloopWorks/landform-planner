@@ -18,7 +18,8 @@ struct Crown {
 struct CoverModel {
     std::vector<Crown> crowns;
     std::vector<CoverVertex> blocks;
-    int treeCount{}, buildingCount{};
+    static constexpr V leaf{.31f, .60f, .33f}, estimatedRoof{.81f, .86f, .89f}, mappedRoof{1, .94f, .78f};
+    int treeCount{}, buildingCount{}, estimatedCount{};
     bool treesVisible{}, buildingsVisible{};
     std::string note;
 
@@ -33,7 +34,7 @@ struct CoverModel {
                 for (V p : {a, b, c})
                     mesh.push_back({p, color});
             };
-            const V leaf{.31f, .60f, .33f}, wood{.41f, .29f, .17f};
+            const V wood{.41f, .29f, .17f};
             for (int i = 0; i < 6; ++i) {
                 const V a = ring(i, 6, .51f, 1), b = ring(i + 1, 6, .51f, 1);
                 const V c = ring(i, 6, .78f, .82f, .52f), d = ring(i + 1, 6, .78f, .82f, .52f);
@@ -85,7 +86,6 @@ struct CoverModel {
         if (treeCount)
             note = cover.at("source") == "lidar" ? "LiDAR canopy clusters" : "Mapped canopy clusters";
 
-        bool estimated = false;
         for (const auto& part : cover.at("buildings")) {
             std::vector<V> points;
             float bottom = INFINITY, top = -INFINITY;
@@ -101,8 +101,8 @@ struct CoverModel {
                 continue;
             const float lift = part.at("height");
             bool approximate = part.at("estimated");
-            estimated |= approximate;
-            const V color = approximate ? V{.81f, .86f, .89f} : V{1, .94f, .78f};
+            estimatedCount += approximate;
+            const V color = approximate ? estimatedRoof : mappedRoof;
             auto vertex = [&](size_t i, bool roof, float light) {
                 V p = points.at(i);
                 p.y = roof ? top : bottom;
@@ -133,7 +133,12 @@ struct CoverModel {
         if (buildingCount) {
             if (!note.empty())
                 note += " · ";
-            note += estimated ? "Estimated roof heights" : "Mapped roof heights";
+            if (!estimatedCount)
+                note += "Mapped roof heights";
+            else if (estimatedCount == buildingCount)
+                note += "Estimated roof heights";
+            else
+                note += "Mapped and estimated roof heights";
         }
     }
 };

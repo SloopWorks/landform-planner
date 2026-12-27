@@ -24,6 +24,9 @@ window.LandformAtlasShell = (() => {
   const legend = workspace.querySelector(".atlas-legend");
   const legendContent = document.createElement("div");
   legendContent.className = "atlas-legend-content";
+  legendContent.tabIndex = 0;
+  legendContent.setAttribute("role", "region");
+  legendContent.setAttribute("aria-label", "Visible layers and sources");
   legendContent.append(document.getElementById("map-legend"));
   const reliefKey = workspace.querySelector(".ft-map-key");
   if (reliefKey) legendContent.append(reliefKey);
@@ -87,7 +90,8 @@ window.LandformAtlasShell = (() => {
   document.addEventListener("click", (event) => {
     if (propertyMenu.open && (!propertyMenu.contains(event.target) || event.target.closest("button")))
       propertyMenu.open = false;
-    if (legend.open && !legend.contains(event.target)) legend.open = false;
+    // Keep the key beside the map while changing layers, units or dates.
+    if (legend.open && event.target.closest("#map, #terrain-3d")) legend.open = false;
   });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;

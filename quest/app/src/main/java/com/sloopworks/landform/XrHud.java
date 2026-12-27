@@ -38,6 +38,10 @@ final class XrHud {
 
     // The OpenXR hit test supplies these same rectangles, including the hand-only dock.
     private void button(int key, String label, boolean on, boolean enabled, int dot) throws JSONException {
+        button(key, label, on, enabled, dot, 0);
+    }
+
+    private void button(int key, String label, boolean on, boolean enabled, int dot, int accent) throws JSONException {
         JSONArray rect = layout.getJSONArray(Integer.toString(key));
         int x = rect.getInt(0), y = rect.getInt(1), w = rect.getInt(2), h = rect.getInt(3);
         boolean hot = key == hover && enabled;
@@ -46,16 +50,43 @@ final class XrHud {
         fill(x, y, w, h, 17, bg);
         boolean cell = key >= 20 && key <= 25;
         if (dot != 0) {
-            fill(x + 18, y + h / 2f - 16, 32, 32, 16, INK);
-            fill(x + 22, y + h / 2f - 12, 24, 24, 12, dot);
+            swatchDot(x + 18, y + h / 2f, dot);
+            if (accent != 0) swatchDot(x + 40, y + h / 2f, accent);
         }
         int size = key == 26 || key == 27 ? 54 : key < 3 ? 40 : cell ? 32 : 31;
         brush.setTypeface(BOLD);
         brush.setTextSize(size);
-        int left = cell ? (dot == 0 ? 23 : 64) : Math.max(8, (int)(w - brush.measureText(label)) / 2);
+        int left = cell ? (dot == 0 ? 23 : accent == 0 ? 64 : 86)
+                : Math.max(8, (int)(w - brush.measureText(label)) / 2);
         int inset = cell ? 16 : 6;
+        if (cell && on && dot != 0) {
+            text("✓", x + w - 48, y + h / 2 + 11, 38, 32, INK, true);
+            inset = 55;
+        }
         text(label, x + left, y + h / 2 + size / 3, w - left - inset, size, fg, true);
         if (on && hot) fill(x + w/2f - 18, y+h-11, 36, 5, 2, INK);
+    }
+
+    private void swatchDot(float x, float y, int color) {
+        fill(x, y - 16, 32, 32, 16, INK);
+        fill(x + 4, y - 12, 24, 24, 12, color);
+    }
+
+    // The key uses the same four rows as a source paragraph. Keep symbols
+    // separate from actions and give dark colors a rim against the panel.
+    private void drawLegend(JSONArray rows) throws JSONException {
+        for (int i = 0; i < Math.min(4, rows.length()); i++) {
+            JSONObject row = rows.getJSONObject(i);
+            int y = 320 + 36 * i;
+            String symbol = row.getString("symbol");
+            boolean point = symbol.equals("point");
+            int width = point ? 24 : 42, height = symbol.equals("line") ? 9 : 24;
+            int radius = point ? 12 : 3;
+            float x = 60 - width / 2f, top = y - height / 2f;
+            fill(x - 2, top - 2, width + 4, height + 4, radius + 2, MUTED);
+            fill(x, top, width, height, radius, row.getInt("color"));
+            text(row.getString("label"), 100, y + 10, 1010, 31, FG, false);
+        }
     }
 
     private void paragraph(String value) {
@@ -123,14 +154,16 @@ final class XrHud {
                 button(10+i, tabs.getString(i), data.optInt("tab") == i, true, 0);
             if (!data.optString("headline").isEmpty()) {
                 text(data.optString("headline"), 37, 281, 1072, 41, GOLD, true);
-                paragraph(data.optString("story"));
+                JSONArray legend = data.optJSONArray("legend");
+                if (legend == null) paragraph(data.optString("story"));
+                else drawLegend(legend);
             }
             JSONArray cells = data.getJSONArray("cells");
             for (int i=0; i<cells.length(); i++) {
                 JSONObject item = cells.optJSONObject(i);
                 if (item == null) continue;
                 button(20+i, item.optString("text"), item.optBoolean("on"),
-                    item.optBoolean("enabled", true), item.optInt("color"));
+                    item.optBoolean("enabled", true), item.optInt("color"), item.optInt("accent"));
             }
             boolean pages = data.optBoolean("pages");
             int width = pages ? 806 : 1088;

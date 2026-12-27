@@ -191,6 +191,7 @@ window.LandformExplorer = (() => {
           <div class="explorer-preview">
             <label><input type="checkbox" data-ui="terrain-preview"> Terrain preview</label>
             <button type="button" data-ui="probe-center" hidden>Check survey at center</button>
+            <span data-ui="terrain-key" hidden>Shadows show relief. Read elevation at the pointer or map center.</span>
             <output data-ui="terrain-reading" hidden></output>
           </div>
           <div class="explorer-map-center" data-ui="center" aria-hidden="true" hidden>${icon("target")}</div>
@@ -570,7 +571,7 @@ window.LandformExplorer = (() => {
     }
     elements["terrain-preview"].onchange=()=>{
       const enabled=elements["terrain-preview"].checked;stopProbe();
-      for(const k of ["terrain-reading","terrain-credit","probe-center"])elements[k].hidden=!enabled;
+      for(const k of ["terrain-reading","terrain-credit","probe-center","terrain-key"])elements[k].hidden=!enabled;
       if(enabled){elements["terrain-reading"].textContent="Mapzen terrain mosaic · regional reconnaissance.";if(map)queueProbe(map.getCenter());}
       previewLayer();
     };

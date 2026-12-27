@@ -152,6 +152,8 @@ class Renderer {
             for (int k = 10; k <= 30; ++k)
                 layout[to_string(k)] = rect(control(k));
             panel["tabs"] = tabs;
+            if (panel.value("legendTab", false))
+                panel["tabs"][Details] = "Legend";
         }
         panel["layout"] = std::move(layout);
         return panel;

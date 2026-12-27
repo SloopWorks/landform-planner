@@ -8,6 +8,8 @@ import {
   intersectPlane,
   registerFlags,
 } from "../landscape/ar-xr-fit.ts";
+import symbols from "../shared/legend-symbols.json" with { type: "json" };
+import { featureLegend, legendRows } from "../landscape/ar-legend.ts";
 import { overlayGeometry } from "../landscape/ar-xr-gl.ts";
 import { startXR, xrAvailable } from "../landscape/ar-xr.ts";
 
@@ -106,14 +108,71 @@ test("WebGL geometry preserves gaps, prioritizes keylines, limits work and keeps
     paths: [{ id: "C", points: Array.from({ length: 30020 }, (_, i) => (i % 2 ? a : b)) }],
     pins,
   };
-  const crowded = overlayGeometry({ ...spec, layers: [noisy, segment] });
+  const omitted = {
+    ...segment,
+    id: "other",
+    color: "#040404",
+    pins: pins.slice(0, 1),
+  };
+  const crowded = overlayGeometry({
+    ...spec,
+    layers: [noisy, segment, omitted],
+  });
+  assert.deepEqual(
+    crowded.retained.map((layer) => layer.id),
+    ["keylines", "contours"],
+  );
+  assert.equal(crowded.retained[1].pins.length, 300);
+  assert.ok(!legendRows([], crowded.retained).some((row) => row.color === omitted.color));
   assert.equal(crowded.truncated, true);
   assert.equal(crowded.geometry.length, 30900 * 6 * 11);
   assert.equal(crowded.geometry[6], 1);
   near(crowded.geometry[3], 3.048);
   near(crowded.geometry[4], 0.3048);
-  const gaps = { ...segment, paths: [{ id: "gap", points: [a, [NaN, 0, 0], b] }] };
-  assert.equal(overlayGeometry({ ...spec, layers: [gaps] }).geometry.length, 0);
+  const gaps = {
+    ...segment,
+    paths: [{ id: "gap", points: [a, [NaN, 0, 0], b] }],
+  };
+  const invalid = overlayGeometry({ ...spec, layers: [gaps] });
+  assert.equal(invalid.geometry.length, 0);
+  assert.deepEqual(invalid.retained, []);
+});
+
+test("every shared spatial symbol resolves by layer, shape and optional color", () => {
+  const keys = new Set();
+  for (const { layer: id, symbol, color, label } of Object.values(symbols)) {
+    assert.match(color, /^(?:\*|#[a-f0-9]{6})$/);
+    assert.match(id, /^[a-z0-9-]+$/);
+    assert.ok(["point", "line"].includes(symbol) && label.trim());
+    const key = [id, symbol, color].join("/");
+    assert.ok(!keys.has(key), key);
+    keys.add(key);
+    const ink = color === "*" ? "#123456" : color.toUpperCase();
+    const layer = {
+      ...segment,
+      id,
+      title: "Test overlay",
+      paths: symbol === "line" ? [{ ...segment.paths[0], color: ink }] : [],
+      pins: symbol === "point" ? [{ point: a, color: ink, label: "Pin" }] : [],
+    };
+    assert.deepEqual(featureLegend(layer), [{ symbol, color: ink, label }]);
+  }
+});
+
+test("the field key separates like-colored pins and paths and preserves incomplete catchments", () => {
+  const contours = { ...segment, id: "contours", title: "Contours", note: "Terrain contours · 3 m spacing." };
+  assert.equal(legendRows([], [contours])[1].label, contours.note);
+  const pair = { ...segment, pins: [{ point: a, label: "Pin" }] };
+  const labels = (layer) => featureLegend(layer).map(({ symbol, label }) => [symbol, label]);
+  assert.deepEqual(labels(pair), [
+    ["line", "Keylines"],
+    ["point", "Valley keypoint"],
+  ]);
+  assert.deepEqual(labels({ ...pair, id: "trees" }), [
+    ["line", "Proposed row"],
+    ["point", "Proposed tree"],
+  ]);
+  assert.deepEqual(labels({ ...segment, id: "flow", color: "#a6caff" }), [["line", "Incomplete catchment"]]);
 });
 test("XR support checks require secure immersive AR, propagate rejected starts and clean up a failed layer", async (t) => {
   const save = (key, value) => {

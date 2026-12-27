@@ -33,7 +33,7 @@ const lessons: Lesson[] = [
     text: ({ count }) =>
       "Use the arrows to change lines. Tap the distance for length, relief and sources. Choose from " +
       count +
-      " groups for this study. Compare one ground surface with any number of lines. Missing data stays unknown.",
+      " groups for this study. Compare one ground surface with any number of lines. Read its color key under Layers or open Legend on the tabletop. Missing data stays unknown.",
     action: ["layers", "Choose layers"],
   },
   {

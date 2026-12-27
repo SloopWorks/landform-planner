@@ -427,8 +427,7 @@ dialog.far {
   font-weight: 450;
   color: #46605c;
 }
-#far-layers span,
-#far-key span {
+#far-layers label > div > span {
   display: flex;
   gap: 8px;
   align-items: center;
@@ -436,18 +435,16 @@ dialog.far {
 .far-body #far-key:empty {
   display: none;
 }
-.far-body i {
-  border-radius: 3px;
-  box-shadow: inset 0 0 0 1px #0c302b38;
-  width: 13px;
-  height: 13px;
-  flex: none;
+#far-layers span.layer-key .lk-sample {
+  align-self: center;
+  margin-top: 0;
 }
+#far-layers .lk-title:empty { display: none; }
+#far-layers .lk-items { margin-top: 7px; }
+#far-layers label > div { min-width: 0; }
 #far-key {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px 12px;
-  font-size: 12px;
+  max-height: 31dvh;
+  overflow: auto;
   margin-bottom: 12px;
 }
 #far-map {
@@ -751,4 +748,20 @@ dialog.far {
 #far-immersive {
   max-height: calc(100dvh - var(--edge) - 10px);
   overflow-y: auto;
+}
+.far-key-row.layer-key {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  color: white;
+  background: #102f31;
+  overflow-wrap: anywhere;
+}
+.far-key-row.layer-key .lk-sample {
+  align-self: center;
+  margin-top: 0;
+  box-shadow: 0 0 0 1px #ffffff75;
 }

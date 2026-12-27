@@ -257,7 +257,7 @@
     width: 12px;
     height: 12px;
   }
-  .atlas-legend[open] > summary svg {
+  .atlas-legend[open] > summary svg:last-child {
     transform: rotate(180deg);
   }
   .atlas-legend-content {
@@ -265,16 +265,37 @@
     z-index: 4;
     left: 0;
     bottom: calc(100% + 4px);
-    width: min(410px, calc(100vw - 20px));
-    max-height: 36dvh;
+    width: min(348px, calc(100vw - 20px));
+    max-height: min(48dvh, max(100px, var(--atlas-stage-height, 70dvh) - 145px));
+    overscroll-behavior: contain;
     overflow: auto;
     border: 1px solid var(--border);
     border-radius: 8px;
     background: var(--surface);
     box-shadow: 0 3px 16px #172e2b26;
   }
-  .atlas-legend .map-legend {
-    padding: 10px 12px;
+  .atlas-legend > summary .key-icon {
+    width: 16px;
+    height: 16px;
+    stroke-width: 2.5;
+    color: var(--green);
+  }
+  .atlas-legend[open] > summary {
+    color: var(--green);
+    background: var(--green-soft);
+    border-radius: 6px;
+  }
+  .atlas-legend-content:focus-visible {
+    outline-offset: -3px;
+  }
+  .map-panel:has(.scenario-timeline:not([hidden])) .atlas-legend-content {
+    max-height: min(45dvh, max(86px, var(--atlas-stage-height, 70dvh) - 145px - var(--scenario-strip-height, 49px)));
+  }
+  #map-legend {
+    padding: 2px 14px;
+  }
+  #map-legend > .lk-note {
+    padding-block: 10px;
   }
   .atlas-tabs {
     grid-area: docknav;

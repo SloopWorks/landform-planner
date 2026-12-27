@@ -1,10 +1,12 @@
 #pragma once
+#include "Legend.hpp"
+#include <algorithm>
 #include <array>
 #include <string>
 #include <vector>
 
 namespace land {
-enum Section { View, Layers, Edit, Team, Details, Ask, Guide };
+enum Section { View, Layers, Edit, Team, Details, Ask, Guide, LegendView };
 inline constexpr const char* tabs[] = {"View", "Layers", "Edit", "Team", "Details", "Ask"};
 // Append a card to register it. Target a real panel, so "Try" always uses the
 // same actions and availability checks as normal navigation. Advance the
@@ -33,8 +35,8 @@ inline constexpr Card guideCards[] = {
      "decorative and stays outside your survey.",
      "Choose a setting", View, 3},
     {"Read the landscape",
-     "Compare aerial and relief views. Tree clusters and building volumes appear where data permits. In "
-     "Layers, aim at a switch for its source or limits.",
+     "In Layers, open Legend to read all visible colors. Use the arrows for more. On a topic page, "
+     "aim at an overlay for its source or open Details.",
      "Explore layers", Layers},
     {"Inspect a point",
      "Select terrain to read its elevation. Open Details for the closest visible feature, a source summary "
@@ -77,7 +79,17 @@ inline int category(const std::string& id) {
 struct Reading {
     std::string title, text;
     int layer = -1;
+    std::vector<Swatch> legend;
 };
+// Four rows fit the paragraph space above the existing controls.
+inline constexpr size_t legendRows = 4;
+inline void legendPages(std::vector<Reading>& into, const std::string& title,
+                        const std::vector<Swatch>& items, int layer = -1) {
+    for (size_t i = 0; i < items.size(); i += legendRows) {
+        const size_t end = std::min(i + legendRows, items.size());
+        into.push_back({title, "", layer, {items.begin() + i, items.begin() + end}});
+    }
+}
 // Split at word boundaries without breaking UTF-8 sequences. Limit each screen
 // to a short paragraph. Longer source records continue on subsequent pages.
 inline void paragraphs(std::vector<Reading>& into, const std::string& title, std::string text,

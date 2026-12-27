@@ -37,7 +37,13 @@ import { createPhone, type PhoneState } from "./ar-phone.ts";
 import { drawLocator } from "./ar-map.ts";
 import { startXR, xrAvailable } from "./ar-xr.ts";
 
-export type ARInputs = ARExtras & { designSurface?: HTMLCanvasElement | null };
+import type { LegendItem, LegendSection, SlopeBand } from "./legend.ts";
+export type ARInputs = ARExtras & {
+  designSurface?: HTMLCanvasElement | null;
+  designLegend?: LegendSection[];
+  designKey?: LegendItem[];
+  slopeBands?: SlopeBand[];
+};
 const panels = {
   guide: "Field guide",
   details: "Line details",
@@ -144,7 +150,7 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
     if (registration !== "gps") reset();
     invalidate();
   });
-  const panel = layerPanel(root, inputs.designSurface, enabled, configure, invalidate, (img) => {
+  const panel = layerPanel(root, inputs, enabled, configure, invalidate, (img) => {
     tint = img;
     drawing?.texture(img, true);
     invalidate();
@@ -526,6 +532,8 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
         },
         layers: active,
         available: layers,
+        legend: panel.legend(),
+        designKey: inputs.designKey,
         onLayers: (shown) => {
           enabled.clear();
           shown.forEach((id) => enabled.add(id));

@@ -336,13 +336,7 @@
   width: 14px;
   mask-image: repeating-linear-gradient(90deg, black 0 5px, transparent 5px 8px);
 }
-.pa-legend em {
-  display: inline-block;
-  width: 70px;
-  height: 9px;
-  border-radius: 3px;
-  margin: 0 6px;
-}
+.pa-legend span { overflow-wrap: anywhere; }
 #atlas-caption:not([hidden]) {
   position: absolute;
   bottom: 80px;

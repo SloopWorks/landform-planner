@@ -7,7 +7,7 @@ def generateDemo = tasks.register('generateLandformDemo', Exec) {
     inputs.files(fileTree(repo) {
         include 'scripts/quest-demo.mjs', 'scripts/atlas-crops-frame.mjs',
             'field-core.js', 'field-io.mjs', 'terrain.js', 'planning.js',
-            'landscape/*.ts', 'landscape/*.json', 'shared/**/*.ts',
+            'landscape/*.ts', 'landscape/*.json', 'shared/**/*.ts', 'shared/legend-symbols.json',
             'assets/transou-*.js', 'assets/transou-aerial.jpg', 'assets/transou-detail/1/*.jpg', 'package-lock.json'
     })
     outputs.dir data

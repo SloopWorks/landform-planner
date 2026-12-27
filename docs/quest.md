@@ -38,11 +38,23 @@ Close the panel and finish or cancel any active tool. Hold both hands in view ab
 | Raise or lower | View → next page | View → next page |
 
 - **View** switches between the passthrough tabletop and VR studio without losing placement, rotation, zoom, layer switches, a draft path or the team session. Use the footer arrows to position the table or choose **Pine ridge**, **Black**, **Spruce**, **Slate** or **Dusk** on page four. **Walk here in VR** lets you select a surface point and teleport at full scale. Select again to move. Back returns to the previous tabletop. **Aerial** compares the image with elevation shading. Relief exaggeration only affects the table. Field alignment keeps passthrough on.
-- **Layers** has independent switches for 3D canopy clusters and buildings. **Plan only** and **Water only** filter vector overlays and keep the study outline. **Hide overlays** and **Saved overlays** clear or restore those vectors. Use the arrows for Plan, Water, Soil & rock and Context. Each section appears only when populated. Aim at an overlay for a note, toggle it, then select **Details** for its record. Lines remain visible through hills for planning.
+- **Layers** has independent switches for 3D canopy clusters and buildings. **Plan only** and **Water only** filter vector overlays and keep the study outline. **Hide overlays** and **Saved overlays** clear or restore those vectors. Open **Legend** for the visible colors or use the arrows for Plan, Water, Soil & rock and Context. Each section appears only when populated. Aim at an overlay for a note, toggle it, then select **Details** for its record. Lines remain visible through hills for planning.
 - **Details** shows the survey sources, inspected point, 3D model and individual layer records. With no tool active, select the ground and open the menu for elevation, survey coordinates and the nearest visible feature. The sampled ground is the reference even under a tree or roof.
 - **Ask** offers property questions and optional voice control. The same data is available by pinch or trigger.
 - **Edit** cycles a short list of labels and colors. Select a pin or sketch a path on the terrain. Paths need 2–256 vertices. The app saves pins immediately and waits for confirmation to save a path. **Delete latest** asks for confirmation and selects the latest mark you may remove. Owners can remove any mark, editors can remove their own, and viewers can point. Detailed survey, grading and keyline computations stay in the browser.
 - **Team** pairs with a signed-in browser. Select **Pair with phone**, open the displayed Landform address on a trusted device, and approve only the matching code. Choose a project you own or can access. Grant or revoke access on the web. Save a study on the web first if the list is empty. **Local demo** leaves a project. **Sign out** ends the headset session.
+
+## Read the tabletop legend
+
+Open **Layers → Legend** on the first page to compare the visible overlays without changing any switches. Use the arrows to browse four symbols at a time. **Sources** opens the study records. **Back to Layers** or **B** returns to the switches.
+
+- A line shows a path or boundary. A circle identifies a point such as a flag, a pin or a teammate’s pointer. A saved sketch has a start flag and a path. When several features share a color and symbol, **Includes** gives one example. Select the ground nearby to check the feature name.
+- Compare **Channels** with **Drainage** in the public example. Violet connectors belong to the mapped network. Pale blue runoff marks incomplete modeled catchments. Line colors give no water depth. When available, the footer previews a saved note about contours, grades or runoff on that page.
+- Green crowns show canopy clusters. Blue-gray roofs use estimated heights and cream roofs use mapped heights. Lighting affects the shade. Field mode keeps the view transparent, omits 3D cover from the key and identifies the two reference flags. Verify placement against known marks.
+
+Use the arrows in **Layers** for individual switches. A check mark shows which layers are on. Dots preview the saved colors. On these topic pages **Details** opens the last overlay changed on that page, or the first if none was selected. Page through its key and full notes, or show and hide it without changing other overlays.
+
+The headset uses the saved scene and current team markers. Browser raster legends stay with their maps. Aerial photographs have no numerical color scale.
 
 ## Ask about the study
 
@@ -104,7 +116,7 @@ adb -s "$QUEST_SERIAL" shell am start -a android.intent.action.MAIN -c com.oculu
 adb -s "$QUEST_SERIAL" logcat -s Landform
 ```
 
-Check for **OpenXR stereo**, **First stereo frame submitted** with GL error zero, and **Scene uploaded**. A successful install or cached activity launch alone does not establish rendering. On each target model, inspect both eyes, aerial orientation, contrast, table manipulation, Touch and hands, VR teleport, tracked floor placement, rejected flag mismatch, recentering, pause and resume. Pair a second client, check pointer position and saved annotations in each direction, then verify viewer restrictions, owner revocation and logout. Check actual frame timing on hardware before making performance claims.
+Check for **OpenXR stereo**, **First stereo frame submitted** with GL error zero, and **Scene uploaded**. A successful install or cached activity launch alone does not establish rendering. On each target model, inspect both eyes, aerial orientation, contrast, table manipulation, Touch and hands, VR teleport, tracked floor placement, rejected flag mismatch, recentering, pause and resume. Pair a second client, check pointer position and saved annotations in each direction, then verify viewer restrictions, owner revocation and logout. Turn on Channels and Drainage together. Open **Layers → Legend**, compare both sets of lines in each eye, then return and verify the switches stayed on. Hide a layer and reopen the legend to check that only its symbols disappeared. Page through Example patches in **Details** and check that every label clears the controls. Check actual frame timing on hardware before making performance claims.
 
 ## Quest 3S device check
 

@@ -128,7 +128,23 @@ test(
         spanFt: 10,
         tabletop: false,
         root,
-        terrain: { width: 10, height: 10, sample: (x, y) => [x, y, 10], tint, opacity: 1 },
+        terrain: {
+          width: 10,
+          height: 10,
+          sample: (x, y) => [x, y, 10],
+          tint,
+          opacity: 1,
+        },
+        legend: [
+          {
+            id: "soil",
+            title: "Soil groups",
+            items: ["A", "B", "C", "D"].map((label) => ({
+              color: "#00ff00",
+              label,
+            })),
+          },
+        ],
         layers: [
           {
             id: "keylines",
@@ -150,7 +166,12 @@ test(
         report: (t) => messages.push(t),
         end: () => ends++,
       };
-      cfg.layers.push({ ...cfg.layers[0], id: "contours", color: "#0088cc" });
+      cfg.layers.push({
+        ...cfg.layers[0],
+        id: "contours",
+        title: "Contours",
+        color: "#0088cc",
+      });
       function frame(x = 0, tracked = true, room = false, pitch = 0) {
         const hit = matrix(x, 0, -3),
           viewer = matrix(0, 1.5, 0);
@@ -219,7 +240,17 @@ test(
       const press = (id) => tools.querySelector('[data-command="' + id + '"]').click();
       press("menu");
       const noFieldBlackout = !tools.querySelector('[data-command="Black"]');
+      press("legend");
+      const firstKey = tools.innerText;
+      press("next-key");
+      const secondKey = tools.innerText;
+      const lines = tools.querySelectorAll(".far-key-row .lk-line").length;
+      press("layers");
       press("layer-keylines");
+      press("legend");
+      press("next-key");
+      const hiddenKey = tools.innerText;
+      press("layers");
       frame();
       const off = count();
       press("layer-keylines");
@@ -373,6 +404,10 @@ test(
         cleared,
         tabletop,
         noFieldBlackout,
+        firstKey,
+        secondKey,
+        lines,
+        hiddenKey,
         off,
         black,
         enabled,
@@ -400,6 +435,10 @@ test(
     });
     assert.deepEqual(output.closes, [2, 3, 1, 4]);
     assert.ok(output.options.includes("plane-detection"));
+    assert.match(output.firstKey, /Soil groups/);
+    assert.match(output.secondKey, /Keylines/);
+    assert.equal(output.lines, 2);
+    assert.doesNotMatch(output.hiddenKey, /Keylines/);
     assert.ok(output.blocked);
     assert.equal(output.one.left, 0);
     assert.equal(output.rejected.left, 0);

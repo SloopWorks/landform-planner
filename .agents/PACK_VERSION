@@ -1,0 +1,4 @@
+1.5.0
+kind: app
+roles: brief-shaper, design-director, plan-author, research-verifier, adversarial-reviewer, privacy-security-reviewer, simplification-reviewer, ci-doctor, doc-drift-auditor, cloudflare-implementer, api-verifier, platform-integration-reviewer
+source: sha256:182dee8dfa988fc0ba2ca245091490e21e3a0586b0ddff9c421d585985171456

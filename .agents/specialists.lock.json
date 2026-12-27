@@ -1,0 +1,12 @@
+{
+  "digest": "sha256:51744980f9f77f172d894f9548a4e2ae5aca1de3b300e4efc360a6a9190b225b",
+  "files": {
+    ".claude/agents/land-steward.md": "sha256:b31fcc69158f30c3350be4646d869760a44eed5bc8d5f4375ffa586d19a534f5",
+    ".codex/agents/land-steward.toml": "sha256:f6d9da63b5ad93828e505556866bd6ca0d5d55b02fbc3f3a542b1e716c9af389"
+  },
+  "renderer": "1.5.0",
+  "schema": 1,
+  "sources": {
+    "land-steward": "sha256:55ef0be245f1d26c8e18b96749ea42b82865148400a49d9a6dab9e543c4406d4"
+  }
+}

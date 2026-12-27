@@ -1,5 +1,5 @@
 # Landform Planner
 
-Follow [AGENTS.md](AGENTS.md) for this public repository.
+@AGENTS.md
 
-Org-level facts (legal entity, EIN, fiscal year, data controller) → `~/workspace/sloopworks/org-facts.md`. Authoritative. Do not duplicate or publish private company records here.
+Consult the SloopWorks hub’s `org-facts.md` for company facts. Keep private records out of this public project.

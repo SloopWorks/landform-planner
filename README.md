@@ -12,6 +12,12 @@ Open the [free sample](https://landform-planner-explorer.patjackson52.workers.de
 
 [Watch the full video tour](https://landform-planner-explorer.patjackson52.workers.dev/tour/) (1:05) or the [vertical mobile tour](https://landform-planner-explorer.patjackson52.workers.dev/tour/#mobile) (0:30). Both videos have chapter navigation and downloadable MP4s. The planner links to the videos from **Info** and loads no media during map use.
 
+## Edit and inspect the map
+
+Choose **Edit** or click open ground in **Plan** to read elevation and local slope. Flag a location, draw a line, sketch freehand or preview a circle or rectangle. Give the mark a title, add [notes, photos or videos](docs/workspace.md#notes-photos-and-videos) and choose a project layer. Open a mark to play video or expand a photo directly in the planner. Switch layers independently in **Edit** or **Layers**. Each saved property opens with all of its project layers visible.
+
+Use [**Edit → Grade**](docs/grade.md) on fine terrain to raise or lower a proposed surface. Review the footprint, apply the brush and compare contours, profiles and drainage. Undo returns to the previous proposal. The original survey remains available.
+
 ## Projects and native Quest
 
 Invited users can [sign in](https://landform-planner-explorer.patjackson52.workers.dev/#workspace) with an email code or an enabled Google, Apple or GitHub account. To use a different address or Apple’s Hide My Email, sign in with your invitation first and connect the account in **Projects → Profile**. Search other locations, retrieve live data and use **Projects** to save properties and share pins and paths with other beta members. See [Projects and headset pairing](docs/workspace.md). A waitlist confirmation never authorizes the planner.
@@ -65,7 +71,7 @@ Run `npm run typecheck` and `npm test` for the model, data and export tests. Run
 
 ## Map workspace
 
-Use **Plan**, **Landscape**, **Field design** and **Info** alongside the terrain. **Line profile** displays the selected line below the desktop map or in the mobile panel. **Focus map** expands the terrain view. The mouse wheel and touch pinch zoom about the pointer or gesture, and **Fit study area** returns to the outline. The field tools preview valid changes as you edit. [Workspace evaluation and GIS references](docs/map-workspace.md)
+Use **Plan**, **Edit**, **Landscape**, **Field design** and **Info** alongside the terrain. **Line profile** displays the selected line below the desktop map or in the mobile panel. **Focus map** expands the terrain view. The mouse wheel and touch pinch zoom about the pointer or gesture, and **Fit study area** returns to the outline. The field tools preview valid changes as you edit. [Workspace evaluation and GIS references](docs/map-workspace.md)
 
 Open **Legend & sources** to read the colors, symbols, units and value ranges for the layers on screen. Keep it open while changing layers or comparing dates. See [the layer guide](docs/layer-legends.md) for map, print, Field AR and tabletop views.
 

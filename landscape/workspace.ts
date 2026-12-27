@@ -1,7 +1,10 @@
+import { mountEditPanel } from "./edit-panel.ts";
+import { uploadFiles } from "./mark-upload.ts";
 import type { Profile, ProjectSummary, Room } from "../shared/project.ts";
 import { projectPath, request, roomLink, WorkspaceError } from "./workspace-client.ts";
 import { isLinkProvider, type LinkProvider } from "../shared/account.ts";
-import type { Me, Member, Project, WorkspaceBridge } from "./workspace-client.ts";
+import type { MarkTool, Me, Member, Project, WorkspaceBridge } from "./workspace-client.ts";
+import { coveredStroke } from "./workspace-paint.ts";
 import * as ui from "./workspace-ui.ts";
 import { mountEmailLogin } from "./email-login.ts";
 
@@ -56,7 +59,14 @@ function confirmAction(title: string, detail: string, label: string, destructive
 
 export function mountWorkspace(bridge: WorkspaceBridge) {
   const trigger = document.querySelector<HTMLButtonElement>("#project-workspace");
-  if (!trigger || !/^https?:$/.test(location.protocol)) return { siteChanged() {} };
+  const editor = mountEditPanel(bridge, confirmAction);
+  const mapControls = {
+    pick: editor.pick,
+    preview: editor.preview,
+    offlineDrawings: editor.offlineDrawings,
+    offlineDrawingFiles: editor.offlineDrawingFiles,
+  };
+  if (!trigger || !bridge.hosted) return { ...mapControls, siteChanged: editor.reset };
   const button = trigger;
   const panel = document.createElement("dialog");
   panel.className = "wp wp-drawer";
@@ -78,16 +88,18 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
   let active: Project | undefined;
   let members: Member[] = [];
   let channel: ReturnType<typeof roomLink> | undefined;
+  let joined = false;
   let room: Room | null = null;
   let offline = false;
   let screen = "";
   let shareBack = "home";
   let busy = false;
   let loading: AbortController | undefined;
+  let staging: AbortController | undefined;
   let waiting = false;
   let linking: LinkProvider | undefined;
   let changed = false;
-  let drawing = false;
+  let drawing: AbortController | undefined;
   let generation = 0;
   let intent = readIntent();
   const callbackDeadline = intent.done ? Date.now() + 15000 : 0;
@@ -118,14 +130,20 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
       "home",
       me.access === "demo" ? "Sign in" : "Projects",
       (goal ? "" : ui.study(bridge.name(), active?.project)) +
-        (me.user ? ui.library(projects, active, !!channel) : ui.signIn(me, goal)),
+        (me.user
+          ? ui.library(projects, active, joined)
+          : (!active && (editor.pending() || editor.drafts())
+              ? '<p class="wp-warning">Signing in reloads the planner and clears local drafts and files. To keep a copy, finish your mark, select Include drawings in Edit, then use Landscape → Save offline first.</p>'
+              : "") + ui.signIn(me, goal)),
       "",
     );
     const host = body.querySelector<HTMLElement>("[data-email-login]");
     if (host) {
       // Checking an inbox can blur this window after an abandoned provider
       // sign-in. Preserve the email challenge across the subsequent focus.
-      host.addEventListener("focusin", () => { waiting = false; });
+      host.addEventListener("focusin", () => {
+        waiting = false;
+      });
       mountEmailLogin(host, () => {
         auth?.postMessage("signed-in");
         resumePlanner();
@@ -146,13 +164,19 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
   function updateTrigger() {
     const demo = document.body.hasAttribute("data-demo");
     button.innerHTML = demo ? '<span class="wp-caption">Sign in</span>' : ui.launch(me.user);
-    button.title = demo ? "Sign in" : me.user ? `Projects and account · @${me.user.handle}` : "Projects and account";
+    button.title = demo
+      ? "Sign in"
+      : me.user
+        ? `Projects and account · @${me.user.handle}`
+        : "Projects and account";
     button.setAttribute("aria-label", demo ? "Sign in" : "Projects and account");
     button.hidden = false;
   }
   function leave(notify = true) {
+    drawing?.abort();
     channel?.leave(notify);
-    if (channel) bridge.showRoom(null);
+    bridge.presence(false);
+    joined = false;
     channel = undefined;
     room = null;
     offline = false;
@@ -160,8 +184,10 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     bar.firstElementChild!.replaceChildren();
   }
   function clearProject(reset = false, notify = true) {
+    staging?.abort();
     leave(notify);
     active = undefined;
+    editor.reset();
     members = [];
     if (reset) bridge.reset();
   }
@@ -268,6 +294,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     await bridge.restore(snapshot);
     check(current);
     active = { project, notes };
+    observe(false);
     home();
     notice("Project opened. Close this panel to explore the map.");
   }
@@ -311,7 +338,13 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
         expired(new WorkspaceError(403, "Access revoked."));
         return;
       }
-      active.project.role = existing.role;
+      if (active.project.role !== existing.role || existing.revision !== active.project.revision) {
+        if (room) room = { ...room, role: existing.role, revision: existing.revision };
+        if (existing.role === "viewer" || existing.revision !== active.project.revision) drawing?.abort();
+        active.project.role = existing.role;
+        syncEditor();
+        void channel?.poll();
+      }
     }
     const target = intent;
     intent = { open: false, done: false, error: null, project: "", pair: false };
@@ -333,21 +366,59 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     if (/[<>]/.test(name)) throw new Error("Remove angle brackets from the project name.");
     const previous = copy ? undefined : active?.project;
     if (previous?.role === "viewer") return;
+    if (editor.pending())
+      throw Error("Return to Edit and finish or cancel the open draft before saving the property.");
     const finer = new FormData(form).has("finer");
+    const drafts = !active && new FormData(form).has("drafts") ? editor.drafts() : undefined;
+    if (drafts?.annotations.some((mark) => !bridge.reviewPath(mark.points)))
+      throw Error(
+        "A local mark is outside the current study or crosses missing terrain. Move or remove it before sharing.",
+      );
+    if (
+      !active &&
+      !drafts &&
+      editor.drafts() &&
+      !(await confirmAction(
+        "Leave local drawings behind?",
+        "The new property will replace these local marks and layers. Cancel and include them to keep your drawings.",
+        "Discard drawings",
+        true,
+      ))
+    )
+      return;
+    check(current);
     notice(finer ? "Checking for finer imagery…" : "Preparing terrain and layers…");
     const { imageNote, ...capture } = await bridge.capture(finer);
     check(current);
+    if (drafts) {
+      staging = new AbortController();
+      form.inert = true;
+      try {
+        await uploadFiles(
+          editor.draftFiles(),
+          staging.signal,
+          (text) => notice(text + " Close to cancel."),
+          me.user!.id,
+        );
+        check(current);
+      } finally {
+        staging = undefined;
+        form.inert = false;
+      }
+    }
     notice("Saving project…");
     try {
       const { project } = await api<{ project: ProjectSummary }>(
         current,
         previous ? projectPath(previous.id) : "/projects",
         previous ? "PUT" : "POST",
-        { name, notes, revision: previous?.revision, ...capture },
+        { name, notes, revision: previous?.revision, drafts, ...capture },
       );
       if (!previous) clearProject();
       active = { project, notes };
       bridge.saved?.();
+      if (!previous) observe(false);
+      else void channel?.poll();
       projects = [project, ...projects.filter((p) => p.id !== project.id)];
       home();
       const message = previous ? "Project updated." : "Project saved. Only you have access.";
@@ -383,7 +454,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
   }
 
   function live() {
-    if (!channel || !active || !me.user) return;
+    if (!joined || !channel || !active || !me.user) return;
     bar.hidden = false;
     bar.firstElementChild!.innerHTML = ui.liveBar(room, offline);
     if (screen !== "session") return;
@@ -413,14 +484,61 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     update("[data-room-marks]", ui.marks(room, me.user));
   }
   function session() {
-    if (active && channel) {
+    if (active && channel && joined) {
       show("session", "Live session", ui.session(active.project, active.project.role));
       live();
     }
   }
-  function join() {
+  function syncEditor() {
+    if (!active || !me.user) return;
+    const project = active.project;
+    const current = generation;
+    editor.update({
+      project,
+      user: me.user,
+      room: room && !joined ? { ...room, participants: [] } : room,
+      offline,
+      async send({ path, method, body }, upload) {
+        if (
+          !channel ||
+          active?.project.id !== project.id ||
+          !room ||
+          offline ||
+          room.revision !== project.revision
+        )
+          throw Error("Reopen the property before editing.");
+        try {
+          if (upload) {
+            await uploadFiles(upload.files, upload.signal, upload.progress, me.user!.id, project);
+            check(current);
+            if (
+              !channel ||
+              offline ||
+              room.revision !== project.revision ||
+              active?.project !== project ||
+              room.role === "viewer"
+            )
+              throw Error("The property changed. Review your mark again before sharing.");
+            upload.progress("");
+          }
+          await api(current, projectPath(project.id) + path, method, body);
+        } catch (error) {
+          if (error instanceof WorkspaceError && error.status === 401 && generation === current)
+            expired(error);
+          throw error;
+        } finally {
+          if (generation === current && active?.project.id === project.id) await channel?.poll();
+        }
+      },
+    });
+  }
+  function observe(presence: boolean) {
     if (!active) return;
-    if (!channel) {
+    if (!channel || joined !== presence) {
+      channel?.leave();
+      joined = presence;
+      bridge.presence(presence);
+      syncEditor();
       channel = roomLink(
         active.project.id,
         bridge,
@@ -429,9 +547,10 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
           const changed = active.project.role !== next.role;
           active.project.role = next.role;
           room = next;
+          if (next.role === "viewer" || next.revision !== active.project.revision) drawing?.abort();
           offline = false;
-          bridge.showRoom(next);
-          if (changed && panel.open && screen === "session") session();
+          syncEditor();
+          if (changed && (panel.open || drawing?.signal.aborted) && screen === "session") session();
           else live();
         },
         (error) => {
@@ -440,15 +559,17 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
             return;
           }
           offline = true;
+          syncEditor();
           live();
         },
+        presence,
       );
       void channel.poll();
     }
-    session();
+    if (presence) session();
   }
-  async function draw(current: number, form: HTMLFormElement, kind: "pin" | "line") {
-    if (!active || !channel || !me.user || active.project.role === "viewer") return;
+  async function draw(current: number, form: HTMLFormElement, kind: MarkTool) {
+    if (!active || !joined || !channel || !me.user || active.project.role === "viewer") return;
     const label = field(form, "label");
     if (!label) throw new Error("Name the mark before drawing.");
     if (/[<>]/.test(label)) throw new Error("Remove angle brackets from the label.");
@@ -456,19 +577,20 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     const { revision } = active.project;
     const path = projectPath(active.project.id) + "/annotations";
     if (room && room.revision !== revision) throw new Error("Reopen the newer project before placing marks.");
-    drawing = true;
+    drawing = new AbortController();
+    const { signal } = drawing;
     panel.close();
     try {
-      const points = await bridge.draw(kind);
+      const points = await bridge.draw(kind, { color, signal, coveredStroke });
       check(current);
-      if (!channel || !points.length) return;
+      if (signal.aborted || !channel || !points.length) return;
       await api(current, path, "POST", { id: crypto.randomUUID(), revision, label, color, points });
       form.reset();
       void channel.poll();
       notice("Mark shared with the project.");
     } finally {
-      drawing = false;
-      if (current === generation && channel && !panel.open) panel.showModal();
+      drawing = undefined;
+      if (current === generation && joined && channel && !panel.open) panel.showModal();
     }
   }
 
@@ -552,13 +674,22 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
       case "create": {
         if (project?.role === "viewer") return;
         const name = project ? project.name.slice(0, 93) + " (copy)" : bridge.name().slice(0, 100);
-        show("create", "New project", ui.editor(name, active?.notes || "", undefined, bridge.finerImage?.()));
+        show(
+          "create",
+          "New project",
+          ui.editor(name, active?.notes || "", undefined, bridge.finerImage?.(), !!editor.drafts()),
+        );
         return;
       }
+      case "layers":
+        panel.close();
+        document.getElementById("atlas-edit-tab")?.click();
+        return;
       case "session":
         return session();
       case "leave": {
         leave();
+        observe(false);
         if (panel.open) home();
         return;
       }
@@ -572,7 +703,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
         )
           return;
         check(current);
-        join();
+        observe(true);
         return;
       }
       case "participant":
@@ -663,7 +794,10 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
           ))
         )
           return;
-        await api(current, path + "/annotations/" + encodeURIComponent(id), "DELETE", {});
+        await api(current, path + "/annotations/" + encodeURIComponent(id), "DELETE", {
+          revision: project.revision,
+          version: mark.version ?? 1,
+        });
         void channel?.poll();
         notice("Mark removed.");
         return;
@@ -677,8 +811,10 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
         return save(current, form, screen === "create");
       case "invite":
         return grant(current, field(form, "handle"), field(form, "role"));
-      case "mark":
-        return draw(current, form, button?.getAttribute("value") === "line" ? "line" : "pin");
+      case "mark": {
+        const kind = button?.getAttribute("value");
+        return draw(current, form, kind === "line" || kind === "paint" ? kind : "pin");
+      }
       case "profile": {
         const name = field(form, "name");
         if (!name) throw new Error("Enter a display name.");
@@ -703,6 +839,10 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
   }
 
   function closePanel() {
+    if (staging) {
+      staging.abort();
+      return;
+    }
     // Only the initial library read can be cancelled. Saves keep their normal confirmation flow.
     if (screen === "loading" && loading) {
       generation++;
@@ -725,6 +865,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     if (key === "close") return closePanel();
     if (key === "leave" && drawing) {
       leave();
+      observe(false);
       return;
     }
     void run((current) => action(current, key, element.dataset.id || ""));
@@ -838,5 +979,5 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
         if (eager && loopback) identify(me);
       });
   }
-  return { siteChanged };
+  return { siteChanged, ...mapControls };
 }

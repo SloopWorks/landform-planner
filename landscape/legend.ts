@@ -3,7 +3,7 @@
 export interface LegendItem {
   label: string;
   color: string;
-  symbol?: "area" | "line" | "dash" | "point" | "gap";
+  symbol?: "area" | "line" | "dash" | "point" | "gap" | "flag";
   dashed?: boolean;
 }
 
@@ -186,7 +186,7 @@ interface MapSpec {
   reference: boolean;
   selected: boolean;
   flow?: "study" | "storm" | "field" | "print";
-  team: { marker: boolean; color: string }[];
+  team: { marker: boolean; color: string; transient?: boolean }[];
 }
 
 export function mapLegend(s: MapSpec): LegendSection[] {
@@ -285,12 +285,12 @@ export function mapLegend(s: MapSpec): LegendSection[] {
   if (plan.length) result.push({ id: "plan", title: "Line planning", items: plan });
   if (s.team.length) {
     const symbols = new Map<string, LegendItem>();
-    for (const { marker, color } of s.team) {
-      const symbol = marker ? "point" : "line";
-      symbols.set(symbol + color, {
+    for (const { marker, color, transient } of s.team) {
+      const symbol = marker ? (flat && !transient ? "flag" : "point") : "line";
+      symbols.set(symbol + color + !!transient, {
         symbol,
         color,
-        label: marker ? "Pin or participant" : "Shared path",
+        label: transient ? "Live pointer" : marker ? (flat ? "Project flag" : "Project pin") : "Project path",
       });
     }
     result.push({

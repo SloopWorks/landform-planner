@@ -2275,7 +2275,7 @@ window.LandformEarthworks = (() => {
       } catch {}
     }
     window.addEventListener("pagehide", saveWork);
-    function refresh() {
+    function refresh(fieldDraft) {
       stopFlowInspection(true);
       flowPath = null;
       renderFlowInspection();
@@ -2311,7 +2311,7 @@ window.LandformEarthworks = (() => {
       brushes = [];
       stateKey = api.storageKey("earthworks");
       try {
-        lastSaved = site.privateProject ? JSON.stringify(site.projectField || {}) : (stateKey && localStorage.getItem(stateKey)) || "";
+        lastSaved = fieldDraft || site.privateProject ? JSON.stringify(fieldDraft || site.projectField || {}) : (stateKey && localStorage.getItem(stateKey)) || "";
       } catch {
         lastSaved = "";
       }
@@ -2376,7 +2376,7 @@ window.LandformEarthworks = (() => {
           site.boundary,
         ]));
       try {
-        const stored = site.privateProject ? saved.brushes || [] : JSON.parse((cacheKey && localStorage.getItem(cacheKey)) || "[]");
+        const stored = fieldDraft || site.privateProject ? saved.brushes || [] : JSON.parse((cacheKey && localStorage.getItem(cacheKey)) || "[]");
         brushes = stored
           .filter(
             (b) =>

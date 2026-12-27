@@ -586,3 +586,241 @@ body:not([data-demo]) .demo-only,
     }
   }
 }
+
+/* Project drawing lives in the atlas inspector, beside the ground it changes. */
+.atlas-shell .atlas-tabs {
+  grid-template-columns: .8fr .74fr 1.48fr 1.1fr .78fr;
+}
+.atlas-shell .atlas-tabs > button {
+  padding-inline: 1px;
+  font-size: clamp(.74rem, .89vw, .84rem);
+  line-height: 1.15;
+}
+@media screen and (max-width: 767px) {
+  .atlas-shell .atlas-tabs {grid-template-columns: .88fr .78fr 1.55fr 1.04fr 1.04fr .78fr}
+  .atlas-shell .atlas-tabs > button {font-size: clamp(.68rem, 3.25vw, .82rem)}
+}
+@media screen and (min-width: 620px) and (max-width: 767px) and (max-height: 540px) {
+  .atlas-shell .atlas-tabs > button {font-size: .625rem}
+}
+#edit-tools {
+  padding: 16px 14px 24px;
+  line-height: 1.4;
+  font-size: .89rem;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+#edit-tools :where([data-editor], form, form label) {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 12px;
+}
+#edit-tools h2 {font: 650 1.48rem/1.15 var(--display);letter-spacing:-.025em}
+#edit-tools h3 {font: 700 .96rem/1.24 var(--body);margin-right:auto}
+#edit-tools p {color:var(--muted);font-size:.85rem}
+#edit-tools small {display:block;color:var(--muted);font-size:.78rem;font-weight:450}
+#edit-tools .button {padding:7px 10px;font-size:.84rem}
+#edit-tools .quiet {color:var(--blue-deep);padding-inline:4px}
+#edit-tools .ed-danger {color:#a53824}
+.ed-row,.ed-head,.profile-badge {
+  display:flex;
+  align-items:center;
+  gap:8px;
+}
+.ed-head {justify-content:space-between}
+.ed-head small {text-transform:capitalize;flex:none}
+.ed-row {justify-content:space-between;flex-wrap:wrap}
+.ed-row > * {min-width:0}
+.ed-row label {flex:1 1 0}
+.ed-palette {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  border:1px solid var(--border);
+  border-radius:var(--radius);
+  gap:1px;
+  background:var(--border);
+  overflow:hidden;
+}
+.ed-palette button {
+  border:0;
+  display:grid;
+  justify-items:center;
+  gap:5px;
+  padding:11px 0 9px;
+  font:630 .77rem/1.35 var(--body);
+  color:var(--green);
+  background:#f6f9f6;
+}
+.ed-palette .od-icon {--od-icon-size:25px;stroke-width:1.65}
+.ed-palette button:hover,.ed-mark:hover {color:var(--blue-deep);background:var(--blue-soft)}
+.ed-palette button:focus-visible {outline-offset:-3px}
+.ed-reading {
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:6px;
+  padding:11px 13px;
+  border-left:3px solid var(--green);
+  background:var(--green-soft);
+}
+.ed-reading strong {font-size:1.06rem;font-weight:650}
+.ed-reading > small {grid-column:1/-1}
+.ed-brush {display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:center}
+.ed-brush svg {width:100%}
+.ed-brush b {color:var(--ink)}
+.ed-layer {border-top:1px solid var(--border)}
+.ed-layer label,#edit-layer-list label {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  min-height:42px;
+  font-weight:640;
+}
+.ed-layer input,#edit-layer-list input {margin:0;width:17px;height:17px;flex:none;accent-color:var(--green)}
+#edit-layer-list {padding:6px 0;border-block:1px solid var(--border);overflow-wrap:anywhere}
+#edit-layer-list label {min-height:34px;font-size:.84rem}
+#edit-layer-list label span {min-width:0}
+.ed-mark {
+  display:flex;
+  width:100%;
+  border:0;
+  align-items:center;
+  gap:10px;
+  padding:7px 8px 9px 14px;
+  font:600 .84rem/1.4 var(--body);
+  text-align:left;
+  overflow-wrap:anywhere;
+  color:var(--ink);
+  background:transparent;
+}
+.ed-mark i {width:9px;height:9px;border-radius:50%;flex:none}
+.ed-mark i.ed-path {height:3px;transform:rotate(-35deg);border-radius:2px}
+.ed-mark span:first-of-type {flex:1;min-width:0}
+#edit-tools form label {gap:4px;font-weight:620;font-size:.84rem}
+#edit-tools :is(input:not([type=checkbox]),textarea,select) {
+  width:100%;
+  min-width:0;
+  padding:8px;
+  border:1px solid #a5b5ab;
+  border-radius:6px;
+  font:400 .9rem/1.35 var(--body);
+  color:var(--ink);
+  min-height:40px;
+  background:white;
+}
+#edit-tools textarea {resize:vertical}
+#edit-tools [role=status],#edit-tools .ed-proposed {
+  margin-top:8px;
+  padding:8px;
+  background:var(--amber-soft);
+  color:var(--amber);
+}
+#edit-tools [data-media-list]:empty {display:none}
+.ed-media-field {display:grid;grid-template-columns:5.5rem minmax(0,1fr) 2rem;gap:4px;margin-top:5px}
+.ed-attachment img,.ed-attachment video {display:block;width:100%;max-height:320px;object-fit:contain;margin-bottom:6px}
+.ed-note {padding:10px 0;border-block:1px solid var(--border)}
+@media screen and (max-width:767px) {
+  #edit-tools {padding-top:10px}
+  #edit-tools :is(input:not([type=checkbox]),textarea,select) {font-size:16px}
+  .ed-palette button {padding-block:8px}
+}
+
+.ed-offline {display:flex;gap:8px;font-size:.83rem;align-items:flex-start}
+.ed-offline input {flex:none;accent-color:var(--green);margin:3px 0}
+
+.layer-key .lk-flag {
+  width: 16px;
+  height: 17px;
+  margin: 0 3px 0 2px;
+  clip-path: polygon(0 0,40% 0,70% 10%,100% 2%,100% 53%,70% 60%,40% 51%,16% 51%,16% 100%,0 100%);
+}
+.terrain-map.drawing [data-edit-mark] { pointer-events:none }
+
+/* Media is scoped to the open mark. Thumbnails sit beside the file's type
+   and size so removing an attachment never requires opening it. */
+.ed-files {
+  padding: 12px 0 0;
+  border-top: 1px solid var(--border);
+  font-size: .87rem;
+}
+.ed-files > .ed-row { margin-bottom: 7px; }
+.ed-files [data-add-files] small { margin-top: 6px; }
+.ed-drop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 55px;
+  padding: 9px;
+  border: 1px dashed #82a091;
+  border-radius: 6px;
+  background: #f4f8f4;
+  font: 620 .85rem var(--body);
+  color: var(--green);
+}
+.ed-drop svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
+.ed-drop:hover, .ed-drag .ed-drop { border-color: var(--green); background: #dfede3; }
+.ed-files [data-media-list]:not(:empty) { display: grid; gap: 8px; margin-bottom: 8px; }
+.ed-file-field { display: grid; grid-template-columns: minmax(76px, 34%) 1fr auto; align-items: center; gap: 10px; }
+.ed-file-field [data-file-preview] {
+  display: grid;
+  width: 100%;
+  min-height: 58px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: #ecf2ef;
+  padding: 0;
+  border: 0;
+  font: 500 .76rem var(--body);
+}
+.ed-file-field :is(img, video) { width: 100%; height: 62px; object-fit: cover; }
+.ed-file-field [data-file-preview], .ed-attachment img { cursor: zoom-in; }
+#edit-tools .ed-files [data-edit="remove-media"] { min-width: 32px; height: 40px; font-size: 1.25rem; }
+.ed-attachment [data-file-preview] { overflow: hidden; background: #edf2ee; border-radius: 6px; }
+.ed-attachment [data-file-preview] :is(img,video) { margin: 0; min-height: 70px; }
+.ed-attachment video { background: #11231b; }
+.ed-attachment .ed-row { min-height: 36px; }
+.ed-viewer {
+  box-sizing: border-box;
+  width: min(1150px, 96vw);
+  max-width: 96vw;
+  max-height: 94dvh;
+  margin: auto;
+  color: #f6faf6;
+  background: #101b17;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+}
+.ed-viewer::backdrop { background: rgb(8 21 16 / .76); }
+.ed-viewer header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px 8px 16px;
+  gap: 12px;
+  font: 600 1rem var(--body);
+}
+.ed-viewer strong { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.ed-viewer button {
+  background: #2b4036;
+  color: white;
+  padding: 10px 16px;
+  border-radius: 5px;
+  border: 1px solid #739285;
+  font: 600 .88rem var(--body);
+}
+.ed-viewer :is(img, video) { display: block; width: 100%; height: min(76dvh, 740px); object-fit: contain; }
+@media (pointer: coarse) { .ed-desktop-drop { display: none; } }
+@media print { .ed-viewer, .ed-attachment { display: none !important; } }
+.ed-files [data-file-space]:not(:empty) { margin-bottom: 6px; }
+@media screen and (min-width: 768px) and (min-height: 580px) {
+  #edit-tools form[data-edit-form=mark] > .ed-row:last-child {
+    position: sticky;
+    bottom: 0;
+    padding: 10px 0;
+    background: white;
+    border-top: 1px solid var(--border);
+  }
+  #edit-tools form[data-edit-form=mark] :is(input, textarea, select, button) { scroll-margin-bottom: 64px; }
+}

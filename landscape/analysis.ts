@@ -37,6 +37,30 @@ export interface Water {
   step: number;
   threshold: number;
 }
+
+// Split at bilinear interpolation boundaries. A finite value at both ends
+// cannot guarantee coverage between them. Each interval midpoint tests all
+// the raster corners that influence that part of a line.
+export function gridCuts(a: XY, b: XY, pitch: number, offset: number) {
+  // Match the AR path budget. Field steps on admitted DEMs (at most
+  // 1.3 million cells) are shorter. Reject malformed offline scales before
+  // trying to enumerate an unbounded number of intersections.
+  if (!(pitch > 0) || !Number.isFinite(pitch) || dist(a, b) / pitch > 16000) return [];
+  const events = [0, 1];
+  for (let axis = 0; axis < 2; axis++) {
+    const min = Math.min(a[axis], b[axis]),
+      max = Math.max(a[axis], b[axis]);
+    for (
+      let i = Math.floor(min / pitch - offset) + 1;
+      Number.isSafeInteger(i) && (i + offset) * pitch < max;
+      i++
+    ) {
+      events.push(((i + offset) * pitch - a[axis]) / (b[axis] - a[axis]));
+    }
+  }
+  return events.sort((x, y) => x - y);
+}
+
 export function routeWater(site: Site, core: FieldCore, threshold: number): Water {
   const g = core.grid(site, true);
   const { accum, parent } = core.drainage(g);

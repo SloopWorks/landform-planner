@@ -31,11 +31,12 @@ final class LandformRoom {
     private final LandformScene demo;
     private final JSONArray localPins;
     private LandformScene scene;
-    private long version, sceneVersion = 1;
+    private long version, sceneVersion = 1, projectSession;
     private String token = "", user = "", account = "", projectId = "", role = "demo";
     private String deviceCode = "", pairCode = "", pairURL = "", status = "";
     private long tokenExpiry, pairExpiry, pairInterval, nextPoll, nextHeartbeat, nextCursor, revision;
     private JSONArray projects = new JSONArray(), people = new JSONArray(), pins, cursor;
+    private JSONArray layers = new JSONArray();
     private int failures;
 
     LandformRoom(Gateway gateway, LongSupplier clock, Sink sink, LandformScene demo, JSONArray saved)
@@ -51,11 +52,11 @@ final class LandformRoom {
 
     private void publish() throws JSONException {
         JSONObject state = new JSONObject()
-            .put("version", ++version).put("sceneVersion", sceneVersion)
+            .put("version", ++version).put("sceneVersion", sceneVersion).put("projectSession", projectSession)
             .put("status", status).put("user", user).put("connected", !token.isEmpty())
             .put("pairCode", pairCode).put("pairURL", pairURL)
             .put("role", role).put("projectId", projectId).put("projects", projects)
-            .put("pins", pins).put("people", people);
+            .put("pins", pins).put("people", people).put("layers", layers);
         sink.publish(state.toString(), version, scene, sceneVersion);
     }
 
@@ -72,10 +73,12 @@ final class LandformRoom {
     private void showDemo() {
         if (scene != demo) sceneVersion++;
         projectId = "";
+        projectSession = 0;
         revision = 0;
         role = "demo";
         scene = demo;
         pins = localPins;
+        layers = new JSONArray();
         cursor = null;
         people = new JSONArray();
     }
@@ -146,6 +149,13 @@ final class LandformRoom {
         return post(path, beat);
     }
 
+    private static boolean hasLayer(JSONArray list, String target) throws JSONException {
+        if (target.isEmpty()) return true; // General also accepts marks from earlier clients.
+        for (int i = 0; i < list.length(); i++)
+            if (target.equals(list.getJSONObject(i).getString("id"))) return true;
+        return false;
+    }
+
     private void updateRoom(JSONObject room) throws JSONException {
         String access = room.getString("role");
         if (!access.equals("viewer") && !access.equals("owner") && !access.equals("editor"))
@@ -155,12 +165,26 @@ final class LandformRoom {
             JSONObject peer = all.getJSONObject(i);
             if (!account.equals(peer.getString("id"))) others.put(peer);
         }
+        JSONArray catalog = room.has("layers") ? room.getJSONArray("layers") : new JSONArray();
         JSONArray marks = room.getJSONArray("annotations");
         for (int i = 0; i < marks.length(); i++) {
             JSONObject mark = marks.getJSONObject(i);
+            if (!hasLayer(catalog, mark.optString("layerId")))
+                throw new JSONException("Unknown project layer");
+            // The headset only needs attachment types. Never pass remote URLs to
+            // graphics, open links or fetch someone else's media automatically.
+            JSONArray media = mark.optJSONArray("media");
+            mark.remove("media");
+            if (media != null) {
+                JSONArray kinds = new JSONArray();
+                for (int j = 0; j < media.length(); j++)
+                    kinds.put(media.getJSONObject(j).getString("kind"));
+                mark.put("attachments", kinds);
+            }
             mark.put("canDelete", access.equals("owner")
                 || (access.equals("editor") && account.equals(mark.optString("authorId"))));
         }
+        layers = catalog;
         pins = marks;
         people = others;
         role = access;
@@ -198,7 +222,13 @@ final class LandformRoom {
         String previous = projectId;
         projectId = safe;
         revision = after.getLong("revision");
-        if (!safe.equals(previous)) leave(previous);
+        // The first scene version identifies one uninterrupted visit locally.
+        // A demo switch, access loss or logout ends it even if graphics skips
+        // the intervening frame. No account ID or credential is needed for it.
+        if (!safe.equals(previous)) {
+            projectSession = sceneVersion;
+            leave(previous);
+        }
     }
 
     private void refreshRoom() throws IOException, JSONException {
@@ -231,7 +261,15 @@ final class LandformRoom {
                 status = "Remove your own marks or ask the owner";
                 return;
             }
-            if (scene != demo) api.send("DELETE", path + "/" + id, token, null);
+            if (scene != demo) {
+                long version = pins.getJSONObject(index).optLong("version", 1);
+                if (event.optLong("version", version) != version) {
+                    status = "Mark changed · check it again";
+                    return;
+                }
+                api.send("DELETE", path + "/" + id, token,
+                    new JSONObject().put("revision", revision).put("version", version));
+            }
             pins.remove(index);
         } else {
             JSONArray points = event.getJSONArray("points");
@@ -252,11 +290,22 @@ final class LandformRoom {
             if (!color.matches("#[a-fA-F0-9]{6}")) color = "#ffc558";
             JSONObject mark = new JSONObject()
                 .put("id", id).put("label", label).put("color", color).put("points", points);
+            String layerId = event.optString("layerId");
+            if (!hasLayer(layers, layerId)) {
+                status = "Project layer changed · choose a layer again";
+                return;
+            }
+            if (!layerId.isEmpty()) mark.put("layerId", layerId);
+            String note = event.optString("note").trim();
+            if (!note.isEmpty()) {
+                if (note.length() > 2000) throw new JSONException("Note is too long");
+                mark.put("note", note);
+            }
             if (scene != demo) {
                 mark.put("revision", revision);
                 post(path, mark);
                 mark.remove("revision");
-                mark.put("canDelete", true);
+                mark.put("canDelete", true).put("version", 1);
             }
             pins.put(mark.put("author", scene == demo ? "Demo" : user));
         }

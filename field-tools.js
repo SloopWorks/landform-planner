@@ -1028,18 +1028,21 @@ window.LandformFieldTools = (() => {
       link.href = url.href;
       link.hidden = false;
     }
-    function setSite(next) {
+    function setSite(next, sameSurvey = false) {
       if (!next || site === next) return;
       const datasetChanged = !site || activeDataset !== next.dataset;
       if (site) cameraControls.endScene?.();
       site = next;
       updateExternalMap();
       if (datasetChanged) {
-        generation++;
         activeDataset = next.dataset;
-        for (const id of choices.keys()) clearReference(id);
         sample = composite = sceneSurface = engineering = png = null;
-        showReferences();
+        // A grade rebuilds relief without changing the reference map frame.
+        if (!sameSurvey) {
+          generation++;
+          for (const id of choices.keys()) clearReference(id);
+          showReferences();
+        }
       }
       raster = null;
       rangeInitialized = false;

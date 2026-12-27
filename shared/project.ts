@@ -1,8 +1,11 @@
 import type { ARLayer, ARPoint } from "../landscape/ar-contract.ts";
+import type { MediaFile } from "./mark-media.ts";
 
 /** Wire contract v1. Distances in survey feet, x east, y south, absolute z. */
 export type Point = ARPoint;
 export type Role = "owner" | "editor" | "viewer";
+export const MAX_PROJECT_LAYERS = 24;
+export const MAX_PROJECT_MARKS = 100;
 export interface Profile {
   id: string;
   handle: string;
@@ -17,6 +20,18 @@ export interface ProjectSummary {
   revision: number;
   updatedAt: number;
 }
+export interface ProjectLayer {
+  id: string;
+  name: string;
+  version: number;
+  author: string;
+  authorId: string;
+}
+export interface MediaLink {
+  kind: "image" | "video" | "link";
+  url: string;
+}
+export type MarkMedia = MediaLink | MediaFile;
 export interface Annotation {
   id: string;
   label: string;
@@ -24,6 +39,11 @@ export interface Annotation {
   points: Point[];
   author: string;
   authorId: string;
+  /** Absence means the property's built-in General layer. */
+  layerId?: string;
+  note?: string;
+  media?: MarkMedia[];
+  version?: number;
 }
 export interface Participant {
   id: string;
@@ -34,6 +54,8 @@ export interface Participant {
 export interface Room {
   revision: number;
   role: Role;
+  /** Named layers only. Every property also has General. */
+  layers?: ProjectLayer[];
   annotations: Annotation[];
   participants: Participant[];
 }

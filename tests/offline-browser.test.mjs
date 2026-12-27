@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
+import { fieldFiles } from "./fixtures/mark-media.mjs";
 
 test(
   "saved study reopens on file: without a network, accepts edits and exports an updated copy",
@@ -45,7 +46,7 @@ test(
     const online = await tab();
     await online.route("https://planner.test/**", (route) => {
       const path = new URL(route.request().url()).pathname.slice(1) || "index.html";
-      if (path === "api/v1/me") return route.fulfill({ json: {user:null,loginEnabled:false} });
+      if (path === "api/v1/me") return route.fulfill({ json: { user: null, loginEnabled: false } });
       if (path === "assets/vendor-field/landscape.js")
         return route.fulfill({
           contentType: "text/javascript",
@@ -62,13 +63,14 @@ test(
     await online.click('[data-do="mode:ai"]');
     await online.click('[data-do="analyze"]');
     await online.waitForSelector(".ls-review");
-    async function saveAndReopen(page, name) {
-      const [download] = await Promise.all([
-        page.waitForEvent("download"),
-        page.locator("#ls-save").click(),
-      ]);
+    async function save(page, name) {
+      const [download] = await Promise.all([page.waitForEvent("download"), page.locator("#ls-save").click()]);
       const file = join(dir, name);
       await download.saveAs(file);
+      return file;
+    }
+    async function saveAndReopen(page, name) {
+      const file = await save(page, name);
       const reopened = await tab();
       reopened.on("request", (request) => {
         if (/^https?:/.test(request.url())) errors.push(request.url());
@@ -97,12 +99,53 @@ test(
     }
 
     const first = await saveAndReopen(online, "study.html");
+    await first.click("#atlas-edit-tab");
+    await first.click("[data-tool=pin]");
+    await first.locator("#map").press("Enter");
+    await first.fill('#edit-tools [name="label"]', "Offline drawing");
+    await first.fill('#edit-tools [name="note"]', "Check saddle after rain");
+    const files = await fieldFiles(first);
+    await first.locator("#edit-tools [data-mark-files]").setInputFiles(files);
+    await first.locator("#edit-tools .ed-file-field").nth(1).waitFor();
+    await first.click("#edit-tools form .primary");
+    await first.click('#edit-tools [data-edit="back"]');
+    assert.equal(await first.locator("[data-include-offline]").isChecked(), false);
+    await first.locator("[data-include-offline]").check();
+    await first.click("#atlas-landscape-tab");
+    await first.click("#view-terrain");
     const note = "</script><script>throw Error(1)</script>";
     await first.locator("#ls-note").evaluate((el, value) => {
       el.value = value;
     }, note);
     await first.locator('[data-do="note"]').evaluate((el) => el.click());
     const second = await saveAndReopen(first, "study-with-notes.html");
+    await second.click("#atlas-edit-tab");
+    await second.click("#edit-tools .ed-mark");
+    assert.equal(await second.innerText("#edit-tools .ed-note"), "Check saddle after rain");
+    await second.waitForFunction(
+      () =>
+        document.querySelector("#edit-tools .ed-attachment img")?.naturalWidth === 64 &&
+        document.querySelector("#edit-tools .ed-attachment video[controls]")?.videoHeight === 36,
+    );
+    const video = second.locator("#edit-tools .ed-attachment video");
+    await video.evaluate((v) => {
+      v.muted = true;
+      return v.play();
+    });
+    await second.waitForFunction(() => document.querySelector("#edit-tools video")?.currentTime > 0);
+    const encoded = await readFile(join(dir, "study-with-notes.html"), "utf8");
+    for (const { name, buffer } of files) {
+      assert.ok(encoded.includes(buffer.toString("base64")));
+      assert.ok(!encoded.includes(name));
+    }
+    // The restored files are local only. A fresh export must consult the
+    // current checkbox rather than reusing the previous embedded study.
+    await second.click('#edit-tools [data-edit="back"]');
+    await second.locator("[data-include-offline]").uncheck();
+    await second.click("#atlas-landscape-tab");
+    const redacted = await readFile(await save(second, "without-files.html"), "utf8");
+    assert.ok(!redacted.includes("Check saddle after rain"));
+    for (const { buffer } of files) assert.ok(!redacted.includes(buffer.toString("base64")));
     assert.equal(
       await second.evaluate(() => window.LandformLandscape.offline.edits.marks.at(-1).label),
       note,
@@ -111,7 +154,10 @@ test(
     await second.locator('[data-atlas="lens:model"]').click();
     await second.locator('[data-atlas="analog"]').click();
     assert.match(await second.locator(".pa-description").textContent(), /Similarity/);
-    assert.equal(await second.evaluate(() => Object.keys(window.LandformLandscape.offline.atlas.layers).length), 33);
+    assert.equal(
+      await second.evaluate(() => Object.keys(window.LandformLandscape.offline.atlas.layers).length),
+      33,
+    );
     assert.deepEqual(errors, []);
     await second.locator("#mobile-editor").click();
     await second.locator("#plan-bearing").press("ArrowRight");

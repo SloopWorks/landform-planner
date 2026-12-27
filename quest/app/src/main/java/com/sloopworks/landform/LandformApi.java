@@ -16,8 +16,8 @@ import javax.net.ssl.HttpsURLConnection;
 final class LandformApi implements LandformRoom.Gateway {
     static final String ORIGIN = "https://landform-planner-explorer.patjackson52.workers.dev";
     static final int MAX_SCENE = 6 * 1024 * 1024;
-    // 100 annotations, each with up to 256 three-dimensional points, plus peer names and cursors.
-    private static final int MAX_ROOM = 3 * 1024 * 1024;
+    // 100 marks × 256 points, bounded UTF-8 notes and link metadata, plus layers and peers.
+    private static final int MAX_ROOM = 4 * 1024 * 1024;
 
     static final class HttpError extends IOException {
         final int status;

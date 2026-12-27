@@ -262,6 +262,280 @@ static void roomChanges() {
     assert(!w.showVectors() && w.hud.contains("hint") && w.outbox.empty());
 }
 
+static Json layeredRoom() {
+    auto next = room();
+    next["layers"] = Json::parse(R"([{"id":"park","name":"East park","author":"Jo"}])");
+    auto& bench = next["pins"][1];
+    bench["layerId"] = "park";
+    bench["note"] = "Check **shade**";
+    bench["attachments"] = {"image", "video", "link"};
+    bench["version"] = 3;
+    return next;
+}
+
+static void layerInspection() {
+    World w(true, true);
+    start(w, scene());
+    auto next = layeredRoom();
+    w.snapshot(next);
+    const auto bench = w.placement.world({16, 37, 14});
+    const auto fence = w.placement.world({10, 37, 3});
+    w.step(aim(fence, RightTouch, false), .014f);
+    assert(w.hud["hint"] == "Path · Fence");
+    w.step(aim(bench, LeftTouch, true), .014f);
+    assert(w.hud["headline"] == "Pin · Bench" && w.hud["cells"][4]["text"] == "Project layers");
+    button(w, 27);
+    assert(w.hud["story"] == "Marked by Sam");
+    button(w, 27);
+    assert(w.hud["story"] == "East park\nCreated by Jo");
+    button(w, 27);
+    assert(w.hud["story"] == "Check **shade**");
+    button(w, 27);
+    assert(w.hud["story"].get<string>().find("image, video, link") != string::npos);
+    button(w, 24);
+    assert(w.hud["tab"] == Edit && w.hud["page"] == projectLayerPage);
+    assert(w.hud["cells"][2]["text"] == "Hide · East park" && !w.hud["cells"][3]["enabled"]);
+    button(w, 22);
+    assert(w.hud["cells"][2]["text"] == "Show · East park");
+    w.snapshot(next);
+    button(w, 30);
+    w.step(aim(bench, LeftTouch, false), .014f);
+    assert(w.hud["hint"] != "Pin · Bench");
+    w.step(aim(fence, RightTouch, false), .014f);
+    assert(w.hud["hint"] == "Path · Fence");
+    auto open = home();
+    open.menu = true;
+    w.step(open, .014f);
+    button(w, 11);
+    button(w, 26);
+    assert(w.hud["cells"][2]["text"] == "Show · East park");
+    button(w, 24);
+    button(w, 30);
+    w.step(aim(bench, LeftTouch, true), .014f);
+    assert(w.hud["headline"] == "Pin · Bench");
+    next["pins"][1]["note"] = "Revised";
+    w.snapshot(next);
+    w.step(home(), .014f);
+    assert(w.hud["headline"] == "Inspect the terrain" && w.outbox.empty());
+}
+
+static void revisionChoices() {
+    World w(true, true);
+    auto next = layeredRoom();
+    next["role"] = "editor";
+    next["projectSession"] = 1;
+    w.load(scene());
+    w.snapshot(next);
+    w.step(home(), .014f);
+    auto open = home();
+    open.menu = true;
+    w.step(open, .014f);
+    button(w, 12);
+    button(w, 26);
+    button(w, 20); // Hide General.
+    button(w, 23); // Target East park.
+    button(w, 21);
+    w.step(aim(w.placement.anchor, LeftTouch, true), .014f);
+    const auto choices = w.layerChoices();
+    assert(choices.target == "park" && choices.hidden == vector<string>{""});
+
+    // The renderer destroys World while a replacement scene loads. Only
+    // switches and target cross it, and the new catalog can change order.
+    auto data = scene();
+    data["sceneVersion"] = 2;
+    next["sceneVersion"] = 2;
+    next["layers"] = Json::parse(R"([{"id":"new","name":"New trail"},{"id":"park","name":"Park west"}])");
+    World replacement(true, true);
+    replacement.load(data);
+    replacement.snapshot(next, choices);
+    replacement.step(home(), .014f);
+    replacement.step(aim(replacement.placement.world({10, 37, 3}), LeftTouch, false), .014f);
+    assert(replacement.hud["hint"] != "Path · Fence");
+    replacement.step(open, .014f);
+    button(replacement, 12);
+    assert(replacement.hud["sub"].get<string>().find("Park west") != string::npos);
+    assert(replacement.hud["cells"][1]["text"] == "Sketch path");
+    button(replacement, 20);
+    replacement.step(aim(replacement.placement.anchor, RightTouch, true), .014f);
+    assert(replacement.outbox.size() == 1 && replacement.outbox[0]["layerId"] == "park");
+    assert(replacement.layerChoices().hidden == choices.hidden);
+
+    auto fresh = [&](Json changed) {
+        World other(true, true);
+        other.load(data);
+        other.snapshot(std::move(changed), choices);
+        return other.layerChoices();
+    };
+    auto removed = next;
+    removed["layers"].erase(1);
+    removed["pins"].erase(1);
+    assert(fresh(removed).target.empty() && fresh(removed).hidden == choices.hidden);
+    auto switched = next;
+    switched["projectId"] = "elsewhere";
+    assert(fresh(switched).target.empty() && fresh(switched).hidden.empty());
+    next["projectSession"] = 5; // Same property after revocation or a different account.
+    assert(fresh(next).target.empty() && fresh(next).hidden.empty());
+}
+
+static void layeredEditing() {
+    World w(false, true);
+    start(w, scene());
+    auto next = layeredRoom();
+    next["role"] = "owner";
+    next["pins"][1]["canDelete"] = true;
+    w.snapshot(next);
+    const auto bench = w.placement.world({16, 37, 14});
+    w.step(aim(bench, RightHand, true), .014f);
+    w.step(aim(bench, RightHand, false), .014f);
+    assert(w.hud["cells"][4]["text"] == "Edit here");
+    button(w, 24);
+    assert(w.hud["page"] == editHerePage && !w.hud["cells"][5]["enabled"]);
+    button(w, 27);
+    assert(w.hud["page"] == shapesPage);
+    button(w, 27);
+    button(w, 23);
+    assert(w.hud["page"] == 0 && w.hud["sub"].get<string>().find("East park") != string::npos);
+    button(w, 25);
+    assert(w.hud["cells"][5]["text"] == "Confirm delete");
+    next["pins"][1]["version"] = 4;
+    w.snapshot(next);
+    button(w, 25);
+    assert(w.outbox.empty()); // A previously confirmed version cannot authorize a new one.
+    button(w, 25);
+    assert(w.outbox.back()["version"] == 4 && w.outbox.back()["id"] == "two");
+    w.outbox.clear();
+    button(w, 30);
+    const auto here = w.placement.world({5, 37, 5});
+    w.step(aim(here, LeftTouch, true), .014f);
+    button(w, 24);
+    button(w, 23);
+    button(w, 20);
+    assert(w.outbox.size() == 1 && w.outbox[0]["op"] == "pin" && w.outbox[0]["layerId"] == "park");
+    assert(w.outbox[0]["note"] == "Check after rain");
+    assert((fromWire(w.outbox[0]["points"][0]) - V{5, 37, 5}).length() < .001f);
+    w.step(aim(here, LeftTouch, true), .014f);
+    button(w, 24);
+    button(w, 21); // Start at the inspected point.
+    w.step(aim(bench, RightTouch, true), .014f);
+    auto save = home();
+    save.finish = true;
+    w.step(save, .014f);
+    assert(w.outbox.size() == 2 && w.outbox.back()["op"] == "line");
+    assert(w.outbox.back()["layerId"] == "park" && !w.outbox.back().contains("note"));
+    assert(w.outbox.back()["points"].size() == 2);
+    // Removing the target while drawing must not post to General instead.
+    w.step(aim(here, RightTouch, true), .014f);
+    button(w, 24);
+    button(w, 21);
+    w.step(aim(bench, LeftTouch, true), .014f);
+    next["pins"].erase(1);
+    next["layers"].clear();
+    w.snapshot(next);
+    w.step(save, .014f);
+    assert(w.outbox.size() == 2);
+}
+
+static void shapePreview(Sketch shape) {
+    World w(true, true);
+    auto data = scene();
+    data["boundary"] = {{1, 1}, {19, 1}, {19, 19}, {1, 19}};
+    data["elevations"] = {10, 12, 8, 12};
+    start(w, data);
+    auto next = layeredRoom();
+    next["role"] = "editor";
+    w.snapshot(next);
+    // The center falls exactly on the diagonal joining two sloped faces.
+    auto origin = w.placement.world(*w.terrain.ground(10, 10));
+    auto edge = w.placement.world(*w.terrain.ground(13, 14));
+    w.step(aim(origin, RightTouch, true), .014f);
+    button(w, 24);
+    button(w, 27);
+    assert(w.hud["page"] == shapesPage);
+    button(w, shape == Sketch::Circle ? 22 : 23);
+    w.step(aim(edge, LeftTouch, false), .014f);
+    assert(strokes(w, white, 4) >= 4);
+    w.step(aim(edge, LeftTouch, true), .014f);
+    assert(w.outbox.empty() && strokes(w, gold, 4) >= 4);
+    auto undo = home();
+    undo.back = true;
+    w.step(undo, .014f);
+    auto save = home();
+    save.finish = true;
+    w.step(save, .014f);
+    assert(w.outbox.empty() && strokes(w, gold, 4) == 0);
+    auto outside = w.placement.world(*w.terrain.ground(19.5f, 14));
+    w.step(aim(outside, RightTouch, true), .014f);
+    w.step(save, .014f);
+    assert(w.outbox.empty());
+    w.step(aim(edge, RightTouch, true), .014f);
+    w.step(save, .014f);
+    assert(w.outbox.size() == 1 && w.outbox[0]["op"] == "line");
+    auto points = w.outbox[0]["points"];
+    assert(points.size() == (shape == Sketch::Circle ? 65 : 5) && points.front() == points.back());
+    for (const auto& xy : points) {
+        auto v = fromWire(xy);
+        assert(std::abs(v.y - w.terrain.ground(v.x, v.z)->y) < 1e-5f);
+        if (shape == Sketch::Circle)
+            assert(std::abs((v - V{10, 0, 10}).planar() - 5) < .001f);
+    }
+}
+
+static void shapeCoverage() {
+    MarkGeometry mask;
+    mask.boundary = {{1, 0, 1},  {9, 0, 1},  {9, 0, 8},   {11, 0, 8},
+                     {11, 0, 1}, {19, 0, 1}, {19, 0, 19}, {1, 0, 19}};
+    std::vector<V> points;
+    Terrain flat;
+    flat.build({10, 10, 10, 10}, 2, 2, 20, 20);
+    InspectionCoverage coverage;
+    coverage.build(flat, 2, 2);
+    assert(!mask.outline(Sketch::Rectangle, {3, 0, 3}, {17, 0, 10}, flat, coverage, points));
+    assert(mask.outline(Sketch::Rectangle, {3, 0, 10}, {17, 0, 13}, flat, coverage, points));
+    assert(!mask.outline(Sketch::Rectangle, {3, 0, 10}, {3, 0, 13}, flat, coverage, points));
+    mask.boundary.clear();
+    assert(!mask.outline(Sketch::Circle, {2, 0, 5}, {6, 0, 5}, flat, coverage, points));
+    flat.build({10, 10, NAN, 10, 10, 10, 10, NAN, 10, 10}, 5, 2, 20, 20);
+    coverage.build(flat, 5, 2);
+    assert(!mask.outline(Sketch::Rectangle, {2, 0, 3}, {18, 0, 10}, flat, coverage, points));
+}
+
+static void gradeAndLegend() {
+    World w(true, true);
+    auto data = scene();
+    data["terrainNote"] = "Proposed grade · base Synthetic test grid";
+    data["fieldEligible"] = false;
+    data["elevations"] = {41, 41, 41, 41};
+    data["layers"].clear();
+    start(w, data);
+    auto state = layeredRoom();
+    state["pins"][1]["color"] = "#44cc11";
+    state["pins"][0]["color"] = "#1177cc";
+    w.snapshot(state);
+    const auto bench = w.placement.world({16, 41, 14});
+    w.step(aim(bench, RightTouch, true), .014f);
+    assert(w.hud["headline"] == "Pin · Bench");
+    assert(w.hud["story"].get<string>().starts_with("Proposed elevation 41 ft"));
+    button(w, 10);
+    assert(!w.hud["cells"][3]["enabled"]);
+    button(w, 11);
+    button(w, 14);
+    assert(w.hud["legend"].size() == 3);
+    button(w, ToggleLegend);
+    assert(w.legendHud["legend"].size() == 3);
+    auto open = home();
+    open.menu = true;
+    w.step(open, .014f);
+    button(w, 11);
+    button(w, 26);
+    button(w, 22); // Hide the named layer.
+    button(w, 30);
+    assert(w.legendHud["legend"].size() == 2);
+    w.step(open, .014f);
+    button(w, 11);
+    button(w, 14);
+    assert(w.hud["legend"].size() == 2);
+}
+
 static void missingAndDense() {
     World w(true, true);
     auto data = scene();
@@ -297,5 +571,12 @@ int main() {
     panelShieldsTerrain();
     snappedLocation();
     roomChanges();
+    layerInspection();
+    layeredEditing();
+    revisionChoices();
+    shapeCoverage();
+    shapePreview(Sketch::Circle);
+    shapePreview(Sketch::Rectangle);
+    gradeAndLegend();
     missingAndDense();
 }

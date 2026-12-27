@@ -22,6 +22,9 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "landform-projects", "migrations_dir": "migrations" }
   ],
+  "r2_buckets": [
+    { "binding": "MEDIA", "bucket_name": "landform-project-media", "remote": false }
+  ],
   "ratelimits": [
     { "name": "IDENTITY_RATE", "namespace_id": "9172043", "simple": { "limit": 15, "period": 60 } },
     { "name": "WRITE_RATE", "namespace_id": "9172044", "simple": { "limit": 36, "period": 60 } },

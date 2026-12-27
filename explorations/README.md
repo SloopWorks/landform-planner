@@ -4,6 +4,7 @@ These studies use synthetic fixtures or the public Transou example in North Caro
 
 | Study | What to explore |
 | --- | --- |
+| [Next editing tools](editing.md) | Four follow-up experiments for comparing grades, designing paths, inspecting a site over time and reviewing assistant suggestions. |
 | [3D landscape design study](landform-model-design.pdf) | Ten illustrated pages on terrain, tree cover, usable ground, soil and planning a field visit. |
 | [Data source guide](data-sources/field-guide.md) | A comparison of 42 data sources across water, agriculture, geography, environment, flora, fauna and conservation. |
 | [Interactive catalog](data-sources/index.html) · [CSV](data-sources/landform-datasets.csv) | Choose a topic and expand each source to inspect limits and access. |

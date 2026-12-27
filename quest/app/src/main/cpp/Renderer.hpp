@@ -177,6 +177,7 @@ class Renderer {
     struct Update {
         optional<World> scene;
         Json state;
+        ProjectLayers::Choices choices;
     };
     std::future<Update> pending;
     void refresh() {
@@ -200,13 +201,15 @@ class Renderer {
                 LFLOG("Scene uploaded, aerial %d, canopy %d, buildings %d", world.image,
                       !world.cover.crowns.empty(), !world.cover.blocks.empty());
             }
-            world.snapshot(std::move(next.state));
+            world.snapshot(std::move(next.state), next.choices);
         }
         // The activity latches one immutable frame across scene/image/snapshot.
         // Parse the wire data and construct the mesh outside the OpenXR thread.
         auto scene = bridge.read(bridge.scene, world.sceneVersion);
         bool image = false;
+        ProjectLayers::Choices choices;
         if (scene) {
+            choices = world.layerChoices();
             world = World(world.hasMR, world.hasStage);
             world.restoreLayout(savedLayout);
             image = bridge.texture(textures[0]);
@@ -215,12 +218,14 @@ class Renderer {
         if (!state)
             return;
         pending = std::async(std::launch::async, [scene = std::move(scene), state = std::move(state), image,
-                                                  mr = world.hasMR, stage = world.hasStage]() {
+                                                  choices = std::move(choices),
+                                                  mr = world.hasMR, stage = world.hasStage]() mutable {
             Update result;
             if (scene) {
                 result.scene.emplace(mr, stage);
                 result.scene->load(Json::parse(*scene));
                 result.scene->image = image;
+                result.choices = std::move(choices);
             }
             result.state = Json::parse(*state);
             return result;

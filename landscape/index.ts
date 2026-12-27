@@ -18,6 +18,7 @@ import { VisionSession } from "./vision.ts";
 import { loadGeology } from "./geology.ts";
 import { studyGeology } from "./geology-study.ts";
 import { buildTerrainModel } from "./terrain-model.ts";
+import { surveyDataset } from "./grade.ts";
 import { infer } from "./inference.ts";
 import { loadCover } from "./cover.ts";
 import { loadSoils } from "./soils.ts";
@@ -48,6 +49,7 @@ import { exportReview } from "./export.ts";
 import { readOffline, saveOffline } from "./offline.ts";
 
 export { renderLegend, mapLegend } from "./legend.ts";
+export { surveyDataset };
 export * as scene from "./scene.ts";
 export { createFlowRenderer } from "./flow-gl.ts";
 export { mountFlow, flowTime } from "./flow.ts";
@@ -56,6 +58,8 @@ interface Bridge {
   demo?: boolean;
   localKey: (name: string) => string;
   arInputs: () => ARInputs;
+  localDrawings?: () => import("../shared/schema.ts").ProjectDraft | undefined;
+  localDrawingFiles?: () => Record<string, Blob> | undefined;
   root: HTMLElement;
   units: Units;
   ground: Ground;
@@ -262,27 +266,43 @@ export function mount(api: Bridge) {
     }
     checked("ls-enabled", false);
   }
+  let terrainJob: AbortController | undefined;
+  function terrainAnalysis(token: AbortController) {
+    terrainJob?.abort();
+    const job = (terrainJob = new AbortController());
+    const signal = AbortSignal.any([token.signal, job.signal]);
+    return buildTerrainModel(site, ground, signal).then(
+      (m) => () => {
+        if (!signal.aborted) data.terrain = m;
+      },
+      () => () => {
+        if (!signal.aborted)
+          data.terrainError = "Terrain analysis needs a registered grid with enough valid neighboring cells.";
+      },
+    );
+  }
+  // Same property and registration. Retain soil observations, mapped inputs
+  // and edits without fetching sources again. Invalidate only dependent work.
+  function regrade(next: Site) {
+    fieldAR?.close();
+    clearInference();
+    controls.reset(next);
+    if (offline?.site === site) offline.site = next;
+    site = next;
+    data = { ...data, terrain: undefined, terrainError: undefined };
+    checks = surface = undefined;
+    if (water) water = routeWater(site, api.core, water.threshold);
+    if (started && loading) track(loading, [terrainAnalysis(loading)]);
+  }
   function load() {
     if (started || !site) return;
     started = true;
     const token = new AbortController();
     loading = token;
     const jobs: Promise<() => void>[] = [];
-    if (site.dataset) {
-      jobs.push(
-        buildTerrainModel(site, ground, token.signal).then(
-          (m) => () => {
-            data.terrain = m;
-          },
-          () => () => {
-            data.terrainError =
-              "Terrain analysis needs a registered grid with enough valid neighboring cells.";
-          },
-        ),
-      );
-    }
+    if (site.dataset) jobs.push(terrainAnalysis(token));
     if (offline?.site !== site) {
-      if (site.dataset && site.dataset === api.bundled) {
+      if (site.dataset && surveyDataset(site.dataset) === api.bundled) {
         jobs.push(
           loadStudy().then((d) => () => {
             data = { ...data, ...d, geology: studyGeology };
@@ -306,7 +326,11 @@ export function mount(api: Bridge) {
           ? "No online sources for this local grid. Use the terrain and your own outlines."
           : "Simulated terrain. External observations are disabled.";
     }
-    pending = jobs.length;
+    pending = 0;
+    track(token, jobs);
+  }
+  function track(token: AbortController, jobs: Promise<() => void>[]) {
+    pending += jobs.length;
     for (const job of jobs)
       job
         .then((apply) => {
@@ -869,7 +893,8 @@ export function mount(api: Bridge) {
         notice("Preparing the offline study…");
         try {
           initialize(atlas, siteFrame(state()));
-          await saveOffline(state());
+          const drawings = api.localDrawings?.();
+          await saveOffline(state(), drawings, drawings && api.localDrawingFiles?.());
           if (site === prev) notice("Study saved. Open the downloaded file offline.");
         } catch (error) {
           if (site === prev) notice(error instanceof Error ? error.message : "Could not save the study.");
@@ -918,6 +943,7 @@ export function mount(api: Bridge) {
   }).observe(root);
   return {
     setSite,
+    regrade,
     enableLive() {
       if (offline || !demo) return;
       demo = gw.offline = atlas.offline = false;
@@ -1007,3 +1033,5 @@ export function mount(api: Bridge) {
 }
 
 export {connectWorkspace,plotRoom} from "./project-bridge.ts";
+
+export { editTools, outline as editOutline, sampleDrawing } from "./edit-tools.ts";

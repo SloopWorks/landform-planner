@@ -3,6 +3,7 @@ import { authenticate, identity, oauth } from "./auth.ts";
 import { cleanupEmail, emailEnabled, emailRoute } from "./email.ts";
 import { projects } from "./projects.ts";
 import { Problem, check, redirect, reply, throttle } from "./http.ts";
+import { cleanupMedia, getMedia, stageMedia } from "./project-media.ts";
 import type { Bindings } from "./http.ts";
 
 export async function handlePlatform(
@@ -25,10 +26,16 @@ export async function handlePlatform(
       bearer = req.headers.has("Authorization");
     check(!origin || origin === url.origin, 403, "Open the planner directly.");
     const device = route === "POST pair/start" || route === "POST pair/poll";
+    const upload = /^POST media\/([^/]+)$/.exec(route);
+    const download = /^GET projects\/([^/]+)\/media\/([^/]+)$/.exec(route);
+    if (upload || download) {
+      const site = req.headers.get("Sec-Fetch-Site");
+      check(!site || site === "same-origin", 403, "Open the file from the planner.");
+    }
     if (req.method !== "GET") {
       check(bearer || device || origin === url.origin, 403, "Only same-origin requests can change projects.");
       check(
-        !req.body || req.headers.get("Content-Type")?.split(";")[0] === "application/json",
+        upload || !req.body || req.headers.get("Content-Type")?.split(";")[0] === "application/json",
         415,
         "Expected JSON.",
       );
@@ -44,6 +51,8 @@ export async function handlePlatform(
     const response = await identity(req, env, route, session, emailLoginEnabled);
     if (response) return response;
     check(session, 401, "Sign in to open a project.");
+    if (upload) return await stageMedia(req, env, session, upload[1]);
+    if (download) return await getMedia(req, env, session, download[1], download[2]);
     return await projects(req, env.DB, session, path.split("/"));
   } catch (e) {
     // Provider buttons navigate a separate tab. A stale configuration or
@@ -65,4 +74,5 @@ export async function expireSessions(env: Bindings, now = Date.now()) {
   ]);
   await cleanupEmail(env, now);
   await cleanupProviders(env, now);
+  await cleanupMedia(env, now);
 }

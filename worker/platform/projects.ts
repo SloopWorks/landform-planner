@@ -1,9 +1,17 @@
 import { z } from "zod";
 import { fineSurvey } from "../../shared/survey.ts";
-import { snapshotSchema, sceneSchema, revision, annotationSchema, pointSchema } from "../../shared/schema.ts";
-import type { ProjectSummary, Room, Participant, Point, Annotation } from "../../shared/project.ts";
+import {
+  snapshotSchema,
+  sceneSchema,
+  revision,
+  projectDraftSchema,
+  pointSchema,
+} from "../../shared/schema.ts";
+import type { ProjectSummary, Room, Participant, Annotation, ProjectLayer } from "../../shared/project.ts";
 import type { Bindings, Session } from "./http.ts";
 import { read, parse, reply, check, handlePattern, idPattern, digest } from "./http.ts";
+import { draftInserts, editLayer, editMark, inFrame } from "./project-edits.ts";
+import { attachmentGuard } from "./project-media.ts";
 
 type DB = Bindings["DB"];
 type Row = ProjectSummary & {
@@ -30,12 +38,17 @@ const saveSchema = z.strictObject({
   notes: z.string().max(8000),
   snapshot: snapshotSchema.optional(),
   scene: sceneSchema.optional(),
+  drafts: projectDraftSchema.optional(),
 });
 
 async function save(req: Request, db: DB, user: Session, previous?: Row) {
   check(user.kind === "web" && previous?.role !== "viewer", 403, "Only editors can save from the planner.");
-  const { revision, name, notes, snapshot, scene } = parse(saveSchema, await read(req, 16 * 1024 * 1024));
+  const { revision, name, notes, snapshot, scene, drafts } = parse(
+    saveSchema,
+    await read(req, 16 * 1024 * 1024),
+  );
   check(revision === previous?.revision, 409, stale);
+  check(!drafts || !previous, 400, "Include local drawings when creating a property.");
   check((snapshot && scene) || (previous && !snapshot && !scene));
   const id = previous?.id ?? crypto.randomUUID(),
     nonce = crypto.randomUUID(),
@@ -43,10 +56,13 @@ async function save(req: Request, db: DB, user: Session, previous?: Row) {
   let frame = previous?.frame;
   if (snapshot && scene) {
     const g = snapshot.grid;
+    const survey = snapshot.kind === "transou" || (g && fineSurvey(g));
+    const proposed = !!snapshot.gradeStrokes?.length;
+    check(!proposed || survey, 400, "Grade proposals need fine survey data.");
     check(
-      !scene.fieldEligible || snapshot.kind === "transou" || (g && fineSurvey(g)),
+      !scene.fieldEligible || (survey && !proposed),
       400,
-      "Field mode needs fine survey data.",
+      "Field mode needs unmodified fine survey data.",
     );
     const [width, height] = g
       ? [g.width, g.height]
@@ -67,6 +83,7 @@ async function save(req: Request, db: DB, user: Session, previous?: Row) {
       "This is a different survey. Save it as a new property.",
     );
   }
+  const files = attachmentGuard(drafts?.annotations ?? [], user);
   const batch = [
     previous
       ? db
@@ -78,9 +95,21 @@ async function save(req: Request, db: DB, user: Session, previous?: Row) {
       : db
           .prepare(
             `INSERT INTO projects(id,owner,name,notes,updated,nonce,frame,width,height)
-      SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM projects WHERE owner=?)<12`,
+      SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM projects WHERE owner=?)<12 AND ${files.sql}`,
           )
-          .bind(id, user.id, name, notes, updated, nonce, frame, scene!.width, scene!.height, user.id),
+          .bind(
+            id,
+            user.id,
+            name,
+            notes,
+            updated,
+            nonce,
+            frame,
+            scene!.width,
+            scene!.height,
+            user.id,
+            ...files.args,
+          ),
   ];
   if (snapshot && scene) {
     // D1 batch is transactional. The unique write nonce fences every chunk on a lost CAS.
@@ -112,9 +141,11 @@ async function save(req: Request, db: DB, user: Session, previous?: Row) {
       }
     }
   }
+  if (drafts && scene) batch.push(...draftInserts(db, drafts, scene, id, user.id, nonce, updated));
   batch.push(db.prepare(`SELECT ${summary} ${accessible} AND p.id=? AND p.nonce=?`).bind(user.id, id, nonce));
   const result = await db.batch(batch);
   const project = result.at(-1)?.results[0];
+  check(project || !files.args.length, 409, "Check the 12-property limit and reselect any expired files.");
   check(
     project,
     previous ? 409 : 422,
@@ -166,9 +197,6 @@ async function members(req: Request, db: DB, user: Session, row: Row, target?: s
   }
   return reply({ ok: true });
 }
-function inFrame({ width, height }: Row, [x, y]: Point) {
-  return x >= 0 && y >= 0 && x <= width + 0.001 && y <= height + 0.001;
-}
 
 async function room(req: Request, db: DB, user: Session, row: Row) {
   const { id } = row,
@@ -196,7 +224,13 @@ async function room(req: Request, db: DB, user: Session, row: Row) {
     db.prepare(`SELECT role,revision ${accessible} AND p.id=?`).bind(user.id, id),
     db
       .prepare(
-        `SELECT t.id,label,t.color,points,p.name author,t.author authorId FROM annotations t
+        `SELECT t.id,t.name,t.version,p.name author,t.author authorId FROM project_layers t
+      JOIN profiles p ON p.id=t.author WHERE t.project=? AND ${allowed} ORDER BY created,t.id`,
+      )
+      .bind(id, id, user.id),
+    db
+      .prepare(
+        `SELECT t.id,label,t.color,points,t.layer_id layerId,t.note,t.media,t.version,p.name author,t.author authorId FROM annotations t
       JOIN profiles p ON p.id=t.author WHERE t.project=? AND ${allowed} ORDER BY created,t.id`,
       )
       .bind(id, id, user.id),
@@ -207,7 +241,9 @@ async function room(req: Request, db: DB, user: Session, row: Row) {
       )
       .bind(id, now, id, user.id),
   );
-  const [access, marks, participants] = (await db.batch<Record<string, unknown>>(statements)).slice(-3);
+  const [access, layers, marks, participants] = (await db.batch<Record<string, unknown>>(statements)).slice(
+    -4,
+  );
   const current = access.results[0] as Pick<Room, "revision" | "role"> | undefined;
   check(current, 404, missing);
   const people = new Map<string, Participant>();
@@ -224,62 +260,18 @@ async function room(req: Request, db: DB, user: Session, row: Row) {
   return reply({
     ...current,
     participants: [...people.values()],
-    annotations: marks.results.map((m) => ({ ...m, points: JSON.parse(String(m.points)) }) as Annotation),
+    layers: layers.results as unknown as ProjectLayer[],
+    annotations: marks.results.map(
+      (m) =>
+        ({
+          ...m,
+          layerId: m.layerId ?? undefined,
+          note: m.note ?? undefined,
+          media: m.media ? JSON.parse(String(m.media)) : undefined,
+          points: JSON.parse(String(m.points)),
+        }) as Annotation,
+    ),
   } satisfies Room);
-}
-
-async function annotations(req: Request, db: DB, user: Session, row: Row, target?: string) {
-  const { id } = row;
-  check(row.role !== "viewer", 403, "Only editors can change annotations.");
-  if (req.method === "DELETE" && target && idPattern.test(target)) {
-    const result = await db
-      .prepare(`DELETE FROM annotations WHERE project=? AND id=? AND ${writable} AND (author=? OR ${owned})`)
-      .bind(id, target, id, user.id, user.id, id, user.id)
-      .run();
-    check(result.meta.changes, 403, "Only the creator or owner can remove this annotation.");
-  } else {
-    check(req.method === "POST" && !target, 405);
-    const mark = parse(annotationSchema, await read(req));
-    check(mark.revision === row.revision, 409, stale);
-    check(
-      mark.points.every((p) => inFrame(row, p)),
-      400,
-      "Place points inside the survey.",
-    );
-    const points = JSON.stringify(mark.points);
-    const result = await db.batch([
-      db
-        .prepare(
-          `INSERT OR IGNORE INTO annotations SELECT ?,?,?,?,?,?,? WHERE ${writable}
-        AND EXISTS(SELECT 1 FROM projects WHERE id=? AND revision=?) AND (SELECT count(*) FROM annotations WHERE project=?)<100`,
-        )
-        .bind(
-          id,
-          mark.id,
-          user.id,
-          mark.label,
-          mark.color,
-          points,
-          Date.now(),
-          id,
-          user.id,
-          id,
-          mark.revision,
-          id,
-        ),
-      db
-        .prepare(
-          `SELECT 1 FROM annotations WHERE project=? AND id=? AND author=? AND label=? AND color=? AND points=? AND ${writable}`,
-        )
-        .bind(id, mark.id, user.id, mark.label, mark.color, points, id, user.id),
-    ]);
-    check(
-      result[1].results.length,
-      409,
-      "Refresh this plan. The revision, access or mark changed, or it has reached 100 annotations.",
-    );
-  }
-  return reply({ ok: true });
 }
 
 export async function projects(req: Request, db: DB, user: Session, parts: string[]) {
@@ -301,7 +293,8 @@ export async function projects(req: Request, db: DB, user: Session, parts: strin
     .first<Row>();
   check(row, 404, missing);
   if (sub === "members") return members(req, db, user, row, target);
-  if (sub === "annotations") return annotations(req, db, user, row, target);
+  if (sub === "layers") return editLayer(req, db, user, row, target);
+  if (sub === "annotations") return editMark(req, db, user, row, target);
   check(!target, 404, missing);
   if (sub === "room") return room(req, db, user, row);
   check(!sub || sub === "scene", 404, missing);

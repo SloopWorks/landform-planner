@@ -10,6 +10,7 @@ import worker from "../worker/index.mjs";
 import { emptyEdits } from "../landscape/model.ts";
 
 const origin = "https://landform.test";
+const invitations = JSON.stringify(["1", "2", "11", "12"].map((subject) => ({ subject, emails: [] })));
 const directory = new URL("../migrations/", import.meta.url);
 const migration = readdirSync(directory)
   .filter((name) => name.endsWith(".sql"))
@@ -32,7 +33,10 @@ function localD1(t) {
         bind,
         first: async () => statement.get(...args) ?? null,
         all: async () => ({ results: statement.all(...args) }),
-        run: async () => ({ meta: statement.run(...args), results: [] }),
+        run: async () => {
+          this.beforeRun?.();
+          return { meta: statement.run(...args), results: [] };
+        },
         execute: () =>
           statement.columns().length
             ? { results: statement.all(...args) }
@@ -57,12 +61,12 @@ function localD1(t) {
   };
 }
 
-function service(t) {
+function service(t, database) {
   const env = {
-    DB: localD1(t),
+    DB: database ?? localD1(t),
     GITHUB_CLIENT_ID: "client",
     GITHUB_CLIENT_SECRET: "fixture",
-    LANDFORM_INVITES: JSON.stringify(["1", "2", "11", "12"].map((subject) => ({ subject, emails: [] }))),
+    LANDFORM_INVITES: invitations,
   };
   let identity, challenge;
   async function provider(url, init) {
@@ -334,8 +338,10 @@ test("annotation IDs are idempotent, versioned and scoped to author and project"
   ]) {
     await api("POST " + marks, guest, { ...annotation(), ...malformed }, 400);
   }
-  await api("POST " + marks, guest, mark);
-  await api("DELETE " + marks + "/" + mark.id, owner);
+  await api("POST " + marks, guest, mark, 409);
+  const fresh = annotation();
+  await api("POST " + marks, guest, fresh);
+  await api("DELETE " + marks + "/" + fresh.id, owner);
   await api("PUT " + path, guest, { name: "Saved", notes: "Different", revision: 1 });
   await api("POST " + marks, guest, annotation(), 409);
   await api("POST " + marks, guest, { ...annotation(), revision: 2 });
@@ -343,6 +349,346 @@ test("annotation IDs are idempotent, versioned and scoped to author and project"
   await api("DELETE " + path, owner, { revision: 1 }, 409);
   await api("DELETE " + path, owner, { revision: 2 });
   await api("GET " + path, owner, undefined, 404);
+});
+
+const media = [
+  { kind: "image", url: "https://field.example.test/plan.jpg" },
+  { kind: "video", url: "https://field.example.test/walk.mp4" },
+  { kind: "link", url: "https://example.test/archive?year=2026#spring" },
+];
+
+test("a lost create response cannot restore a deleted mark or recycle its version", async (t) => {
+  const { api, owner, guest, path, share, db } = await project(t);
+  await share("editor");
+  const mark = { ...annotation(), media, note: "Check the crossing" };
+  const create = "POST " + path + "/annotations";
+  const item = path + "/annotations/" + mark.id;
+  const first = { revision: 1, version: 1 };
+  await api(create, guest, mark);
+  await api(create, guest, mark);
+  await api("DELETE " + item, owner, first);
+  await api("DELETE " + item, guest, first, 409);
+  await api("PUT " + item, guest, { ...mark, ...first }, 409);
+  await api(create, guest, mark, 409);
+  await api(create, owner, { ...mark, id: mark.id.toUpperCase() }, 409);
+  await api("PUT " + path, owner, { name: "Revised", notes: "", revision: 1 });
+  await api(create, guest, { ...mark, revision: 2 }, 409);
+  assert.deepEqual((await api("GET " + path + "/room", guest)).annotations, []);
+  const retired = db.prepare("SELECT * FROM retired_annotations");
+  assert.deepEqual(
+    retired.all().map((r) => ({ ...r })),
+    [{ project: path.slice("projects/".length), id: mark.id }],
+  );
+  const { project: other } = await api("POST projects", guest, study(), 201);
+  await api("POST projects/" + other.id + "/annotations", guest, mark);
+  await api("DELETE " + path, owner, { revision: 2 });
+  assert.deepEqual(retired.all(), []);
+  assert.equal((await api("GET projects/" + other.id + "/room", guest)).annotations[0].id, mark.id);
+});
+
+test("the whole property can read every project layer, only its owner can manage them", async (t) => {
+  const { api, owner, guest, path, share, db } = await project(t);
+  const layers = path + "/layers";
+  const create = { revision: 1, name: " Orchard " };
+  const room = () => api("GET " + path + "/room", guest);
+  await api("POST " + layers, guest, create, 404);
+  await share("viewer");
+  await api("POST " + layers, guest, create, 403);
+  const legacy = annotation();
+  await api("POST " + path + "/annotations", owner, legacy);
+  const { layer } = await api("POST " + layers, owner, create, 201);
+  const target = layers + "/" + layer.id;
+  const second = (await api("POST " + layers, owner, { ...create, name: "Fence" }, 201)).layer;
+  assert.equal(layer.name, "Orchard");
+  assert.equal(layer.authorId, (await api("GET me", owner)).user.id);
+  assert.equal(layer.version, 1);
+  const initial = await room();
+  assert.deepEqual(new Set(initial.layers.map((l) => l.id)), new Set([layer.id, second.id]));
+  assert.equal(initial.annotations[0].layerId, undefined);
+  assert.equal(initial.annotations[0].id, legacy.id);
+  assert.equal(initial.participants.length, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM presence").get().n, 0);
+
+  const first = { revision: 1, version: 1 };
+  const rename = { ...first, name: "Garden" };
+  for (const role of ["viewer", "editor"]) {
+    await share(role);
+    await api("POST " + layers, guest, { ...create, name: "Garden" }, 403);
+    await api("PUT " + target, guest, rename, 403);
+    await api("DELETE " + target, guest, first, 403);
+  }
+  for (const name of ["general", "  ", "x".repeat(61), "<html>"]) {
+    await api("POST " + layers, owner, { ...create, name }, 400);
+  }
+  await api("POST " + layers, owner, { ...create, name: "orCHARd" }, 409);
+  await api("PUT " + target, owner, { ...rename, name: "Fence" }, 409);
+  await api("PUT " + target, owner, { ...rename, revision: 2 }, 409);
+  const renamed = (await api("PUT " + target, owner, rename)).layer;
+  assert.deepEqual(renamed, { ...layer, name: "Garden", version: 2 });
+  await api("PUT " + target, owner, rename, 409);
+  await api("DELETE " + target, owner, first, 409);
+  await api("DELETE " + target, owner, { ...first, version: 2 });
+  assert.deepEqual((await room()).layers, [second]);
+  await api("DELETE " + path, owner, { revision: 1 });
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM project_layers").get().n, 0);
+});
+
+test("marks preserve authors, media and per-mark versions across edits and layer moves", async (t) => {
+  const { api, owner, guest, path, user, share, request } = await project(t);
+  const { layer } = await api("POST " + path + "/layers", owner, { revision: 1, name: "Planting" }, 201);
+  const mark = { ...annotation(), layerId: layer.id, note: "**Field notes**\n- Check shade", media };
+  const marks = path + "/annotations";
+  const target = marks + "/" + mark.id;
+  const first = { revision: 1, version: 1 };
+  const room = () => api("GET " + path + "/room", owner);
+  await share("editor");
+  await api("POST " + marks, guest, mark);
+  await api("POST " + marks, guest, mark);
+  await api("POST " + marks, guest, { ...mark, media: [] }, 409);
+  await api("DELETE " + target, guest, {}, 409);
+  await api("DELETE " + path + "/layers/" + layer.id, owner, first, 409);
+  const { revision, ...content } = mark;
+  assert.deepEqual((await room()).annotations, [
+    { ...content, author: user.name, authorId: user.id, version: 1 },
+  ]);
+
+  const replacement = { ...mark, version: 1, label: "Plan", layerId: undefined, points: [[15, 5, 9]] };
+  await api("PUT " + target, guest, { ...replacement, id: crypto.randomUUID() }, 400);
+  await api("PUT " + target, guest, { ...replacement, authorId: user.id }, 400);
+  await api("PUT " + target, guest, { ...replacement, layerId: crypto.randomUUID() }, 409);
+  await api("PUT " + target, guest, { ...replacement, points: [[1201, 2, 3]] }, 400);
+  await api("PUT " + target, guest, { ...replacement, revision: 0 }, 400);
+  const other = annotation();
+  await api("POST " + marks, owner, other);
+  await api("PUT " + marks + "/" + other.id, guest, { ...other, ...first }, 403);
+  const attempt = (identity) => request("PUT " + target, identity, replacement);
+  const results = await Promise.all([attempt(guest), attempt(owner)]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+  await api("DELETE " + target, owner, first, 409);
+  await api("DELETE " + path + "/layers/" + layer.id, owner, first);
+  await api("PATCH me", guest, { name: "Field crew", color: "#457123", units: "metric" });
+  const updated = (await room()).annotations.find((a) => a.id === mark.id);
+  assert.equal(updated.version, 2);
+  assert.equal(updated.author, "Field crew");
+  assert.equal(updated.authorId, user.id);
+  assert.equal(updated.layerId, undefined);
+  assert.deepEqual(updated.media, media);
+  assert.deepEqual(updated.points, replacement.points);
+  await api("PUT " + path, owner, { revision, name: "Garden", notes: "" });
+  const current = { version: 2, revision: 2 };
+  await api("DELETE " + target, owner, { ...current, revision: 1 }, 409);
+  await api("PUT " + target, owner, { ...replacement, version: 2 }, 409);
+  await api("PUT " + target, owner, { ...replacement, ...current, media: undefined, note: undefined });
+  const clean = (await room()).annotations.find((a) => a.id === mark.id);
+  assert.equal(clean.authorId, user.id);
+  assert.equal(clean.media, undefined);
+  assert.equal(clean.note, undefined);
+  await api("DELETE " + target, guest, { revision: 2, version: 3 });
+});
+
+test("mark permissions, destination and map revision are checked in the mutation itself", async (t) => {
+  const { api, owner, guest, path, share, db, env } = await project(t);
+  const { layer } = await api("POST " + path + "/layers", owner, { revision: 1, name: "North" }, 201);
+  const other = (await api("POST projects", guest, study(), 201)).project;
+  const mark = { ...annotation(), layerId: layer.id };
+  await api("POST projects/" + other.id + "/annotations", guest, mark, 409);
+  await share("editor");
+  await api("POST " + path + "/annotations", guest, mark);
+  const target = path + "/annotations/" + mark.id;
+  const next = { ...mark, version: 1, note: "Review" };
+  const beforeWrite = (sql) => {
+    env.DB.beforeRun = () => {
+      delete env.DB.beforeRun;
+      db.exec(sql);
+    };
+  };
+  beforeWrite("UPDATE members SET role='viewer'");
+  await api("PUT " + target, guest, next, 409);
+  await api("PUT " + target, guest, next, 403);
+  await api("DELETE " + target, guest, { revision: 1, version: 1 }, 403);
+  await share("editor");
+  beforeWrite("DELETE FROM members");
+  await api("DELETE " + target, guest, { revision: 1, version: 1 }, 409);
+  await api("GET " + path + "/room", guest, undefined, 404);
+  await api("PUT " + target, guest, next, 404);
+  beforeWrite("UPDATE projects SET revision=2");
+  await api("PUT " + target, owner, next, 409);
+  await api("POST " + path + "/layers", owner, { revision: 1, name: "South" }, 409);
+  const stored = await api("GET " + path + "/room", owner);
+  assert.equal(stored.layers.length, 1);
+  assert.equal(stored.annotations.length, 1);
+  assert.equal(stored.annotations[0].note, undefined);
+});
+
+test("linked media are bounded external references, never fetched or interpreted by the service", async (t) => {
+  const { api, owner, path } = await project(t);
+  t.mock.method(globalThis, "fetch", () => assert.fail("unexpected network request"));
+  const post = (value) => api("POST " + path + "/annotations", owner, { ...annotation(), ...value }, 400);
+  for (const url of [
+    "http://example.test",
+    "https://user:password@example.test",
+    "https://127.0.0.1",
+    "https://localhost",
+    "https://intranet.local",
+    "https://[::1]",
+    "https://example.test:8000/",
+    "//example.test",
+    "javascript:void(0)",
+    "data:text/plain,hello",
+    "https://example.test/" + "x".repeat(1024),
+  ])
+    await post({ media: [{ kind: "link", url }] });
+  await post({ media: [...media, media[0]] });
+  await post({ media: [{ ...media[1], kind: "html" }] });
+  await post({ note: "x".repeat(2001) });
+  await post({ note: "<script>" });
+  await post({ version: 1 });
+  await api("POST " + path + "/annotations", owner, { ...annotation(), media });
+});
+
+test("explicit local drawings join a new property atomically and stay out of the study and scene", async (t) => {
+  const { api, owner, path, db } = await project(t);
+  const layer = { id: crypto.randomUUID(), name: "New work" };
+  const { revision, ...plain } = annotation();
+  const mark = { ...plain, layerId: layer.id, note: "**Look**\n- revisit", media };
+  const drafts = {
+    layers: [layer],
+    annotations: [mark, ...Array.from({ length: 99 }, () => ({ ...plain, id: crypto.randomUUID() }))],
+  };
+  const save = { ...study(), drafts };
+  for (const invalid of [
+    { layers: [], annotations: [mark] },
+    { layers: [layer, { ...layer, id: crypto.randomUUID() }], annotations: [] },
+    { layers: [layer, { ...layer, name: "Other" }], annotations: [] },
+    { ...drafts, annotations: [mark, mark] },
+    { ...drafts, annotations: [{ ...mark, author: "someone" }] },
+    { ...drafts, annotations: [{ ...mark, points: [[9, 721, 4]] }] },
+    { ...drafts, annotations: [...drafts.annotations, plain] },
+  ])
+    await api("POST projects", owner, { ...save, drafts: invalid }, 400);
+  await api("PUT " + path, owner, { ...save, revision }, 400);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM projects").get().n, 1);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM project_layers").get().n, 0);
+  const { project: saved } = await api("POST projects", owner, save, 201);
+  const base = "projects/" + saved.id;
+  const room = await api("GET " + base + "/room", owner);
+  assert.deepEqual(
+    room.annotations.map((m) => m.id),
+    drafts.annotations.map((m) => m.id),
+  );
+  const { user } = await api("GET me", owner);
+  const author = { version: 1, author: user.name, authorId: user.id };
+  assert.deepEqual(room.annotations[0], { ...mark, ...author });
+  assert.deepEqual(room.layers, [{ ...layer, ...author }]);
+  assert.deepEqual((await api("GET " + base, owner)).snapshot, study().snapshot);
+  assert.deepEqual(await api("GET " + base + "/scene", owner), study().scene);
+  await api("POST " + base + "/annotations", owner, annotation(), 409);
+  await api("DELETE " + base, owner, { revision });
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM annotations").get().n, 0);
+});
+
+test("isolated D1 migrates existing marks and saves a full set of local layers", async (t) => {
+  const { Miniflare, convertV4MiniflareOptions } = await import("miniflare");
+  const { unstable_splitSqlQuery } = await import("wrangler");
+  const mf = new Miniflare(
+    convertV4MiniflareOptions({
+      script: 'export default {fetch(){return new Response("ok")}}',
+      modules: true,
+      compatibilityDate: "2026-12-11",
+      d1Databases: ["DB"],
+    }),
+  );
+  t.after(() => mf.dispose());
+  const db = await mf.getD1Database("DB");
+  const { login, api } = service(t, db);
+  let owner, legacy, old;
+  for (const file of readdirSync(directory)
+    .filter((name) => name.endsWith(".sql"))
+    .sort()) {
+    if (file === "0004_project_layers.sql") {
+      owner = await login(11, "field-owner");
+      const { user } = await api("GET me", owner);
+      legacy = (await api("POST projects", owner, study(), 201)).project;
+      old = annotation();
+      await db
+        .prepare("INSERT INTO annotations VALUES(?,?,?,?,?,?,?)")
+        .bind(legacy.id, old.id, user.id, old.label, old.color, JSON.stringify(old.points), 0)
+        .run();
+    }
+    const sql = unstable_splitSqlQuery(readFileSync(new URL(file, directory), "utf8"));
+    await db.batch(sql.map((statement) => db.prepare(statement)));
+  }
+  const existing = await api("GET projects/" + legacy.id + "/room", owner);
+  assert.equal(existing.annotations[0].id, old.id);
+  assert.equal(existing.annotations[0].layerId, undefined);
+  assert.equal(existing.annotations[0].version, 1);
+  assert.deepEqual(existing.layers, []);
+
+  const layers = Array.from({ length: 24 }, (_, i) => ({ id: crypto.randomUUID(), name: "Layer " + i }));
+  const annotations = Array.from({ length: 100 }, (_, i) => ({
+    id: crypto.randomUUID(),
+    label: "Flag " + i,
+    color: "#276947",
+    layerId: layers[i % 24].id,
+    note: "⛰".repeat(2000),
+    points: Array.from({ length: 256 }, (_, j) => [Math.PI * j, Math.E * j, 4.72]),
+    media: media.map((m) => ({ ...m, url: "https://example.test/" + "⛰".repeat(1000) })),
+  }));
+  const { project } = await api("POST projects", owner, { ...study(), drafts: { layers, annotations } }, 201);
+  const path = "projects/" + project.id;
+  const guest = await login(12, "field-guest");
+  const { user } = await api("GET me", guest);
+  const grant = (role) => api("PUT " + path + "/members", owner, { handle: user.handle, role });
+  await api("GET " + path + "/room", guest, undefined, 404);
+  await grant("viewer");
+  const room = await api("GET " + path + "/room", guest);
+  assert.equal(room.layers.length, layers.length);
+  assert.equal(room.annotations.length, annotations.length);
+  assert.deepEqual(room.annotations[0].points, annotations[0].points);
+  assert.deepEqual(room.annotations[0].media, annotations[0].media);
+  assert.equal(room.annotations[0].note, annotations[0].note);
+  assert.ok(Buffer.byteLength(JSON.stringify(room)) < 4 * 1024 * 1024, "Quest room budget");
+  const first = { revision: 1, version: 1 };
+  await api("DELETE " + path + "/annotations/" + annotations[0].id, guest, first, 403);
+  await api("POST " + path + "/layers", owner, { revision: 1, name: "One more" }, 409);
+  await grant("editor");
+  await api("DELETE " + path + "/annotations/" + annotations[0].id, owner, first);
+  await api("POST " + path + "/annotations", owner, { ...annotations[0], revision: 1 }, 409);
+  assert.equal(await db.prepare("SELECT COUNT(*) n FROM retired_annotations").first("n"), 1);
+  const next = { ...annotations[0], id: crypto.randomUUID(), revision: 1 };
+  await api("POST " + path + "/annotations", guest, next);
+  await api("PUT " + path + "/annotations/" + next.id, guest, { ...next, version: 1, note: "Reviewed" });
+  await api("DELETE " + path + "/annotations/" + next.id, guest, first, 409);
+  await api("DELETE " + path + "/members/" + user.id, owner);
+  await api("GET " + path + "/room", guest, undefined, 404);
+  await api("DELETE " + path, owner, { revision: 1 });
+  assert.equal(await db.prepare("SELECT COUNT(*) n FROM annotations").first("n"), 1);
+  assert.equal(await db.prepare("SELECT COUNT(*) n FROM retired_annotations").first("n"), 0);
+});
+
+test("proposed grade commands require a fine survey and disable field placement", async (t) => {
+  const { api, owner } = await project(t);
+  const save = study();
+  save.snapshot.gradeStrokes = [
+    {
+      points: [
+        [50, 50],
+        [60, 50],
+      ],
+      radius: 25,
+      delta: 1,
+    },
+  ];
+  await api("POST projects", owner, save, 400);
+  save.snapshot.kind = "transou";
+  Object.assign(save.scene, { width: 4000, height: 2400, fieldEligible: true });
+  await api("POST projects", owner, save, 400);
+  save.scene.fieldEligible = false;
+  const { project: saved } = await api("POST projects", owner, save, 201);
+  const opened = await api("GET projects/" + saved.id, owner);
+  assert.deepEqual(opened.snapshot.gradeStrokes, save.snapshot.gradeStrokes);
+  delete save.snapshot.gradeStrokes;
+  await api("PUT projects/" + saved.id, owner, { ...save, revision: 1 });
 });
 
 test("concurrent saves leave one complete revision, including split payloads and saved notes", async (t) => {
@@ -643,4 +989,361 @@ test("the hosted demo and revoked sessions stop before all provider calls and ca
   assert.equal((await dispatch("v1/projects", {}, "http://127.0.0.1:8789")).status, 401);
   assert.equal(budget.mock.callCount(), 2);
   assert.equal(upstream.mock.callCount(), 0);
+});
+
+async function mediaService(t, intercept = "") {
+  const { build } = await import("esbuild");
+  const { Miniflare, convertV4MiniflareOptions } = await import("miniflare");
+  const { unstable_splitSqlQuery } = await import("wrangler");
+  const { outputFiles } = await build({
+    stdin: {
+      contents: `import {handlePlatform} from "./worker/platform/api.ts";
+        export default { fetch(req,env){ ${intercept} return handlePlatform(req,env)} }`,
+      resolveDir: process.cwd(),
+    },
+    bundle: true,
+    format: "esm",
+    write: false,
+  });
+  const mf = new Miniflare(
+    convertV4MiniflareOptions({
+      script: outputFiles[0].text,
+      modules: true,
+      compatibilityDate: "2026-12-11",
+      d1Databases: ["DB"],
+      r2Buckets: ["MEDIA"],
+      bindings: { LANDFORM_INVITES: invitations },
+    }),
+  );
+  t.after(() => mf.dispose());
+  const db = await mf.getD1Database("DB");
+  const bucket = await mf.getR2Bucket("MEDIA");
+  const ctx = service(t, db);
+  ctx.env.MEDIA = bucket;
+  for (const statement of unstable_splitSqlQuery(migration)) await db.prepare(statement).run();
+  const owner = await ctx.login(11, "field-owner");
+  const editor = await ctx.login(12, "field-editor");
+  const { user } = await ctx.api("GET me", editor);
+  const { project } = await ctx.api("POST projects", owner, study(), 201);
+  const path = "projects/" + project.id;
+  const scope = { "X-Project-Id": project.id, "X-Project-Revision": "1" };
+  const share = (role) => ctx.api("PUT " + path + "/members", owner, { handle: user.handle, role });
+  const upload = async (file, headers, expected = 200, body = file.data) => {
+    const res = await mf.dispatchFetch(origin + "/api/v1/media/" + file.ref.fileId, {
+      method: "POST",
+      headers: { "Content-Type": file.ref.mime, ...headers },
+      body,
+    });
+    const reply = await res.json();
+    assert.equal(res.status, expected, "Upload " + JSON.stringify(reply));
+    if (expected === 200) assert.deepEqual(reply, { ok: true });
+  };
+  const download = async (file, headers, status = 200, base = path) => {
+    const res = await mf.dispatchFetch(origin + "/api/v1/" + base + "/media/" + file.ref.fileId, { headers });
+    assert.equal(res.status, status);
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(res.headers.get("cross-origin-resource-policy"), "same-origin");
+    assert.match(res.headers.get("cache-control"), /no-store/);
+    if (res.ok) assert.equal(res.headers.get("content-type"), file.ref.mime);
+    return res;
+  };
+  const row = (file) => db.prepare("SELECT * FROM project_media WHERE id=?").bind(file.ref.fileId).first();
+  return { ...ctx, db, bucket, owner, editor, user, path, scope, share, upload, download, row };
+}
+
+function attachment(video = false, length = 128) {
+  const data = Buffer.alloc(length, 1);
+  if (video) data.write("ftypisom", 4);
+  else data.set([255, 216, 255]);
+  const ref = {
+    fileId: crypto.randomUUID(),
+    bytes: data.length,
+    kind: video ? "video" : "image",
+    mime: video ? "video/mp4" : "image/jpeg",
+  };
+  return { data, ref };
+}
+
+test("private files require a current member and an immutable, property-scoped browser upload", async (t) => {
+  const { owner, editor, user, api, path, scope, share, upload, download, row, bucket } =
+    await mediaService(t);
+  const file = attachment(true, 256 * 1024);
+  const writer = { ...editor, ...scope };
+  const mark = { ...annotation(), media: [file.ref] };
+  const route = path + "/annotations";
+  await upload(file, { origin }, 401);
+  await upload(file, { ...owner, origin: "https://other.test" }, 403);
+  await upload(file, { cookie: owner.cookie }, 403);
+  await upload(file, { ...owner, "X-Project-Id": scope["X-Project-Id"] }, 400);
+  await upload(file, { ...owner, "X-Project-Revision": "1" }, 400);
+  await upload(file, { ...owner, ...scope, "X-Project-Revision": "2" }, 409);
+  await upload(file, writer, 404);
+  await share("viewer");
+  await upload(file, writer, 403);
+  await share("editor");
+  const { deviceCode, userCode } = await api("POST pair/start", {}, {});
+  await api("POST pair/approve", editor, { userCode });
+  const { accessToken } = await api("POST pair/poll", {}, { deviceCode });
+  const device = { authorization: "Bearer " + accessToken };
+  await upload(file, { ...device, ...scope }, 403);
+  await upload(file, writer);
+  const staged = await row(file);
+  assert.ok(staged.expires && !staged.mark);
+  assert.equal(
+    Buffer.from(staged.digest, "base64").toString("hex"),
+    createHash("sha256").update(file.data).digest("hex"),
+  );
+  assert.notEqual(staged.object_key, file.ref.fileId);
+  await upload(file, writer);
+  await upload(file, writer, 409, Buffer.from(file.data).fill(0, 64));
+  await upload(file, editor, 409);
+  await upload(file, { ...owner, ...scope }, 409);
+  assert.equal((await bucket.list()).objects.length, 1);
+  await download(file, owner, 404);
+  await download(file, editor, 404);
+  await api("POST " + route, device, mark, 409);
+  await api("POST " + route, owner, mark, 409);
+  await api("POST " + route, editor, { ...mark, media: [{ ...file.ref, bytes: 1 }] }, 409);
+  await api("POST " + route, editor, { ...mark, media: [{ ...file.ref, mime: "video/webm" }] }, 409);
+  await api("POST " + route, editor, { ...mark, media: [file.ref, file.ref] }, 400);
+  const other = (await api("POST projects", editor, study(), 201)).project;
+  await api("POST projects/" + other.id + "/annotations", editor, mark, 409);
+  const { revision, ...draft } = mark;
+  await api("POST projects", editor, { ...study(), drafts: { layers: [], annotations: [draft] } }, 409);
+  assert.equal((await api("GET projects", editor)).projects.length, 2);
+  assert.equal((await row(file)).mark, null);
+  await api("POST " + route, editor, mark);
+  await api("POST " + route, editor, mark);
+  await upload(file, writer);
+  await api("POST " + route, editor, { ...mark, id: crypto.randomUUID() }, 409);
+  await api("POST projects/" + other.id + "/annotations", editor, mark, 409);
+  assert.equal((await row(file)).mark, mark.id);
+  assert.equal((await row(file)).expires, null);
+  const room = await api("GET " + path + "/room", editor);
+  assert.deepEqual(room.annotations[0].media, [file.ref]);
+  await api("PUT " + route + "/" + mark.id, owner, { ...mark, version: 1, note: "Gate video" });
+  await download(file, {}, 401);
+  await download(file, editor, 404, "projects/" + other.id);
+  await download(file, { ...owner, "Sec-Fetch-Site": "cross-site" }, 403);
+  await share("viewer");
+  const full = await download(file, device);
+  assert.deepEqual(Buffer.from(await full.arrayBuffer()), file.data);
+  assert.equal(full.headers.get("accept-ranges"), "bytes");
+  for (const [range, start, end] of [
+    ["1-9", 1, 10],
+    ["-7", file.data.length - 7, file.data.length],
+    ["24-", 24, file.data.length],
+    ["2-999999", 2, file.data.length],
+  ]) {
+    const res = await download(file, { ...editor, Range: "bytes=" + range }, 206);
+    assert.equal(res.headers.get("Content-Range"), `bytes ${start}-${end - 1}/${file.data.length}`);
+    assert.equal(Number(res.headers.get("Content-Length")), end - start);
+    assert.deepEqual(Buffer.from(await res.arrayBuffer()), file.data.subarray(start, end));
+  }
+  for (const range of ["9-2", "-0", "999999-", "0-1,3-4", "-", "abc"]) {
+    const res = await download(file, { ...editor, Range: "bytes=" + range }, 416);
+    assert.equal(res.headers.get("Content-Range"), "bytes */" + file.data.length);
+  }
+  await api("DELETE " + path + "/members/" + user.id, owner);
+  await download(file, editor, 404);
+  await download(file, device, 404);
+  await upload(file, writer, 404);
+  await api("PUT " + route + "/" + mark.id, owner, { ...mark, version: 2, media: [] });
+  await download(file, owner, 404);
+  await upload(file, { ...owner, ...scope }, 409);
+  assert.equal(await row(file), null);
+});
+
+test("first-save files stay separate from the snapshot, expire when abandoned and clean up with their marks", async (t) => {
+  const { api, env, db, bucket, owner, editor, path, scope, upload, row, download } = await mediaService(t);
+  const photo = attachment(),
+    other = attachment(true),
+    abandoned = attachment();
+  await upload(photo, owner);
+  await upload(other, owner);
+  await upload(abandoned, owner);
+  const { revision, ...draft } = annotation();
+  const data = {
+    ...study(),
+    drafts: { layers: [], annotations: [{ ...draft, media: [photo.ref, other.ref] }] },
+  };
+  await api("POST projects", editor, data, 409);
+  await api(
+    "POST projects",
+    owner,
+    {
+      ...data,
+      drafts: {
+        layers: [],
+        annotations: [...data.drafts.annotations, { ...draft, id: crypto.randomUUID(), media: [photo.ref] }],
+      },
+    },
+    400,
+  );
+  await api("POST " + path + "/annotations", owner, { ...draft, revision, media: [photo.ref] }, 409);
+  const { project } = await api("POST projects", owner, data, 201);
+  const base = "projects/" + project.id;
+  assert.deepEqual((await api("GET " + base, owner)).snapshot, study().snapshot);
+  assert.deepEqual(await api("GET " + base + "/scene", owner), study().scene);
+  assert.deepEqual((await api("GET " + base + "/room", owner)).annotations[0].media, [photo.ref, other.ref]);
+  await api("POST projects", owner, data, 409);
+  assert.equal((await api("GET projects", owner)).projects.length, 2);
+  await download(photo, owner, 404);
+  const response = await download(photo, owner, 200, base);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), photo.data);
+  await db.prepare("UPDATE project_media SET expires=0 WHERE id=?").bind(abandoned.ref.fileId).run();
+  const expired = { ...study(), drafts: { layers: [], annotations: [{ ...draft, media: [abandoned.ref] }] } };
+  await api("POST projects", owner, expired, 409);
+  const pendingKey = (await row(abandoned)).object_key;
+  await assert.rejects(
+    expireSessions({
+      ...env,
+      MEDIA: {
+        delete: async () => {
+          throw Error("R2 offline");
+        },
+      },
+    }),
+    /R2 offline/,
+  );
+  assert.equal(await row(abandoned), null);
+  assert.ok(await bucket.head(pendingKey));
+  await upload(abandoned, owner);
+  const retry = await row(abandoned);
+  assert.notEqual(retry.object_key, pendingKey);
+  assert.ok(retry.expires > Date.now() + 23 * 3600000 && retry.expires <= Date.now() + 24 * 3600000);
+  await expireSessions(env);
+  assert.equal(await bucket.head(pendingKey), null);
+  assert.ok(await bucket.head(retry.object_key));
+  await expireSessions(env, retry.expires);
+  assert.equal(await bucket.head(retry.object_key), null);
+  assert.equal((await bucket.list()).objects.length, 2);
+  const oldVideo = (await row(other)).object_key;
+  const mark = {
+    ...draft,
+    revision,
+    media: [photo.ref, { kind: "link", url: "https://field.example.test/gate" }],
+  };
+  await api("PUT " + base + "/annotations/" + mark.id, owner, { ...mark, version: 1 });
+  await download(other, owner, 404, base);
+  await expireSessions(env);
+  assert.equal(await bucket.head(oldVideo), null);
+  assert.ok(await row(photo));
+  await api("DELETE " + base + "/annotations/" + mark.id, owner, { version: 2, revision });
+  await download(photo, owner, 404, base);
+  assert.equal(await row(photo), null);
+  assert.equal(await db.prepare("SELECT count(*) FROM retired_media").first("count(*)"), 2);
+  await api("DELETE " + base, owner, { revision });
+  const scoped = { ...owner, ...scope };
+  await upload(photo, scoped);
+  await upload(other, scoped);
+  await api("POST " + path + "/annotations", owner, mark);
+  await api("DELETE " + path, owner, { revision });
+  await download(photo, owner, 404);
+  assert.equal(await row(other), null);
+  assert.equal(await row(photo), null);
+  assert.equal(await db.prepare("SELECT count(*) FROM retired_media").first("count(*)"), 0);
+  await expireSessions(env);
+  assert.equal((await bucket.list()).objects.length, 0);
+  assert.equal(await db.prepare("SELECT count(*) FROM media_cleanup").first("count(*)"), 0);
+});
+
+test("media limits, container validation, revision changes and quota checks fence the write", async (t) => {
+  const { api, db, env, owner, editor, path, scope, share, upload, row, bucket } = await mediaService(t);
+  const { MEDIA_MAX_FILE, MEDIA_MAX_TOTAL } = await import("../shared/mark-media.ts");
+  const file = attachment(),
+    second = attachment(),
+    third = attachment();
+  const writer = { ...editor, ...scope };
+  const mark = { ...annotation(), media: [file.ref] };
+  const route = path + "/annotations";
+  await share("editor");
+  await upload(file, { ...writer, "Content-Type": "image/svg+xml" }, 415);
+  await upload(file, { ...writer, "Content-Type": "image/png" }, 415);
+  await upload(file, writer, 415, Buffer.alloc(file.data.length));
+  await upload(file, writer, 415, Buffer.of(255));
+  await upload(file, writer, 413, Buffer.alloc(MEDIA_MAX_FILE + 1));
+  assert.equal(await row(file), null);
+  assert.deepEqual((await bucket.list()).objects, []);
+  const noBucket = await handlePlatform(
+    new Request(origin + "/api/v1/media/" + file.ref.fileId, {
+      method: "POST",
+      headers: { ...writer, "Content-Length": String(file.data.length), "Content-Type": "image/jpeg" },
+      body: file.data,
+    }),
+    { ...env, MEDIA: undefined },
+  );
+  assert.equal(noBucket.status, 503);
+  await upload(file, writer);
+  const staged = await row(file);
+  // Simulate existing files at the exact quota without uploading 96 MiB.
+  const setBytes = (value) =>
+    db.prepare("UPDATE project_media SET bytes=? WHERE id=?").bind(value, file.ref.fileId).run();
+  await setBytes(MEDIA_MAX_TOTAL);
+  await upload(second, writer, 413);
+  await setBytes(staged.bytes);
+  await share("viewer");
+  await api("POST " + route, editor, mark, 403);
+  await share("editor");
+  await api("POST " + route, editor, mark);
+  await upload(second, writer);
+  const next = { ...annotation(), media: [second.ref] };
+  await setBytes(MEDIA_MAX_TOTAL - second.data.length + 1);
+  await api("POST " + route, editor, next, 409);
+  assert.equal((await row(second)).mark, null);
+  await setBytes(MEDIA_MAX_TOTAL - second.data.length);
+  await api("POST " + route, editor, next);
+  await setBytes(staged.bytes);
+  await upload(third, writer);
+  const put = { ...mark, version: 1, media: [third.ref] };
+  await api("PUT " + route + "/" + mark.id, editor, { ...put, version: 2 }, 409);
+  assert.equal((await row(file)).mark, mark.id);
+  assert.equal((await row(third)).mark, null);
+  await api("PUT " + path, owner, { name: "Second save", notes: "", revision: 1 });
+  await api("PUT " + route + "/" + mark.id, editor, { ...put, revision: 2 }, 409);
+  await api("PUT " + route + "/" + mark.id, editor, { ...mark, version: 1, revision: 2 });
+  await upload(third, writer, 409);
+  await upload(third, { ...writer, "X-Project-Revision": "2" }, 409);
+  await upload(attachment(), { ...writer, "X-Project-Revision": "2" });
+});
+
+test("unfinished and revoked uploads stay private and only one mark can consume a file", async (t) => {
+  // Pause between completion of the private object write and publication of
+  // the digest. Change membership deterministically without timeouts.
+  const { api, request, env, bucket, owner, editor, path, scope, share, upload, row } = await mediaService(
+    t,
+    `
+    const fault = req.headers.get("X-Test-Fault");
+    if (fault) {
+      const {MEDIA,DB} = env;
+      env = {...env, MEDIA:{async put(...args) {
+        const object = await MEDIA.put(...args);
+        if (fault === "interrupt") throw Error("interrupted");
+        await DB.prepare("DELETE FROM members WHERE project=?").bind(req.headers.get("X-Project-Id")).run();
+        return object;
+      }}};
+    }`,
+  );
+  const file = attachment();
+  const writer = { ...editor, ...scope };
+  await share("editor");
+  await upload(file, { ...writer, "X-Test-Fault": "interrupt" }, 503);
+  assert.equal(await row(file), null);
+  await upload(file, { ...writer, "X-Test-Fault": "revoke" }, 409);
+  assert.equal(await row(file), null);
+  await api("GET " + path + "/room", editor, undefined, 404);
+  await share("editor");
+  await upload(file, writer);
+  await expireSessions(env);
+  const staged = await row(file);
+  assert.deepEqual(
+    (await bucket.list()).objects.map((o) => o.key),
+    [staged.object_key],
+  );
+  const save = () => request("POST " + path + "/annotations", editor, { ...annotation(), media: [file.ref] });
+  const results = await Promise.all([save(), save()]);
+  assert.deepEqual(results.map((res) => res.status).sort(), [200, 409]);
+  const room = await api("GET " + path + "/room", owner);
+  assert.equal(room.annotations.length, 1);
+  assert.equal((await row(file)).mark, room.annotations[0].id);
 });

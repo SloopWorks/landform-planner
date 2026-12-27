@@ -98,7 +98,7 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
   const lensHeight = control("height"),
     range = control("range"),
     fov = control("fov");
-  get("site").textContent = site.name;
+  get("site").textContent = site.name + (dataset?.proposedGrade ? " · Proposed grade" : "");
   const credit = document.getElementById("map-credit")?.textContent;
   get("credit").textContent = dataset?.localImport
     ? "Imported terrain · unverified"
@@ -108,9 +108,12 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
   const field = fieldSurvey(dataset);
   if (!field) {
     button("camera").disabled = true;
-    button("camera").title = "A fine terrain survey is required";
-    button("field").previousElementSibling!.textContent =
-      "Overview only. Use fine bare-earth terrain for field alignment.";
+    button("camera").title = dataset?.proposedGrade
+      ? "Clear the proposed grade before field alignment."
+      : "A fine terrain survey is required";
+    button("field").previousElementSibling!.textContent = dataset?.proposedGrade
+      ? "Proposed grade. Clear terrain proposals before field alignment."
+      : "Overview only. Use fine bare-earth terrain for field alignment.";
   }
   const lineTitle = () => picker.selectedOptions[0]?.textContent || selected.label || selected.id;
   const guide = fieldGuide(root, () => ({
@@ -118,6 +121,7 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
     line: lineTitle(),
     count: layers.length,
     field,
+    proposedGrade: dataset?.proposedGrade,
     spatial: !get("spatial").hidden,
     credit: get("credit").textContent || "",
   }));
@@ -422,7 +426,9 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
     };
     const msg =
       message ||
-      (!field
+      (dataset?.proposedGrade
+        ? "Proposed grade · Preview only"
+        : !field
         ? dataset
           ? "Overview only · Field alignment unavailable"
           : "Simulated terrain · Preview only"

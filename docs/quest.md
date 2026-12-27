@@ -8,7 +8,7 @@ The image above and the hand control examples show an earlier layout with fixed 
 
 ## First session
 
-Use the headset in a clear, stationary space with tracking and the system boundary enabled. The eleven-part guide opens on first use. Select **Continue** to walk through it, try a linked control or **Close** to skip. Reopen **Guide** at any time. The headset remembers dismissal locally.
+Use the headset in a clear, stationary space with tracking and the system boundary enabled. The thirteen-part guide opens on first use. Select **Continue** to walk through it, try a linked control or **Close** to skip. Reopen **Guide** at any time. The headset remembers dismissal locally.
 
 ### Arrange the controls
 
@@ -58,7 +58,7 @@ Release both hands before grabbing again. The gesture limits the center to 45 cm
 - **Details** opens directly when you inspect the map with no tool active. Point at a visible line, flag, saved mark or the terrain. A gold ring and heavier strokes identify the target. Pinch and release one index finger, or press either trigger. Aim at another feature to preview it while keeping the current record. Select again to replace the record and return to its first page. You can move the table with both hands or the sticks while reading. The panel catches presses across its whole face. Drag **Move** to uncover a feature. **Close details** leaves the selection in mint when you aim away.
 - Read ground elevation and survey coordinates at the ring. For a saved line, page forward for horizontal length, vertex elevations and relief. Further pages include available overlay notes, mark author and terrain source. Ground remains the reference under a tree or roof. A gap in the terrain has no ground reading.
 - **Ask** offers property questions and optional voice control. The same data is available by pinch or trigger.
-- **Edit** cycles a short list of labels and colors. Select a pin or sketch a path on the terrain. Paths need 2–256 vertices. The app saves pins immediately and waits for confirmation to save a path. **Delete latest** asks for confirmation and selects the latest mark you may remove. Owners can remove any mark, editors can remove their own, and viewers can point. Detailed survey, grading and keyline computations stay in the browser.
+- **Edit** lets you add pins, paths, circles and rectangles to the [current project layer](#edit-a-project-layer). Pick a visible feature to inspect it first. Choose **Edit here** in Details to start at the selected point. Pins save immediately. Paths and shapes wait for **Save path** or X. Use desktop or mobile for custom note text, [photo and video upload or playback](workspace.md#notes-photos-and-videos), links and freehand drawing. Quest shows the attachment types.
 - **Team** pairs with a signed-in browser. Select **Pair with phone**, open the displayed Landform address on a trusted device, and approve only the matching code. Choose a project you own or can access. Grant or revoke access on the web. Save a study on the web first if the list is empty. **Local demo** leaves a project. **Sign out** ends the headset session.
 
 ## Read the tabletop legend
@@ -102,6 +102,23 @@ Opening a project shares presence with its participants. Choose **Edit → Share
 The app uses the same identity across phone, laptop and headset. Integrating [Meta Avatars](https://developers.meta.com/vr/documentation/unity/meta-avatars-config-project/) would require additional platform dependencies and permissions. The cross-device name and color representation works with an ordinary Landform account.
 
 The headset keeps the access token in memory. Sign out before handing it to someone else. After pause the prior private frame stays hidden while the app rechecks account access. Network failures on resume return to the demo. Demo edits use local app preferences and are excluded from Android backup. The app requests internet, OpenXR, optional hand tracking and a microphone permission only when you choose to listen. Passthrough runs in the compositor. No camera frames, room geometry or controller poses are sent to the service.
+
+### Edit a project layer
+
+Open a saved property in **Team**. All members see every project layer when the property opens. **General** includes marks made before the owner created named layers. To create, rename or remove an empty layer, use the owner's browser.
+
+When a new map revision arrives during a visit, your target and visibility choices follow the surviving layers, even if they changed names. New layers start visible. A removed target returns to **General**. Finish drafts before changing the shared map because a replacement scene discards them. Leaving the property, losing access or signing out clears these choices.
+
+1. In **Edit** or **Layers**, choose **‹** to see the last page of project layers. Use the arrows to see the others. Select **Hide** or **Show** next to a name, or choose **Show all projects**. Hiding a layer removes its marks from the map, picking and both legends on this headset. Pointers and other members’ views stay unchanged.
+2. As an editor or owner choose **Use for marks**. The layer appears and becomes your target. **General** is the initial target. If your target is hidden, show it before drawing. Finish or cancel a draft before switching targets. Losing the target or editing access cancels the draft.
+3. Choose **Label** in Edit. Select **›** for the selection tools. Cycle **Note** to attach a short field check to the next saved mark. Select **Edit tools** to **Place a pin** or **Sketch path** with 2–256 vertices. Or select the terrain with no tool active and choose **Edit here** to share a pin or start a path on the ground under the ring.
+4. For a shape, choose **Edit → › → ›**. Select **Circle** and pick a center and an edge, or **Rectangle** and pick opposite corners. **Center at selection** and **Corner at selection** start from an inspected point. Check the white preview, then select the second point to review the gold outline. Select again to adjust it. Keep the entire perimeter on covered ground inside the study. Use B or a ring pinch to undo a control point. Choose **Save path** or X to save a closed path. A shape leaves elevations unchanged.
+5. Inspect a mark, then page forward in **Details** to see its author, project layer, plain text note and attachment types. The headset never opens attachment URLs. Open the mark in the browser to view images, video, links or Markdown formatting.
+6. Use **Edit here → Delete selection** on a mark in your target layer, or **Edit → Delete latest** for the latest mark you can remove there. Confirm the label and author. Owners can remove any mark, editors their own and viewers can inspect and point. A changed mark requires another review.
+
+Marks and previews follow the headset's display mesh. Its resolution can differ from the browser survey. Missing cells can hide part of a path or prevent drawing near a gap. Details measures the displayed portions. For dense drawings the renderer limits extra triangle crossings to 24,000 across the visible marks. Further lines use their saved horizontal vertices on the current mesh when the intervening area is covered.
+
+Grading runs in the browser. After the shared map is saved, the headset loads the revised scene and shows **Proposed elevation** when inspecting the proposed surface. The terrain source names the base survey. A proposed grade disables field alignment and reference flags. Use an unmodified eligible survey and verify the marks independently for alignment.
 
 ## Field alignment
 
@@ -153,6 +170,10 @@ Check the view seated and standing. Look down across the entire table, then up a
 
 The automated desktop, mobile and Java client journey covers pairing, access grants, shared edits and revocation. It runs on a host computer. Hardware tests still need to cover the Quest 3, physical alignment at independent landmarks, interaction comfort and multiple headsets in the same space.
 
+For a wearer check of project layers, open a synthetic property with two layers and inspect a pin, a note with attachments and a crossing path. Hide one layer and verify both legends and picking. Switch targets, set a note and draw a circle and rectangle with each trigger and each hand. Review the white and gold previews in AR and VR. Try a boundary crossing, a missing cell, undo and save. Verify the author and layer in the browser. Revoke editing access with a draft open. Confirm that nothing posts and that returning to **Local demo** clears private data. Save a proposed grade from the browser and confirm the proposed height and disabled alignment on Quest.
+
 ## Implementation references
+
+`ProjectLayers.hpp` keeps target and visibility choices by ID in memory. `MarkGeometry.hpp` checks controls against the outline and terrain, expands two-point shapes into ordinary paths and projects marks onto the scene. `Terrain` splits each segment at grid lines and triangle diagonals. `LandformRoom.java` supplies the property revision and checks the mark version before removal. Only attachment types cross into the renderer.
 
 The Android activity delegates networking to one Java worker. The native render thread receives immutable versions, parses updated data and prepares the terrain on a background task, then uploads changed buffers and textures. The [platform plan](platform-plan.md) describes the shared property contract. OpenXR owns the two eye projections and swapchains. GLES 3 draws the indexed elevation surface, textured panels and instanced line strips. See Meta’s [manifest requirements](https://developers.meta.com/vr/documentation/native/android/mobile-native-manifest/?device=QUEST), [passthrough API](https://developers.meta.com/vr/documentation/native/android/mobile-passthrough/), [hand tracking declarations](https://developers.meta.com/vr/essentials/app-compatibility/) and [hand ray guidance](https://developers.meta.com/vr/design/indirect_interactions_bp/).

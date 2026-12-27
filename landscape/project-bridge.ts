@@ -1,5 +1,8 @@
 import { fineSurvey } from "../shared/survey.ts";
+import { editGrade, gradeInfo, gradeStrokes, replayGrade, surveyDataset } from "./grade.ts";
 import { mountWorkspace } from "./workspace.ts";
+import { inRing } from "./model.ts";
+import { sampleDrawing } from "./edit-tools.ts";
 import type { WorkspaceBridge } from "./workspace-client.ts";
 import type { Dataset, Site, Transform } from "./model.ts";
 import type { ViewState } from "./view.ts";
@@ -20,8 +23,20 @@ type ProjectSite = Site & {
   location: string;
   projectField?: Snapshot["field"];
 };
-interface Host extends Omit<WorkspaceBridge, "capture" | "restore" | "name" | "showRoom"> {
+interface Host extends Omit<
+  WorkspaceBridge,
+  | "grade"
+  | "gradeInfo"
+  | "spacing"
+  | "capture"
+  | "restore"
+  | "name"
+  | "showRoom"
+  | "reviewPath"
+> {
   site(): ProjectSite;
+  ground: ViewState["ground"];
+  applyGradeSurface(dataset: Dataset): void;
   transform(site: Site): Transform | null;
   bundled?: Dataset;
   capture(): Inputs & { view: ViewState; extras: ARExtras };
@@ -77,6 +92,7 @@ function routes(room: Room | null) {
   const feature = (id: string, label: string, color: string, points: Point[]) => ({
     id: "team-" + id,
     layer: "team",
+    transient: false,
     label,
     color,
     points: points.map(([x, y]) => [x, y] as [number, number]),
@@ -86,7 +102,9 @@ function routes(room: Room | null) {
   return room
     ? [
         ...room.annotations.map((a) => feature(a.id, a.label, a.color, a.points)),
-        ...room.participants.flatMap((p) => (p.point ? [feature(p.id, p.name, p.color, [p.point])] : [])),
+        ...room.participants.flatMap((p) =>
+          p.point ? [{ ...feature(p.id, p.name, p.color, [p.point]), transient: true }] : [],
+        ),
       ]
     : [];
 }
@@ -98,20 +116,37 @@ export function plotRoom(map: SVGSVGElement, team: ReturnType<typeof routes>, sc
   group.setAttribute("data-project-room", "");
   group.setAttribute("pointer-events", "none");
   const occupied: Array<{ left: number; right: number; y: number }> = [];
-  for (const { points, marker, label, color } of team) {
+  for (const { id, points, marker, label, color, transient } of team) {
     const [x, y] = points[0];
+    const item = document.createElementNS(ns, "g");
+    if (!transient) {
+      item.setAttribute("data-edit-mark", id.slice("team-".length));
+      item.setAttribute("pointer-events", "visiblePainted");
+      item.style.cursor = "pointer";
+    }
+    group.append(item);
+    if (marker && !transient) {
+      const flag = document.createElementNS(ns, "path");
+      flag.setAttribute("transform", `translate(${x} ${y}) scale(${scale})`);
+      flag.setAttribute("d", "M-1.5 0V-26Q4-28 9-26T19-27V-14Q14-12 9-14T1.5-14V0Z");
+      flag.setAttribute("fill", color);
+      flag.setAttribute("stroke", "white");
+      flag.setAttribute("stroke-width", "2.5");
+      flag.setAttribute("paint-order", "stroke");
+      item.append(flag);
+    }
     const mark = document.createElementNS(ns, marker ? "circle" : "polyline");
     if (marker) {
       mark.setAttribute("cx", String(x));
       mark.setAttribute("cy", String(y));
-      mark.setAttribute("r", String(7 * scale));
+      mark.setAttribute("r", String((transient ? 7 : 5) * scale));
     } else mark.setAttribute("points", points.join(" "));
     mark.setAttribute("fill", marker ? color : "none");
     mark.setAttribute("stroke", marker ? "white" : color);
     mark.setAttribute("stroke-width", String((marker ? 2 : 4) * scale));
     const name = document.createElementNS(ns, "text");
     name.textContent = label.slice(0, 40);
-    const left = x + 9 * scale,
+    const left = x + (marker && !transient ? 23 : 9) * scale,
       right = left + name.textContent.length * 8 * scale;
     let baseline = y - 6 * scale;
     while (
@@ -127,20 +162,42 @@ export function plotRoom(map: SVGSVGElement, team: ReturnType<typeof routes>, sc
     name.setAttribute("stroke-width", String(3 * scale));
     name.setAttribute("paint-order", "stroke");
     name.style.font = "600 " + 13 * scale + "px system-ui";
-    group.append(mark, name);
+    item.append(mark, name);
   }
   map.append(group);
 }
 
 export function connectWorkspace(host: Host) {
+  const checkPoint = (point: [number, number]) => {
+    if (point.every(Number.isFinite) && inRing(point, host.site().boundary)) return host.checkPoint(point);
+  };
   return mountWorkspace({
     ...host,
+    gradeInfo: () => gradeInfo(host.site().dataset),
+    grade(action) {
+      const dataset = editGrade(host.site(), action, host.ground);
+      host.applyGradeSurface(dataset);
+      return gradeInfo(dataset);
+    },
+    spacing: () => host.site().dataset?.spacing ?? 3.125,
+    checkPoint,
+    reviewPath(points) {
+      return sampleDrawing(
+        points.length === 1 ? "pin" : "line",
+        points.map(([x, y]) => [x, y]),
+        host.site(),
+        checkPoint,
+      );
+    },
     name: () => host.site().name,
-    showRoom: (room) => host.display(routes(room), !!room),
-    finerImage: () => canRefine(host.site().dataset),
+    showRoom: (room, local) => host.display(routes(room), !!room && !local),
+    finerImage: () => canRefine(surveyDataset(host.site().dataset)),
     async capture(finer = false) {
       const { view, extras, ...inputs } = host.capture();
-      const { dataset, name, boundary, center } = view.site;
+      const { name, boundary, center } = view.site;
+      // Persist the immutable grid for the server's survey identity. The
+      // portable scene is sampled from the same proposed view as the map.
+      const dataset = surveyDataset(view.site.dataset);
       const kind = !dataset ? "sample" : dataset === host.bundled ? "transou" : "grid";
       // The bundled map can be saved directly from Plan before Landscape has
       // mounted. Reuse its local survey asset without starting remote lookups.
@@ -155,6 +212,7 @@ export function connectWorkspace(host: Host) {
         kind,
         site: { name, boundary, center, location: host.site().location },
         grid: dataset && kind === "grid" ? encodeGrid(dataset, image) : undefined,
+        gradeStrokes: gradeStrokes(view.site.dataset),
         edits: view.edits,
         ...inputs,
       });
@@ -194,6 +252,7 @@ export function connectWorkspace(host: Host) {
         projectField: s.field,
       };
       restoreProjection(site, host.transform);
+      if (s.gradeStrokes?.length) site.dataset = replayGrade(site, s.gradeStrokes, host.ground);
       host.apply(site, s);
     },
   });

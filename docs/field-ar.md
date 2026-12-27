@@ -27,9 +27,11 @@ The sight and bearing scale are centered. Place names and instructions are left 
 
 The first preview offers a tour alongside the locator. Dismiss it, start exploring, or select **Guide** to open the lessons at any time. The guide uses your current study, focused line and available groups. The browser stores only a local dismissal flag for the introduction. If storage is unavailable it can appear again. Lessons never start camera or location access. Choose **About Field AR** for data credits and privacy.
 
+For project layers, shared marks, notes and files, use [Edit on the map](workspace.md#edit-and-inspect). A [grade proposal](grade.md) supports tabletop preview and disables field alignment.
+
 Tap the distance under the line selector for **Line details**. Length follows the displayed segment in plan view. The elevation range and relief come from its sampled ground elevations. **Show line** restores a hidden line and **Recenter preview** points the preview back at the selected route. Neither control moves a physical flag. In Layers, search by title or source note and choose **Visible** to restrict the list to enabled groups. Presets still affect all groups.
 
-Simulated and coarse terrain are limited to previews and tabletop. Camera alignment, flag printouts and full-scale placement require a qualifying fine survey. Imported elevations are unverified.
+Simulated, coarse and [proposed terrain](grade.md) are limited to previews and tabletop. Camera alignment, flag printouts and full-scale placement require a qualifying fine survey. Imported elevations are unverified.
 
 ## In the field
 

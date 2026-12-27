@@ -1221,12 +1221,12 @@ window.LandformIrrigation = (() => {
     reset();
     let storedState={}, saveProblem={};
     const persisted=id=>JSON.stringify({version:3,params:config[id],features:edits[id],serial});
-    function restoreField() {
+    function restoreField(draft) {
       storedState={};saveProblem={};
       for(const id of ids){
         const key=api.storageKey?.("irrigation-v1-"+id);
         try{
-          const item=site.privateProject ? site.projectField?.irrigation?.[id] : key ? JSON.parse(localStorage.getItem(key)||"null") : null;
+          const item=draft?.[id] ?? (site.privateProject ? site.projectField?.irrigation?.[id] : key ? JSON.parse(localStorage.getItem(key)||"null") : null);
           if ([1,2,3].includes(item?.version)) {
             for(const [k,v] of Object.entries(config[id])){
               const value=item.params?.[k];
@@ -1687,11 +1687,11 @@ window.LandformIrrigation = (() => {
         const btn=event.target.closest("[data-ir-action]"); if (btn && !btn.disabled) action(id,btn.dataset.irAction);
       });
     }
-    function refresh() {
+    function refresh(draft) {
       const next=api.getSite();
       if (site!==next) {
         if (active) api.timeline?.hide(active);
-        site=next; reset(); restoreField();
+        site=next; reset(); restoreField(draft);
       }
       if (active) render(active);
     }

@@ -173,6 +173,17 @@ test("author locally, opt into sharing, inspect and edit across visible project 
   assert.equal(JSON.stringify(saved.snapshot).includes("Check graft"), false);
   assert.equal(JSON.stringify(saved.scene).includes("example.org/image"), false);
   await page.click('.wp-drawer [data-wp="layers"]');
+  // Cancel an unrelated library refresh and edit before the next passive poll.
+  const stalled = Promise.withResolvers();
+  await page.route("**/api/v1/me", async (route) => {
+    await stalled.promise;
+    await route.abort().catch(() => {});
+  }, { times: 1 });
+  await page.click("#project-workspace");
+  await page.locator(".wp-drawer").getByText("Loading projects…").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(".wp-drawer").waitFor({ state: "hidden" });
+  stalled.resolve();
   await addLayer("Access");
   await map.locator("[data-edit-mark] path").first().click();
   await edit.locator("h2").getByText("Check graft").waitFor();

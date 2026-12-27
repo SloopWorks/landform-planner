@@ -319,6 +319,15 @@ test("project lifecycle, headset consent, permissions and shared marks across ph
   await confirm();
   await wait("Channel inlet");
   assert.equal(await drawer.locator('[data-form="mark"],[data-wp="erase"]').count(), 0);
+  // A failed sign-out ends live presence but must continue checking access.
+  await click("home");
+  await click("profile");
+  await page.route("**/api/v1/logout", (route) => route.abort(), { times: 1 });
+  const resuming = page.waitForResponse("**/room");
+  await click("logout");
+  await confirm();
+  await wait(/Unable to reach the project service/);
+  await resuming;
   revoked = true;
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await wait(/Access changed/);

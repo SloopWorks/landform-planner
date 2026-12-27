@@ -630,7 +630,14 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
         )
           return;
         leave();
-        await api(current, "/logout", "POST", {});
+        try {
+          await api(current, "/logout", "POST", {});
+        } catch (error) {
+          // A lost reply must not leave previous files mounted without access
+          // checks. Resume read-only polling, never the live position feed.
+          if (current === generation && active) observe(false);
+          throw error;
+        }
         auth?.postMessage("logout");
         if (!identify({ ...me, user: null })) return;
         home();
@@ -847,6 +854,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     if (screen === "loading" && loading) {
       generation++;
       loading.abort();
+      syncEditor();
       panel.close();
       return;
     }

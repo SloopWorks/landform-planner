@@ -108,8 +108,12 @@ test("mobile AR preview, surface and vector controls, flag guards and coordinate
   const surfaceKey = page.getByRole("region", { name: "Surface legend" });
   assert.match(await surfaceKey.innerText(), /runoff potential/);
   await page.setViewportSize({ width: 640, height: 320 });
+  await page.waitForFunction(() => {
+    const key = document.querySelector("#far-key");
+    return innerHeight <= 320 && key.scrollHeight > key.clientHeight;
+  });
   await surfaceKey.press("End");
-  await page.waitForFunction(() => document.querySelector("#far-key").scrollTop > 0, null, { timeout: 3000 });
+  await page.waitForFunction(() => document.querySelector("#far-key").scrollTop > 0);
   await page.setViewportSize({ width: 360, height: 804 });
   await tap("done");
   await tap("flags");
@@ -273,7 +277,7 @@ function mockOverlay() {
 test("spatial phone panel moves, resizes, survives reload and rotation, and resets independently", async (t) => {
   const { page, tap } = await start(t);
   await page.addInitScript(mockOverlay);
-  const panel = page.locator(".far-xr-panel");
+  const panel = page.locator('.far-xr-panel[aria-label="Spatial AR controls"]');
   const handle = (name) => panel.locator('[data-panel="' + name + '"]');
   async function launch(mode = "table") {
     await page.locator("#far-xr").tap();
@@ -302,6 +306,8 @@ test("spatial phone panel moves, resizes, survives reload and rotation, and rese
   await tap("guide");
   await page.getByRole("button", { name: "Place a tabletop" }).tap();
   assert.match(await page.locator("#far-lesson").innerText(), /Low tabletop.*Move or Size/);
+  await page.getByRole("button", { name: "Turn and inspect" }).tap();
+  assert.match(await page.locator("#far-lesson").innerText(), /Twist.*gold highlight.*Pin legend/);
   assert.equal(await page.evaluate(() => !!window.overlay), false);
   await tap("done");
   await launch();
@@ -366,5 +372,79 @@ test("spatial phone panel moves, resizes, survives reload and rotation, and rese
   await page.setViewportSize({ width: 360, height: 804 });
   await launch();
   assert.deepEqual(await panel.boundingBox(), original);
+  await tap("end");
+});
+
+test("spatial touch can turn and zoom the tabletop, then pin and recall the independent legend", async (t) => {
+  const { page, tap } = await start(t);
+  await page.addInitScript(mockOverlay);
+  const tools = page.locator("#far-xr-tools");
+  const panel = page.getByRole("region", { name: "Pinned legend" });
+  const command = (name) => tools.locator('[data-command="' + name + '"]').tap();
+  const step = () => page.evaluate(() => overlay.step());
+  const status = () => page.locator("#far-immersive p").innerText();
+  // ResizeObserver sets the pinned panel's offsets on the first layout
+  // after it becomes visible. Visibility alone can precede those bounds.
+  async function waitForLayout() {
+    await page.waitForFunction(() => {
+      const key = document.querySelector("#far-xr-legend")?.closest(".far-xr-panel");
+      return key?.style.top && key.offsetWidth > 0;
+    });
+  }
+  async function launch() {
+    await page.reload();
+    await page.locator("#far-xr").tap();
+    await tap("table");
+    await page.waitForFunction(() => window.overlay?.frame);
+    await step();
+    await tools.waitFor();
+  }
+  await launch();
+  await page.locator(".far-xr-touch").evaluate((surface) => {
+    const touch = (type, pointerId, clientX, clientY) =>
+      surface.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          pointerType: "touch",
+          pointerId,
+          clientX,
+          clientY,
+        }),
+      );
+    touch("pointerdown", 1, 90, 400);
+    touch("pointerdown", 2, 170, 400);
+    touch("pointermove", 2, 90, 560);
+    touch("pointerup", 2, 90, 560);
+    touch("pointerup", 1, 90, 400);
+  });
+  await step();
+  assert.match(await status(), /200% · 90°/);
+  await command("menu");
+  await command("turn");
+  await command("turn-left");
+  await command("zoom-out");
+  await step();
+  assert.match(await status(), /160% · 75°/);
+  await command("fit-table");
+  await step();
+  assert.match(await status(), /100% · 0°/);
+  await command("layers");
+  await command("legend");
+  await command("pin");
+  await waitForLayout();
+  assert.ok(await panel.locator(".far-key-row").count());
+  const original = await panel.boundingBox();
+  assert.ok(original.y > 400 && original.y + original.height <= 804);
+  await panel.locator("[data-panel=move]").press("Shift+ArrowUp");
+  const changed = await panel.boundingBox();
+  assert.ok(changed.y < original.y - 24);
+  await tap("end");
+  await launch();
+  await waitForLayout();
+  assert.deepEqual(await panel.boundingBox(), changed);
+  await panel.locator("[data-panel=reset]").tap();
+  assert.deepEqual(await panel.boundingBox(), original);
+  await panel.locator("[data-command=pin]").tap();
+  assert.ok(await panel.isHidden());
   await tap("end");
 });

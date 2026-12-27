@@ -146,17 +146,21 @@ class Renderer {
     static Json withLayout(Json panel, const PanelLayout& saved) {
         auto rect = [](Rect b) { return Json::array({b.x, b.y, b.w, b.h}); };
         Json layout = Json::object();
-        bool strip = panel.contains("hint");
-        const auto pixels = strip ? stripPixels : panelPixels;
-        const auto& shape = strip ? saved.strip : saved.panel;
+        const bool strip = panel.contains("hint"), legend = panel.contains("floating");
+        const auto pixels = legend ? legendPixels : strip ? stripPixels : panelPixels;
+        const auto& shape = legend ? saved.legend : strip ? saved.strip : saved.panel;
         panel["width"] = pixels.w;
         panel["height"] = pixels.h;
         panel["aspect"] = shape.width / shape.height;
-        if (strip) {
+        if (legend) {
+            for (int k : legendKeys)
+                layout[to_string(k)] = rect(legendControl(k));
+        } else if (strip) {
+            panel["pinned"] = saved.pinned;
             for (int k : stripKeys)
                 layout[to_string(k)] = rect(dockControl(k));
         } else {
-            for (int k = 10; k <= ResetLayout; ++k)
+            for (int k = 10; k <= ToggleLegend; ++k)
                 layout[to_string(k)] = rect(control(k));
             panel["tabs"] = tabs;
             if (panel.value("legendTab", false))
@@ -165,8 +169,10 @@ class Renderer {
         panel["layout"] = std::move(layout);
         return panel;
     }
-    GLuint textures[14]{}, buffers[7]{}, arrays[5]{};
-    Json lastHUD;
+    static constexpr int legendTexture = 2, firstAvatar = 3, avatarCount = 12;
+    static constexpr int pointerBuffer = 7, pointerArray = 5;
+    GLuint textures[firstAvatar + avatarCount]{}, buffers[pointerBuffer + 1]{}, arrays[pointerArray + 1]{};
+    Json lastHUD, lastLegend;
     bool visible = false;
     struct Update {
         optional<World> scene;
@@ -222,7 +228,7 @@ class Renderer {
     }
     int count = 0;
     vector<Label> names;
-    std::array<string, 12> cached;
+    std::array<string, avatarCount> cached;
     static void attr(GLuint slot, int n, int step, size_t offset, int divisor = 0) {
         glVertexAttribPointer(slot, n, GL_FLOAT, GL_FALSE, step, reinterpret_cast<void*>(offset));
         glEnableVertexAttribArray(slot);
@@ -262,21 +268,24 @@ class Renderer {
         line.init(lineVS, lineFS, srgb);
         panel.init(panelVS, paintFS, srgb);
         model.init(modelVS, lineFS, srgb);
-        glGenBuffers(7, buffers);
-        glGenVertexArrays(5, arrays);
-        glGenTextures(14, textures);
+        glGenBuffers(std::size(buffers), buffers);
+        glGenVertexArrays(std::size(arrays), arrays);
+        glGenTextures(std::size(textures), textures);
         glBindVertexArray(arrays[0]);
         glBindBuffer(GL_ARRAY_BUFFER, buffers[0]);
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffers[1]);
         attr(0, 3, sizeof(TerrainVertex), 0);
         attr(1, 3, sizeof(TerrainVertex), sizeof(V));
-        for (int i = 1; i <= 2; i++) {
-            glBindVertexArray(arrays[i]);
-            glBindBuffer(GL_ARRAY_BUFFER, buffers[i + 1]);
+        auto segments = [&](int array, int buffer) {
+            glBindVertexArray(arrays[array]);
+            glBindBuffer(GL_ARRAY_BUFFER, buffers[buffer]);
             attr(0, 3, sizeof(Segment), 0, 1);
             attr(1, 3, sizeof(Segment), sizeof(V), 1);
             attr(2, 4, sizeof(Segment), 2 * sizeof(V), 1);
-        }
+        };
+        segments(1, 2);
+        segments(2, 3);
+        segments(pointerArray, pointerBuffer);
         glBindVertexArray(0);
         // One reusable faceted crown, one small instance per supported canopy cluster.
         upload(buffers[4], CoverModel::tree());
@@ -298,13 +307,13 @@ class Renderer {
     ~Renderer() {
         for (auto p : {surface.id, line.id, panel.id})
             glDeleteProgram(p);
-        glDeleteTextures(14, textures);
+        glDeleteTextures(std::size(textures), textures);
         glDeleteProgram(sky.id);
         glDeleteBuffers(1, &scenery);
         glDeleteVertexArrays(1, &horizon);
         glDeleteProgram(model.id);
-        glDeleteBuffers(7, buffers);
-        glDeleteVertexArrays(5, arrays);
+        glDeleteBuffers(std::size(buffers), buffers);
+        glDeleteVertexArrays(std::size(arrays), arrays);
     }
     void step(const Inputs& input, float dt) {
         refresh();
@@ -354,6 +363,7 @@ class Renderer {
             world.vectorsDirty = false;
         }
         upload(buffers[3], world.dynamic, GL_ARRAY_BUFFER, GL_STREAM_DRAW);
+        upload(buffers[pointerBuffer], world.pointers, GL_ARRAY_BUFFER, GL_STREAM_DRAW);
         // The preview only changes the quad. Commit preferences and fit the
         // font once on release instead of uploading a texture on every frame.
         const bool adjusted = world.layout() != savedLayout;
@@ -366,13 +376,20 @@ class Renderer {
             bridge.texture(textures[1], &data);
             lastHUD = world.hud;
         }
+        if (!world.showLegend())
+            lastLegend.clear();
+        else if (adjusted || world.legendHud != lastLegend) {
+            Json data = withLayout(world.legendHud, savedLayout);
+            bridge.texture(textures[legendTexture], &data);
+            lastLegend = world.legendHud;
+        }
         names = world.labels();
         for (size_t i = 0; i < names.size(); i++) {
             auto& p = names[i];
             string key = to_string(p.color) + p.text;
             if (cached[i] != key) {
                 Json label = {{"avatar", p.text}, {"color", p.color}};
-                bridge.texture(textures[2 + i], &label);
+                bridge.texture(textures[firstAvatar + i], &label);
                 cached[i] = key;
             }
         }
@@ -427,27 +444,29 @@ class Renderer {
         }
         // Planning overlays stay visible across folds in tabletop and in optical passthrough.
         glDisable(GL_DEPTH_TEST);
-        if (world.showVectors() && count) {
-            line.use(pose);
+        auto strokes = [&](const Matrix& matrix, int array, size_t instances) {
+            if (!instances)
+                return;
+            line.use(matrix);
             glUniform2f(line.slot("screen"), w, h);
-            glBindVertexArray(arrays[1]);
-            glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, count);
-        }
+            glBindVertexArray(arrays[array]);
+            glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, instances);
+        };
+        if (world.showVectors())
+            strokes(pose, 1, count);
+        strokes(view, 2, world.dynamic.size());
         glBindVertexArray(0);
         glEnable(GL_BLEND);
         panel.use(view);
         glUniform1i(panel.slot("useImage"), true);
         for (size_t i = 0; i < names.size(); i++)
-            quad(names[i].surface, textures[i + 2]);
+            quad(names[i].surface, textures[i + firstAvatar]);
+        if (world.showLegend())
+            quad(world.legendDisplay(), textures[legendTexture]);
         quad(world.display(), textures[1]);
         glDisable(GL_BLEND);
-        if (!world.dynamic.empty()) {
-            line.use(view);
-            glUniform2f(line.slot("screen"), w, h);
-            glBindVertexArray(arrays[2]);
-            glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, world.dynamic.size());
-            glBindVertexArray(0);
-        }
+        strokes(view, pointerArray, world.pointers.size());
+        glBindVertexArray(0);
     }
 };
 } // namespace land

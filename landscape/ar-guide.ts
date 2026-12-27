@@ -1,5 +1,5 @@
 import type { ARLayer, ARPath } from "./ar-contract.ts";
-import { distance } from "./ar-math.ts";
+import { lineMeasurements } from "./ar-math.ts";
 
 interface Context {
   name: string;
@@ -48,8 +48,16 @@ const lessons: Lesson[] = [
     title: "Place a tabletop",
     text: ({ spatial }) =>
       spatial
-        ? "Open Low tabletop and look down, or choose Place on surface and select the steady ring. Look up for controls. Select to open the headset menu. Hold Move or Size to adjust a panel, then release to save. Reset layout restores the panels. Reset places the study again."
+        ? "Open Low tabletop and look down, or choose Place on surface and select the steady ring. Select clear space for the headset menu. Hold Move or Size to adjust a panel, then release to save. Reset layout restores the panels. Reset places the study again."
         : "Spatial AR needs a compatible browser with positional tracking. On supported devices you can look down at a miniature terrain model or place it on a desk. This device can explore the preview.",
+    action: ["spatial", "Spatial AR"],
+  },
+  {
+    title: "Turn and inspect",
+    text: ({ spatial }) =>
+      spatial
+        ? "Pinch with both hands or touch with two fingers outside the panels. Twist to turn the tabletop and spread to zoom. Turn & zoom has buttons too. Look at a line or pin for a gold highlight. Select it for details. Choose Legend, then Pin legend to keep the movable key beside the model."
+        : "In preview, use the line arrows to choose a feature and tap its distance for details. Open Layers to read the key. A spatial browser also supports tabletop rotation, zoom and a movable legend.",
     action: ["spatial", "Spatial AR"],
   },
   {
@@ -134,20 +142,12 @@ export function lineSummary(
   format: (ft: number) => string,
   credit: string,
 ) {
-  let length = 0,
-    low = Infinity,
-    high = -Infinity;
-  const { points } = selected;
-  points.forEach((p, i) => {
-    if (i) length += distance(p, points[i - 1]);
-    low = Math.min(low, p[2]);
-    high = Math.max(high, p[2]);
-  });
+  const measured = lineMeasurements(selected.points);
   const stats = node("dl", "");
   for (const [label, value] of [
-    ["Horizontal length", format(length)],
-    ["Ground elevation", format(low) + " – " + format(high)],
-    ["Relief along line", format(high - low)],
+    ["Horizontal length", measured ? format(measured.length) : "Unavailable"],
+    ["Ground elevation", measured ? format(measured.low) + " – " + format(measured.high) : "Unavailable"],
+    ["Relief along line", measured ? format(measured.relief) : "Unavailable"],
   ])
     stats.append(node("dt", label), node("dd", value));
   root

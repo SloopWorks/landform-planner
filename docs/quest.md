@@ -12,13 +12,13 @@ Use the headset in a clear, stationary space with tracking and the system bounda
 
 ### Arrange the controls
 
-The information strip and the expanded control panel start at eye level about 1.85 m ahead. Adjust them separately. **Guide**, **Legend**, **Details** and the other tabs share the expanded panel.
+The information strip and expanded control panel start at eye level about 1.85 m ahead. **Guide**, **Details** and other tabs share the expanded panel. Select **Legend** on the strip to keep the key above and to the right of the terrain. Adjust each of these three surfaces separately.
 
 1. Aim at **Move**. Hold either trigger or keep an index pinch closed. Point where you want the panel and release.
 2. Hold **Size** and point right for a wider panel or down for a taller one. Move left or up to shrink it. Release to save. With **Head aim** active, turn your head while holding the selection on the expanded panel.
-3. Use **Reset layout** on the expanded panel to restore both defaults without moving the terrain. **Home** refits the study and keeps your layout.
+3. Use **Reset layout** on the expanded panel to restore all three positions and sizes. This keeps the terrain and pin choice in place. **Home** refits the study and keeps your layout.
 
-The headset keeps the two offsets and sizes locally between modes, study changes and launches. It applies them relative to the current viewing direction when recentered. Interrupted drags are discarded. Panel adjustments never change a field alignment or a shared project.
+The headset keeps offsets, sizes and legend visibility locally between modes, study changes and launches. It applies them relative to the current viewing direction when recentered. Interrupted drags are discarded. Panel adjustments never change a field alignment or a shared project. See [ADR-002](decisions/002-immersive-panel-layouts.md).
 
 ### Selecting controls by hand
 
@@ -27,9 +27,9 @@ The headset keeps the two offsets and sizes locally between modes, study changes
 3. **If your hand ray misses**, hold thumb to middle finger for just over half a second, then release. **HEAD AIM** appears on the panel. Turn your head to move the ring, then pinch thumb to index finger to select. Keep your hand visible. Close the panel to resume hand pointing. Head aim only operates the panel.
 4. Use **Home** on the panel or strip to bring the study back. **AR** and **VR** on the strip switch the room on or off without moving the table.
 
-### Zoom with both hands
+### Turn and zoom with both hands
 
-Close the panel and finish or cancel any active tool. Hold both hands in view above the tabletop with relaxed elbows. Each hand has a ray. Pinch each index finger to its thumb and hold. A gold line connects the pinches. Spread your hands to enlarge the model or bring them together to shrink it. Release both before starting another zoom. The study stays centered. This works at the AR and VR tables. Field alignment, editing, the panel and full-scale walking keep their own controls.
+Close the panel and finish or cancel any active tool. Hold both hands in view above the tabletop with relaxed elbows. Pinch each index finger to its thumb and hold. A gold line connects the pinches. Turn that line like the edge of a table, moving one hand forward and the other back. At the same time, spread your hands to enlarge the model or bring them together to shrink it. The center stays fixed. Release both hands before starting again. This works at the AR and VR tables. Field alignment, editing, panel drags and full-scale walking keep their own controls.
 
 [See a simulated two-hand spread at 170%](quest-previews/spread.png) · [Compare the old and new zoomed textures](https://landform-planner-explorer.patjackson52.workers.dev/docs/quest-previews/compare.html)
 
@@ -44,19 +44,21 @@ Close the panel and finish or cancel any active tool. Hold both hands in view ab
 | Save a multi-vertex sketch | X or Edit → Save path | Middle pinch, then select Save path |
 | Recenter and reset to a table | Y | Little finger pinch |
 | Pan table | Left stick | View → third page |
-| Zoom or rotate | Right stick | Spread both pinches to zoom, or use View → next page for zoom and rotation |
+| Zoom or rotate | Right stick | Spread and turn both pinches, or use View → next page |
 | Raise or lower | View → next page | View → next page |
 
 - **View** switches between the passthrough tabletop and VR studio without losing placement, rotation, zoom, layer switches, a draft path or the team session. Use the footer arrows to position the table or choose **Pine ridge**, **Black**, **Spruce**, **Slate** or **Dusk** on page four. **Walk here in VR** lets you select a surface point and teleport at full scale. Select again to move. Back returns to the previous tabletop. **Aerial** compares the image with elevation shading. Relief exaggeration only affects the table. Field alignment keeps passthrough on.
 - **Layers** has independent switches for 3D canopy clusters and buildings. **Plan only** and **Water only** filter vector overlays and keep the study outline. **Hide overlays** and **Saved overlays** clear or restore those vectors. Open **Legend** for the visible colors or use the arrows for Plan, Water, Soil & rock and Context. Each section appears only when populated. Aim at an overlay for a note, toggle it, then select **Details** for its record. Lines remain visible through hills for planning.
-- **Details** shows the survey sources, inspected point, 3D model and individual layer records. With no tool active, select the ground and open the menu for elevation, survey coordinates and the nearest visible feature. The sampled ground is the reference even under a tree or roof.
+- **Details** opens directly when you inspect the map with no tool active. Point at a visible line, flag, saved mark or the terrain. A gold ring and heavier strokes identify the target. Pinch and release one index finger, or press either trigger. Read ground elevation and survey coordinates at the ring. For a saved line, page forward for horizontal length, vertex elevations and relief. Further pages include available overlay notes, mark author and terrain source. After closing Details, the selection appears in mint when you aim away. Ground remains the reference under a tree or roof. A gap in the terrain has no ground reading.
 - **Ask** offers property questions and optional voice control. The same data is available by pinch or trigger.
 - **Edit** cycles a short list of labels and colors. Select a pin or sketch a path on the terrain. Paths need 2–256 vertices. The app saves pins immediately and waits for confirmation to save a path. **Delete latest** asks for confirmation and selects the latest mark you may remove. Owners can remove any mark, editors can remove their own, and viewers can point. Detailed survey, grading and keyline computations stay in the browser.
 - **Team** pairs with a signed-in browser. Select **Pair with phone**, open the displayed Landform address on a trusted device, and approve only the matching code. Choose a project you own or can access. Grant or revoke access on the web. Save a study on the web first if the list is empty. **Local demo** leaves a project. **Sign out** ends the headset session.
 
 ## Read the tabletop legend
 
-Open **Layers → Legend** on the first page to compare the visible overlays without changing any switches. Use the arrows to browse four symbols at a time. **Sources** opens the study records. **Back to Layers** or **B** returns to the switches.
+Select **Legend** on the strip or **Layers → Legend → Pin legend** to keep the key visible while inspecting the map. Hold **Move** or **Size** on the floating key to arrange it independently. Use its arrows for four symbols at a time. The key follows changes to the visible layers and steps aside while the menu or Details is open. Choose **Hide legend** to put it away.
+
+To browse inside the menu, open **Layers → Legend** on the first page. **Sources** opens the study records. **Back to Layers** or **B** returns to the switches.
 
 - A line shows a path or boundary. A circle identifies a point such as a flag, a pin or a teammate’s pointer. A saved sketch has a start flag and a path. When several features share a color and symbol, **Includes** gives one example. Select the ground nearby to check the feature name.
 - Compare **Channels** with **Drainage** in the public example. Violet connectors belong to the mapped network. Pale blue runoff marks incomplete modeled catchments. Line colors give no water depth. When available, the footer previews a saved note about contours, grades or runoff on that page.
@@ -134,9 +136,11 @@ A sideloaded debug build with the native sources in `3e31f63` ran the public dem
 
 The later guide and 3D cover build also reached focused state on a Quest 3S and submitted two layers with zero initial GL errors. The app reported aerial, canopy and building buffers present. A separate, offscreen device test rendered the public study with its real GLES shaders, fixed viewpoints and no camera input. The bundled model produced 1,730 canopy clusters and 14 buildings. These checks do not evaluate human comfort or speech recognition quality.
 
-The hand control regression suite uses offset hand positions, seated and standing eye heights, both controller triggers, simultaneous input sources, pinch drift, interrupted tracking, missed targets and head aim. The offscreen checks exercise the production shaders and hit tests with synthetic input. For a physical check, point at both ends of the strip and at Layers with each hand, try with an idle Touch controller present, then select a tab with head aim. Close the panel, confirm both pointers and test spread, shrink, release and tracking recovery. A debug build reports the first tracked hand pointer, index pinch and accepted hand selection, paired pointers and two-hand zoom separately in the local Landform log. No button identities, poses or images are logged.
+The turn, inspection and floating legend update ran on the Quest 3S GPU in an offscreen test. It rendered both eye positions with the packaged study, Android text and synthetic input. The test checked a quarter turn with simultaneous zoom, the highlighted outline, direct Details and the pinned layout passed through the Android bridge. Live compositor output and the feel of tracked pinches require a separate wearer check.
 
-Check the view seated and standing. Look down across the entire table, then up at the horizon. Move each surface to a different side with one hand and resize it with the opposite trigger. Check the corner buttons, legend and help text. Interrupt a drag by losing tracking. Switch AR and VR, use Home, reopen the app and check that the last completed adjustments survived. Verify **Reset layout** restores both surfaces and leaves the model and any draft path in place.
+The hand control regression suite uses offset hand positions, seated and standing eye heights, both controller triggers, simultaneous input sources, pinch drift, interrupted tracking, missed targets and head aim. The offscreen checks exercise the production shaders and hit tests with synthetic input. For a physical check, point at both ends of the strip and at Layers with each hand, try with an idle Touch controller present, then select a tab with head aim. Close the panel, confirm both pointers and test a quarter turn while spreading. Shrink, release in both orders and interrupt tracking mid-turn. Check that the center stays put and Details stays closed. Aim at a line and then a pin. Verify gold emphasis, single-pinch inspection and both triggers. A debug build reports the first tracked hand pointer, index pinch and accepted hand selection, paired pointers and two-hand turn and zoom separately in the local Landform log. No button identities, poses or images are logged.
+
+Check the view seated and standing. Look down across the entire table, then up at the horizon. Pin the key. Move each surface to a different side with one hand and resize it with the opposite trigger. Check the corner buttons, legend and help text. Move the key over a line. Check that paging works without selecting the line. Interrupt a drag by losing tracking. Switch AR and VR, use Home, reopen the app and check that the last completed adjustments survived. Verify **Reset layout** restores all three surfaces and leaves the model and any draft path in place.
 
 The automated desktop, mobile and Java client journey covers pairing, access grants, shared edits and revocation. It runs on a host computer. Hardware tests still need to cover the Quest 3, physical alignment at independent landmarks, interaction comfort and multiple headsets in the same space.
 

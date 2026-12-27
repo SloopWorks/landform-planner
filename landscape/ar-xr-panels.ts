@@ -13,6 +13,7 @@ interface Rect {
 const defaults = {
   controls: { x: 0, y: 0, width: 1.12, height: 0.72 },
   status: { x: 0, y: 0.16, width: 1, height: 0.26 },
+  legend: { x: 0.9, y: 0.15, width: 0.74, height: 0.6 },
 };
 type Kind = keyof typeof defaults;
 type Point = { x: number; y: number };
@@ -24,13 +25,17 @@ export interface HeadsetPanel {
   height: number;
   hover?: string;
   dragging?: Handle;
+  legend?: HeadsetPanel;
 }
 
 function bounded(kind: Kind, rect: Rect): Rect {
-  const width = clamp(rect.width, 0.9, 1.45);
-  const height = kind === "controls" ? clamp(rect.height, 0.62, 0.94) : clamp(rect.height, 0.23, 0.4);
+  const width = clamp(rect.width, kind === "legend" ? 0.68 : 0.9, 1.45);
+  const height =
+    kind === "status"
+      ? clamp(rect.height, 0.23, 0.4)
+      : clamp(rect.height, kind === "legend" ? 0.55 : 0.62, 0.94);
   // Keep the entire header within about 42° horizontally and 32° vertically.
-  const right = 1.25 - width / 2;
+  const right = (kind === "legend" ? 1.3 : 1.25) - width / 2;
   const top = 0.86 - height / 2;
   return { x: clamp(rect.x, -right, right), y: clamp(rect.y, -top, top), width, height };
 }
@@ -39,7 +44,7 @@ function restore(key: string) {
   const layout = { ...defaults };
   try {
     const saved = JSON.parse(localStorage.getItem(key) ?? "null");
-    for (const kind of ["controls", "status"] as const) {
+    for (const kind of ["controls", "status", "legend"] as const) {
       const rect = saved?.[kind];
       if (rect && [rect.x, rect.y, rect.width, rect.height].every(Number.isFinite))
         layout[kind] = bounded(kind, rect);
@@ -73,6 +78,7 @@ function adjust(kind: Kind, rect: Rect, handle: Handle, dx: number, dy: number) 
 }
 
 interface Grab {
+  kind: Kind;
   source?: object;
   handle: Handle;
   start: Point;
@@ -85,13 +91,16 @@ export function headsetPanels(scope: string) {
   const layout = restore(key);
   let basis: Float32Array | undefined;
   let kind: Kind = "status";
+  let target: Kind = kind;
   let point: Point | undefined;
   let hover: string | undefined;
   let grab: Grab | undefined;
   const held = new Set<object | undefined>();
+  let pressed: { target: Kind; hover?: string } | undefined;
+  let pending: typeof pressed;
 
   function recenter() {
-    basis = point = hover = grab = undefined;
+    basis = point = hover = grab = pressed = pending = undefined;
   }
 
   function reset() {
@@ -104,9 +113,22 @@ export function headsetPanels(scope: string) {
     }
   }
 
-  function frame(viewer: Float32Array, menu?: Menu): HeadsetPanel {
+  function project(viewer: Float32Array, id: Kind, menu?: Menu): HeadsetPanel {
+    const active = grab?.kind === id ? grab : undefined;
+    const { x, y, width, height } = active?.preview ?? layout[id];
+    const hover = point
+      ? hitMenu(menu, 0.5 + (point.x - x) / width, 0.5 - (point.y - y) / height)
+      : undefined;
+    const pose = basis?.slice() ?? rotation(position(viewer));
+    pose[12] += x * pose[0];
+    pose[13] += y;
+    pose[14] += x * pose[2];
+    return { pose, width, height, hover, dragging: active?.handle };
+  }
+
+  function frame(viewer: Float32Array, menu?: Menu, legend?: Menu): HeadsetPanel {
     const active = menu ? "controls" : "status";
-    if (active !== kind) recenter();
+    if (active !== kind || (grab?.kind === "legend" && !legend)) recenter();
     kind = active;
     const heading = tableHeading(viewer);
     // Keep status reachable when walking or turning to find the second flag.
@@ -119,25 +141,37 @@ export function headsetPanels(scope: string) {
     if (!basis && heading) basis = rotation(position(viewer), ...heading);
     point = basis ? aim(basis, viewer) : undefined;
     if (grab && point)
-      grab.preview = adjust(kind, layout[kind], grab.handle, point.x - grab.start.x, point.y - grab.start.y);
-    const { x, y, width, height } = grab?.preview ?? layout[kind];
-    hover = point ? hitMenu(menu, 0.5 + (point.x - x) / width, 0.5 - (point.y - y) / height) : undefined;
-    const pose = basis?.slice() ?? rotation(position(viewer));
-    pose[12] += x * pose[0];
-    pose[13] += y;
-    pose[14] += x * pose[2];
-    return { pose, width, height, hover, dragging: grab?.handle };
+      grab.preview = adjust(
+        grab.kind,
+        layout[grab.kind],
+        grab.handle,
+        point.x - grab.start.x,
+        point.y - grab.start.y,
+      );
+    const panel = project(viewer, kind, menu);
+    // The side legend is on top. A captured grip, even outside its panel,
+    // still belongs exclusively to the hand that started the drag.
+    if (legend && !menu) panel.legend = project(viewer, "legend", legend);
+    target = grab?.kind ?? (panel.legend?.hover !== undefined ? "legend" : kind);
+    if (target === "legend") panel.hover = undefined;
+    else if (panel.legend) panel.legend.hover = undefined;
+    hover = panel.legend?.hover ?? panel.hover;
+    return panel;
   }
 
   function begin(event: Event) {
     const source = input(event);
-    if (grab) {
-      held.add(source);
+    held.add(source);
+    pending = undefined;
+    // A second hand can join a tabletop gesture, never acquire a grip or
+    // activate a button reached by the first hand while it was held.
+    if (held.size > 1) {
+      pressed = undefined;
       return;
     }
+    pressed = { target, hover };
     if ((hover === "move" || hover === "size") && point) {
-      held.add(source);
-      grab = { source, handle: hover, start: point, preview: layout[kind] };
+      grab = { source, kind: target, handle: hover, start: point, preview: layout[target] };
     }
   }
   // A completed WebXR gesture emits select then selectend. Interrupted
@@ -145,9 +179,13 @@ export function headsetPanels(scope: string) {
   // let a release after tracking loss place a flag or activate a button.
   function select(event: Event) {
     const source = input(event);
-    if (!held.has(source)) return !!grab;
-    if (grab && grab.source === source && point) {
-      layout[kind] = grab.preview;
+    if (!held.has(source)) return !!held.size;
+    if (!grab) {
+      pending = pressed;
+      return !pending;
+    }
+    if (grab.source === source && point) {
+      layout[grab.kind] = grab.preview;
       try {
         localStorage.setItem(key, JSON.stringify(layout));
       } catch {
@@ -156,10 +194,26 @@ export function headsetPanels(scope: string) {
     }
     return true;
   }
+  function acceptsSelect() {
+    const same = !pending || (pending.target === target && pending.hover === hover);
+    pending = undefined;
+    return same;
+  }
   function end(event: Event) {
     const source = input(event);
     held.delete(source);
     if (grab?.source === source) grab = undefined;
   }
-  return { frame, begin, select, end, recenter, reset };
+  return {
+    frame,
+    begin,
+    select,
+    acceptsSelect,
+    end,
+    recenter,
+    reset,
+    get inUse() {
+      return !!grab || hover !== undefined;
+    },
+  };
 }

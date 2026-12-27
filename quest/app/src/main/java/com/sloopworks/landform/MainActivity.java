@@ -24,7 +24,8 @@ public final class MainActivity extends Activity {
     private volatile int guideEdition;
     private static final String LAYOUT_PREFS = "panel-layout-v1";
     private static final String[] LAYOUT_KEYS = {
-        "stripX", "stripY", "stripWidth", "stripHeight", "panelX", "panelY", "panelWidth", "panelHeight"
+        "stripX", "stripY", "stripWidth", "stripHeight", "panelX", "panelY", "panelWidth", "panelHeight",
+        "legendX", "legendY", "legendWidth", "legendHeight", "legendPinned"
     };
     private float[] panelLayout;
     private LandformSync sync;

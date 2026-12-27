@@ -41,9 +41,9 @@ Simulated and coarse terrain are limited to previews and tabletop. Camera alignm
 6. On a georeferenced study, **Use GPS** is an alternative for approximate walking reconnaissance with an absolute heading. The camera hides the overlay without a usable heading, current fix and mapped terrain. Fixes older than 15 seconds or reporting uncertainty above 25 m do not qualify. Smaller reported uncertainty still permits substantial error.
 7. On devices offering immersive AR, choose **Spatial AR** or **View → Spatial AR**. **Low tabletop** places the miniature 90 cm below your eyes. Choose **Place on surface** to use a detected desk or **Align to flags** for full scale. Use the physical locations defined in Flags, in order. Squeeze or choose **Reset** to start placement again. Change line layers in the session controls. Tabletop also offers solid backgrounds on compatible devices.
 
-In [Spatial AR](field-ar-xr.md), look up for controls. Drag **Move** or **Size** to adjust the panel, then release to save the layout on this device. **Reset layout** restores the controls while keeping placement. The browser stores panel dimensions and offsets locally, separately from your study.
+In [Spatial AR](field-ar-xr.md), turn and spread two pinches or two fingers to rotate and zoom the tabletop. Aim at a gold-highlighted line or pin and select to open its details. Look up for controls. Drag **Move** or **Size** to adjust the panel, then release to save. **Reset layout** restores the controls while keeping placement. The browser stores panel dimensions, offsets and the legend pin choice locally, separately from your study.
 
-In **Layers**, scroll the [surface legend](layer-legends.md) for ranges and units. Line and point samples appear beside each group's switch. In a spatial session, open **Legend** once the model is placed.
+In **Layers**, scroll the [surface legend](layer-legends.md) for ranges and units. Line and point samples appear beside each group's switch. In a spatial session, open **Legend** once the model is placed. **Pin legend** keeps an adjustable copy visible while exploring.
 
 ## What the display represents
 

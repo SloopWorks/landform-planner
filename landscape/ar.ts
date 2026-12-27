@@ -529,6 +529,8 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
         tabletop: mode !== "field",
         surfacePlacement: mode === "surface",
         layoutScope,
+        format: fmt,
+        credit: get("credit").textContent ?? "",
         root: immersive,
         report,
         end: () => {

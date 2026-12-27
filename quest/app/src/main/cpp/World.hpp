@@ -1,6 +1,7 @@
 #pragma once
 #include "PanelLayout.hpp"
 #include "CoverModel.hpp"
+#include "Inspection.hpp"
 #include "FieldGuide.hpp"
 #include <nlohmann/json.hpp>
 #include <string>
@@ -93,9 +94,16 @@ class World {
     vector<Reading> readings;
     optional<Placement> priorTable;
     Mode priorMode = Mode::Table;
-    string lastPoint, voiceNote;
+    string voiceNote;
+    InspectionCoverage coverage;
+    InspectionIndex studyFeatures, annotations;
+    vector<V> annotationColors;
+    optional<MapHit> aimed, selection;
+    size_t inspectionCount = 1;
     bool voiceAvailable = false, speechPending = false;
     int dockHover = -1, lastLayer = -1;
+    int legendHover = -1, pinnedPage = 0;
+    bool legendDirty = true;
     vector<std::pair<size_t, size_t>> visibleSymbols;
     vector<Swatch> contextSymbols;
     string pendingDelete, notice, terrainNote;
@@ -159,6 +167,7 @@ class World {
         noticeDuration = 3;
     }
     void clearTool() {
+        legendDirty = true;
         if (tool == Tool::Point && shared())
             issue({{"op", "cursor"}});
         tool = Tool::Look;
@@ -258,37 +267,194 @@ class World {
         select(Tool::Look);
         notify("Saving · " + string(types[kind]));
     }
-    string inspect(V p) const {
-        string label = "Elevation";
-        float nearest = table() ? .024f / placement.scale : 2.2f;
-        auto test = [&](V a, V b, const string& name) {
-            V edge = b - a;
-            float t = std::clamp(dot(p - a, edge) / std::max(.00001f, dot(edge, edge)), 0.f, 1.f);
-            float d = (p - (a + edge * t)).length();
-            if (d < nearest) {
-                nearest = d;
-                label = name;
+    void indexFeatures(int cols, int rows) {
+        coverage.build(terrain, cols, rows);
+        studyFeatures.clear();
+        for (size_t layer = 0; layer < layers.size(); ++layer) {
+            const auto& l = layers[layer];
+            for (size_t i = 0; i < l.paths.size(); ++i) {
+                auto& path = l.paths[i];
+                for (size_t j = path.begin; j < path.end; ++j) {
+                    const auto& line = l.lines[j];
+                    studyFeatures.add({MapFeature::Path, layer, i}, line.start, line.end);
+                }
             }
-        };
-        for (const auto& layer : layers)
-            if (layer.visible) {
-                for (auto& path : layer.paths)
-                    for (size_t n = path.begin; n < path.end; n++) {
-                        auto& segment = layer.lines[n];
-                        test(segment.start, segment.end, path.name);
-                    }
-                for (const auto& marker : layer.markers)
-                    test(marker.point, marker.point, marker.name);
-            }
-        for (const auto& pin : pins) {
-            auto& pts = pin.at("points");
-            auto name = pin.value("label", "Mark") + " · " + pin.value("author", "Team");
-            for (size_t j = 0; j < pts.size(); j++)
-                test(fromWire(pts[j ? j - 1 : 0]), fromWire(pts[j]), name);
+            for (size_t i = 0; i < l.markers.size(); ++i)
+                studyFeatures.add({MapFeature::Marker, layer, i}, l.markers[i].point);
         }
-        return to_string(std::lround(p.y)) + " ft    ·    " + label;
+    }
+
+    // Convert once when annotations change. The renderer and picker share
+    // typed segments, including the start flag of each saved path.
+    void indexAnnotations() {
+        annotations.clear();
+        annotationColors.clear();
+        for (size_t i = 0; i < pins.size(); ++i) {
+            const auto& pin = pins[i];
+            annotationColors.push_back(rgb(argb(pin.value("color", ""))));
+            const auto& pts = pin.at("points");
+            if (pts.empty())
+                continue;
+            const MapFeature mark{MapFeature::Annotation, 0, i};
+            V last = fromWire(pts[0]);
+            annotations.add(mark, last);
+            for (size_t j = 1; j < pts.size(); ++j) {
+                V next = fromWire(pts[j]);
+                annotations.add(mark, last, next);
+                last = next;
+            }
+        }
+    }
+
+    void drawAnnotations(float size) {
+        annotations.each([&](size_t record, V a, V b, bool point) {
+            const V color = annotationColors[record];
+            if (point)
+                flag(dynamic, placement.world(a), color, size);
+            else
+                dynamic.push_back({placement.world(a), placement.world(b), color, 4});
+        });
+    }
+
+    MapHit inspect(V sample) const {
+        MapHit hit(sample, table() ? .024f / placement.scale : 2.2f);
+        studyFeatures.nearest(hit, coverage, [&](MapFeature f) { return layers[f.layer].visible; });
+        annotations.nearest(hit, coverage, [](MapFeature) { return true; });
+        return hit;
+    }
+
+    string featureName(MapFeature feature) const {
+        const size_t i = feature.record;
+        switch (feature.kind) {
+        case MapFeature::Marker:
+            return layers[feature.layer].markers[i].name;
+        case MapFeature::Path:
+            return layers[feature.layer].paths[i].name;
+        case MapFeature::Annotation:
+            return (pins[i].at("points").size() > 1 ? "Path · " : "Pin · ") +
+                   pins[i].value("label", "Mark");
+        default:
+            return "Terrain";
+        }
+    }
+
+    void beginInspectionFrame() { aimed.reset(); }
+    void aimInspection(V sample) {
+        if (tool == Tool::Look)
+            aimed = inspect(sample);
+    }
+    void drawInspection() {
+        if (menuOpen || !showVectors() || tool != Tool::Look || zooming() || panels.adjusting())
+            return;
+        // Selection survives closing Details. A new aim takes precedence so
+        // the map only carries one emphasis stroke at a time.
+        const auto& hit = aimed ? aimed : selection;
+        if (!hit)
+            return;
+        const auto& f = hit->feature;
+        if ((f.kind == MapFeature::Path || f.kind == MapFeature::Marker) && !layers[f.layer].visible)
+            return;
+        const V tint = aimed ? gold : aqua;
+        const auto& index = f.kind == MapFeature::Annotation ? annotations : studyFeatures;
+        if (f.kind == MapFeature::Path || f.kind == MapFeature::Annotation) {
+            index.trace(*hit, coverage, [&](V a, V b) {
+                a = placement.world(a);
+                b = placement.world(b);
+                dynamic.push_back({a, b, {.01f, .04f, .05f}, 9});
+                dynamic.push_back({a, b, tint, 5});
+            });
+        }
+        const V point = placement.world(hit->nearest);
+        const V direction = point - head;
+        const V right = cross(direction.planar() > .001f ? direction.flat() : forward, up);
+        const float radius = f.kind == MapFeature::Ground ? .009f : .014f;
+        cursor(dynamic, point, right, cross(right, direction).unit(), direction.length() * radius, tint);
+    }
+
+    // Reserve the second Details page for the latest inspection. Keep its
+    // additional pages together without changing any saved layer records.
+    static Reading inspectionPrompt() {
+        return {"Inspect the terrain", "Aim at the ground, a line or a flag. Pinch your index finger or "
+                                       "press a trigger to read the highlighted feature here."};
+    }
+    void replaceInspection(vector<Reading> cards) {
+        readings.erase(readings.begin() + 1, readings.begin() + 1 + inspectionCount);
+        inspectionCount = cards.size();
+        readings.insert(readings.begin() + 1, cards.begin(), cards.end());
+    }
+    void showInspection(V sample) {
+        selection = aimed && (aimed->sample - sample).length() < .0001f ? *aimed : inspect(sample);
+        const auto& f = selection->feature;
+        const string name = featureName(f);
+        auto feet = [](double value) { return to_string(std::lround(value)) + " ft"; };
+        // The highlighted feature can be slightly off the ray. Sample the
+        // terrain under its ring once on select. A line's own height can
+        // differ from the mesh, especially where a path crosses a slope.
+        const V point = selection->nearest;
+        auto ground = f.kind == MapFeature::Ground
+                          ? optional<V>{sample}
+                          : terrain.intersect({{point.x, terrain.highest + 1, point.z}, {0, -1, 0}});
+        string location = "Ground elevation " + (ground ? feet(ground->y) : "unavailable") +
+                          "\n" + feet(point.x) + " east, " + feet(point.z) + " south from grid NW.";
+        string metadata;
+        if (f.kind == MapFeature::Annotation) {
+            const auto& pin = pins[f.record];
+            const auto count = pin.at("points").size();
+            location += shared() ? "\nShared mark" : "\nLocal mark";
+            if (count > 1)
+                location += " · " + to_string(count) + " vertices";
+            const string author = pin.value("author", "");
+            if (!author.empty())
+                metadata = "Marked by " + author;
+        } else if (f.kind != MapFeature::Ground) {
+            const auto& layer = layers[f.layer];
+            if (f.kind == MapFeature::Path) {
+                const auto& path = layer.paths[f.record];
+                location += "\nOverlay path · " + to_string(path.end - path.begin + 1) + " vertices";
+            } else
+                location += "\nOverlay point";
+            metadata = layer.note.empty() ? "No source note was included with this overlay." : layer.note;
+        }
+        vector<Reading> cards{{name, location}};
+        // The title is one line. Keep a long label readable in full.
+        if (name.size() > 40)
+            paragraphs(cards, "Feature label", name);
+        const auto& index = f.kind == MapFeature::Annotation ? annotations : studyFeatures;
+        if (auto line = index.measure(*selection))
+            cards.push_back({"Saved line",
+                             "Horizontal length " + feet(line->length) + "\nVertex elevations " +
+                                 feet(line->low) + " – " + feet(line->high) +
+                                 "\nRelief along line " + feet(line->high - line->low)});
+        if (!metadata.empty())
+            paragraphs(cards, f.kind == MapFeature::Annotation ? "Mark details" : "Layer notes", metadata);
+        paragraphs(cards, "Terrain source", terrainNote);
+        replaceInspection(std::move(cards));
+        inspectPanel(1);
+    }
+    void refreshAnnotations(const Json& next) {
+        if (pins == next)
+            return;
+        auto previous = std::move(pins);
+        pins = next;
+        indexAnnotations();
+        aimed.reset();
+        if (!selection || selection->feature.kind != MapFeature::Annotation)
+            return;
+        // Room updates can reorder marks. Keep the selection only when its
+        // actual saved record still matches, including author and permissions.
+        auto updated = inspect(selection->sample);
+        if (updated.feature.kind == MapFeature::Annotation &&
+            previous.at(selection->feature.record) == pins.at(updated.feature.record)) {
+            selection = updated;
+            return;
+        }
+        selection.reset();
+        if (tab == Details && page > 0)
+            page = size_t(page) <= inspectionCount ? 1 : page - int(inspectionCount) + 1;
+        replaceInspection({inspectionPrompt()});
     }
     void choose(const V& p) {
+        legendDirty = true;
         switch (tool) {
         case Tool::Teleport: {
             if (table()) {
@@ -338,13 +504,7 @@ class World {
             notify("Pointer queued · B stops sharing");
             break;
         case Tool::Look:
-            lastPoint = inspect(p);
-            readings[1].text = lastPoint + " · " + to_string(std::lround(p.x)) + " ft east, " +
-                               to_string(std::lround(p.z)) +
-                               " ft south of grid NW. Nearest visible feature.";
-            tab = Details;
-            page = 1;
-            notify(lastPoint);
+            showInspection(p);
             break;
         }
     }
@@ -382,9 +542,8 @@ class World {
         }
         vector<Reading> summary;
         paragraphs(summary, "Survey and sources", sources + ". " + to_string(layers.size()) + " overlays.");
-        readings = {summary.front(),
-                    {"Inspect the terrain", "Select the ground to read its elevation and nearest visible "
-                                            "feature. The point stays here until your next selection."}};
+        readings = {summary.front(), inspectionPrompt()};
+        inspectionCount = 1;
         readings.push_back({"3D landscape", cover.note.empty()
                                                 ? "No 3D cover in this save. Load Landscape and save the "
                                                   "project again to include available survey models."
@@ -437,6 +596,7 @@ class World {
     // Index the saved keys only on entry. Neither the scene geometry nor its
     // labels need to be copied or walked again as the wearer changes pages.
     void indexVisible() {
+        visibleSymbols.clear();
         if (showVectors()) {
             for (size_t i = 0; i < layers.size(); ++i) {
                 const auto& l = layers[i];
@@ -487,13 +647,16 @@ class World {
             if (peer.point || table())
                 point(peer.color, (peer.point ? "Pointer · " : "Participant · ") + peer.name);
     }
+    int keyPages() const {
+        return std::max(1, int((symbolCount() + legendRows - 1) / legendRows));
+    }
     int pages() const {
         if (tab == View)
             return table() ? 4 : 1;
         if (tab == Layers)
             return 1 + int(groups.size());
         if (tab == LegendView)
-            return std::max(1, int((symbolCount() + legendRows - 1) / legendRows));
+            return keyPages();
         if (tab == Details)
             return std::max(1, int(readings.size()));
         if (tab == Guide)
@@ -638,6 +801,8 @@ class World {
         return key;
     }
     bool enabled(int key) const {
+        if (key == ToggleLegend)
+            return menuOpen ? tab == LegendView : showVectors();
         if (key == MovePanel || key == SizePanel)
             return true;
         if (!menuOpen)
@@ -653,8 +818,16 @@ class World {
         return key >= 0;
     }
     void button(int key) {
+        if (key == ToggleLegend) {
+            pinnedPage = page;
+            panels.layout.pinned = !panels.layout.pinned;
+            panel();
+            return;
+        }
         if (key == ResetLayout) {
+            const bool pinned = panels.layout.pinned;
             panels.layout = {};
+            panels.layout.pinned = pinned;
             centerPanels();
             return;
         }
@@ -901,7 +1074,12 @@ class World {
                           to_string(layers.size()) + " layers";
                 }
                 cell("Back to map");
-                note = (entry.legend.empty() ? "Property details   " : "Legend   ") + position;
+                if (selection && page >= 1 && size_t(page) <= inspectionCount) {
+                    note = "Selection   " + to_string(page) + " / " + to_string(inspectionCount);
+                    sub = size_t(page) < inspectionCount ? "Next · more about this selection"
+                                                        : "Next · study records";
+                } else
+                    note = (entry.legend.empty() ? "Property details   " : "Legend   ") + position;
                 if (!entry.legend.empty() && entry.layer < 0)
                     sub = "Lighting changes the shade. Select ground for elevation.";
             }
@@ -1044,37 +1222,62 @@ class World {
                {"title", title},     {"hover", hover},     {"cells", cells},       {"pages", pages() > 1},
                {"note", note},       {"sub", sub},         {"headline", headline}, {"story", story},
                {"page", page},       {"total", pages()}};
-        auto row = [&](const Swatch& item, const string& title = "") {
-            const char* shape = item.symbol == Symbol::Line    ? "line"
-                                : item.symbol == Symbol::Point ? "point"
-                                                               : "area";
-            auto label = item.example ? "Includes " + item.label : item.label;
-            if (!title.empty() && title != label)
-                label = title + " · " + label;
-            hud["legend"].push_back({{"color", item.color}, {"symbol", shape}, {"label", label}});
-        };
         if (legendTab())
             hud["legendTab"] = true;
         if (tab == LegendView) {
             hud["tab"] = Details;
-            bool showNote = mode != Mode::Field;
-            size_t first = page * legendRows;
-            for (size_t i = first; i < std::min(first + legendRows, symbolCount()); ++i) {
-                if (i < visibleSymbols.size()) {
-                    auto [layer, index] = visibleSymbols[i];
-                    const auto& l = layers[layer];
-                    row(l.legend[index], l.title);
-                    // These records carry study-specific intervals, grades or runoff thresholds.
-                    if (showNote && !l.note.empty() && (l.id == "contours" || l.id == "graded" || l.id == "flow")) {
-                        hud["sub"] = l.title + " · " + l.note;
-                        showNote = false;
-                    }
-                } else
-                    row(contextSymbols[i - visibleSymbols.size()]);
-            }
+            hud["pinned"] = panels.layout.pinned;
+            writeLegend(hud, page);
         } else if (tab == Details && !readings.empty())
             for (const auto& item : readings[page].legend)
-                row(item);
+                swatch(hud, item);
+    }
+    static void swatch(Json& target, const Swatch& item, const string& title = "") {
+        const char* shape = item.symbol == Symbol::Line    ? "line"
+                            : item.symbol == Symbol::Point ? "point"
+                                                           : "area";
+        auto label = item.example ? "Includes " + item.label : item.label;
+        if (!title.empty() && title != label)
+            label = title + " · " + label;
+        target["legend"].push_back({{"color", item.color}, {"symbol", shape}, {"label", label}});
+    }
+    void writeLegend(Json& target, int keyPage) const {
+        bool showNote = mode != Mode::Field;
+        size_t first = keyPage * legendRows;
+        for (size_t i = first; i < std::min(first + legendRows, symbolCount()); ++i) {
+            if (i < visibleSymbols.size()) {
+                auto [layer, index] = visibleSymbols[i];
+                const auto& l = layers[layer];
+                swatch(target, l.legend[index], l.title);
+                // These records carry study-specific intervals, grades or runoff thresholds.
+                if (showNote && !l.note.empty() && (l.id == "contours" || l.id == "graded" || l.id == "flow")) {
+                    target["sub"] = l.title + " · " + l.note;
+                    showNote = false;
+                }
+            } else
+                swatch(target, contextSymbols[i - visibleSymbols.size()]);
+        }
+    }
+    // A pinned key uses the same rows as the menu. Rebuild its index only
+    // on content changes, never for a pointer move or a two-hand turn.
+    void pinnedKey() {
+        if (!showLegend()) {
+            legendDirty = true;
+            legendHud.clear();
+            return;
+        }
+        if (legendDirty) {
+            indexVisible();
+            pinnedPage = std::clamp(pinnedPage, 0, keyPages() - 1);
+            legendDirty = false;
+            legendHud.clear();
+        }
+        if (legendHud.value("page", -1) != pinnedPage) {
+            legendHud = {{"page", pinnedPage}, {"total", keyPages()}, {"floating", true}};
+            writeLegend(legendHud, pinnedPage);
+        }
+        if (legendHud.value("hover", -2) != legendHover)
+            legendHud["hover"] = legendHover;
     }
     void hint(bool inBothHands) {
         string info = modeName() + "   ·   " + title, help = "A   Menu      B   Cancel      Y   Recenter";
@@ -1117,6 +1320,8 @@ class World {
         }
         if (noticeDuration > 0)
             info = notice;
+        else if (aimed && aimed->feature.kind != MapFeature::Ground && mode != Mode::Field)
+            info = featureName(aimed->feature);
         if (tool == Tool::Look && !aligning() && mode != Mode::Field)
             help = useHands ? "Middle pinch for menu · Hold for head aim"
                             : "A menu · B back · Y fit · Select for details";
@@ -1124,10 +1329,12 @@ class World {
             if (zooming()) {
                 info = "Zoom   " +
                        to_string(int(std::round(100 * placement.scale * terrain.span / 1.35f))) + "%";
-                help = "Spread to enlarge · Release both to finish";
+                help = "Spread to zoom · Twist to turn";
             } else if (inBothHands && noticeDuration <= 0)
-                help = "Pinch both index fingers · Spread to zoom";
+                help = "Pinch both · Spread or turn";
         }
+        if (aimed && !zooming() && mode != Mode::Field && noticeDuration <= 0)
+            help = useHands ? "Pinch index for details · Middle for menu" : "Trigger for details · A for menu";
         const string switchLabel = table() && hasMR && ready() ? (mode == Mode::Table ? "VR" : "AR") : "";
         if (hud.value("hint", "") != info || hud.value("help", "") != help ||
             hud.value("dock", -1) != dockHover || hud.value("switch", "") != switchLabel)
@@ -1154,8 +1361,9 @@ class World {
     vector<Layer> layers;
     vector<Person> people;
     Placement placement;
-    Lines dynamic;
-    Json hud = Json::object();
+    // Map strokes sit behind the panels. Only targeting feedback goes above.
+    Lines dynamic, pointers;
+    Json hud = Json::object(), legendHud = Json::object();
     const PanelLayout& layout() const { return panels.layout; }
     void restoreLayout(PanelLayout saved) { panels.layout = saved; }
     vector<Json> outbox;
@@ -1220,7 +1428,8 @@ class World {
                 auto ink = color != item.end() && color->is_string() ? argb(*color) : layer.color;
                 auto label = item.value("label", "");
                 legend.add(ink, symbol, symbolLabel(layer.id, symbol, ink, label.empty() ? layer.title : label));
-                return std::pair{ink, label.empty() ? layer.title : layer.title + " · " + label};
+                const bool same = label.empty() || label == layer.title;
+                return std::pair{ink, same ? layer.title : layer.title + " · " + label};
             };
             for (const auto& path : source.at("paths")) {
                 const auto& pts = path.at("points");
@@ -1238,6 +1447,10 @@ class World {
             layers.push_back(std::move(layer));
         }
         indexStudy();
+        indexFeatures(j.at("cols"), j.at("rows"));
+        aimed.reset();
+        selection.reset();
+        inspectOnRelease.reset();
         flagA.reset();
         flagB.reset();
         if (fieldEligible && j.contains("flags")) {
@@ -1246,24 +1459,33 @@ class World {
         }
         people.clear();
         pins.clear();
+        indexAnnotations();
         page = 0;
         vectorsDirty = true;
         reset();
     }
     void snapshot(Json next) {
+        legendDirty = true;
         version = next.at("version");
         state = std::move(next);
         projects = state.value("projects", Json::array());
         page = std::min(page, pages() - 1);
         people.clear();
-        pins.clear();
         if (!ready()) {
+            pins.clear();
+            indexAnnotations();
+            if (selection) {
+                selection.reset();
+                replaceInspection({inspectionPrompt()});
+            }
+            aimed.reset();
+            inspectOnRelease.reset();
             if (tab == LegendView)
                 section(Layers);
             reset();
             return;
         }
-        pins = state.at("pins");
+        refreshAnnotations(state.at("pins"));
         auto mark = removable();
         if (!mark || mark->value("id", "") != pendingDelete)
             pendingDelete.clear();
@@ -1284,7 +1506,10 @@ class World {
         if (notice.rfind("Saving", 0) == 0)
             notify(state.value("status", ""));
     }
-    Quad display() const { return panels.surface(menuOpen); }
+    bool showLegend() const { return panels.layout.pinned && !menuOpen && showVectors(); }
+    SurfaceKind mainSurface() const { return menuOpen ? SurfaceKind::Menu : SurfaceKind::Strip; }
+    Quad display() const { return panels.surface(mainSurface()); }
+    Quad legendDisplay() const { return panels.surface(SurfaceKind::Legend); }
     vector<Label> labels() const {
         vector<Label> list;
         if (!showVectors() || menuOpen)
@@ -1324,8 +1549,11 @@ class World {
         if (panels.outOfReach(head, forward))
             centerPanels();
         dynamic.clear();
+        pointers.clear();
+        beginInspectionFrame();
         noticeDuration -= dt;
         if (in.back) {
+            legendDirty = true;
             if (panels.adjusting())
                 panels.cancel();
             else if (menuOpen && tab == LegendView)
@@ -1355,14 +1583,18 @@ class World {
             }
         }
         const int captured = panels.source();
+        const bool legendDrag = panels.movingLegend();
         if (captured >= 0)
             panels.update(in, menuOpen, headAim);
         else if (in.finish && tool == Tool::Path && draft.size() > 1)
             save();
-        const Quad surface = display();
+        const Quad main = display();
+        const auto floating = showLegend() ? optional<Quad>{legendDisplay()} : std::nullopt;
+        const bool legendPaged = floating && keyPages() > 1;
         const int source = captured >= 0 ? captured
-                                         : in.pointingAt(surface, menuOpen, activePointer,
-                                                         [&](int key) { return enabled(key); });
+                                         : in.pointingAt(main, menuOpen, activePointer,
+                                                         [&](int key) { return enabled(key); },
+                                                         floating ? &*floating : nullptr, legendPaged);
         const bool looking = menuOpen && headAim;
         const bool hand = source >= LeftHand;
         const bool sameHand = hand && source == activePointer && !looking;
@@ -1376,21 +1608,29 @@ class World {
             pointer = Ray{head, in.forward.unit()};
         bool click = captured < 0 && source >= 0 && in.pointers[source].click && !in.menu && !in.headAim &&
                      !in.back && !in.reset;
-        auto uv = pointer ? surface.target(*pointer) : optional<V>{};
-        const int key = controlAt(uv, click && sameHand);
-        hover = dockHover = -1;
+        // The strip is painted on top if the user overlaps the two panels.
+        // A held handle keeps its own plane even when it crosses that strip.
+        auto uv = pointer ? main.target(*pointer) : optional<V>{};
+        const auto onKey = pointer && floating && (!uv || legendDrag)
+                               ? floating->target(*pointer) : optional<V>{};
+        const bool atLegend = floating && (captured >= 0 ? legendDrag : onKey.has_value());
+        const Quad& surface = atLegend ? *floating : main;
+        if (atLegend)
+            uv = onKey;
+        const int key = atLegend ? (uv ? legendAt(*uv) : -1) : controlAt(uv, click && sameHand);
+        hover = dockHover = legendHover = -1;
+        const bool bothHeld = in.pointers[LeftHand].held && in.pointers[RightHand].held;
+        if (hand && table() && !menuOpen && tool == Tool::Look &&
+            (bothHeld || (handZoom.untilRelease() && in.pointers[source].held)))
+            click = false;
         const bool handlePress = click && (key == MovePanel || key == SizePanel);
         const bool adjusting = captured >= 0 || handlePress;
         const bool allowZoom = table() && ready() && !menuOpen && tool == Tool::Look && !in.menu &&
                                !in.headAim && !in.back && !in.reset && !in.pointers[LeftTouch].click &&
                                !in.pointers[RightTouch].click && !adjusting;
-        bool spreading = handZoom.update(in, allowZoom, dt, terrain.span, placement.scale);
-        if (!allowZoom || spreading || !in.pointers[inspectionHand].ray)
+        bool spreading = handZoom.update(in, allowZoom, dt, terrain.span, placement.scale, placement.yaw);
+        if (!allowZoom || handZoom.untilRelease() || !in.pointers[inspectionHand].ray)
             inspectOnRelease.reset();
-        else if (inspectOnRelease && !in.pointers[inspectionHand].grip) {
-            choose(*inspectOnRelease);
-            inspectOnRelease.reset();
-        }
         if (table() && !menuOpen && !spreading && !adjusting) {
             auto axis = [](float s) { return std::abs(s) < .16f ? 0.f : s; };
             placement.yaw += axis(in.turn) * dt;
@@ -1408,32 +1648,47 @@ class World {
             Ray ray = *pointer;
             click = click && !(allowZoom && hand && handZoom.untilRelease());
             if (handlePress) {
-                panels.begin(source, key, menuOpen, ray.at(uv->z));
+                panels.begin(source, key, atLegend ? SurfaceKind::Legend : mainSurface(), ray.at(uv->z));
                 handControlPressed = hand;
-                handZoom.stop();
                 click = false;
             }
             const bool ui = menuOpen || uv || captured >= 0;
             V end = ray.at(1.85f);
             bool hit = false;
             if (panels.adjusting()) {
-                (menuOpen ? hover : dockHover) = panels.handle();
+                (atLegend ? legendHover : menuOpen ? hover : dockHover) = panels.handle();
                 if (auto plane = surface.project(ray))
                     end = ray.at(plane->z);
                 hit = true;
+            } else if (uv && atLegend) {
+                end = ray.at(uv->z);
+                hit = legendEnabled(key, legendPaged);
+                legendHover = hit ? key : -1;
+                if (click && hit) {
+                    handControlPressed = hand;
+                    if (hand)
+                        handZoom.stop();
+                    if (key == ToggleLegend)
+                        panels.layout.pinned = false;
+                    else
+                        pinnedPage = (pinnedPage + (key == 26 ? -1 : 1) + keyPages()) % keyPages();
+                }
             } else if (uv && !menuOpen) {
                 dockHover = enabled(key) ? key : -1;
                 hit = dockHover >= 0;
                 end = ray.at(uv->z);
                 if (click && hit) {
                     handControlPressed = hand;
-                    handZoom.stop();
+                    if (hand)
+                        handZoom.stop();
                     if (dockHover == 0) {
                         panel();
                         if (tool == Tool::Path)
                             section(Edit);
                     } else if (dockHover == 1)
                         recenter();
+                    else if (dockHover == ToggleLegend)
+                        panels.layout.pinned = !panels.layout.pinned;
                     else
                         switchTable(!passthrough());
                 }
@@ -1462,7 +1717,9 @@ class World {
                 if (auto p = terrain.intersect(placement.local(ray))) {
                     end = placement.world(*p);
                     hit = true;
-                    if (click && allowZoom && hand && in.pointers[source].grip) {
+                    if (!adjusting && !spreading && !handZoom.untilRelease())
+                        aimInspection(*p);
+                    if (click && allowZoom && hand && in.pointers[source].held) {
                         // Either hand can start a spread. An ordinary pinch still
                         // inspects the original point when the finger opens.
                         inspectOnRelease = *p;
@@ -1474,13 +1731,13 @@ class World {
                 }
             }
             if (!looking)
-                dynamic.push_back({ray.start, end, hit ? aqua : white, 2.4f});
+                pointers.push_back({ray.start, end, hit ? aqua : white, 2.4f});
             if (ui)
-                cursor(dynamic, end, surface.right.unit(), surface.top.unit(),
+                cursor(pointers, end, surface.right.unit(), surface.top.unit(),
                        (end - head).length() * .009f, hit ? aqua : white);
             else {
                 V right = cross(forward, up) * (.005f * (end - ray.start).length());
-                dynamic.push_back({end - right, end + right, hit ? gold : white, 7});
+                pointers.push_back({end - right, end + right, hit ? gold : white, 7});
             }
         }
         if (!looking && hand) {
@@ -1490,8 +1747,10 @@ class World {
             if (other.ray) {
                 Ray ray = *other.ray;
                 V end = ray.at(1.85f);
-                if (auto uv = surface.target(ray))
+                if (auto uv = main.target(ray))
                     end = ray.at(uv->z);
+                else if (auto legendHit = floating ? floating->target(ray) : optional<V>{})
+                    end = ray.at(legendHit->z);
                 else if (menuOpen) {
                     if (auto plane = surface.project(ray))
                         end = ray.at(std::min(plane->z, 4.f));
@@ -1503,15 +1762,20 @@ class World {
                         end = placement.world(*p);
                 }
                 V color = other.grip ? gold : V{.58f, .81f, 1};
-                dynamic.push_back({ray.start, end, color, 2});
-                cursor(dynamic, end, cross(forward, up), up, (end - head).length() * .008f, color);
+                pointers.push_back({ray.start, end, color, 2});
+                cursor(pointers, end, cross(forward, up), up, (end - head).length() * .008f, color);
             }
+        }
+        if (inspectOnRelease && !in.pointers[inspectionHand].held) {
+            const V selected = *inspectOnRelease;
+            inspectOnRelease.reset();
+            choose(selected);
         }
         if (spreading) {
             V a = *in.pointers[LeftHand].grip, b = *in.pointers[RightHand].grip;
-            dynamic.push_back({a, b, gold, 3});
+            pointers.push_back({a, b, gold, 3});
             for (V point : {a, b})
-                cursor(dynamic, point, cross(forward, up), up, .012f, gold);
+                cursor(pointers, point, cross(forward, up), up, .012f, gold);
             dockHover = -1;
             noticeDuration = 0;
         }
@@ -1529,15 +1793,7 @@ class World {
                 if (layer.visible && tool != Tool::ConfirmFlags)
                     for (const auto& marker : layer.markers)
                         flag(dynamic, placement.world(marker.point), rgb(marker.color), size);
-            for (auto& pin : pins) {
-                V color = rgb(argb(pin.value("color", "")));
-                auto& pts = pin.at("points");
-                if (!pts.empty())
-                    flag(dynamic, placement.world(fromWire(pts[0])), color, size);
-                for (size_t j = 1; j < pts.size(); j++)
-                    dynamic.push_back({placement.world(fromWire(pts[j - 1])),
-                                       placement.world(fromWire(pts[j])), color, 4});
-            }
+            drawAnnotations(size);
             for (size_t n = 0; n < draft.size(); n++) {
                 V p = placement.world(draft[n]);
                 flag(dynamic, p, gold, size);
@@ -1548,12 +1804,14 @@ class World {
                 if (peer.point)
                     flag(dynamic, placement.world(*peer.point), rgb(peer.color), table() ? .14f : 1.55f);
         }
+        drawInspection();
         if (menuOpen)
             menu();
         else {
             headAim = false;
             hint(in.pointers[LeftHand].ray && in.pointers[RightHand].ray);
         }
+        pinnedKey();
         if (!asking()) {
             speechPending = false;
             startVoice = false;

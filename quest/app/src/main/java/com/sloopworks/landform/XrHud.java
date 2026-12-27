@@ -18,10 +18,10 @@ final class XrHud {
     private static final Typeface BOLD = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private final TextPaint brush = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
     private final Canvas pen = new Canvas();
-    private Bitmap large, small;
+    private Bitmap large, small, floating;
     private int hover;
     private float aspect;
-    private static final int MOVE = 31, SIZE = 32, RESET_LAYOUT = 33;
+    private static final int MOVE = 31, SIZE = 32, RESET_LAYOUT = 33, TOGGLE_LEGEND = 34;
 
     // Counteract non-uniform quad scaling. Fit glyphs on the shorter axis so
     // even a narrow, tall panel keeps the same logical line and button bounds.
@@ -82,10 +82,10 @@ final class XrHud {
 
     // The key uses the same four rows as a source paragraph. Keep symbols
     // separate from actions and give dark colors a rim against the panel.
-    private void drawLegend(JSONArray rows) throws JSONException {
+    private void drawLegend(JSONArray rows, int firstY, int step, int labelWidth) throws JSONException {
         for (int i = 0; i < Math.min(4, rows.length()); i++) {
             JSONObject row = rows.getJSONObject(i);
-            int y = 320 + 36 * i;
+            int y = firstY + step * i;
             String symbol = row.getString("symbol");
             boolean point = symbol.equals("point");
             int width = point ? 24 : 42, height = symbol.equals("line") ? 9 : 24;
@@ -93,8 +93,30 @@ final class XrHud {
             float x = 60 - width / 2f, top = y - height / 2f;
             fill(x - 2, top - 2, width + 4, height + 4, radius + 2, MUTED);
             fill(x, top, width, height, radius, row.getInt("color"));
-            text(row.getString("label"), 100, y + 10, 1010, 31, FG, false);
+            text(row.getString("label"), 100, y + 10, labelWidth, 31, FG, false);
         }
+    }
+
+    private Bitmap floatingLegend(JSONObject data, int width, int height) throws JSONException {
+        if (floating == null) floating = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        floating.eraseColor(Color.TRANSPARENT);
+        pen.setBitmap(floating);
+        hover = data.optInt("hover", -1);
+        int count = data.getInt("total"), page = data.getInt("page") + 1;
+        fill(0, 0, width, height, 30, INK);
+        button(MOVE, "Move", false, true, 0);
+        button(26, "‹", false, count > 1, 0);
+        button(27, "›", false, count > 1, 0);
+        button(TOGGLE_LEGEND, "Hide legend", false, true, 0);
+        button(SIZE, "Size", false, true, 0);
+        text("Legend   " + page + " / " + count, 35, 145, 365, 34, GOLD, true);
+        if (hover == MOVE || hover == SIZE)
+            text("Hold and drag", 480, 145, 292, 30, ACQUA, false);
+        JSONArray rows = data.optJSONArray("legend");
+        if (rows == null)
+            text("No visible symbols. Open Layers.", 35, 214, width - 70, 31, FG, false);
+        else drawLegend(rows, 190, 54, width - 126);
+        return floating;
     }
 
     private void paragraph(String value) {
@@ -115,7 +137,7 @@ final class XrHud {
 
     private String layoutHint() {
         if (hover == SIZE) return "Hold · Right wider, down taller";
-        if (hover == RESET_LAYOUT) return "Restore strip and panel";
+        if (hover == RESET_LAYOUT) return "Restore panel positions and sizes";
         return "Hold and drag · Release to save";
     }
 
@@ -135,6 +157,7 @@ final class XrHud {
             }
             layout = data.getJSONObject("layout");
             int pixelsWide = data.getInt("width"), pixelsHigh = data.getInt("height");
+            if (data.has("floating")) return floatingLegend(data, pixelsWide, pixelsHigh);
             if (data.has("hint")) {
                 if (small == null) small = Bitmap.createBitmap(pixelsWide, pixelsHigh, Bitmap.Config.ARGB_8888);
                 small.eraseColor(Color.TRANSPARENT);
@@ -146,6 +169,7 @@ final class XrHud {
                 button(1, "Home", false, true, 0);
                 String mode = data.optString("switch");
                 if (!mode.isEmpty()) button(2, mode, false, true, 0);
+                button(TOGGLE_LEGEND, "Legend", data.optBoolean("pinned"), !aligning, 0);
                 button(MOVE, "Move", false, true, 0);
                 button(SIZE, "Size", false, true, 0);
                 int width = mode.isEmpty() ? 844 : 718;
@@ -174,7 +198,7 @@ final class XrHud {
                 text(data.optString("headline"), 37, 281, 1072, 41, GOLD, true);
                 JSONArray legend = data.optJSONArray("legend");
                 if (legend == null) paragraph(data.optString("story"));
-                else drawLegend(legend);
+                else drawLegend(legend, 320, 36, 1010);
             }
             JSONArray cells = data.getJSONArray("cells");
             for (int i=0; i<cells.length(); i++) {
@@ -196,7 +220,10 @@ final class XrHud {
                 button(27, "›", false, true, 0);
             }
             button(MOVE, "Move", false, true, 0);
-            text(layoutHint(), 224, 750, 456, 28, MUTED, false);
+            if (data.has("pinned"))
+                button(TOGGLE_LEGEND, data.getBoolean("pinned") ? "Unpin legend" : "Pin legend",
+                        data.getBoolean("pinned"), true, 0);
+            else text(layoutHint(), 224, 750, 456, 28, MUTED, false);
             button(RESET_LAYOUT, "Reset layout", false, true, 0);
             button(SIZE, "Size", false, true, 0);
             return large;

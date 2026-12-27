@@ -27,24 +27,24 @@ inline constexpr Card guideCards[] = {
      "B or a ring pinch goes back. Home fits the table.",
      "Move the table", View, 1},
     {"Arrange your panels",
-     "Hold Move or Size on the strip or menu. Point to adjust and release to save here. Drag right for "
-     "width and down for height. Reset layout restores both.",
+     "Hold Move or Size on a panel. Drag right for width and down for height. Release to save on this "
+     "headset. Reset layout restores all panel positions and sizes.",
      "Open view", View},
-    {"Zoom with both hands",
-     "Close this panel. Pinch each index finger to its thumb. Spread your hands to enlarge the table or "
-     "bring them together to shrink it. Release both.",
+    {"Turn and zoom",
+     "Close the menu. Pinch both index fingers to your thumbs. Turn your hands around the table center. "
+     "Spread to enlarge or bring them together to shrink. Release both.",
      "Zoom controls", View, 1},
     {"A room or a horizon",
      "Switch AR and VR without moving the table. Try a black studio or a forest skyline. The scenery is "
      "decorative and stays outside your survey.",
      "Choose a setting", View, 3},
     {"Read the landscape",
-     "In Layers, open Legend to read all visible colors. Use the arrows for more. On a topic page, "
-     "aim at an overlay for its source or open Details.",
+     "Choose Legend on the strip to keep the key above the map. Use the arrows to page through visible "
+     "symbols. Hold Move to place it beside the study.",
      "Explore layers", Layers},
     {"Inspect a point",
-     "Select terrain to read its elevation. Open Details for the closest visible feature, a source summary "
-     "and the limits of each layer.",
+     "Point at a line, flag or ground. When it lights up, pinch once or press a trigger to open Details. "
+     "Use the arrows to read notes and sources.",
      "See study details", Details},
     {"Ask about the property",
      "Try Show soil levels, Show groundwater or Summarize geodata sources. Use the buttons or tap Listen "

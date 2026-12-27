@@ -24,6 +24,8 @@ Read the [platform plan](docs/platform-plan.md) for code sharing, [service and p
 
 [Try Field AR](https://landform-planner-explorer.patjackson52.workers.dev/#ar) or open **AR** beside Map and 3D on your own study. Preview the terrain and passes without a camera, align the rear camera to two known flags, or try a tabletop or full-scale model on a compatible WebXR device. See [the field guide](docs/field-ar.md) for placement, layers, privacy and accuracy limits.
 
+On [Quest](docs/quest.md) and [Spatial AR](docs/field-ar-xr.md) tabletops, hold two pinches and turn or spread your hands to rotate and zoom together. Aim at a highlighted line or pin and select it for details. Choose **Pin legend** to keep a movable key beside the study. The device remembers your [panel layout](docs/decisions/002-immersive-panel-layouts.md).
+
 ## Property atlas
 
 [Open the property atlas](https://landform-planner-explorer.patjackson52.workers.dev/#atlas) to compare mapped ponds and channels with modeled runoff, swipe between field years, send an estimated storm to the soil model, explore regional wildlife reports, propose tree corridors or inspect satellite change. Use **Property atlas** in the plan or landscape panel for your own outline.

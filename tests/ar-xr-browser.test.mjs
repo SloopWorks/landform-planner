@@ -31,7 +31,7 @@ test(
     await page.route("https://field.test/", (route) =>
       route.fulfill({
         contentType: "text/html",
-        body: "<main id='far-immersive'><div class='far-xr-panel'><span>Info</span><button>Reset</button><div id='far-xr-tools' hidden></div></div></main>",
+        body: "<main id='far-immersive'><div class='far-xr-panel'><span>Info</span><button>Reset</button><div id='far-xr-tools' hidden></div></div><section class='far-xr-panel' hidden><div id='far-xr-legend'></div></section></main>",
       }),
     );
     await page.goto("https://field.test/");
@@ -50,11 +50,12 @@ test(
       function count() {
         const pixels = new Uint8Array(640 * 320 * 4);
         gl.readPixels(0, 0, 640, 320, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-        const stats = { left: 0, right: 0, labels: 0, alpha: 0, mesh: 0, fieldTint: 0 };
+        const stats = { left: 0, right: 0, labels: 0, alpha: 0, mesh: 0, fieldTint: 0, gold: 0 };
         for (let i = 0; i < pixels.length; i += 4) {
           const [r, g, b, a] = pixels.subarray(i, i + 4);
           if (r > 205 && g < 50 && b > 75) stats[(i / 4) % 640 >= 320 ? "right" : "left"]++;
           if (a && i > 640 * 4 * 179) stats.labels++;
+          if (r > 210 && g > 160 && b < 90 && i < 640 * 4 * 179) stats.gold++;
           if (a) stats.alpha++;
           if (g > 130 && r < 40 && b < 50) stats.mesh++;
           if (g > 75 && r < 15 && b < 15 && a <= 115) stats.fieldTint++;
@@ -267,6 +268,7 @@ test(
       const press = (id) => tools.querySelector('[data-command="' + id + '"]').click();
       press("menu");
       const noFieldBlackout = !tools.querySelector('[data-command="Black"]');
+      const noFieldTransform = !tools.querySelector('[data-command="turn"]');
       press("legend");
       const firstKey = tools.innerText;
       press("next-key");
@@ -277,10 +279,24 @@ test(
       press("legend");
       press("next-key");
       const hiddenKey = tools.innerText;
-      press("layers");
+      const pin = root.querySelector("#far-xr-legend");
+      press("pin");
+      const pinBefore = pin.innerText;
+      press("menu");
       frame();
       const off = count();
       press("layer-keylines");
+      press("menu");
+      const pinAfter = pin.innerText;
+      press("menu");
+      press("layer-keylines");
+      press("layer-contours");
+      press("menu");
+      const pinClamped = pin.innerText;
+      pin.querySelector('[data-command="pin"]').click();
+      press("menu");
+      press("layer-keylines");
+      press("layer-contours");
       frame(0, false);
       const lost = count();
       frame();
@@ -333,8 +349,7 @@ test(
       // Headset without DOM controls. Select opens a menu in front of the viewer.
       // Look toward Black then back to the first layer and the Back button.
       function menuAction(v) {
-        session.dispatchEvent(new Event("select"));
-        frame(0, true, true, Math.atan(((v - 0.5) * 0.72) / 1.4) - Math.atan(0.5));
+        pick(0, (0.5 - v) * 0.72);
       }
       menuAction(0.5);
       menuAction(0.305);
@@ -410,7 +425,123 @@ test(
       session.dispatchEvent(new Event("squeeze"));
       frame(0, true, true);
       const resetLow = count();
+      // Turn and zoom together using two tracked sources. Releasing either
+      // must not open the menu, click through or lose the adjusted view.
+      const l = { gripSpace: { matrix: matrix(-0.1, 1, 0) } };
+      const r = { gripSpace: { matrix: matrix(0.1, 1, 0) } };
+      const hand = (inputSource, type) =>
+        session.dispatchEvent(Object.assign(new Event(type), { inputSource }));
+      hand(l, "selectstart");
+      hand(r, "selectstart");
+      look(0, -0.9);
+      r.gripSpace.matrix = matrix(-0.1, 1, 0.4);
+      look(0, -0.9);
+      for (const source of [r, l]) {
+        hand(source, "select");
+        hand(source, "selectend");
+      }
+      look(0, 0);
+      const rotated = messages.at(-1);
+      // One hand starts on the model, the other over Move. A release over
+      // Reset layout must not move a panel, reset it, or activate controls.
+      look(0, -0.9);
+      hand(l, "selectstart");
+      look(-0.33, 0.25);
+      hand(r, "selectstart");
+      look(0, 0.25);
+      for (const source of [r, l]) {
+        hand(source, "select");
+        hand(source, "selectend");
+      }
+      look(0, 0);
+      const noGrab = !localStorage.getItem(key);
+      pick(0, 0); // open menu
+      pick(-0.28, -0.315); // Turn & zoom
+      pick(0, 0.042); // left
+      look(0, 0);
+      const turned = messages.at(-1);
+      pick(0.28, -0.315); // Reset view
+      pick(-0.28, -0.315); // Layers
+      pick(0, 0.042); // Restore Keylines
+      pick(-0.37, 0.23); // back to model
+      look(0, -1.05);
+      const highlighted = count();
+      const preview = messages.at(-1);
+      // The next rendered pose has already moved off the feature.
+      // Select must use the highlight the wearer actually saw.
+      send("selectstart");
+      send("select");
+      send("selectend");
+      look(0, 0);
+      const locked = messages.at(-1);
+      pick(-0.37, 0.23); // close details
+      pick(0, 0);
+      pick(0.28, -0.315); // Legend
+      pick(-0.14, -0.315); // Pin legend
+      drag(0.51, 0.42, -0.43, 0);
+      drag(0.47, 0.42, 0.07, 0.1);
+      const pinned = JSON.parse(localStorage.getItem(key))?.legend;
       restart.stop();
+      setup(true);
+      const reopened = await FieldXR.startXR(lowConfig);
+      frame(0, true, true);
+      look(0, 0);
+      const visibleKey = count();
+      pick(0.2, -0.075); // Unpin at the saved position
+      look(0, 0);
+      const hiddenLegend = count();
+      reopened.stop();
+      // Two fingers can finish just before a browser maps the last contact
+      // to a single select. It must not open the feature under the reticle.
+      setup(false);
+      const touch = await FieldXR.startXR(lowConfig);
+      look(0, -1.05);
+      const pointer = (type, pointerId, x) =>
+        root.dispatchEvent(
+          new PointerEvent(type, {
+            pointerType: "touch",
+            pointerId,
+            clientX: x,
+            clientY: 220,
+          }),
+        );
+      pointer("pointerdown", 1, 100);
+      pointer("pointerdown", 2, 200);
+      pointer("pointermove", 2, 300);
+      pointer("pointerup", 1, 100);
+      pointer("pointerup", 2, 300);
+      send("select");
+      look(0, -1.05);
+      const noTap = !tools.querySelector(".far-key-row") && messages.at(-1).includes("K1");
+      touch.stop();
+      // A single contact that straddles a tracking gap must not select the
+      // feature under the recovered pose, even with a late screen select.
+      setup(false);
+      const interruptedTouch = await FieldXR.startXR(lowConfig);
+      look(0, -1.05);
+      pointer("pointerdown", 3, 100);
+      frame(0, false);
+      look(0, -1.05);
+      send("select");
+      look(0, -1.05);
+      pointer("pointerup", 3, 100);
+      send("select");
+      look(0, -1.05);
+      const noStaleTap = !tools.querySelector(".far-key-row") && messages.at(-1).includes("K1");
+      interruptedTouch.stop();
+      const interaction = {
+        rotated,
+        turned,
+        highlighted,
+        preview,
+        locked,
+        pinned,
+        visibleKey,
+        hiddenLegend,
+        noGrab,
+        noTap,
+        noStaleTap,
+      };
       const panels = {
         initial,
         lowOptions,
@@ -500,6 +631,10 @@ test(
         blockedByStatus,
         resetBeforePlacement,
         noFieldBlackout,
+        noFieldTransform,
+        pinBefore,
+        pinAfter,
+        pinClamped,
         firstKey,
         secondKey,
         lines,
@@ -514,6 +649,7 @@ test(
         resumed,
         missing,
         panels,
+        interaction,
         options,
         pending: !!frameCallback,
       };
@@ -530,7 +666,7 @@ test(
       spaces: 1,
       stoppedDuringSetup: true,
     });
-    assert.deepEqual(output.closes, [4, 3, 1, 6]);
+    assert.deepEqual(output.closes, [7, 3, 1, 9]);
     assert.ok(output.options.includes("plane-detection"));
     assert.match(output.firstKey, /Soil groups/);
     assert.match(output.secondKey, /Keylines/);
@@ -551,10 +687,15 @@ test(
     assert.ok(output.tabletop.left > 30 && output.tabletop.labels > 50);
     assert.ok(output.tabletop.mesh > 100);
     assert.equal(output.noFieldBlackout, true);
+    assert.equal(output.noFieldTransform, true);
+    assert.doesNotMatch(output.pinBefore, /Keylines/);
+    assert.match(output.pinAfter, /Keylines/);
+    assert.match(output.pinClamped, /Soil groups/);
+    assert.doesNotMatch(output.pinClamped, /Keylines|Contours|More/);
     assert.equal(output.off.left, 0);
     assert.equal(output.black.alpha, 640 * 320);
     const { initial, lowOptions, dark, saved, savedOnLoss, resetLayout, resetDark, resetLow } = output.panels;
-    assert.deepEqual(lowOptions, ["dom-overlay"]);
+    assert.deepEqual(lowOptions, ["hand-tracking", "dom-overlay"]);
     assert.ok(initial.left > 100 && initial.right > 100 && initial.labels > 50);
     assert.equal(dark.alpha, 640 * 320);
     const rounded = (rect) => Object.fromEntries(Object.entries(rect).map(([k, v]) => [k, +v.toFixed(3)]));
@@ -564,7 +705,17 @@ test(
     assert.equal(resetLayout, true);
     assert.equal(resetDark.alpha, 640 * 320);
     assert.ok(resetLow.alpha < resetDark.alpha && resetLow.mesh > 100);
-    assert.deepEqual(output.enabled, [false, true, false, false]);
+    const { rotated, turned, highlighted, preview, locked, pinned, visibleKey, hiddenLegend } =
+      output.interaction;
+    assert.ok(output.interaction.noGrab && output.interaction.noTap && output.interaction.noStaleTap);
+    assert.match(rotated, /200% · 90°/);
+    assert.match(turned, /200% · 75°/);
+    assert.ok(highlighted.gold > 50 && highlighted.left && highlighted.right);
+    assert.match(preview, /Keylines.*K1.*Horizontal length 10 ft/);
+    assert.equal(locked, preview);
+    assert.deepEqual(rounded(pinned), { x: 0.47, y: 0.15, width: 0.81, height: 0.55 });
+    assert.ok(visibleKey.labels > hiddenLegend.labels + 200);
+    assert.deepEqual(output.enabled, [false, true, false, false, true]);
     assert.equal(output.recovered.left, output.tabletop.left);
     assert.equal(output.interrupted.alpha, 0);
     assert.equal(output.recovered.alpha, output.tabletop.alpha);

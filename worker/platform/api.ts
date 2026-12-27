@@ -1,7 +1,8 @@
+import { cleanupProviders, providerRoute } from "./federation.ts";
 import { authenticate, identity, oauth } from "./auth.ts";
 import { cleanupEmail, emailEnabled, emailRoute } from "./email.ts";
 import { projects } from "./projects.ts";
-import { Problem, check, reply, throttle } from "./http.ts";
+import { Problem, check, redirect, reply, throttle } from "./http.ts";
 import type { Bindings } from "./http.ts";
 
 export async function handlePlatform(
@@ -10,14 +11,16 @@ export async function handlePlatform(
   provider: typeof fetch = fetch,
   ctx?: { waitUntil(work: Promise<unknown>): void },
 ) {
+  const url = new URL(req.url),
+    path = url.pathname.slice("/api/v1/".length);
+  const route = req.method + " " + path;
   try {
-    const url = new URL(req.url),
-      path = url.pathname.slice("/api/v1/".length);
-    const route = req.method + " " + path;
     if (route === "GET login" || route === "GET callback") {
       await throttle(env.IDENTITY_RATE, "oauth:" + (req.headers.get("CF-Connecting-IP") || "local"));
       return await oauth(req, env, provider);
     }
+    const federated = await providerRoute(req, env, route, provider);
+    if (federated) return federated;
     const origin = req.headers.get("Origin"),
       bearer = req.headers.has("Authorization");
     check(!origin || origin === url.origin, 403, "Open the planner directly.");
@@ -43,6 +46,10 @@ export async function handlePlatform(
     check(session, 401, "Sign in to open a project.");
     return await projects(req, env.DB, session, path.split("/"));
   } catch (e) {
+    // Provider buttons navigate a separate tab. A stale configuration or
+    // expired session should lead back to the drawer with a retry option.
+    if (req.headers.get("Accept")?.includes("text/html") && /^(?:login|callback|link)(?:\/|$)/.test(path))
+      return redirect("/?signin=failed#workspace");
     if (e instanceof Problem) return reply({ message: e.message }, e.status);
     return reply({ message: "The project service is unavailable. Please try again." }, 503);
   }
@@ -57,4 +64,5 @@ export async function expireSessions(env: Bindings, now = Date.now()) {
     env.DB.prepare("DELETE FROM sessions WHERE expires<=?").bind(now),
   ]);
   await cleanupEmail(env, now);
+  await cleanupProviders(env, now);
 }

@@ -1,4 +1,5 @@
 import type { Profile, ProjectSummary, Room } from "../shared/project.ts";
+import { linkProviders, type LinkProvider } from "../shared/account.ts";
 import type { Me, Member, Project } from "./workspace-client.ts";
 import { escape as e } from "./markup.ts";
 
@@ -31,10 +32,11 @@ function avatar(name: string, color: string) {
 export const launch = (profile?: Profile | null) =>
   `${profile ? avatar(profile.name, profile.color) : icon("folder")}<span class="wp-caption">Projects</span>`;
 
-export function heading(title: string, back: string, profile?: Profile | null) {
+export function heading(title: string, back: string, screen: string, user: Profile | null) {
   return `${back ? `<button type="button" class="wp-icon" data-wp="${e(back)}" aria-label="Back">${icon("left")}</button>` : ""}
   <h2 tabindex="-1" id="wp-title">${e(title)}</h2>
-  ${profile ? `<button type="button" class="wp-link" data-wp="profile">${avatar(profile.name, profile.color)}Profile</button>` : ""}
+  ${screen === "home" && user ? `<button type="button" class="wp-link" data-wp="profile">${avatar(user.name, user.color)}Profile</button>` : ""}
+  ${screen === "profile" ? action("logout", "Sign out", "wp-link") : ""}
   <button type="button" class="wp-icon" data-wp="close" aria-label="Close panel">${icon("close")}</button>`;
 }
 
@@ -86,28 +88,68 @@ export function preview(canvas: HTMLCanvasElement | null) {
   }
 }
 
+export const providerNames = { google: "Google", apple: "Apple", github: "GitHub" } as const;
+const enabled = (me: Me, key: LinkProvider) => me[`${key}LoginEnabled`];
+
+// Serve official marks locally. Opening the drawer must never load an identity SDK or contact a provider.
+// developers.google.com/identity/branding-guidelines, appleid.cdn-apple.com/appleid/button/logo
+// (white, 44pt, scale 3), brand.github.com/foundations/logo (black Invertocat).
+function loginLink(key: keyof typeof providerNames) {
+  const path = key === "github" ? "login" : "login/" + key;
+  const asset = `assets/signin-${key}.${key === "github" ? "svg" : "png"}`;
+  return `<a class="wp-provider" data-login="${key}" href="/api/v1/${path}?returnTo=%2F%3Fsignin%3Ddone"
+      rel="noopener noreferrer" target="_blank" aria-describedby="wp-tab-hint">
+    <img alt="" src="${asset}">Sign in with ${providerNames[key]}</a>`;
+}
+
 export function signIn(me: Me, goal: string) {
   const demo = me.access === "demo";
+  const providers = linkProviders.filter((key) => enabled(me, key));
+  const links = providers.map(loginLink);
+  if (me.loginEnabled) links.push(loginLink("github"));
+  const title = goal === "pair" ? "Pair a headset" : goal === "open" ? "Shared property" : "";
   const detail =
     goal === "pair"
       ? "Sign in to connect a Quest headset."
       : goal === "open"
         ? "Sign in with the account that has access to this property."
         : demo
-          ? "An invitation lets you explore other properties, load live layers and save projects for your team."
-          : "Save this map, its layers and your notes. Invite people to mark up the terrain together on the web or Quest.";
-  return `<div class="wp-stack">
-    <h3>${goal === "pair" ? "Pair a headset" : goal === "open" ? "Shared property" : demo ? "Invited to the beta?" : "Keep your fieldwork together"}</h3>
+          ? "Use your invitation to map a property, load live layers and save private projects."
+          : "Sign in to save this map and share field notes with your team.";
+  const alternate = me.appleLoginEnabled ? "Using Hide My Email or another address?" : "Using another address?";
+  return `<div class="wp-stack wp-signin">
+    ${title ? `<h3>${title}</h3>` : ""}
     <p>${detail}</p>
-    ${demo ? '<p>No invitation yet? <a href="https://sloopworks.com/landform/#waitlist" target="_blank" rel="noopener noreferrer">Join the beta waitlist</a></p>' : ""}
+    ${links.length ? `<div class="wp-logins">${links.join("")}</div>
+    <span class="visually-hidden" id="wp-tab-hint">Opens in a new tab</span>` : ""}
+    ${me.emailLoginEnabled && links.length ? '<div class="wp-or">or</div>' : ""}
     ${me.emailLoginEnabled ? '<div data-email-login></div>' : ""}
-    ${
-      me.loginEnabled
-        ? `<a class="${me.emailLoginEnabled ? "wp-link" : "wp-primary"}" data-login href="/api/v1/login?returnTo=%2F%3Fsignin%3Ddone" rel="noopener noreferrer" target="_blank">Sign in with GitHub ${icon("right")}</a>
-    <p class="wp-hint">${icon("lock")}Projects stay private until you share them.</p><p class="wp-fine">GitHub supplies your account ID and username. Landform requests no repository access. <a target="_blank" rel="noopener noreferrer" href="https://github.com/SloopWorks/landform-planner/blob/main/docs/project-service.md">Data and privacy</a></p>`
-        : me.emailLoginEnabled ? "" : `<p>Account sign-in is unavailable on this site. You can still work with the map.</p>${action("refresh", "Check again")}`
-    }
+    ${!links.length && !me.emailLoginEnabled ? `<p>Account sign-in is unavailable on this site. You can still work with the map.</p>${action("refresh", "Check again")}` : ""}
+    ${providers.length ? `<p class="wp-fine">${alternate} Sign in with your invitation first, then add the new account in <b>Profile</b>.</p>` : ""}
+    ${demo ? '<p>No invitation yet? <a href="https://sloopworks.com/landform/#waitlist" target="_blank" rel="noopener noreferrer">Join the beta waitlist</a></p>' : ""}
+    <p class="wp-fine">${me.loginEnabled ? "GitHub shares your ID and username. Landform requests no repository access. " : ""}<a target="_blank" rel="noopener noreferrer" href="https://github.com/SloopWorks/landform-planner/blob/main/docs/project-service.md">Data and privacy</a></p>
     ${action("close", "Keep planning", "wp-link")}</div>`;
+}
+
+export function connections(me: Me) {
+  const rows = linkProviders.map((key) => {
+    const linked = me.linkedProviders?.includes(key);
+    const available = enabled(me, key);
+    if (!available && !linked) return "";
+    const name = providerNames[key];
+    const control = linked
+      ? `<button type="button" class="wp-link" data-wp="unlink" data-id="${key}" aria-label="Disconnect ${name}">Disconnect</button>`
+      : `<form data-link-provider="${key}" action="/api/v1/link/${key}" method="post" target="_blank" rel="noopener">
+          <button type="submit" aria-label="Connect ${name}" aria-describedby="wp-tab-hint">Connect</button>
+        </form>`;
+    return `<div class="wp-connection" data-provider="${key}"><span>${name}
+      ${linked ? `<small>${available ? "Connected" : "Connected · Sign-in unavailable"}</small>` : ""}</span>
+      ${control}</div>`;
+  }).join("");
+  return rows ? `${section("Sign-in methods")}
+    <span class="visually-hidden" id="wp-tab-hint">Opens in a new tab</span>
+    <p class="wp-fine">Connect only your own accounts. You can use them to sign in even if the email addresses differ.</p>
+    ${rows}` : "";
 }
 
 export function library(projects: ProjectSummary[], active?: Project, live = false) {
@@ -155,7 +197,9 @@ export function editor(name: string, notes: string, role?: ProjectSummary["role"
   </form>`;
 }
 
-export function profile(user: Profile) {
+export function profile(me: Me) {
+  const { user } = me;
+  if (!user) return "";
   return `<form class="wp-stack" data-form="profile">
     <div class="wp-identity">${avatar(user.name, user.color)}<div><b>@${e(user.handle)}</b><small>Share this handle to receive invitations.</small></div></div>
     <label>Display name<input name="name" maxlength="48" autocomplete="nickname" value="${e(user.name)}" required></label>
@@ -165,11 +209,10 @@ export function profile(user: Profile) {
     </div>
     <button class="wp-primary" type="submit">Save profile</button>
   </form>
+  <div data-connections>${connections(me)}</div>
   ${section("Quest access")}
   <div class="wp-stack">${action("pair", "Pair headset", "", "headset")}
-  ${action("unpair", "Sign out all headsets", "wp-link")}</div>
-  ${section("Account")}
-  ${action("logout", "Sign out", "wp-wide")}`;
+  ${action("unpair", "Sign out all headsets", "wp-link")}</div>`;
 }
 
 export function pairing(user: Profile) {

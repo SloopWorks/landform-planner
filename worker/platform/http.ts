@@ -11,6 +11,12 @@ export interface Bindings {
   WRITE_RATE?: Limiter;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  APPLE_CLIENT_ID?: string;
+  APPLE_TEAM_ID?: string;
+  APPLE_KEY_ID?: string;
+  APPLE_PRIVATE_KEY?: string;
   LANDFORM_INVITES?: string;
   LOCAL_TERRAIN?: string;
   EMAIL_SECRET?: string;
@@ -20,6 +26,14 @@ export interface Bindings {
 export interface Session extends Profile {
   digest: string;
   kind: "web" | "quest";
+}
+export const base64 = (bytes: Uint8Array) =>
+  btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
+export async function digest(value: string) {
+  return base64(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))));
 }
 export class Problem extends Error {
   status: number;
@@ -41,9 +55,9 @@ export const headers = {
   "x-content-type-options": "nosniff",
   "cross-origin-resource-policy": "same-origin",
 };
-export function reply(data: unknown, status = 200, cookie?: string) {
+export function reply(data: unknown, status = 200, ...cookies: string[]) {
   const h = new Headers(headers);
-  if (cookie) h.append("Set-Cookie", cookie);
+  for (const cookie of cookies) h.append("Set-Cookie", cookie);
   return Response.json(data, { headers: h, status });
 }
 export function redirect(to: string, ...cookies: string[]) {
@@ -59,11 +73,14 @@ export function parse<T>(schema: ZodType<T>, value: unknown): T {
   check(result.success, 400, "Check the data and its size. Reload if your planner is out of date.");
   return result.data;
 }
-export async function read(req: Request, max = 65536): Promise<unknown> {
-  const reader = req.body?.getReader();
-  const big = "The study is too large. Try a smaller boundary.";
+export async function readText(
+  req: Request | Response,
+  max: number,
+  big = "Message too large.",
+): Promise<string> {
   check(Number(req.headers.get("content-length") || 0) <= max, 413, big);
-  if (!reader) return {};
+  const reader = req.body?.getReader();
+  if (!reader) return "";
   let size = 0,
     body = "";
   const decoder = new TextDecoder();
@@ -77,8 +94,13 @@ export async function read(req: Request, max = 65536): Promise<unknown> {
     }
     body += decoder.decode(value, { stream: true });
   }
+  return body + decoder.decode();
+}
+export async function read(req: Request, max = 65536): Promise<unknown> {
+  const body = await readText(req, max, "The study is too large. Try a smaller boundary.");
+  if (!req.body) return {};
   try {
-    return JSON.parse(body + decoder.decode());
+    return JSON.parse(body);
   } catch {
     throw new Problem(400, "Expected JSON.");
   }

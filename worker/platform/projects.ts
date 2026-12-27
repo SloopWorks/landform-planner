@@ -3,8 +3,7 @@ import { fineSurvey } from "../../shared/survey.ts";
 import { snapshotSchema, sceneSchema, revision, annotationSchema, pointSchema } from "../../shared/schema.ts";
 import type { ProjectSummary, Room, Participant, Point, Annotation } from "../../shared/project.ts";
 import type { Bindings, Session } from "./http.ts";
-import { read, parse, reply, check, handlePattern, idPattern } from "./http.ts";
-import { digest } from "./auth.ts";
+import { read, parse, reply, check, handlePattern, idPattern, digest } from "./http.ts";
 
 type DB = Bindings["DB"];
 type Row = ProjectSummary & {

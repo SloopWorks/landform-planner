@@ -1,5 +1,6 @@
 import type { Profile, ProjectSummary, Room } from "../shared/project.ts";
 import { projectPath, request, roomLink, WorkspaceError } from "./workspace-client.ts";
+import { isLinkProvider, type LinkProvider } from "../shared/account.ts";
 import type { Me, Member, Project, WorkspaceBridge } from "./workspace-client.ts";
 import * as ui from "./workspace-ui.ts";
 import { mountEmailLogin } from "./email-login.ts";
@@ -8,20 +9,20 @@ import { mountEmailLogin } from "./email-login.ts";
 function readIntent() {
   const url = new URL(location.href);
   const params = new URLSearchParams(url.hash.slice(1));
-  const done = url.searchParams.get("signin") === "done";
-  const failed = url.searchParams.get("signin") === "failed";
-  const restricted = url.searchParams.get("signin") === "restricted";
+  const result = url.searchParams.get("signin");
+  const done = result === "done";
+  const error = result === "failed" || result === "restricted" || result === "conflict" ? result : null;
   const candidate = params.get("project") || "";
   const project = /^[a-z0-9-]{1,64}$/i.test(candidate) ? candidate : "";
   // A link must never choose which headset receives access.
   const pair = params.has("pair");
-  const open = done || failed || restricted || params.has("workspace") || pair || !!project;
+  const open = done || !!error || params.has("workspace") || pair || !!project;
   if (open) {
     url.searchParams.delete("signin");
     url.hash = "";
     history.replaceState(history.state, "", url);
   }
-  return { open, done, failed, restricted, project, pair };
+  return { open, done, error, project, pair };
 }
 
 const denied = (error: unknown) => error instanceof WorkspaceError && [401, 403, 404].includes(error.status);
@@ -84,6 +85,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
   let busy = false;
   let loading: AbortController | undefined;
   let waiting = false;
+  let linking: LinkProvider | undefined;
   let changed = false;
   let drawing = false;
   let generation = 0;
@@ -100,8 +102,9 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
   }
   function show(next: string, title: string, html: string, back = "home") {
     screen = next;
+    if (next !== "profile") linking = undefined;
     changed = false;
-    head.innerHTML = ui.heading(title, back, next === "home" ? me.user : null);
+    head.innerHTML = ui.heading(title, back, next, me.user);
     body.innerHTML = html;
     body.scrollTop = 0;
     notice();
@@ -120,7 +123,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     );
     const host = body.querySelector<HTMLElement>("[data-email-login]");
     if (host) {
-      // Checking an inbox can blur this window after an abandoned GitHub
+      // Checking an inbox can blur this window after an abandoned provider
       // sign-in. Preserve the email challenge across the subsequent focus.
       host.addEventListener("focusin", () => { waiting = false; });
       mountEmailLogin(host, () => {
@@ -135,7 +138,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     location.reload();
   }
   function profile() {
-    if (me.user) show("profile", "Profile", ui.profile(me.user));
+    if (me.user) show("profile", "Profile", ui.profile(me));
   }
   function pair() {
     if (me.user) show("pair", "Pair headset", ui.pairing(me.user), "profile");
@@ -269,6 +272,17 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     notice("Project opened. Close this panel to explore the map.");
   }
 
+  function signInError(result: string | null) {
+    if (result === "restricted") {
+      notice("This account doesn’t have an invitation we can verify. Try another sign-in method or join the waitlist.", true);
+    } else if (result === "conflict") {
+      notice("We couldn’t connect this account. It may already be in use. Check Profile or choose another account.", true);
+    } else if (result === "failed") {
+      const githubOnly = me.loginEnabled && !me.googleLoginEnabled && !me.appleLoginEnabled;
+      notice(githubOnly ? "GitHub sign-in did not complete. Try again." : "Sign-in did not complete. Try again or choose another method.", true);
+    }
+  }
+
   async function refresh(current: number) {
     eager = false;
     if (!panel.open || screen === "offline") {
@@ -280,13 +294,11 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     if (!me.user) {
       if (body.querySelector("[data-email-login]") && screen === "home" && !intent.open) return;
       home();
-      if (intent.restricted) {
-        notice("This account doesn’t have an invitation yet. You can still explore the demo or join the waitlist.");
-        intent.restricted = false;
-      } else if (intent.failed) {
-        notice("GitHub sign-in did not complete. Retry when you’re ready.", true);
-        intent.failed = false;
-      }
+      if (intent.done) {
+        notice("Landform couldn’t confirm your sign-in. Allow cookies for this site and try again.", true);
+        intent.done = false;
+      } else signInError(intent.error);
+      intent.error = null;
       return;
     }
     if (waiting) auth?.postMessage("resumed");
@@ -302,7 +314,12 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
       active.project.role = existing.role;
     }
     const target = intent;
-    intent = { open: false, done: false, failed: false, restricted: false, project: "", pair: false };
+    intent = { open: false, done: false, error: null, project: "", pair: false };
+    if (target.error) {
+      profile();
+      signInError(target.error);
+      return;
+    }
     home();
     if (target.pair) pair();
     else if (target.project) await openProject(current, target.project);
@@ -484,7 +501,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
         if (
           !(await confirmAction(
             "Sign out?",
-            "This clears the open project and unsaved edits on this device. Paired headsets stay signed in.",
+            "This clears the open project and unsaved edits on this device. Paired headsets stay signed in. On shared devices, also sign out of the account you used.",
             "Sign out",
             true,
           ))
@@ -496,6 +513,24 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
         if (!identify({ ...me, user: null })) return;
         home();
         notice("Signed out.");
+        return;
+      }
+      case "unlink": {
+        if (!isLinkProvider(id) || !me.linkedProviders?.includes(id)) return;
+        const name = ui.providerNames[id];
+        if (
+          !(await confirmAction(
+            `Disconnect ${name}?`,
+            "This signs out your other browsers and headsets. You can still use a matching invitation email to sign in.",
+            "Disconnect",
+            true,
+          ))
+        )
+          return;
+        await api(current, "/unlink/" + id, "POST", {});
+        updateConnections({ ...me, linkedProviders: me.linkedProviders?.filter((key) => key !== id) });
+        notice(`${name} disconnected. Other browsers and headsets signed out.`);
+        auth?.postMessage("account-changed");
         return;
       }
       case "unpair": {
@@ -704,8 +739,15 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     closePanel();
   };
   panel.onsubmit = (event) => {
+    const form = event.target as HTMLFormElement;
+    const provider = form.dataset.linkProvider;
+    // Native form navigation sends a same-origin POST and keeps this tab's edits intact.
+    if (!busy && provider && isLinkProvider(provider)) {
+      linking = provider;
+      return;
+    }
     event.preventDefault();
-    void run((current) => submit(current, event.target as HTMLFormElement, event.submitter));
+    void run((current) => submit(current, form, event.submitter));
   };
   panel.onchange = (event) => {
     const input = event.target as HTMLSelectElement;
@@ -717,13 +759,38 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
   };
   button.onclick = () => void run(refresh);
 
-  // GitHub sign-in happens in a separate tab so an unsaved map survives OAuth navigation.
+  // OAuth runs in another tab. Updating just the connections preserves unsaved profile edits.
+  let accountRead = 0;
   async function checkAccount() {
-    const previous = me.user?.id;
+    const current = ++accountRead;
+    const previous = me;
     const response = await request<Me>("/me").catch(() => null);
-    if (!response || me.user?.id !== previous || response.user?.id === previous) return;
-    generation++;
-    if (identify(response) && panel.open) home();
+    if (!response || current !== accountRead || me !== previous) return;
+    if (response.user?.id !== me.user?.id || (me.user && response.access === "demo")) {
+      generation++;
+      if (identify(response) && panel.open) home();
+    } else if (response.user) updateConnections(response);
+  }
+  function updateConnections(response: Me) {
+    const provider = linking;
+    const connected = provider && response.linkedProviders?.includes(provider);
+    if (connected) {
+      linking = undefined;
+      auth?.postMessage("resumed");
+    }
+    const previous = me;
+    me = response;
+    const slot = body.querySelector<HTMLElement>("[data-connections]");
+    if (!slot || !panel.open) return;
+    const markup = ui.connections(me);
+    if (markup === ui.connections(previous)) return;
+    const focused = document.activeElement?.closest<HTMLElement>("[data-provider]")?.dataset.provider;
+    slot.innerHTML = markup;
+    if (focused && isLinkProvider(focused)) {
+      const next = slot.querySelector<HTMLButtonElement>(`[data-provider="${focused}"] button`);
+      (next ?? head.querySelector("h2"))?.focus({ preventScroll: true });
+    }
+    notice(connected ? `${ui.providerNames[provider]} connected.` : "Sign-in methods updated.");
   }
   if (auth)
     auth.onmessage = (event) => {
@@ -731,6 +798,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
         generation++;
         if (identify({ ...me, user: null }) && panel.open) home();
       }
+      if (event.data === "account-changed") void checkAccount();
       if (event.data === "signed-in") {
         if (waiting) void run(refresh);
         else void checkAccount();

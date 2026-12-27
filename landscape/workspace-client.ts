@@ -17,12 +17,7 @@ export interface WorkspaceBridge {
 
 export type Member = Pick<Profile, "id" | "handle" | "name"> & Pick<ProjectSummary, "role">;
 export type Project = { project: ProjectSummary; notes: string };
-export type Me = {
-  user: Profile | null;
-  loginEnabled: boolean;
-  access?: "demo" | "full";
-  emailLoginEnabled?: boolean;
-};
+export type { Me } from "../shared/account.ts";
 
 export class WorkspaceError extends Error {
   readonly status: number;

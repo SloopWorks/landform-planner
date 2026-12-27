@@ -1,60 +1,34 @@
+import { linkProviders, type Me } from "../../shared/account.ts";
 import { z } from "zod";
 import { hasGithubInvites, isInvited, localTerrain } from "./access.ts";
-import { check, reply, redirect, throttle, parse, read, handlePattern, colorPattern } from "./http.ts";
+import {
+  check,
+  reply,
+  redirect,
+  throttle,
+  parse,
+  read,
+  handlePattern,
+  colorPattern,
+  digest,
+} from "./http.ts";
 import type { Bindings, Session } from "./http.ts";
-import type { Profile } from "../../shared/project.ts";
+import {
+  cookie,
+  credential,
+  getCookie,
+  issueWebSession,
+  nonce,
+  profile,
+  seconds,
+  browserCookie,
+} from "./sessions.ts";
+import { flowCookie, providerOptions, safeTarget } from "./federation.ts";
+export { authenticate, issueWebSession } from "./sessions.ts";
 
-const browserCookie = "__Host-lf";
 const loginCookie = "__Host-lf-login";
-const seconds = { web: 14 * 86400, quest: 43200 };
-const nonce = () => base64(crypto.getRandomValues(new Uint8Array(32)));
-const base64 = (bytes: Uint8Array) =>
-  btoa(String.fromCharCode(...bytes))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replaceAll("=", "");
-export async function digest(value: string) {
-  return base64(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))));
-}
-// The beta cohort is small. Bind all browser, headset and pairing credentials
-// to this exact invitation revision. Removing or moving one alias must retire
-// even an existing session for a subject that still has other valid aliases.
-// Rotate EMAIL_SECRET with the invitation file to prevent restoring old grants
-// if the same set of addresses is later reintroduced.
-const credential = (env: Bindings, value: string) =>
-  digest(JSON.stringify(["landform-session-v1", env.EMAIL_SECRET, env.LANDFORM_INVITES, value]));
-
-function cookie(key: string, value: string, age: number) {
-  return `${key}=${value}; Max-Age=${age}; Secure; HttpOnly; SameSite=Lax; Path=/`;
-}
-const getCookie = (req: Request, key: string) =>
-  req.headers
-    .get("cookie")
-    ?.split(";")
-    .map((s) => s.trim())
-    .find((s) => s.startsWith(key + "="))
-    ?.slice(key.length + 1);
-function profile({ id, name, handle, color, units }: Profile): Profile {
-  return { id, name, handle, color, units };
-}
-export async function authenticate(req: Request, env: Bindings) {
-  const auth = req.headers.get("Authorization");
-  const token = auth !== null ? auth.match(/^Bearer ([\w-]{43})$/)?.[1] : getCookie(req, browserCookie);
-  if (!token || token.length !== 43 || !env.DB) return null;
-  const row = await env.DB.prepare(
-    `SELECT id,name,handle,color,units,digest,kind,github_id FROM sessions JOIN profiles ON id=person
-    WHERE digest=? AND kind=? AND expires>?`,
-  )
-    .bind(await credential(env, token), auth ? "quest" : "web", Date.now())
-    .first<Session & { github_id: string }>();
-  // Re-evaluate the current invitation for both browser and Quest sessions.
-  // Never put the identity provider's subject in a profile response.
-  if (!row || !isInvited(env, row.github_id)) return null;
-  return { ...profile(row), kind: row.kind, digest: row.digest };
-}
 const loginEnabled = (env: Bindings) =>
   !!(env.DB && env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET && hasGithubInvites(env));
-const validTarget = (s: string) => /^\/(?:\?signin=done|#(?:workspace|project=[a-f0-9-]{36}|pair))?$/.test(s);
 export async function oauth(req: Request, env: Bindings, provider: typeof fetch) {
   const url = new URL(req.url),
     params = url.searchParams,
@@ -74,11 +48,7 @@ export async function oauth(req: Request, env: Bindings, provider: typeof fetch)
     });
     return redirect(
       "https://github.com/login/oauth/authorize?" + query,
-      cookie(
-        loginCookie,
-        [state, verifier, encodeURIComponent(validTarget(target) ? target : "/#workspace")].join("."),
-        600,
-      ),
+      cookie(loginCookie, [state, verifier, encodeURIComponent(safeTarget(target))].join("."), 600),
     );
   }
   const [state, verifier, encoded] = getCookie(req, loginCookie)?.split(".") ?? [];
@@ -88,7 +58,7 @@ export async function oauth(req: Request, env: Bindings, provider: typeof fetch)
   if (!state || !verifier || !encoded || !code || state !== params.get("state") || code.length > 512)
     return failed();
   const target = decodeURIComponent(encoded);
-  if (!validTarget(target)) return failed();
+  if (target !== safeTarget(target)) return failed();
   const headers = {
     accept: "application/json",
     "user-agent": "SloopWorks-Landform",
@@ -125,32 +95,6 @@ export async function oauth(req: Request, env: Bindings, provider: typeof fetch)
   return redirect(target, reset, await issueWebSession(env, String(id), login));
 }
 
-// Both verified email and GitHub can identify the same account. Do not use an
-// email address as a public handle or overwrite an existing profile.
-export async function issueWebSession(env: Bindings, subject: string, login?: string) {
-  check(isInvited(env, subject), 403, "This account does not have beta access.");
-  const db = env.DB,
-    person = crypto.randomUUID(),
-    handle = login ?? "lf-" + person,
-    raw = nonce(),
-    now = Date.now();
-  // Handles belong to a Landform account permanently. GitHub renames or recycled names cannot transfer a grant.
-  await db.batch([
-    db
-      .prepare(
-        `INSERT INTO profiles(id,github_id,handle,name)
-      VALUES (?,?,CASE WHEN EXISTS(SELECT 1 FROM profiles WHERE handle=?) THEN ? ELSE ? END,?)
-      ON CONFLICT(github_id) DO NOTHING`,
-      )
-      .bind(person, subject, handle, "lf-" + person, handle, login ?? "Planner"),
-    db.prepare("DELETE FROM sessions WHERE expires<=?").bind(now),
-    db
-      .prepare(`INSERT INTO sessions SELECT ?,id,'web',? FROM profiles WHERE github_id=?`)
-      .bind(await credential(env, raw), now + seconds.web * 1000, subject),
-  ]);
-  return cookie(browserCookie, raw, seconds.web);
-}
-
 const codeSchema = z.strictObject({
   userCode: z
     .string()
@@ -168,15 +112,21 @@ export async function identity(
   const db = env.DB,
     now = Date.now(),
     ip = req.headers.get("CF-Connecting-IP") || "local";
-  if (path === "GET me")
-    return reply({
-      user: user ? profile(user) : null,
-      loginEnabled: loginEnabled(env),
-      emailLoginEnabled,
-      access: user || localTerrain(req, env) ? "full" : "demo",
-    });
-  if (path === "POST pair/start") {
-    check(loginEnabled(env) || emailLoginEnabled, 503, "Headset linking is unavailable.");
+  if (path === "GET me" || path === "POST pair/start") {
+    const options = await providerOptions(env, path === "GET me" ? user : null);
+    if (path === "GET me")
+      return reply({
+        user: user ? profile(user) : null,
+        loginEnabled: loginEnabled(env),
+        emailLoginEnabled,
+        ...options,
+        access: user || localTerrain(req, env) ? "full" : "demo",
+      } satisfies Me);
+    check(
+      loginEnabled(env) || emailLoginEnabled || options.googleLoginEnabled || options.appleLoginEnabled,
+      503,
+      "Headset linking is unavailable.",
+    );
     await throttle(env.IDENTITY_RATE, "start:" + ip);
     const deviceCode = nonce();
     const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -229,7 +179,14 @@ export async function identity(
   check(user, 401, "Please sign in to continue.");
   if (path === "POST logout") {
     await db.prepare("DELETE FROM sessions WHERE digest=?").bind(user.digest).run();
-    return reply({ ok: true }, 200, user.kind === "web" ? cookie(browserCookie, "", 0) : undefined);
+    if (user.kind !== "web") return reply({ ok: true });
+    return reply(
+      { ok: true },
+      200,
+      cookie(browserCookie, "", 0),
+      cookie(loginCookie, "", 0),
+      ...linkProviders.map((provider) => flowCookie(provider)),
+    );
   }
   if (!path.split(" ")[1].startsWith("projects")) {
     check(user.kind === "web", 403, "Manage your account in a web browser.");

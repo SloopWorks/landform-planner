@@ -19,6 +19,8 @@ dist/
 *.gpkg
 *.sqlite*
 *.pem
+*.p8
+client_secret*.json
 *.p12
 *.key
 .npmrc

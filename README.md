@@ -14,7 +14,7 @@ Open the [free sample](https://landform-planner-explorer.patjackson52.workers.de
 
 ## Projects and native Quest
 
-Invited users can [sign in](https://landform-planner-explorer.patjackson52.workers.dev/#workspace) with an email code or a linked GitHub identity. Search other locations, retrieve live data and use **Projects** to save properties and share pins and paths with other beta members. See [Projects and headset pairing](docs/workspace.md). A waitlist confirmation never authorizes the planner.
+Invited users can [sign in](https://landform-planner-explorer.patjackson52.workers.dev/#workspace) with an email code or an enabled Google, Apple or GitHub account. To use a different address or Apple’s Hide My Email, sign in with your invitation first and connect the account in **Projects → Profile**. Search other locations, retrieve live data and use **Projects** to save properties and share pins and paths with other beta members. See [Projects and headset pairing](docs/workspace.md). A waitlist confirmation never authorizes the planner.
 
 The [native Quest 3 and 3S app](docs/quest.md) uses OpenXR, Touch or hand input and local rendering. Use the first-run tour or open **Guide** any time. Explore [an aerial tabletop with 3D canopy and buildings](docs/quest-previews/pine-ridge.png), switch between passthrough and VR in place, enter a full-scale view or align eligible survey geometry to two known physical marks. **Ask** supports on-device voice commands with tap or pinch alternatives. Field placement is advisory. Check an independent control mark.
 

@@ -2,9 +2,22 @@
 
 Explore the sample without an account. [Join the waitlist](https://sloopworks.com/landform/#waitlist) to request an invitation. Enter the confirmation code on the SloopWorks page. This only verifies your interest. A separate invitation enables the live planner.
 
+## Sign in and manage your account
+
+Choose **Sign in**. You can use any method shown that matches your invitation. Provider sign-in opens in another tab so you can return to your map.
+
+- **Email** — Enter the invited address, choose **Email me a code** and enter the eight digits in the same window within ten minutes. For a shared or former address, the code goes to your personal invitation inbox.
+- **Google** — Choose the invited Gmail or Google Workspace address. For Workspace, the domain in the invitation must match the organization Google verifies.
+- **Apple** — Share the invited iCloud, me.com or mac.com address. To use **Hide My Email**, connect Apple from your profile first.
+- **GitHub** — Choose the GitHub account named in your invitation.
+
+To use a different address or private relay, sign in with your invitation first. In **Projects → Profile → Sign-in methods**, choose **Connect** next to Google or Apple. Complete the provider prompt using your own account. You can connect one account from each provider. A connection opens the same Landform profile and projects even when a provider omits your email on a later visit. If your invitation changes you may need to connect again.
+
+**Sign out** ends this browser’s Landform session. Google, Apple and GitHub manage their own sessions. **Disconnect** removes the selected connection and signs out your other Landform browsers and headsets. Your current browser stays signed in. A verified address that still matches a personal invitation can still sign in directly. Contact the operator to change invitation access.
+
 ## Save a study
 
-1. Select **Sign in**. Enter an invited email address, choose **Email me a code** and enter the eight digits in the same window within ten minutes. For a shared or former address, the code goes to your personal invitation inbox. If your GitHub identity is linked, you can use **Sign in with GitHub** instead. Once signed in, search for your property, complete the outline and open **Projects**.
+1. Sign in, search for your property, complete the outline and open **Projects**.
 2. Choose **Profile** to set a display name, avatar color and default units. Give collaborators the Landform handle shown here. It can differ from your current GitHub username.
 3. Choose **Save current property**. Check the study name and outline, name the project, add notes and choose **Save project**. The new property is private. Signing in alone does not upload a study.
 4. To reopen a project, select its row under **Saved & shared** or **Other projects**. Confirm only after saving anything you need from the current map. Close the panel to use the map.

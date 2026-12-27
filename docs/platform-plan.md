@@ -24,7 +24,7 @@ Avoid reimplementing hydrology in C++ or putting WebViews in the stereo loop. On
 ## Release sequence
 
 1. Define source review, coordinate contracts and fixtures. Exercise gaps, changes of site and disconnected use.
-2. Deploy an additive D1 schema, identity-only GitHub sign-in and private projects. Keep anonymous exploration available. Use a single Worker and bounded storage, with no paid model dependency.
+2. Deploy an additive D1 schema, invitation-based email, GitHub, Google and Apple sign-in and private projects. Keep anonymous exploration available. Use a single Worker and bounded storage, with no paid model dependency.
 3. Pair a Quest by a short-lived code. Check that a web edit and a headset edit meet in the same place. Exercise rejection, conflicts, token expiry, headset unpair and removal during a session.
 4. Profile on both Quest models and real mobile networks. Measure frame timing, scene parse and upload time, polling volume, D1 writes, cold start and storage before raising limits. Move large immutable payloads to object storage if needed. Consider WebSocket rooms only when polling latency or traffic warrants it. Keep authorization on every reconnect.
 5. Before wider release add recovery history, export and account erasure flows, abuse monitoring with no location logs, quota alerts, signed headset distribution and field trials across known control points. Validate a second region and sparse coverage with the land steward before adding a new data source.

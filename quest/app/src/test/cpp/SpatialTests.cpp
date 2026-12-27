@@ -260,7 +260,7 @@ static void drag(World& world, Source source, int key, V delta) {
     held.pointers[other] = pointing(other, world.placement.anchor, true, true).pointers[other];
     held.zoom = held.turn = 1;
     world.step(held, .014f);
-    assert(!world.zooming() && world.layout() == saved);
+    assert(!world.holdingTable() && world.layout() == saved);
     auto preview = world.display();
     world.step(pointing(source, start + delta, false, false), .014f);
     assert((world.display().center - preview.center).length() < .001f);
@@ -539,14 +539,14 @@ static void headControl() {
     assert(w.hud["headAim"] == false);
 }
 static void turning() {
-    HandZoom gesture;
+    TabletopGesture gesture;
     Inputs in = home();
     auto& left = in.pointers[LeftHand];
     auto& right = in.pointers[RightHand];
     left.ray = right.ray = Ray{in.head, in.forward};
     left.held = right.held = true;
-    float scale = .05f, yaw = .7f;
-    auto step = [&] { return gesture.update(in, true, .014f, 20.f, scale, yaw); };
+    Placement table{{}, {0, .7f, -1.2f}, .05f, .7f};
+    auto step = [&] { return gesture.update(in, true, .014f, 20.f, table); };
     auto pose = [&](float degrees, float distance, float lift) {
         left.grip = V{.2f, 1.15f, -.5f};
         right.grip = *left.grip + V{distance, lift, 0}.spin(degrees * pi / 180.f);
@@ -557,30 +557,94 @@ static void turning() {
     pose(179.5f, .3f, .1f);
     for (int i = 0; i < 40; ++i)
         assert(step());
-    assert(yaw == .7f && std::abs(scale - .05f) < .00001f);
+    assert(table.yaw == .7f && std::abs(table.scale - .05f) < .00001f);
     // Crossing the angle seam moves by two degrees, never a whole turn.
     pose(-179, .3f, -.1f);
     assert(step());
-    assert(yaw > .7f && yaw < .7f + 2 * pi / 180.f);
+    assert(table.yaw > .7f && table.yaw < .7f + 2 * pi / 180.f);
     for (int i = 0; i < 40; ++i)
         assert(step());
-    assert(std::abs(yaw - .7f - 2 * pi / 180.f) < .0001f);
+    assert(std::abs(table.yaw - .7f - 2 * pi / 180.f) < .0001f);
     pose(170, .3f, 0);
     for (int i = 0; i < 40; ++i)
         assert(step());
-    assert(std::abs(yaw - .7f + 9 * pi / 180.f) < .0001f);
+    assert(std::abs(table.yaw - .7f + 9 * pi / 180.f) < .0001f);
     // With one hand above the other the bearing is ambiguous. Reappearing
     // fingertips or returning to a wide grip must not restart the gesture.
-    const float lastYaw = yaw, lastScale = scale;
+    const auto last = table.transform().m;
     pose(0, .02f, .35f);
     assert(!step() && gesture.untilRelease());
     left.grip.reset();
     right.grip.reset();
     assert(!step() && gesture.untilRelease());
     pose(90, .6f, 0);
-    assert(!step() && yaw == lastYaw && scale == lastScale);
+    assert(!step() && table.transform().m == last);
     left = right = {};
     assert(!step() && !gesture.untilRelease());
+}
+static void pushPull() {
+    TabletopGesture gesture;
+    Inputs in = home();
+    const V head{2, 1.6f, -1};
+    Placement table{{}, {}, .05f, pi / 2};
+    // Deliberately different from both the view direction and the map's north.
+    const V axis{.6f, 0, -.8f}, side = cross(axis, up);
+    const V level = head - up * .9f, hands = head + V{0, -.3f, -.48f};
+    auto step = [&] { return gesture.update(in, true, .014f, 20.f, table); };
+    auto move = [&](V shift) {
+        for (auto hand : {LeftHand, RightHand}) {
+            auto& pointer = in.pointers[hand];
+            pointer.held = true;
+            pointer.grip = hands + shift + V{hand == LeftHand ? -.16f : .16f, 0, 0};
+            pointer.ray = Ray{*pointer.grip, (table.anchor - *pointer.grip).unit()};
+        }
+        return step();
+    };
+    auto check = [&](float push, float depth) {
+        assert(move(axis * push));
+        assert((table.anchor - level - axis * depth).length() < .00001f);
+    };
+    auto pickUp = [&](float depth) {
+        in.pointers = {};
+        assert(!step() && !gesture.untilRelease());
+        in.head = head;
+        table.anchor = level + axis * depth;
+        check(0, depth);
+    };
+    pickUp(1.2f);
+    in.head = in.head + side * .18f;
+    in.forward = {1, 0, 0};
+    // Looking and leaning elsewhere cannot steer a held model. Neither a
+    // sideways hand movement nor lifting both hands changes table height.
+    assert(move(side * .12f + up * .08f + axis * .21f));
+    assert((table.anchor - level - axis * 1.41f).length() < .00001f);
+    check(-.17f, 1.03f);
+    assert(std::abs(table.scale - .05f) < .00001f && table.yaw == pi / 2);
+    // A bad joint sample cancels the whole transform until both hands open.
+    const auto last = table.transform().m;
+    in.pointers[RightHand].grip->z = NAN;
+    assert(!step() && gesture.untilRelease());
+    assert(!move(axis * .12f) && table.transform().m == last);
+
+    // Walking close to or away from a placed table must not snap it back on
+    // pickup. Once inside reach, neither end of the range can be exceeded.
+    pickUp(.32f);
+    check(-.06f, .32f);
+    check(.05f, .37f);
+    check(.18f, .50f);
+    check(-.12f, .45f);
+    pickUp(3.12f);
+    check(.06f, 3.12f);
+    check(-.05f, 3.07f);
+    check(-.18f, 2.94f);
+    check(.12f, 3.f);
+    in.pointers[LeftHand].ray->dir.x = NAN;
+    assert(!step() && gesture.untilRelease());
+    // Directly over the center with a vertical gaze, push along map north.
+    in.forward = {0, -1, 0};
+    pickUp(0);
+    assert(move({.16f, 0, 0}));
+    assert((table.anchor - level - V{.16f, 0, 0}).length() < .00001f);
 }
 static void twoHands() {
     World w(true, true);
@@ -589,7 +653,8 @@ static void twoHands() {
     w.step(home(), .014f);
     auto start = w.placement;
     HandGestures hands[2];
-    auto frame = [&](float span, bool left, bool right, bool loseLeft = false, float angle = 0) {
+    auto frame = [&](float span, bool left, bool right, bool loseLeft = false, float angle = 0,
+                     V shift = {}) {
         auto in = home();
         for (int i : {0, 1}) {
             auto side = i ? RightHand : LeftHand;
@@ -597,7 +662,7 @@ static void twoHands() {
                 hands[i].cancel();
                 continue;
             }
-            V tip = in.head + V{0, -.30f, -.45f} + V{(i ? 1 : -1) * span / 2, 0, 0}.spin(angle);
+            V tip = in.head + V{0, -.30f, -.45f} + shift + V{(i ? 1 : -1) * span / 2, 0, 0}.spin(angle);
             in.pointers[side].ray = Ray{tip, (start.anchor - tip).unit()};
             hands[i].sample(in, side, {.index = i ? right : left}, .014f, tip);
         }
@@ -611,9 +676,9 @@ static void twoHands() {
             rays++;
     assert(rays == 2);
     frame(.3f, true, false);
-    assert(!w.zooming() && w.placement.scale == start.scale);
+    assert(!w.holdingTable() && w.placement.scale == start.scale);
     frame(.3f, true, true);
-    assert(w.zooming() && w.placement.scale == start.scale);
+    assert(w.holdingTable() && w.placement.scale == start.scale);
     for (int i = 0; i < 30; ++i)
         frame(.6f, true, true, false, pi / 4);
     assert(std::abs(w.placement.scale / start.scale - 2) < .001f);
@@ -623,30 +688,36 @@ static void twoHands() {
     assert(w.hud["hint"].get<string>().find("200%") != string::npos);
     assert((w.placement.anchor - start.anchor).length() < .0001f);
     for (int i = 0; i < 30; ++i)
-        frame(.15f, true, true, false, -pi / 3);
+        frame(.15f, true, true, false, -pi / 3, {.04f, .10f, -.20f});
     assert(std::abs(w.placement.scale / start.scale - .5f) < .001f);
     assert(std::abs(w.placement.yaw + pi / 3) < .001f);
+    const V pushed = start.anchor + V{0, 0, -.20f};
+    assert((w.placement.anchor - pushed).length() < .00001f);
     float lastYaw = w.placement.yaw;
     float last = w.placement.scale;
     frame(.5f, true, false);
     frame(.5f, true, true);
-    assert(w.placement.scale == last && w.placement.yaw == lastYaw && !w.zooming());
+    assert(w.placement.scale == last && w.placement.yaw == lastYaw && !w.holdingTable());
     frame(.2f, false, false);
     frame(.2f, true, true);
-    frame(.3f, true, true, false, .4f);
+    assert((w.placement.anchor - pushed).length() < .00001f);
+    frame(.3f, true, true, false, .4f, {0, 0, .11f});
     assert(w.placement.scale > last && w.placement.yaw > lastYaw);
+    const V pulled = pushed + V{0, 0, .11f};
+    assert((w.placement.anchor - pulled).length() < .00001f);
     lastYaw = w.placement.yaw;
     last = w.placement.scale;
     frame(.4f, true, true, true);
     frame(.5f, true, true);
-    assert(!w.zooming() && w.placement.scale == last && w.outbox.empty());
+    assert(!w.holdingTable() && w.placement.scale == last && w.outbox.empty());
     assert(w.placement.yaw == lastYaw);
+    assert((w.placement.anchor - pulled).length() < .00001f);
     frame(.3f, false, false);
     menu(w);
     assert(w.hud["tab"] == View); // No stray inspection from either first pinch.
     frame(.3f, true, true);
     frame(.6f, true, true);
-    assert(w.placement.scale == last && !w.zooming());
+    assert(w.placement.scale == last && !w.holdingTable());
     frame(.3f, false, false);
     menu(w);
     frame(.3f, true, false);
@@ -820,7 +891,7 @@ static void pinnedLegend() {
     start.pointers[LeftHand].click = false;
     start.pointers[RightHand] = pointing(RightHand, onLegend(w, ToggleLegend), true, true).pointers[RightHand];
     w.step(start, .014f);
-    assert(w.zooming() && w.showLegend());
+    assert(w.holdingTable() && w.showLegend());
     w.step(home(), .014f);
     assert(w.showLegend() && w.hud.contains("hint"));
     auto saved = w.layout();
@@ -1085,6 +1156,7 @@ int main(int argc, char** argv) {
     handInput();
     headControl();
     turning();
+    pushPull();
     twoHands();
     navigation();
     pinnedLegend();

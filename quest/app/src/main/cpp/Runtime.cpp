@@ -344,7 +344,7 @@ struct Runtime {
     bool stage = false, srgb = false, running = false, focused = false, exiting = false, first = true;
 #ifndef NDEBUG
     bool handSeen = false, pinchSeen = false, handSelected = false;
-    bool pairSeen = false, zoomSeen = false;
+    bool pairSeen = false, tableGripSeen = false;
 #endif
     PFN_xrDestroyPassthroughFB destroyCamera{};
     PFN_xrDestroyPassthroughLayerFB destroyLayer{};
@@ -553,9 +553,9 @@ struct Runtime {
                     LFLOG("Both hand pointers tracked");
                     pairSeen = true;
                 }
-                if (!zoomSeen && world.zooming()) {
-                    LFLOG("Two-hand turn and zoom engaged");
-                    zoomSeen = true;
+                if (!tableGripSeen && world.holdingTable()) {
+                    LFLOG("Two-hand table gesture engaged");
+                    tableGripSeen = true;
                 }
                 if (!handSelected && world.handControlPressed) {
                     LFLOG("Hand selected a UI control");

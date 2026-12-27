@@ -248,6 +248,26 @@ test("low tabletop and menu share yaw regardless of head pitch, with vertical se
   near(panels.frame(rotation([1, 2, 5], 0, 1)).pose[14], 5);
 });
 
+test("inspectors follow a large turn or step but remain fixed for aiming and panel drags", () => {
+  const panels = headsetPanels("synthetic");
+  const menu = xrMenu([segment], new Set(), "Room", 0);
+  const inspect = (viewer) => panels.frame(viewer, menu, undefined, true);
+  const origin = rotation([0, 1.5, 0]);
+  inspect(origin);
+  near(inspect(rotation([0.45, 1.5, 0])).pose[12], 0);
+  near(inspect(rotation([0.8, 1.5, 0])).pose[12], 0.8);
+  near(inspect(rotation([0.8, 1.5, 0], -1, 0)).pose[10], -1);
+  inspect(origin);
+  assert.equal(inspect(rotation([-0.37, 1.82, 0])).hover, "move");
+  const held = { inputSource: {} };
+  panels.begin(held);
+  const dragging = inspect(rotation([0, 1.5, 0], -1, 0));
+  assert.equal(dragging.dragging, "move");
+  near(dragging.pose[10], 1);
+  panels.drop(held.inputSource);
+  near(inspect(rotation([0, 1.5, 0], -1, 0)).pose[10], -1);
+});
+
 test("panel bounds, profile scope, interrupted gestures and blocked storage", (t) => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   const key = "landform.xr.headset.1.synthetic";

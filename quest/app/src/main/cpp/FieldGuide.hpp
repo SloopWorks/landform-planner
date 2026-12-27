@@ -30,10 +30,10 @@ inline constexpr Card guideCards[] = {
      "Hold Move or Size on a panel. Drag right for width and down for height. Release to save on this "
      "headset. Reset layout restores all panel positions and sizes.",
      "Open view", View},
-    {"Turn and zoom",
-     "Close the menu. Pinch both index fingers to your thumbs. Turn your hands around the table center. "
-     "Spread to enlarge or bring them together to shrink. Release both.",
-     "Zoom controls", View, 1},
+    {"Move the tabletop",
+     "Pinch both index fingers to your thumbs over the map. Push or pull with both hands to move it. "
+     "Spread to zoom and twist to turn. Release both.",
+     "Move controls", View, 2},
     {"A room or a horizon",
      "Switch AR and VR without moving the table. Try a black studio or a forest skyline. The scenery is "
      "decorative and stays outside your survey.",
@@ -43,8 +43,8 @@ inline constexpr Card guideCards[] = {
      "symbols. Hold Move to place it beside the study.",
      "Explore layers", Layers},
     {"Inspect a point",
-     "Point at a line, flag or ground. When it lights up, pinch once or press a trigger to open Details. "
-     "Use the arrows to read notes and sources.",
+     "Point at a line, flag or ground. Pinch or press a trigger to open Details. Keep it open as you "
+     "move the table or select another point. Use arrows for notes.",
      "See study details", Details},
     {"Ask about the property",
      "Try Show soil levels, Show groundwater or Summarize geodata sources. Use the buttons or tap Listen "

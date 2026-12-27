@@ -138,7 +138,7 @@ export function fieldDialog() {
  <p>Set A and B in Flags first. Aim at the ground at A and select, then repeat at B. Clear a safe space and keep both markers in view.</p>
  <button data-act="field" class="far-primary">Align to flags</button>
  <p>Look at a line or pin to highlight it. Select for details, or select clear space to open controls. In Legend, choose Pin legend to keep the key beside the model. Hold Move or Size to adjust a panel.</p>
- <p>On a tabletop, pinch with both hands and twist or spread, or use two fingers outside the phone controls. Turn &amp; zoom also works with one input. Tabletop can hide your surroundings. Stay still, keep the boundary enabled and verify field alignment.</p>
+ <p>Pinch with both hands to turn, zoom, push or pull the tabletop. On a phone, use two fingers outside the panels and slide up for farther or down for nearer. Turn &amp; zoom also works with one input. Select another feature while details stay open. Tabletop can hide your surroundings. Stay still, keep the boundary enabled and verify field alignment.</p>
  </div>
  </div>
  </div></section>

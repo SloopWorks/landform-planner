@@ -34,6 +34,10 @@ class TouchTrigger {
     }
 };
 
+// The inspector shares the expanded panel's controls, but leaves the
+// terrain available for pointing outside its rectangle.
+enum class PanelMode { Strip, Inspector, Modal };
+
 struct Inputs {
     V head, forward;
     std::array<Pointer, SourceCount> pointers{};
@@ -43,18 +47,22 @@ struct Inputs {
     // Explicit press > enabled control > panel > free ray. Prefer hands
     // over resting controllers, then keep the current side to avoid flicker.
     template <class Enabled>
-    int pointingAt(const Quad& quad, bool panel, int active, Enabled enabled,
+    int pointingAt(const Quad& quad, PanelMode mode, int active, Enabled enabled,
                    const Quad* legend = nullptr, bool legendPaged = false) const {
+        const bool panel = mode != PanelMode::Strip;
         int best = -1, rank = -1;
         for (int i = 0; i < SourceCount; ++i) {
             auto& pointer = pointers[i];
             if (!pointer.ray)
                 continue;
-            int score = (i == active) + 2 * (i >= LeftHand);
+            // Don't let a parked controller aimed at Details hide a hand's
+            // map preview. An explicit trigger still beats a hovering hand.
+            const int handPriority = mode == PanelMode::Inspector ? 16 : 2;
+            int score = (i == active) + handPriority * (i >= LeftHand);
             if (auto uv = quad.target(*pointer.ray)) {
                 if (enabled(panel ? buttonAt(*uv) : dockAt(*uv)))
                     score += 8;
-                else if (panel)
+                else if (mode == PanelMode::Modal)
                     score += 4;
             } else if (!panel && legend) {
                 if (auto hit = legend->target(*pointer.ray))
@@ -121,57 +129,88 @@ class HandGestures {
     }
 };
 
-// The two pinches grip a horizontal tabletop. Measure both scale and yaw
-// from the original grip so small tracking errors cannot accumulate.
-class HandZoom {
-    float baseline = 0, startScale = 0, startYaw = 0, startBearing = 0;
+// Measure all three motions from pickup to avoid accumulating tracking noise.
+// The midpoint moves the table. The line between pinches scales and turns it.
+class TabletopGesture {
+    struct Pickup {
+        V midpoint, axis;
+        float depth, width, bearing;
+        Placement table;
+    };
+    optional<Pickup> pickup;
+    float travel = 0;
     bool blocked = false;
 
+    static bool finite(V p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z); }
+    static bool tracked(const Pointer& p) {
+        return p.ray && p.grip && finite(*p.grip) && finite(p.ray->start) && finite(p.ray->dir);
+    }
+
   public:
-    bool active() const { return baseline > 0; }
+    bool active() const { return pickup.has_value(); }
     bool untilRelease() const { return active() || blocked; }
     void stop() {
-        baseline = 0;
+        pickup.reset();
         blocked = true;
     }
-    bool update(const Inputs& input, bool allowed, float dt, float span, float& scale, float& yaw) {
+    bool update(const Inputs& input, bool allowed, float dt, float span, Placement& table) {
         const auto& left = input.pointers[LeftHand];
         const auto& right = input.pointers[RightHand];
         if (!left.held && !right.held && !left.grip && !right.grip) {
-            baseline = 0;
+            pickup.reset();
             blocked = false;
             return false;
         }
-        if (!allowed || blocked || !left.ray || !right.ray || !left.grip || !right.grip) {
+        if (!allowed || blocked || !tracked(left) || !tracked(right)) {
             // Missing fingertip positions do not count as releasing a pinch.
             if (!allowed || active() || (left.held && right.held))
                 stop();
             return false;
         }
         const V across = *right.grip - *left.grip;
-        const float distance = across.planar();
+        const V midpoint = *left.grip + across * .5f;
+        const float width = across.planar();
         // A nearly vertical grip has no reliable horizontal bearing.
-        if (!std::isfinite(distance) || !std::isfinite(across.y) || distance < .065f || distance > 1.9f) {
+        if (!finite(midpoint) || width < .065f || width > 1.9f || !finite(input.head) ||
+            !finite(input.forward) || !finite(table.anchor) || !std::isfinite(table.yaw) ||
+            !std::isfinite(table.scale) || !std::isfinite(dt) || dt < 0 || !std::isfinite(span) ||
+            span <= 0) {
             stop();
             return false;
         }
         const float bearing = std::atan2(across.z, across.x);
-        if (!active()) {
-            baseline = distance;
-            startScale = scale;
-            startYaw = yaw;
-            startBearing = bearing;
+        if (!pickup) {
+            // Freeze the horizontal direction to the center, even if the wearer
+            // subsequently looks or leans elsewhere. Directly above the center,
+            // use the pickup heading or the table's own north when looking down.
+            const V offset = table.anchor - input.head;
+            const float depth = offset.planar();
+            V axis = offset.flat();
+            if (depth < .001f)
+                axis = input.forward.planar() > .04f ? input.forward.flat() : V{0, 0, -1}.spin(table.yaw);
+            pickup = Pickup{midpoint, axis, depth, width, bearing, table};
+            travel = 0;
+            return true;
         }
-        const float target = std::clamp(startScale * distance / baseline, .3f / span, 7.5f / span);
+
+        // If the wearer stepped inside or outside the reach limits, allow a
+        // smooth return to range without snapping the model on the first pinch.
+        const auto& start = *pickup;
+        const float push = dot(midpoint - start.midpoint, start.axis);
+        const float minTravel = std::min(travel, .45f - start.depth);
+        const float maxTravel = std::max(travel, 3.f - start.depth);
+        travel = std::clamp(push, minTravel, maxTravel);
+        table.anchor = start.table.anchor + start.axis * travel;
+        const float target = std::clamp(start.table.scale * width / start.width, .3f / span, 7.5f / span);
         const float smoothing = 1.f - std::exp(-dt * 24.f);
-        scale += (target - scale) * smoothing;
+        table.scale += (target - table.scale) * smoothing;
 
         // Keep a straight spread steady. Ease along the shortest arc even
         // when either the hand bearing or the current yaw crosses ±π.
-        float turn = std::remainder(bearing - startBearing, 2.f * pi);
+        float turn = std::remainder(bearing - start.bearing, 2.f * pi);
         if (std::abs(turn) < pi / 180.f)
             turn = 0;
-        yaw += std::remainder(turn - (yaw - startYaw), 2.f * pi) * smoothing;
+        table.yaw += std::remainder(turn - (table.yaw - start.table.yaw), 2.f * pi) * smoothing;
         return true;
     }
 };

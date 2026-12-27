@@ -34,7 +34,7 @@ const lessons: Lesson[] = [
     text: ({ count }) =>
       "Use the arrows to change lines. Tap the distance for length, relief and sources. Choose from " +
       count +
-      " groups for this study. Compare one ground surface with any number of lines. Read its color key under Layers or open Legend on the tabletop. Missing data stays unknown. Use Edit on the map to choose project layers, read notes and view photos or videos.",
+      " groups for this study. Compare one ground surface with any number of lines. Read its color key under Layers or open Legend on the tabletop. Missing data stays unknown. Use Edit on the map to choose project layers and inspect notes. Capture opens a separate camera for photos or short clips. GPS and direction are optional. Review the flag before sharing.",
     action: ["layers", "Choose layers"],
   },
   {

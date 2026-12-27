@@ -16,6 +16,8 @@ export interface WorkspaceBridge {
   gradeInfo(): GradeInfo;
   grade(action: GradeStroke | "undo" | "clear"): GradeInfo;
   spacing(): number;
+  positionFix(fix: import("./ar-phone.ts").PhoneFix): { point: Point; correction: number } | undefined;
+  gridBearing(point: Point, degrees: number): number | undefined;
   presence(enabled: boolean): void;
   measure: {
     format(n: number, unit: string, precision?: number): string;
@@ -40,10 +42,11 @@ export interface WorkspaceBridge {
       coveredStroke: typeof coveredStroke;
       start?: XY;
       review?: boolean;
+      manualOnly?: boolean;
       radius?: number;
     },
   ): Promise<Point[]>;
-  focus(point: Point): void;
+  focus(point: Point, mapOnly?: boolean): void;
   cursor(): Point | undefined;
 }
 

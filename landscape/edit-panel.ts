@@ -7,7 +7,10 @@ import { applyDraft, canEdit, commandRequest, drafts, localRoom, type EditComman
 import * as ui from "./edit-view.ts";
 import { escape as e } from "./markup.ts";
 import { filesIn } from "../shared/mark-media.ts";
-import { loadExternal, markAttachments, mediaField } from "./mark-attachments.ts";
+import { captureField } from "./field-camera.ts";
+import { fieldDetails } from "./field-observation.ts";
+import { createModelBatch } from "./field-model-batch.ts";
+import { captureButton, loadExternal, markAttachments, mediaField } from "./mark-attachments.ts";
 
 type Context = {
   user: Profile;
@@ -54,6 +57,21 @@ export function mountEditPanel(bridge: WorkspaceBridge, confirm: Confirm) {
     () => room.annotations,
     () => selected,
   );
+  let camera: AbortController | undefined;
+  const batch = createModelBatch(syncBatch);
+  function syncBatch() {
+    for (const open of body.querySelectorAll<HTMLButtonElement>("[data-edit=model-batch]")) {
+      open.hidden = !batch.size();
+      open.textContent = "Model batch · " + batch.size();
+    }
+    for (const add of body.querySelectorAll<HTMLButtonElement>("[data-edit=model-add]")) {
+      const file = attachments.capturedFile(add.dataset.id!);
+      const has = !!file && batch.has(file);
+      add.textContent = has ? "Remove from model batch" : "Add to model batch";
+      add.setAttribute("aria-pressed", String(has));
+    }
+  }
+  const batchButton = '<button type="button" class="button quiet" data-edit="model-batch" hidden></button>';
   let path: Point[] = [],
     radius = 50,
     delta = 0.5;
@@ -89,7 +107,9 @@ export function mountEditPanel(bridge: WorkspaceBridge, confirm: Confirm) {
       attachments.reset();
       body.querySelector("[data-media-list]")?.replaceChildren();
     } else if (screen === "mark") attachments.limits();
-    for (const button of body.querySelectorAll<HTMLButtonElement>("button:not([data-edit=back])"))
+    for (const button of body.querySelectorAll<HTMLButtonElement>(
+      "button:not([data-edit=back]):not([data-edit=model-batch])",
+    ))
       button.disabled = !editable() || !!stale;
     notice(stale ? "This mark changed. Copy your notes, then cancel and open it again." : blocked());
   }
@@ -131,6 +151,33 @@ export function mountEditPanel(bridge: WorkspaceBridge, confirm: Confirm) {
         line.setAttribute("stroke-dasharray", `${6 * scale} ${4 * scale}`);
       group.append(line);
     }
+    // Show the first available sight direction only for the reviewed camera
+    // flag. A file attached to a path has no inferred viewing origin.
+    if (points.length === 1 && (screen === "inspect" || screen === "mark") && !staleMark()) {
+      const direction =
+        screen === "mark"
+          ? attachments.bearing(selected)
+          : selected?.media?.flatMap((item) =>
+              "fileId" in item && item.field?.placement !== "mark" && item.field?.bearing
+                ? [item.field.bearing]
+                : [],
+            )[0];
+      const point = screen === "mark" ? path[0] : selected?.points[0];
+      const angle = direction && point ? bridge.gridBearing(point, direction.degrees) : undefined;
+      if (angle !== undefined && point) {
+        const arrow = document.createElementNS(ns, "path");
+        arrow.setAttribute("d", "M-8 -19L0 -35L8 -19L0 -22Z");
+        arrow.setAttribute(
+          "transform",
+          `translate(${point[0]} ${point[1]}) rotate(${angle}) scale(${scale})`,
+        );
+        arrow.setAttribute("fill", color);
+        arrow.setAttribute("stroke", "white");
+        arrow.setAttribute("stroke-width", "2");
+        arrow.setAttribute("data-camera-direction", "");
+        group.append(arrow);
+      }
+    }
     map.append(group);
   }
   function display() {
@@ -148,6 +195,8 @@ export function mountEditPanel(bridge: WorkspaceBridge, confirm: Confirm) {
     preview();
   }
   function resetScreen() {
+    camera?.abort();
+    camera = undefined;
     endUpload();
     attachments.reset(context ? [] : room.annotations);
     inspection = "";
@@ -169,7 +218,7 @@ export function mountEditPanel(bridge: WorkspaceBridge, confirm: Confirm) {
         html = `<div class="ed-head"><h2>${e(context?.project.name ?? "Edit map")}</h2>
           <small>${context ? e(room.role) : "Local"}</small></div>
           ${reading || "<p>Select a map point for ground data or a mark for details.</p>"}
-          ${editable() ? ui.palette(info) : "<p>" + e(blocked() || "View access · Select a mark to inspect it.") + "</p>"}
+          ${editable() ? '<div class="ed-camera-actions">' + captureButton("Capture") + batchButton + "</div>" + ui.palette(info) : "<p>" + e(blocked() || "View access · Select a mark to inspect it.") + "</p>" + batchButton}
           <div>${ui.layerList(room, hidden, owner)}</div>
           ${
             !context && (room.annotations.length || room.layers?.length)
@@ -188,7 +237,10 @@ export function mountEditPanel(bridge: WorkspaceBridge, confirm: Confirm) {
             bridge.hosted,
           ) +
           reading +
-          ui.geometry(bridge, selected!.points);
+          ui.geometry(bridge, selected!.points) +
+          (editable()
+            ? '<div class="ed-camera-actions">' + captureButton("New capture") + batchButton + "</div>"
+            : batchButton);
         break;
       case "layer":
         html = ui.layerForm(layer);
@@ -206,7 +258,8 @@ export function mountEditPanel(bridge: WorkspaceBridge, confirm: Confirm) {
           `<div class="ed-row"><h3>${selected ? "Edit mark" : "Review " + editTools[tool].title.toLowerCase()}</h3>
           ${ui.button("redraw", path.length === 1 ? "Move" : "Redraw", "quiet")}</div>` +
           (path.length === 1 ? ui.ground(bridge, xy(path[0]), !!info.count) : ui.geometry(bridge, path)) +
-          ui.markForm(room, target, !context, selected);
+          ui.markForm(room, target, !context, selected) +
+          batchButton;
     }
     // An unrelated collaborator update must not restart a playing clip.
     if (screen === "inspect" && inspection === html) {
@@ -220,6 +273,7 @@ export function mountEditPanel(bridge: WorkspaceBridge, confirm: Confirm) {
     if (screen === "mark" && staleMark()) guardForm();
     else if (!root.hidden && (screen === "mark" || screen === "inspect"))
       attachments.render(selected, context?.project.id);
+    syncBatch();
     if (top) root.parentElement!.scrollTop = 0;
     preview();
   }
@@ -228,8 +282,9 @@ export function mountEditPanel(bridge: WorkspaceBridge, confirm: Confirm) {
     display();
     render(true);
   }
-  function reset() {
+  function reset(keepBatch = false) {
     ++epoch;
+    if (!keepBatch) batch.clear();
     sending = false;
     body.removeAttribute("inert");
     context = undefined;
@@ -240,7 +295,9 @@ export function mountEditPanel(bridge: WorkspaceBridge, confirm: Confirm) {
     redraw();
   }
   function update(next: Context) {
-    if (next.project.id !== context?.project.id || next.user.id !== context?.user.id) reset();
+    // An initial save changes local marks to shared ones in this study.
+    // The workspace clears the batch before any actual study/account switch.
+    if (next.project.id !== context?.project.id || next.user.id !== context?.user.id) reset(!context);
     context = next;
     room = next.room ?? { ...localRoom(), role: next.project.role };
     const key = JSON.stringify([next.project, blocked(), room.role, room.layers, room.annotations]);
@@ -248,6 +305,8 @@ export function mountEditPanel(bridge: WorkspaceBridge, confirm: Confirm) {
     if (last === key) return;
     last = key;
     if (!editable()) endUpload();
+    if (!editable() || staleMark()) camera?.abort();
+    if (room.role === "viewer") batch.clear();
     const ids = new Set(ui.layers(room).map((l) => l.id));
     if (!ids.has(target)) target = "";
     for (const id of hidden) if (!ids.has(id)) hidden.delete(id);
@@ -278,6 +337,12 @@ export function mountEditPanel(bridge: WorkspaceBridge, confirm: Confirm) {
       const picked = Array.from(input.files);
       input.value = "";
       addFiles(input.form, picked);
+      return;
+    }
+    if (input.hasAttribute("data-field-include")) {
+      const summary = input.closest(".ed-field-meta")?.querySelector<HTMLElement>("[data-field-summary]");
+      if (summary) summary.hidden = !input.checked;
+      preview();
       return;
     }
     if (input.hasAttribute("data-include-offline")) includeOffline = input.checked;
@@ -341,7 +406,7 @@ export function mountEditPanel(bridge: WorkspaceBridge, confirm: Confirm) {
     }
     return true;
   }
-  async function draw(kind: EditTool, replace = false) {
+  async function draw(kind: EditTool, replace = false, manualOnly = false) {
     if (drawing || !editable()) return;
     const start = !replace && spot && bridge.checkPoint(spot) ? spot : undefined;
     tool = kind;
@@ -361,6 +426,7 @@ export function mountEditPanel(bridge: WorkspaceBridge, confirm: Confirm) {
               signal: controller.signal,
               coveredStroke,
               review: true,
+              manualOnly: manualOnly || !!fields?.querySelector("[data-field-include]"),
               start,
               color:
                 kind === "grade" ? (delta < 0 ? "#b34d1b" : "#096e82") : (selected?.color ?? user().color),
@@ -376,9 +442,66 @@ export function mountEditPanel(bridge: WorkspaceBridge, confirm: Confirm) {
           screen = kind === "grade" ? "grade" : "mark";
         }
         render(!root.hidden, fields);
+        if (replace && fields && points.length === 1 && !controller.signal.aborted && !staleMark())
+          attachments.movePin(selected);
         if (!root.hidden && screen === "mark")
           body.querySelector<HTMLElement>('[name="label"]')?.focus({ preventScroll: true });
       }
+    }
+  }
+  async function takePhoto() {
+    if (camera || drawing || sending || !editable() || staleMark()) return;
+    const existing = screen === "mark";
+    const current = epoch;
+    const controller = (camera = new AbortController());
+    try {
+      const shot = await captureField({
+        existing,
+        signal: controller.signal,
+        project: bridge.positionFix,
+        availableBytes: attachments.availableBytes,
+        addToBatch(file) {
+          if (controller.signal.aborted || current !== epoch || !editable()) return;
+          batch.add(file);
+          syncBatch();
+        },
+      });
+      if (!shot || controller.signal.aborted || current !== epoch || !editable() || staleMark()) return;
+      if (!existing) {
+        resetScreen();
+        tool = "pin";
+        if (shot.point) {
+          const point = bridge.checkPoint(xy(shot.point));
+          if (!point) throw Error("The map changed. Capture again or choose a point on the map.");
+          path = [point];
+          screen = "mark";
+          bridge.focus(point, true);
+          render(true);
+        } else {
+          await draw("pin", false, true);
+        }
+      }
+      const form = body.querySelector<HTMLFormElement>('[data-edit-form="mark"]');
+      if (!form || current !== epoch || !editable() || staleMark()) return;
+      await attachments.choose(
+        form,
+        [shot.file],
+        selected,
+        context?.project.id,
+        fieldDetails(shot, existing),
+      );
+      if (current !== epoch || !body.contains(form)) return;
+      syncBatch();
+      preview();
+      if (!existing) {
+        const title = form.querySelector<HTMLInputElement>('[name="label"]')!;
+        title.value = shot.file.type.startsWith("video/") ? "Field video" : "Field photo";
+        // Keep the photo and placement visible without opening a phone keyboard.
+        title.addEventListener("focus", () => title.select(), { once: true });
+        root.parentElement!.scrollTop = 0;
+      } else form.querySelector(".ed-file-field:last-child")?.scrollIntoView({ block: "nearest" });
+    } finally {
+      if (controller === camera) camera = undefined;
     }
   }
   async function write(command: EditCommand) {
@@ -524,12 +647,26 @@ export function mountEditPanel(bridge: WorkspaceBridge, confirm: Confirm) {
       case "load":
         if (selected && bridge.hosted) loadExternal(node, selected.media![Number(id)]);
         return;
+      case "model-batch":
+        // Local export remains available when writes pause for a newer map.
+        if (batch.size()) batch.open();
+        return;
       case "expand":
         attachments.expand(node, selected?.label ?? "Attachment");
         return;
     }
     if (!editable()) return;
     switch (edit) {
+      case "camera":
+        return takePhoto();
+      case "model-add": {
+        const file = attachments.capturedFile(id!);
+        if (!file) return;
+        if (batch.has(file)) batch.remove(file);
+        else batch.add(file);
+        syncBatch();
+        return;
+      }
       case "manage":
       case "new-layer":
         if (room.role !== "owner") return;
@@ -590,6 +727,7 @@ export function mountEditPanel(bridge: WorkspaceBridge, confirm: Confirm) {
         return;
       case "remove-media":
         attachments.removeField(node);
+        preview();
         return;
       case "apply-grade":
       case "undo-grade":
@@ -667,6 +805,7 @@ export function mountEditPanel(bridge: WorkspaceBridge, confirm: Confirm) {
     // Switching tabs cancels only the active gesture. A previous review
     // (including its typed notes) survives until an explicit discard.
     if (root.hidden) {
+      camera?.abort();
       drawing?.abort();
       attachments.clearPlayers();
       inspection = "";
@@ -686,11 +825,13 @@ export function mountEditPanel(bridge: WorkspaceBridge, confirm: Confirm) {
     !context && (room.annotations.length || room.layers?.length) ? drafts(room) : undefined;
   render();
   return {
-    reset,
+    reset: () => reset(),
     update,
     preview,
     pick,
+    hasBatch: () => batch.size() > 0,
     pending: () =>
+      !!camera ||
       sending ||
       screen === "drawing" ||
       screen === "mark" ||

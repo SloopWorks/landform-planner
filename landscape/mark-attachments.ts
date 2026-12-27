@@ -7,10 +7,21 @@ import {
   matchesMedia,
   mediaKind,
   type MediaFile,
+  type FieldDetails,
 } from "../shared/mark-media.ts";
 import type { Annotation, MarkMedia, MediaLink } from "../shared/project.ts";
 import { mediaUrlSchema } from "../shared/schema.ts";
 import { escape as e } from "./markup.ts";
+
+import { fieldSummary } from "./field-observation.ts";
+import { canModel } from "./field-model-batch.ts";
+
+function fieldLabel(item: MediaFile) {
+  return item.field ? `<small data-field-summary>${e(fieldSummary(item.field))}</small>` : "";
+}
+
+export const captureButton = (title: string) =>
+  `<button type="button" class="button ed-camera" data-edit="camera"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 6h4l2-3h6l2 3h4a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="4"/></svg>${e(title)}</button>`;
 
 const format = (mime: string) => mime.split("/")[1].toUpperCase();
 export const fileSize = (bytes: number) =>
@@ -21,7 +32,8 @@ const remove = (what: string) =>
 export function mediaField(item?: MarkMedia) {
   if (item && "fileId" in item)
     return `<div class="ed-file-field" data-file-id="${e(item.fileId)}">
-    <button type="button" data-edit="expand" data-file-preview aria-label="Preview ${item.kind}"></button><div><b>${item.kind === "image" ? "Photo" : "Video"}</b><small>${e(format(item.mime))} · ${fileSize(item.bytes)}</small></div>${remove(item.kind)}</div>`;
+    <button type="button" data-edit="expand" data-file-preview aria-label="Preview ${item.kind}"></button><div><b>${item.kind === "image" ? "Photo" : "Video"}</b><small>${e(format(item.mime))} · ${fileSize(item.bytes)}</small></div>${remove(item.kind)}
+    ${item.field ? `<div class="ed-field-meta"><label><input type="checkbox" data-field-include checked>Include field details</label>${fieldLabel(item)}</div>` : ""}</div>`;
   const options = { image: "Image", video: "Video", link: "Website" };
   return `<div class="ed-media-field">
     <select name="kind" aria-label="Link type">${Object.entries(options)
@@ -38,6 +50,7 @@ export function attachmentFields(local: boolean, items: MarkMedia[] = []) {
     <div class="ed-row"><b>Photos &amp; video</b><small data-file-count></small></div>
     <div data-media-list>${items.map(mediaField).join("")}</div>
     <div data-add-files>
+      ${captureButton("Camera")}
       <input hidden type="file" multiple accept="${MEDIA_TYPES.join(",")}" data-mark-files aria-label="Choose photos and videos">
       <button type="button" class="ed-drop" data-edit="choose-files">
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M3 6h12v14H3zM3 16l4-4 4 4 2-2 2 2M19 2v9m-4-4.5h8"/><circle cx="11" cy="10" r="1"/></svg>
@@ -54,7 +67,7 @@ export function attachment(item: MarkMedia, i: number, online: boolean) {
   if ("fileId" in item)
     return `<div class="ed-attachment" data-file-id="${e(item.fileId)}">
     <div data-file-preview></div><div class="ed-row"><small>${e(format(item.mime))} · ${fileSize(item.bytes)}</small>
-    <button type="button" data-edit="expand" class="button quiet">Expand ${item.kind}</button></div></div>`;
+    <button type="button" data-edit="expand" class="button quiet">Expand ${item.kind}</button></div>${fieldLabel(item)}</div>`;
   const { url, kind } = item;
   if (!mediaUrlSchema.safeParse(url).success) return "<p>Unsupported link</p>";
   const link = `<a href="${e(url)}" title="${e(url)}" target="_blank" rel="noopener noreferrer">${e(new URL(url).hostname)} ↗</a>`;
@@ -69,7 +82,7 @@ export async function prepareFile(file: Blob) {
   if (!mime || (file.type && file.type !== "application/octet-stream" && file.type !== mime))
     throw Error("Choose a JPEG, PNG, WebP, MP4 or WebM file with a matching format.");
   const item: MediaFile = { kind: mediaKind(mime)!, fileId: crypto.randomUUID(), mime, bytes: file.size };
-  return { item, blob: file.slice(0, file.size, mime) };
+  return { item, blob: file.type === mime ? file : file.slice(0, file.size, mime) };
 }
 
 function player(kind: "image" | "video", title: string) {
@@ -123,6 +136,7 @@ export function markAttachments(
     selecting = undefined;
     clearPlayers();
     pending.clear();
+    moved.clear();
     const used = new Set(filesIn(localAnnotations).map((f) => f.fileId));
     for (const id of local.keys()) if (!used.has(id)) local.delete(id);
   }
@@ -136,7 +150,7 @@ export function markAttachments(
     }
   }
   function usedBytes() {
-    const previous = selected();
+    const previous = body.querySelector("[data-edit-form=mark]") ? selected() : undefined;
     const saved = filesIn(marks().filter((m) => m.id !== previous?.id));
     const draft = Array.from(body.querySelectorAll<HTMLElement>(".ed-file-field"), (row) =>
       resolve(row.dataset.fileId!, previous),
@@ -194,7 +208,38 @@ export function markAttachments(
       el.src = url;
     }
   }
-  async function choose(form: HTMLFormElement, files: File[], mark?: Annotation, project?: string) {
+  // A moved pin no longer represents a GPS fix. Preserve the time and
+  // direction, never the original accuracy or source of placement.
+  const moved = new Set<string>();
+  function movePin(mark?: Annotation) {
+    for (const row of body.querySelectorAll<HTMLElement>(".ed-file-field")) {
+      const id = row.dataset.fileId!;
+      const file = resolve(id, mark);
+      if (file.field?.placement !== "gps") continue;
+      moved.add(id);
+      row.querySelector("[data-field-summary]")!.textContent = fieldSummary({
+        ...file.field,
+        placement: "map",
+      });
+    }
+  }
+  function fieldFile(row: HTMLElement, mark?: Annotation): MediaFile {
+    const id = row.dataset.fileId!;
+    const { field, ...file } = resolve(id, mark);
+    if (!field || !row.querySelector<HTMLInputElement>("[data-field-include]")?.checked) return file;
+    if (moved.has(id) && field.placement === "gps") {
+      const { accuracyM, ...rest } = field;
+      return { ...file, field: { ...rest, placement: "map" } };
+    }
+    return { ...file, field };
+  }
+  async function choose(
+    form: HTMLFormElement,
+    files: File[],
+    mark?: Annotation,
+    project?: string,
+    field?: FieldDetails,
+  ) {
     const list = form.querySelector<HTMLElement>("[data-media-list]")!;
     if (!files.length || selecting) return;
     if (list.childElementCount + files.length > MEDIA_MAX_ITEMS)
@@ -207,9 +252,17 @@ export function markAttachments(
         throw Error("Use up to three files and links per mark.");
       checkSpace(entries.reduce((total, entry) => total + entry.blob.size, 0));
       for (const { item, blob } of entries) {
+        if (field) item.field = field;
         local.set(item.fileId, blob);
         pending.set(item.fileId, item);
         list.insertAdjacentHTML("beforeend", mediaField(item));
+        if (field && canModel(blob))
+          list
+            .lastElementChild!.querySelector(".ed-field-meta")!
+            .insertAdjacentHTML(
+              "beforeend",
+              `<button type="button" class="button quiet" data-edit="model-add" data-id="${item.fileId}">Add to model batch</button><small>Private to this tab · separate from this mark</small>`,
+            );
       }
       render(mark, project);
     } finally {
@@ -228,7 +281,7 @@ export function markAttachments(
     if (selecting) throw Error("Wait for the file preview, then save.");
     checkSpace();
     return Array.from(form.querySelectorAll<HTMLElement>("[data-media-list] > div"), (row): MarkMedia => {
-      if (row.dataset.fileId) return resolve(row.dataset.fileId, mark);
+      if (row.dataset.fileId) return fieldFile(row, mark);
       return {
         kind: row.querySelector("select")!.value as MediaLink["kind"],
         url: row.querySelector("input")!.value.trim(),
@@ -303,6 +356,17 @@ export function markAttachments(
     read,
     filesFor,
     expand,
+    availableBytes: () => Math.max(0, MEDIA_MAX_TOTAL - usedBytes()),
+    movePin,
+    bearing(mark?: Annotation) {
+      for (const row of body.querySelectorAll<HTMLElement>(".ed-file-field")) {
+        const details = fieldFile(row, mark).field;
+        if (details?.placement !== "mark" && details?.bearing) return details.bearing;
+      }
+    },
+    capturedFile(id: string) {
+      return pending.get(id)?.field ? local.get(id) : undefined;
+    },
     pendingFiles: () => filesFor([...pending.values()]),
   };
 }

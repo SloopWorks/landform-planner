@@ -26,6 +26,7 @@ Choose **Edit** or select open space on the Plan map. The panel shows elevation,
 
 | Tool | How to use it |
 | --- | --- |
+| [Capture](#capture-a-field-observation) | Photograph the site or record a short clip, then place a flag where you stood. |
 | Flag | Pick one location. The bottom dot marks the anchor. These flags are project annotations, separate from physical alignment references. |
 | Line | Place two or more vertices. Drag a vertex or use **Undo point**. |
 | Freehand | Drag across the ground. Release to preview. Another drag replaces the stroke. A second pointer or lost tracking cancels the drag. |
@@ -34,6 +35,27 @@ Choose **Edit** or select open space on the Plan map. The panel shows elevation,
 | [Grade](grade.md) | Drag across a fine survey to raise or lower the working surface. Review and apply, then save the property. The proposal affects all project layers. |
 
 A property can have 24 named layers and 100 marks total, each with up to 256 points. A circle uses 64 edges and a closing point. Both shapes are stored as closed paths. The length and enclosed area use plan coordinates. Drawing across uncovered ground or beyond the outline is rejected. The surface retains its original elevation when adding a flag or line.
+
+### Capture a field observation
+
+For example, after rain you could stand at a crossing, face upstream and photograph where debris caught on the fence. Add a note about what you observed. The flag represents your position. Observations do not change modeled drainage or the survey.
+
+1. Choose **Edit → Capture** on a phone or computer with a camera. To attach a view to an existing point or path, open **Edit mark → Camera**. This keeps the original geometry. The planner requests camera access only after you launch the camera. If direct access fails, use **Use device camera or files**.
+2. Choose **Photo** or **Video**. In-app photos are JPEGs. The in-app recorder captures up to 22 seconds without sound. You can stop earlier. Check the review before continuing. Files from the device picker can include audio and embedded location tags.
+3. For a new flag, **Use GPS** requests location access. Check the accuracy and age. **Direction** separately requests the bearing of the rear camera. Both start off. Direct capture freezes available readings at the shutter or start of the clip. A file selected from the device does not inherit a new GPS position, compass reading or timestamp.
+4. Check the preview and direction. Enter a whole number from 0 to 359 clockwise from north, clear the field to omit direction, or choose **Retake**. Compass readings are approximate. Choose **Use GPS** or **Pick on map**. If GPS is unavailable, the same photo or clip stays ready while you choose a point.
+5. Check the map preview and use **Move** to correct the pin. Moving it replaces the GPS accuracy label with manual placement. The arrow shows the first applicable camera direction on a geographically referenced map. Name the mark, select a project layer and add notes. Uncheck **Include field details** to omit the app's time, direction and placement details. The flag itself still reveals its position. Embedded tags in the original file are unchanged.
+6. **Add mark** keeps a local drawing in this tab. **Share mark** or **Save edits** on a saved property uploads the selected files and shares the mark with every property member. A local flag joins a new property only if you explicitly include drawings on first save. You can also [save a private offline study](#keeping-local-work).
+
+GPS placement requires a geographically referenced, field-eligible survey. The fix must be less than 15 seconds old, report at most 25 m uncertainty, fall inside the study and have terrain coverage. Unreferenced, coarse and proposed surfaces support manual placement. Facing direction requires a recent absolute rear-camera reading or manual input. The app never uses direction of travel as camera aim. Treat all readings as advisory.
+
+### Save a private model batch
+
+Choose **Add to model batch** when reviewing a JPEG in the camera or mark editor. You can also download the file from camera review without creating a mark. Repeat with overlapping photographs taken from different positions. Keep the same lens and zoom. The batch is independent of saving a mark. A photo stays in the batch if you remove it from a mark or cancel the mark. Check **Model batch** to remove photos, clear everything or **Download ZIP**.
+
+The batch holds up to 48 JPEGs or 96 MiB in this tab. It is separate from shared properties, offline files and AI summaries. Saving the current local study as its first property keeps the batch on this device. Download it before changing studies, signing out, reloading or closing the tab. A change to viewer access clears it. If the shared revision changes, download your batch before reopening the property. Protect the downloaded originals as you would any field photographs.
+
+On the Mac, run the local reconstruction lab described in the repository under `explorations/site-reconstruction`. Select the downloaded `landform-field.zip` in the lab. Use at least five distinct overlapping views, surveyed controls and independent check points. Inspect the recovered cameras before exporting a Gaussian training archive. The batch adds no geographic coordinates or camera poses. A flag or compass estimate never establishes survey alignment. Video attachments remain available on the mark.
 
 ### Notes, photos and videos
 
@@ -67,7 +89,7 @@ Local drawings last for this study in this browser tab. Signing in reloads the p
 
 Save explicitly after editing. **Save changes** updates the shared project, including its notes. **Save as a new project** creates a separate private copy without the original members or session marks. A second editor saving first will pause your save. Choose **Save a private copy** to preserve your draft or **Reopen saved version** to discard it. A different source survey also requires a separate project.
 
-A saved project contains the outline, survey, available aerial imagery, visible layer choices, plan, trace settings, field designs and landscape edits. Some imagery providers restrict image capture. Camera frames, local soil logs and headset room alignment stay on the device. Shared marks are stored separately and appear without joining a live session. Previously downloaded exports and earlier browser-local studies are separate copies. Signing out does not erase them.
+A saved project contains the outline, survey, available aerial imagery, visible layer choices, plan, trace settings, field designs and landscape edits. Some imagery providers restrict image capture. Field AR frames, local soil logs and headset room alignment stay on the device. Edit only shares the files and field details you choose to save. Shared marks are stored separately and appear without joining a live session. Previously downloaded exports and earlier browser-local studies are separate copies. Signing out does not erase them.
 
 ### Save a sharper view for Quest
 

@@ -16,6 +16,8 @@ Open the [free sample](https://landform-planner-explorer.patjackson52.workers.de
 
 Choose **Edit** or click open ground in **Plan** to read elevation and local slope. Flag a location, draw a line, sketch freehand or preview a circle or rectangle. Give the mark a title, add [notes, photos or videos](docs/workspace.md#notes-photos-and-videos) and choose a project layer. Open a mark to play video or expand a photo directly in the planner. Switch layers independently in **Edit** or **Layers**. Each saved property opens with all of its project layers visible.
 
+Use [**Edit → Capture**](docs/workspace.md#capture-a-field-observation) for a field photo or a short video. Review optional GPS and camera direction before sharing a mark. Collect overlapping photos in a private model batch for the [local reconstruction lab](explorations/site-reconstruction/README.md).
+
 Use [**Edit → Grade**](docs/grade.md) on fine terrain to raise or lower a proposed surface. Review the footprint, apply the brush and compare contours, profiles and drainage. Undo returns to the previous proposal. The original survey remains available.
 
 ## Projects and native Quest

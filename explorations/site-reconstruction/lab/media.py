@@ -10,7 +10,7 @@ import numpy as np
 from PIL import Image, ImageOps
 from pillow_heif import register_heif_opener
 
-from headset import quest_frames
+from field_batch import archive_frames
 
 
 def require(condition, message):
@@ -56,7 +56,7 @@ def prepare(files, directory: Path):
     for number, item in enumerate(files, start=1):
         suffix = Path(item.filename).suffix.lower()
         decode = movie if suffix in (".mov", ".m4v", ".mp4") else still
-        frames = quest_frames(item.stream, MAX_VIEWS) if suffix == ".zip" else decode(item.stream)
+        frames = archive_frames(item.stream, MAX_VIEWS) if suffix == ".zip" else decode(item.stream)
         for image, meta in frames:
             image.thumbnail((MAX_EDGE, MAX_EDGE), Image.Resampling.LANCZOS)
             require(min(image.size) >= 200, "Use frames with at least 200 px on the short side.")

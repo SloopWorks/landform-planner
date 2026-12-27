@@ -50,7 +50,26 @@ export const mediaUrlSchema = z
       return false;
     }
   });
+const observation = {
+  capturedAt: z.number().int().positive().max(8640000000000000).optional(),
+  bearing: z
+    .strictObject({
+      degrees: z.number().int().min(0).max(359),
+      source: z.enum(["compass", "manual"]),
+    })
+    .optional(),
+};
 const fileFields = {
+  field: z
+    .union([
+      z.strictObject({
+        placement: z.literal("gps"),
+        accuracyM: z.number().positive().max(25),
+        ...observation,
+      }),
+      z.strictObject({ placement: z.enum(["map", "mark"]), ...observation }),
+    ])
+    .optional(),
   fileId: z.uuid().regex(/^[0-9a-f-]+$/),
   bytes: z.number().int().positive().max(MEDIA_MAX_FILE),
 };

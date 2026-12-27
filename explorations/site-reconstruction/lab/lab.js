@@ -277,8 +277,10 @@ function start(files) {
       ? "The lab detected printed targets in the synthetic photos. Edit a check to test rejection or build the garden now."
       : "Check detected dots or click each target in three views from different angles. Enter surveyed metres. Use A–E to fit and F–G to check.";
     const tags = batch.frames.filter((f) => f.tag).length;
+    const field = batch.frames.filter((f) => f.fieldPhoto).length;
     const headset = batch.frames.filter((f) => f.quest).length;
     $("evidence").textContent =
+      (field ? field + " field photos from Edit. " : "") +
       (headset ? headset + " Quest views. Lens metadata and device time are local to the capture. " : "") +
       batch.skipped +
       " near duplicates skipped. " +

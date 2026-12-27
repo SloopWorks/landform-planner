@@ -14,6 +14,56 @@ The browser is the authoring surface for surveys, detailed designs, layer select
 
 Avoid reimplementing hydrology in C++ or putting WebViews in the stereo loop. Only move a measured, performance-critical algorithm into a portable C++/Wasm library if both platforms need local recomputation. Keep fixtures crossing the actual language boundary. Future schema versions need explicit readers and migrations. Preserve the original survey when reducing display resolution.
 
+## Editing a property
+
+The original project ID identifies a saved property. It owns a single survey, membership list, scene and map revision. Named project layers live inside this boundary. The server never groups properties by name, location or survey digest. Layer visibility and the selected destination belong to each user's current view.
+
+```mermaid
+flowchart LR
+    Pick[Map or headset selection] --> Read[Inspect visible data]
+    Pick --> Draft[Tool draft]
+    Draft --> Review[Review geometry and notes]
+    Review -->|Revise| Draft
+    Review -->|Local| Tab[Local drawings]
+    Tab -->|Opt in| File[Offline study]
+    Tab -->|Opt in on creation| Property[Saved property]
+    Review -->|Shared edit| Gate{Membership and versions}
+    Gate -->|Conflict| Review
+    Gate -->|Accepted| Marks[Layer catalog and marks]
+    Property --> Marks
+    Marks --> View[Visible map and headset marks]
+    Base[Original elevation grid] --> Surface[Working terrain]
+    Brush[Reviewed grade strokes] --> Surface
+    Surface --> Analysis[Contours, plans, water and display]
+    Analysis -->|Save revision| Property
+    Property --> Quest[Portable scene]
+    Surface -->|Undo and replay| Surface
+```
+
+The browser checks the study outline and terrain coverage before committing drawings. Paths are redraped for the current terrain. The Worker checks frame bounds, membership, role, version and layer ownership. Each item has its own version so two people can mark different places without replacing a DEM. The browser polls for mark changes separately from opting into live presence. The model is recomputed locally. [Grade proposals](grade.md) preserve the original grid and disable surveyed comparisons and physical alignment. Soil, measured water levels, image dates and Gaussian camera observations retain their original provenance.
+
+A new tool should produce a preview and a typed edit through the same commands used by the UI. For a future assistant, validate a proposed edit against the open property, display the affected layer or terrain and request review. Keep the signed-in actor and the server's current permissions and versions. No autonomous editor or model execution endpoint is enabled.
+
+### Private mark files
+
+A first-party file is identified by a UUID, its media kind, MIME type and byte count. This keeps data in the mark and room responses small. Previewing a picked file uses a browser object URL. No sharing or external request occurs when selecting a file. A shared write follows the [project service](project-service.md#private-media-setup-and-cleanup) path below.
+
+```mermaid
+flowchart LR
+    Pick[Pick photo or video] --> Preview[Local preview]
+    Preview -->|Explicit offline export| File[Private study with local originals]
+    Preview -->|Explicit share| Stage[Stage file privately in R2]
+    Stage --> Guard{Current account, role, revision and file scope?}
+    Guard -->|Conflict| Preview
+    Guard -->|Accepted| Link[Attach to mark in D1]
+    Stage -->|Unattached for 24 hours| Queue[Deletion queue]
+    Link -->|Member selects mark| Read[Authorized image or video range]
+    Link -->|Detach or delete| Queue
+    Queue --> Cleanup[Scheduled R2 cleanup]
+```
+
+A file can belong to only one mark. Switching accounts or properties clears previews and pending file handles. Closing or hiding the panel stops playback. The mark editor checks permissions again after upload. A stale item requires fresh review. Shared files stay outside the survey snapshot, portable scene, offline exports, room presence, AI and capture workflows. The Quest rendering bridge sees only attachment types. External links still require explicit loading.
+
 ## Ownership and safety
 
 - The account owns an immutable identity, Landform handle, display name, marker color and preferred units. Keep OAuth grants separate from property rights. Signing in never uploads the open study.

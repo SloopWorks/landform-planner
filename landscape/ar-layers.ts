@@ -3,7 +3,7 @@ import type { ARLayer, ARPoint } from "./ar-contract.ts";
 import type { ViewState } from "./view.ts";
 import type { Dataset, Route } from "./model.ts";
 import type { Ring, XY } from "./types.ts";
-import type { FlowLink } from "./analysis.ts";
+import { gridCuts, type FlowLink } from "./analysis.ts";
 import { bounds, inRing, patchColors } from "./model.ts";
 import { clipRoad } from "./cover-vectors.ts";
 import { frameFor, proposed, short, sources } from "./atlas.ts";
@@ -45,25 +45,6 @@ const maxPieces = 1200;
 const maxPairs = 3500000;
 const maxInput = 100000;
 const pitchOf = (dataset?: Dataset) => Math.max(0.01, dataset?.spacing ?? 3.125);
-
-// Keep the number of cuts proportional to the traversed DEM cells. A finite
-// value at both ends cannot guarantee coverage between them. The midpoint of
-// each bilinear cell tests every corner that contributes along that interval.
-function cuts(a: XY, b: XY, pitch: number, offset: number) {
-  const events = [0, 1];
-  for (let axis = 0; axis < 2; axis++) {
-    const min = Math.min(a[axis], b[axis]),
-      max = Math.max(a[axis], b[axis]);
-    for (
-      let i = Math.floor(min / pitch - offset) + 1;
-      Number.isSafeInteger(i) && (i + offset) * pitch < max;
-      i++
-    ) {
-      events.push(((i + offset) * pitch - a[axis]) / (b[axis] - a[axis]));
-    }
-  }
-  return events.sort((x, y) => x - y);
-}
 
 function alongBoundary(a: XY, b: XY, ring: Ring) {
   // Existing polygon layers may have been cropped to the study. Do not
@@ -251,7 +232,7 @@ function group(
         append(a[0], a[1], z0);
         // Imported rasters sample at cell centers. The procedural example
         // samples at integer grid intersections.
-        const events = cuts(a, b, pitch, dataset ? 0.5 : 0);
+        const events = gridCuts(a, b, pitch, dataset ? 0.5 : 0);
         cells += events.length - 1;
         for (let j = 1; j < events.length; j++) {
           if (full()) {
@@ -339,6 +320,7 @@ function channels(links: FlowLink[]) {
 
 function planLayers(v: ViewState, e: ARExtras, out: ARLayer[]) {
   const { plan } = v;
+  const surface = v.site.dataset?.proposedGrade ? "proposed grade" : "existing ground";
   const routes = (
     id: "keylines" | "guides" | "graded" | "transects",
     title: string,
@@ -374,10 +356,10 @@ function planLayers(v: ViewState, e: ARExtras, out: ARLayer[]) {
   if (plan) {
     routes("keylines", "Keylines", "#ffd15a", "Candidate keylines and valley keypoints.", 4);
     routes("guides", "Guides", "#f6fcfb", "Proposed passes around each keyline.", 2.5);
-    routes("graded", "Graded routes", "#ffa278", `${plan.settings.grade}% target on existing ground.`, 3);
+    routes("graded", "Graded routes", "#ffa278", `${plan.settings.grade}% target on ${surface}.`, 3);
     routes("transects", "Transects", "#cdacff", "Sampling lines used to find keypoints.", 1.5);
   }
-  const manual = group(v, e, "manual", "Manual line", "#fe9ad8", "Active trace on existing ground.", 3);
+  const manual = group(v, e, "manual", "Manual line", "#fe9ad8", `Active trace on ${surface}.`, 3);
   if (e.trace?.points.length) {
     manual.path(e.trace.points, "manual", "Manual line");
     manual.pin(e.trace.points[0], "Start");
@@ -390,7 +372,7 @@ function planLayers(v: ViewState, e: ARExtras, out: ARLayer[]) {
     "design",
     "Design",
     "#fead71",
-    "Design alignments on existing ground. No excavation depths.",
+    `Design alignments on ${surface}. No excavation depths.`,
     3,
   );
   e.design?.forEach((r, i) => {

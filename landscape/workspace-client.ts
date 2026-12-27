@@ -1,16 +1,48 @@
 import type { Profile, ProjectSummary, Room, Point } from "../shared/project.ts";
+import type { coveredStroke } from "./workspace-paint.ts";
+
+import type { EditTool } from "./edit-tools.ts";
+import type { GradeInfo, GradeStroke } from "./grade.ts";
+import type { XY } from "./types.ts";
+
+export type MarkTool = EditTool;
 
 export interface WorkspaceBridge {
   enablePlanner?(userId?: string): void;
+  hosted: boolean;
+  localDrawings?: import("../shared/schema.ts").ProjectDraft;
+  localDrawingFiles?: Record<string, string>;
   name(): string;
+  gradeInfo(): GradeInfo;
+  grade(action: GradeStroke | "undo" | "clear"): GradeInfo;
+  spacing(): number;
+  presence(enabled: boolean): void;
+  measure: {
+    format(n: number, unit: string, precision?: number): string;
+    factor(unit: string): number;
+    symbol(unit: string): string;
+    subscribe(change: () => void): void;
+  };
   finerImage?(): boolean;
   capture(finer?: boolean): Promise<{ snapshot: unknown; scene: unknown; imageNote?: string }>;
   saved?(): void;
   restore(snapshot: unknown): Promise<void>;
   units(value: Profile["units"]): void;
   reset(): void;
-  showRoom(value: Room | null): void;
-  draw(kind: "pin" | "line"): Promise<Point[]>;
+  showRoom(value: Room | null, local?: boolean): void;
+  checkPoint(point: [number, number]): Point | undefined;
+  reviewPath(points: Point[]): Point[] | undefined;
+  draw(
+    kind: MarkTool,
+    options: {
+      color: string;
+      signal: AbortSignal;
+      coveredStroke: typeof coveredStroke;
+      start?: XY;
+      review?: boolean;
+      radius?: number;
+    },
+  ): Promise<Point[]>;
   focus(point: Point): void;
   cursor(): Point | undefined;
 }
@@ -40,7 +72,7 @@ export async function request<T>(
     credentials: "same-origin",
     redirect: "error",
     cache: "no-store",
-    signal: signal && AbortSignal.any ? AbortSignal.any([signal, timeout]) : signal ?? timeout,
+    signal: signal && AbortSignal.any ? AbortSignal.any([signal, timeout]) : (signal ?? timeout),
     headers: body === undefined ? {} : { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -66,6 +98,7 @@ export function roomLink(
   bridge: WorkspaceBridge,
   update: (room: Room) => void,
   failed: (error: unknown) => void,
+  presence: boolean,
 ) {
   const path = projectPath(id) + "/room";
   let generation = 0,
@@ -82,7 +115,7 @@ export function roomLink(
     if (document.hidden) return;
     const current = generation;
     const job = (controller = new AbortController());
-    const send = Date.now() - heartbeat >= 12000;
+    const send = presence && Date.now() - heartbeat >= 12000;
     const timeout = setTimeout(() => job.abort(), 15000);
     try {
       const next = await request<Room>(
@@ -98,7 +131,7 @@ export function roomLink(
       if (current === generation) failed(error);
     } finally {
       clearTimeout(timeout);
-      if (current === generation) timer = window.setTimeout(poll, 4200);
+      if (current === generation) timer = window.setTimeout(poll, presence ? 4200 : 25000);
     }
   }
   function visibility() {
@@ -111,7 +144,7 @@ export function roomLink(
     leave(notify = true) {
       pause();
       document.removeEventListener("visibilitychange", visibility);
-      if (notify)
+      if (notify && presence)
         void request(path, "DELETE", {}).catch(() => {
           /* Presence expires server-side. */
         });

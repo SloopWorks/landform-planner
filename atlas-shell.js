@@ -11,6 +11,7 @@ window.LandformAtlasShell = (() => {
   const profile = document.getElementById("atlas-profile");
   const small = matchMedia("(max-width: 767px)");
   const panels = {
+    edit: document.getElementById("edit-tools"),
     plan: document.getElementById("atlas-plan-dock"),
     field: document.getElementById("field-tools"),
     landscape: document.getElementById("landscape-tools"),

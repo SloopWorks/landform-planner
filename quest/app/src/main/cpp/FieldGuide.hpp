@@ -8,6 +8,9 @@
 namespace land {
 enum Section { View, Layers, Edit, Team, Details, Ask, Guide, LegendView };
 inline constexpr const char* tabs[] = {"View", "Layers", "Edit", "Team", "Details", "Ask"};
+inline constexpr int editHerePage = 1;
+inline constexpr int shapesPage = 2;
+inline constexpr int projectLayerPage = 3;
 // Append a card to register it. Target a real panel, so "Try" always uses the
 // same actions and availability checks as normal navigation. Advance the
 // edition only for a material change to first-use controls or safety.
@@ -51,16 +54,24 @@ inline constexpr Card guideCards[] = {
      "for one on-device English command.",
      "Open Ask", Ask},
     {"Mark a plan",
-     "Place a pin or sketch a path. Use Edit to save after two points. In a shared project your marks go "
-     "to other members. Demo marks stay local.",
+     "Inspect the map and choose Edit here. Cycle Note to add a field check to a pin or path. Save a "
+     "path after two points. Demo marks stay local.",
      "Explore editing", Edit},
+    {"Draw an outline",
+     "Choose Circle or Rectangle. Select the center and an edge, or two opposite corners. Review the "
+     "gold outline. Use Save path to share it.",
+     "Shape tools", Edit, shapesPage},
     {"Join a planning session",
      "Pair from Team using your phone or laptop. Opening a shared project shows your name. Share a pointer "
      "to indicate the same point on different tables.",
      "Open Team", Team},
+    {"Project layers",
+     "All project layers start visible. Use Hide to compare them. Editors choose Use for marks before "
+     "sharing a pin or path. Viewers can read notes in Details.",
+     "Project layers", Edit, projectLayerPage},
     {"Use the field view carefully",
-     "Only align known marks from a safe, stationary position with tracking and passthrough. Check a third "
-     "mark. Never use this estimate to stake work.",
+     "Proposed grades disable alignment. On a survey use known marks and passthrough. Stay still. Check a "
+     "third mark. Never stake from this estimate.",
      "Review controls", View},
 };
 struct LayerPage {

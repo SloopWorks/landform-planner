@@ -1,5 +1,6 @@
 import { fromArrayBuffer } from "geotiff";
 import { boundedRasterWindow } from "../global-terrain.mjs";
+import { surveyDataset } from "./grade.ts";
 import { overview } from "./inference.ts";
 import { bounds, inRing, type Dataset, type Site } from "./model.ts";
 import { analysisPhoto, type Multispectral } from "./spectral.ts";
@@ -257,7 +258,7 @@ export async function fusionPhoto(
   if (!dataset?.aerial || dataset.localImport)
     throw new Error("Load a study with registered aerial imagery.");
   const host = globalThis as unknown as Host;
-  if (dataset === host.LandformTransou || embedded) {
+  if (surveyDataset(dataset) === host.LandformTransou || embedded) {
     if (!photo || dataset.crs !== "EPSG:6543" || !dataset.extent)
       throw new Error("Four-band analysis imagery is unavailable for this study.");
     const area = windowArea(site, focus, 0.5);

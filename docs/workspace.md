@@ -15,6 +15,49 @@ To use a different address or private relay, sign in with your invitation first.
 
 **Sign out** ends this browser’s Landform session. Google, Apple and GitHub manage their own sessions. **Disconnect** removes the selected connection and signs out your other Landform browsers and headsets. Your current browser stays signed in. A verified address that still matches a personal invitation can still sign in directly. Contact the operator to change invitation access.
 
+## Edit and inspect
+
+Choose **Edit** or select open space on the Plan map. The panel shows elevation, local slope and offsets east and south of the grid origin. A missing sample stays unknown. Existing plan lines still open their profiles. To select ground beneath a plan line, switch to Edit first.
+
+1. Create a project layer with **+ New**. For example, keep an *Orchard* proposal alongside *Access road* on one property. The permanent **General** layer contains older marks. Every member starts with all layers visible. Toggle one in **Edit** or **Layers**, or use **Show all**. This only changes your own view.
+2. Choose a drawing tool. A selected point can start a flag, line or shape. Otherwise pick the start on the map. Drag the handles to refine a path or shape. You can also focus the map, move with the arrow keys and place a vertex with Enter.
+3. Select **Finish** for a path. Review the geometry, title and destination layer before choosing **Add mark** locally or **Share mark** on a saved property. A flag goes straight to review. **Cancel** discards the draft.
+4. Select a visible mark on the map or in the layer list to inspect it. **Locate** brings its first point into view. **Edit mark** lets you change the title, notes, attachments, destination and geometry. Edits preserve the original author. **Manage** renames or deletes an empty layer. Move its marks first.
+
+| Tool | How to use it |
+| --- | --- |
+| Flag | Pick one location. The bottom dot marks the anchor. These flags are project annotations, separate from physical alignment references. |
+| Line | Place two or more vertices. Drag a vertex or use **Undo point**. |
+| Freehand | Drag across the ground. Release to preview. Another drag replaces the stroke. A second pointer or lost tracking cancels the drag. |
+| Circle | Place the center, then a point on the circumference. |
+| Rectangle | Choose opposite corners. The sides follow the survey grid. |
+| [Grade](grade.md) | Drag across a fine survey to raise or lower the working surface. Review and apply, then save the property. The proposal affects all project layers. |
+
+A property can have 24 named layers and 100 marks total, each with up to 256 points. A circle uses 64 edges and a closing point. Both shapes are stored as closed paths. The length and enclosed area use plan coordinates. Drawing across uncovered ground or beyond the outline is rejected. The surface retains its original elevation when adding a flag or line.
+
+### Notes, photos and videos
+
+A flag, line, sketch, rectangle or circle can have a title (160 characters), a note (2,000 characters) and up to three attachments. Notes support Markdown headings, **bold**, *italics*, inline code and simple bullets.
+
+1. While reviewing a drawing, use **Choose files** or drop files into the Edit panel. For an existing mark, select **Edit mark** first.
+2. Select a thumbnail to check the photo or clip. The original stays on your device until you share it. Remove a file with **×**. To replace one, remove it and choose the new file before saving.
+3. Choose **Add mark** locally, or **Share mark** or **Save edits** on a shared property. On a property, every member can view the original, including any location, date or audio it contains. Check metadata and permission to share first. Landform does not send the original filename. Only files you choose are attached.
+4. Select the mark to see its photos and play its videos inline. Use **Expand image** or **Expand video** for a larger view. Select **Close** or press Escape to return. A video uses the browser’s playback, volume, seeking and fullscreen controls. Nothing autoplays.
+5. Save edits after removing an attachment. This ends access through the property. Copies someone already made remain with them. If an upload fails, keep the form open and retry. After a file expires, remove it and select it again.
+
+The supported formats are JPEG, PNG, WebP, MP4 and WebM. Each file can be up to 24 MiB. The property holds up to 96 MiB of files. Video playback requires the browser to support the codec inside the file. Use a short clip and check the preview on the intended devices. Uploads retain original quality. There is no automatic transcoding.
+
+**Add a link** is optional. Choose Image or Video for a direct HTTPS file, or Website for a page. Select **Load image** or **Load video** to contact the external host for a preview. Websites open separately. Members can see the entire URL, including query parameters. Avoid signed or private access links.
+
+[Quest](quest.md#edit-a-project-layer) displays the author, notes and attachment types. Open the property in a desktop or phone browser to view the media or attach files.
+
+### Keeping local work
+
+Local drawings last for this study in this browser tab. Signing in reloads the planner. Save an offline copy before signing in if you have local work. Before switching studies or closing the tab, choose one of these options.
+
+- When first saving a property, check **Include my project layers and marks**. This saves the whole local set, including hidden layers, original files and URLs, under your account. Creating a copy of a shared property leaves other people's marks and the original layer catalog with that property.
+- For a private downloaded study, check **Include drawings, links and original files in Landscape → Save offline** in Edit and then use **Landscape → Save offline**. A reopened file retains this selection for the next export. The offline study embeds your local originals for playback without a connection. This can make the file considerably larger. External links stay as links. Shared mark files and participants are excluded. Uncheck the option to omit all drawings and their files on the next export. Keep this file private.
+
 ## Save a study
 
 1. Sign in, search for your property, complete the outline and open **Projects**.
@@ -24,7 +67,7 @@ To use a different address or private relay, sign in with your invitation first.
 
 Save explicitly after editing. **Save changes** updates the shared project, including its notes. **Save as a new project** creates a separate private copy without the original members or session marks. A second editor saving first will pause your save. Choose **Save a private copy** to preserve your draft or **Reopen saved version** to discard it. A different source survey also requires a separate project.
 
-A saved project contains the outline, survey, available aerial imagery, visible layer choices, plan, trace settings, field designs and landscape edits. Some imagery providers restrict image capture. Camera frames, local soil logs and headset room alignment stay on the device. Shared marks are stored separately. Previously downloaded exports and earlier browser-local studies are separate copies. Signing out does not erase them.
+A saved project contains the outline, survey, available aerial imagery, visible layer choices, plan, trace settings, field designs and landscape edits. Some imagery providers restrict image capture. Camera frames, local soil logs and headset room alignment stay on the device. Shared marks are stored separately and appear without joining a live session. Previously downloaded exports and earlier browser-local studies are separate copies. Signing out does not erase them.
 
 ### Save a sharper view for Quest
 
@@ -39,18 +82,25 @@ The owner opens **Projects → Share**, enters a registered Landform handle, cho
 | Open the project and read notes | Yes | Yes | Yes |
 | Join the session and point at the map | Yes | Yes | Yes |
 | Save the shared plan, edit notes or add marks | No | Yes | Yes |
-| Remove session marks | No | Own marks | Any mark |
+| Change, move or remove a mark | No | Own marks | Any mark |
+| Create, rename or delete an empty project layer | No | No | Yes |
 | Change roles, remove members or delete the project | No | No | Yes |
 
 The owner can change a role in **People with access**, remove someone with the adjacent ×, or delete the stored project under **Save changes**. Removing access prevents future requests. It cannot recall copies someone already made. Current limits are 12 owned projects per account and 24 additional members per project.
 
 ## Plan together
 
-Each property has one shared session. Choose **Join session** and confirm that you want to share your display name and map pointer. Close the panel to keep working. The green bar above the map shows who is connected. Reopen it to see people, locate a participant who has a current pointer, or jump to a mark. Leave with **Leave** in the bar or **Leave session** in the panel.
+Opening a property reads its layers and marks without broadcasting your location. Each property also has one optional live session. Choose **Join session** and confirm that you want to share your display name and map pointer. Close the panel to keep working. The green bar above the map shows who is connected. Reopen it to see people, locate a participant who has a current pointer, or jump to a mark. Leave with **Leave** in the bar or **Leave session** in the panel.
 
-To share a pin or line, enter a label, choose **Place pin** or **Draw line** and select points on the map. For a line, select **Finish** after at least two points. You can use the arrow keys to move the map cursor, Enter to place a point and Escape to cancel. If you choose **Place my location**, that point will reveal a location to the project. Marks persist when you leave. The current limit is 100 marks, each with at most 256 points.
+The live session retains quick tools for **General**. Owners and editors can enter a label or note, then choose a tool on the map. Use **Edit** for layer selection, custom notes and a review before sharing.
 
-Changes to shared marks appear within a few seconds. A map revision still needs to be reopened to see another person's terrain or design changes. A hidden browser tab pauses updates. A disconnected presence expires after about 35 seconds. Pointing uses model coordinates and does not synchronize participants’ physical spaces.
+- **Place pin** shares one position immediately.
+- **Draw line** lets you place two or more points and adjust the vertices. The arrow keys move the map cursor and Enter places a point. **Place my location** reveals that point to the project when the mark is shared.
+- **Paint ground** lets you drag a finger, pen or mouse across covered terrain. Release to preview the stroke in your profile color. Drag again to replace it, or use **Clear**. A second finger, lost pointer or stroke across missing terrain cancels the current drag and restores the previous preview. Use **Draw line** for keyboard input.
+
+Choose **Finish** to share a line or painted stroke. Escape or **Cancel** discards the draft. Only your regular session pointer is visible to others while drawing. Sharing uses the same terrain coordinates and note format across the map, 3D, Field AR and Quest. A stroke is a line on the terrain, with no physical width or change to the surface. The current limit is 100 marks, each with at most 256 points. At the point limit the preview stops growing and still needs **Finish**. Shared marks persist when you leave.
+
+The open tab checks for updates about every 25 seconds, or every four seconds while in a live session. A map revision still needs to be reopened to see another person's terrain or design changes. A hidden browser tab pauses updates. A disconnected presence expires after about 35 seconds. Pointing uses model coordinates and does not synchronize participants’ physical spaces.
 
 ## Connect a Quest
 
@@ -60,6 +110,8 @@ Pairing authorizes the headset to read the projects your account can open and ed
 
 ## Development and checks
 
+- `landscape/edit-tools.ts` defines the drawing tools, ground geometry and hit tests. `edit-panel.ts` handles review, revisions and visibility. `edit-view.ts` renders forms and notes. `edit-store.ts` validates reviewed commands for both local drafts and the shared API. `profile-badge.ts` provides the account avatar and name. See the [data flow](platform-plan.md#editing-a-property).
+- Run `node --test tests/edit-tools.test.mjs tests/grade.test.mjs`, then build and run `LANDFORM_OFFLINE_BROWSER=1 node --test tests/browser/{edit-layers,grade}.test.mjs tests/offline-browser.test.mjs`.
 - `landscape/workspace.ts` coordinates account state, confirmations, revision conflicts and session membership. `landscape/workspace-client.ts` owns the same-origin JSON requests and room polling. `landscape/workspace-ui.ts` and `workspace.css` present the controls. Keep user-provided text escaped, including values inside attributes.
 - The app mounts the controls through `landscape/project-bridge.ts`. The planner owns study capture, restoration, map interactions and cleanup. Use `shared/project.ts` and `shared/schema.ts` for spatial contracts. Keep authentication and role enforcement in the Worker.
 - Use Node 24. After `npm ci`, run `npm run typecheck` and `npm run build`. Run `node --test tests/browser/workspace.test.mjs` against the generated bundle. This checks desktop and narrow layouts, real capture and restoration, consent, sharing, stale saves, viewer controls, marks and access loss. The browser test intercepts HTTP requests and uses fictional identities.

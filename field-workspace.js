@@ -107,7 +107,7 @@ window.LandformFieldWorkspace = (() => {
     }
     const handles = window.LandformFieldVertices.attach(map, {
       label: "field vertex",
-      getPoints: () => drawing?.points || [],
+      getPoints: () => drawing?.freehand ? [] : drawing?.points || [],
       onMove: (i, p, commit) => {
         if (
           !drawing ||
@@ -119,6 +119,7 @@ window.LandformFieldWorkspace = (() => {
               "Move the vertex to covered ground inside the study area.";
           return;
         }
+        drawing.hover = undefined;
         drawing.points[i] = p;
         drawing.version++;
         refreshDraw();
@@ -153,7 +154,7 @@ window.LandformFieldWorkspace = (() => {
         position +
         " · " +
         (Number.isFinite(z)
-          ? "Ground " + U.format(z, "ft", 2)
+          ? (site.dataset?.proposedGrade ? "Proposed ground " : "Ground ") + U.format(z, "ft", 2)
           : "Elevation unavailable");
       readout.hidden = false;
     }
@@ -167,11 +168,20 @@ window.LandformFieldWorkspace = (() => {
       cancelAnimationFrame(probeFrame);
       probeFrame = requestAnimationFrame(() => readPoint(probePosition));
     };
+    function hoverDraft(point) {
+      if (!drawing?.preview || !drawing.points.length || drawing.points.length >= drawing.max) return;
+      drawing.hover = point;
+      drawing.version++;
+      renderMap(map);
+    }
     map.addEventListener("pointermove", (e) => {
+      if (e.pointerType !== "touch" && !e.buttons && drawing?.preview)
+        hoverDraft(window.LandformFieldVertices.local(map, e.clientX, e.clientY));
       if (e.pointerType !== "touch") probe(e);
     });
     map.addEventListener("click", probe);
     map.addEventListener("pointerleave", (e) => {
+      hoverDraft(undefined);
       if (e.pointerType === "mouse") {
         cancelAnimationFrame(probeFrame);
         readout.hidden = true;
@@ -180,9 +190,59 @@ window.LandformFieldWorkspace = (() => {
     document.getElementById("view-terrain").addEventListener("click", () => {
       readout.hidden = true;
     });
+    // One continuous drag makes one ground stroke. A redraw can replace a
+    // draft, but a lost pointer, invalid interval or pinch restores it.
+    const paint = {
+      get enabled() { return !!drawing?.freehand; },
+      get active() { return !!drawing?.pen; },
+      start(event) {
+        if (!this.enabled || this.active) return;
+        drawing.pen = { id: event.pointerId, previous: drawing.points };
+        drawing.points = [];
+        drawing.version++;
+        this.move(event);
+      },
+      move(event, final = false) {
+        const pen = drawing?.pen;
+        if (!pen || pen.id !== event.pointerId || drawing.points.length >= drawing.max) return;
+        const { clientX: x, clientY: y } = event;
+        if (!final && pen.last && Math.hypot(pen.last.x - x, pen.last.y - y) < 5) return;
+        const p = window.LandformFieldVertices.local(map, x, y);
+        if (!p || !addPoint(p, true)) {
+          this.cancel("Stroke left covered ground. Try again.");
+          return;
+        }
+        pen.last = { x, y };
+      },
+      end(event) {
+        if (drawing?.pen?.id !== event.pointerId) return;
+        if (event.type !== "pointerup") return this.cancel();
+        this.move(event, true);
+        if (!this.active) return;
+        if (drawing.points.length < 2) return this.cancel("Drag to paint a stroke.");
+        drawing.pen = null;
+        refreshDraw();
+      },
+      cancel(message = "Stroke interrupted. Try again.") {
+        if (!this.active) return;
+        drawing.points = drawing.pen.previous;
+        drawing.pen = null;
+        drawing.version++;
+        refreshDraw();
+        status.textContent = message;
+      },
+    };
     function refreshDraw() {
       if (!drawing) return;
-      status.textContent =
+      if (drawing.review && drawing.freehand) {
+        status.textContent = drawing.pen ? "Drawing…" : drawing.points.length >= 2 ?
+          (drawing.points.length >= drawing.max ? "Point limit reached. " : "Drag to redraw. ") + "Finish to review." : drawing.label + " · Drag on the map.";
+      } else if (drawing.freehand) {
+        if (!drawing.pen || drawing.points.length === 1 || drawing.points.length === drawing.max) {
+          status.textContent = drawing.points.length >= drawing.max ? drawing.max + " points reached. Finish to share." :
+            drawing.pen ? "Painting…" : drawing.points.length >= 2 ? "Drag to redraw. Finish to share." : "Drag on the map to paint.";
+        }
+      } else status.textContent =
         drawing.label +
         " · " +
         drawing.points.length +
@@ -191,8 +251,8 @@ window.LandformFieldWorkspace = (() => {
           ? " · Drag a vertex or focus it and use arrow keys."
           : "");
       drawBar.querySelector("[data-finish]").disabled =
-        drawing.points.length < (drawing.min || 1);
-      drawBar.querySelector("[data-undo]").disabled = !drawing.points.length;
+        !!drawing.pen || drawing.points.length < (drawing.min || 1);
+      drawBar.querySelector("[data-undo]").disabled = !!drawing.pen || !drawing.points.length;
       renderMap(map);
     }
     let watch = null,
@@ -275,15 +335,16 @@ window.LandformFieldWorkspace = (() => {
       }
     }
     function finish() {
-      if (!drawing || drawing.points.length < (drawing.min || 1)) return;
+      if (!drawing || drawing.pen || drawing.points.length < (drawing.min || 1)) return;
       const { onDone, points, trigger } = drawing;
       drawing.onCancel = undefined;
       cancelDraw();
       onDone(points);
       if (!drawing && trigger?.isConnected && trigger.getClientRects().length) trigger.focus({preventScroll:true});
     }
-    function addPoint(point) {
-      if (!drawing) return false;
+    function addPoint(point, pen = false) {
+      if (!drawing || (drawing.pen && !pen)) return false;
+      if (drawing.points.length >= drawing.max) return false;
       const [x, y] = point;
       if (
         !window.LandformTerrain.inside(x, y, site.boundary) ||
@@ -291,13 +352,18 @@ window.LandformFieldWorkspace = (() => {
       ) {
         status.textContent =
           "Choose a point with elevation inside the study area.";
-        return true;
+        return false;
       }
       if (drawing.points.at(-1)?.every((v, i) => Math.abs(v - point[i]) < 0.01))
         return true;
+      if (drawing.accepts && !drawing.accepts(drawing.points.at(-1), point)) {
+        status.textContent = "Keep the stroke on covered ground.";
+        return false;
+      }
+      drawing.hover = undefined;
       drawing.points.push(point);
       refreshDraw();
-      if (drawing.points.length >= drawing.max) finish();
+      if (drawing.points.length >= drawing.max && !drawing.explicitFinish) finish();
       return true;
     }
     let storageIdentity = "";
@@ -320,6 +386,9 @@ window.LandformFieldWorkspace = (() => {
           max: options.max || 200,
         };
         syncTimeline();
+        drawBar.querySelector("[data-undo]").textContent = drawing.freehand ? "Clear" : "Undo point";
+        drawBar.querySelector("[data-locate]").hidden = !!drawing.freehand;
+        watchButton.hidden = !!drawing.freehand;
         drawBar.hidden = false;
         onPickMode(true);
         refreshDraw();
@@ -445,11 +514,34 @@ window.LandformFieldWorkspace = (() => {
         group.setAttribute("pointer-events", "none");
         svg.querySelector("[data-map-marks]").before(group);
       }
+      // Keep the preview separate from design geometry. A pen sample only
+      // updates one SVG path and draft strokes never reach the print layout.
+      const line = drawing?.freehand || (drawing?.review && svg !== map) ? null : drawing;
+      if (svg === map) {
+        let stroke = svg.querySelector("[data-ground-stroke]");
+        if (!drawing?.freehand || !drawing.points.length) stroke?.remove();
+        else {
+          if (!stroke) {
+            stroke = document.createElementNS(NS, "path");
+            stroke.dataset.groundStroke = "";
+            stroke.setAttribute("pointer-events", "none");
+            stroke.setAttribute("fill", "none");
+            stroke.setAttribute("stroke", drawing.color);
+            stroke.setAttribute("stroke-width", drawing.radius ? 2 * drawing.radius : "5");
+            if (drawing.radius) stroke.setAttribute("stroke-opacity", ".48");
+            stroke.setAttribute("stroke-linecap", "round");
+            stroke.setAttribute("stroke-linejoin", "round");
+            if (!drawing.radius) stroke.setAttribute("vector-effect", "non-scaling-stroke");
+            group.after(stroke);
+          }
+          stroke.setAttribute("d", "M" + drawing.points.join("L") + (drawing.points.length === 1 ? "l0,0" : ""));
+        }
+      }
       const current = result(),
         key = [
           current,
-          drawing?.points.length,
-          drawing?.version,
+          line?.points.length,
+          line?.version,
           designShown(),
           animatedFlow,
           gps,
@@ -492,8 +584,12 @@ window.LandformFieldWorkspace = (() => {
         }
       }
       const routes = [...getRoutes(animatedFlow)];
-      if (drawing)
-        routes.push({ points: drawing.points, color: "#cc4b18", width: 3 });
+      if (line) {
+        const controls = line.hover ? [...line.points, line.hover] : line.points;
+        const points = line.preview ? line.preview(controls) : controls;
+        if (line.review) routes.push({ points, color: "#fff", width: 6 });
+        routes.push({ points, color: line.color || "#cc4b18", width: 3 });
+      }
       const paths = new Map();
       for (const r of routes) {
         if (!r.points?.length) continue;
@@ -584,7 +680,9 @@ window.LandformFieldWorkspace = (() => {
     check.onchange = () => setDesignVisible(check.checked);
     drawBar.querySelector("[data-finish]").onclick = finish;
     drawBar.querySelector("[data-undo]").onclick = () => {
-      drawing.points.pop();
+      drawing.hover = undefined;
+      if (drawing.freehand) drawing.points = [];
+      else drawing.points.pop();
       refreshDraw();
     };
     drawBar.querySelector("[data-cancel]").onclick = () => cancelDraw(true);
@@ -620,9 +718,11 @@ window.LandformFieldWorkspace = (() => {
       draw: api.draw,
       projectField: () => ({...analysis.projectField(), irrigation: irrigation.projectField()}),
       addPoint,
+      paint,
+      get drawHint() { return drawing?.hint; },
       cancelDraw,
       renderMap,
-      setSite(next) {
+      setSite(next, fieldDraft) {
         if (site === next) return;
         cancelDraw();
         scenarios.clear();
@@ -640,10 +740,12 @@ window.LandformFieldWorkspace = (() => {
         ]);
         transform = window.LandformIO.transform(site);
         readout.hidden = true;
-        field.setSite(next);
+        field.setSite(next, !!fieldDraft);
         field.setEngineeringRaster?.(null);
-        analysis.refresh();
-        irrigation.refresh();
+        // A new grade changes the grid without changing the property. Preserve
+        // the open inputs even in a demo tab with no persistent storage.
+        analysis.refresh(fieldDraft);
+        irrigation.refresh(fieldDraft?.irrigation);
       },
       getRoutes,
       getLegend,

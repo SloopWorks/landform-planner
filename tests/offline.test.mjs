@@ -3,7 +3,15 @@ import test from "node:test";
 import { transform } from "../field-io.mjs";
 import { emptyEdits, emptyEvidence } from "../landscape/model.ts";
 import { defaults } from "../landscape/paint.ts";
-import { decodeStudy, encodeStudy, restoreProjection, validateImage } from "../landscape/offline-codec.ts";
+import {
+  base64,
+  decodeStudy,
+  encodeDrawingFiles,
+  encodeStudy,
+  restoreProjection,
+  validateImage,
+} from "../landscape/offline-codec.ts";
+import { MEDIA_MAX_FILE, MEDIA_MAX_TOTAL } from "../shared/mark-media.ts";
 
 const site = {
   name: "Watershed </script><script>alert('untrusted')</script>",
@@ -86,6 +94,75 @@ test("online zoom providers and projection functions are not serialized", () => 
   assert.equal(decodeStudy(encoded).site.dataset.live, true);
 });
 
+test("multi-slice attachment encoding keeps bytes and padding intact", () => {
+  for (const length of [24575, 24576, 24577]) {
+    const bytes = Uint8Array.from({ length }, (_, i) => (i * 97) % 256);
+    assert.equal(base64(bytes), Buffer.from(bytes).toString("base64"));
+  }
+});
+
+test("offline drawings carry only their original opted-in image and video bytes", async () => {
+  const state = sample();
+  const image = Buffer.from("89504e470d0a1a0a0000000d4948445200", "hex");
+  const video = Buffer.from("1a45dfa34282847765626d", "hex");
+  const a = crypto.randomUUID(),
+    b = crypto.randomUUID();
+  const media = [
+    { fileId: a, kind: "image", mime: "image/png", bytes: image.length },
+    { fileId: b, kind: "video", mime: "video/webm", bytes: video.length },
+    { kind: "link", url: "https://example.org" },
+  ];
+  const mark = { id: crypto.randomUUID(), label: "Check", points: [[10, 20, 5]], color: "#125633", media };
+  state.drawings = { layers: [], annotations: [mark] };
+  const files = {
+    [a]: new File([image], "private-name.png", { type: "image/png" }),
+    [b]: new Blob([video], { type: "video/webm" }),
+  };
+  state.drawingFiles = await encodeDrawingFiles(state.drawings, files);
+  assert.deepEqual(state.drawingFiles, { [a]: image.toString("base64"), [b]: video.toString("base64") });
+  const encoded = encodeStudy(state);
+  assert.doesNotMatch(encoded, /private-name|</);
+  assert.deepEqual(decodeStudy(encoded), state);
+  assert.equal(await encodeDrawingFiles(), undefined);
+  await assert.rejects(encodeDrawingFiles(undefined, files));
+  await assert.rejects(encodeDrawingFiles(state.drawings, { ...files, [a]: files[b] }));
+  await assert.rejects(
+    encodeDrawingFiles(state.drawings, { ...files, [a]: new Blob([image], { type: "image/jpeg" }) }),
+  );
+  await assert.rejects(
+    encodeDrawingFiles(state.drawings, { ...files, [a]: new Blob([image, image], { type: "image/png" }) }),
+  );
+  const parsed = JSON.parse(encoded);
+  for (const bad of [
+    undefined,
+    {},
+    { [a]: state.drawingFiles[a] },
+    { ...state.drawingFiles, [crypto.randomUUID()]: state.drawingFiles[a] },
+    { ...state.drawingFiles, [a]: Buffer.alloc(image.length).toString("base64") },
+    { ...state.drawingFiles, [a]: state.drawingFiles[a].replace(/^./, "<") },
+    { ...state.drawingFiles, [b]: state.drawingFiles[b].replace(/=$/, "A") },
+  ]) {
+    assert.throws(() => encodeStudy({ ...state, drawingFiles: bad }));
+    assert.throws(() => decodeStudy(JSON.stringify({ ...parsed, drawingFiles: bad })), /offline study/);
+  }
+  assert.throws(() => decodeStudy(JSON.stringify({ ...parsed, drawings: undefined })), /offline study/);
+  const oversized = {
+    layers: [],
+    annotations: [{ ...mark, media: [{ ...media[0], bytes: MEDIA_MAX_FILE + 1 }] }],
+  };
+  await assert.rejects(encodeDrawingFiles(oversized, { [a]: files[a] }), /Check the drawing attachments/);
+  const total = {
+    layers: [],
+    annotations: Array.from({ length: Math.floor(MEDIA_MAX_TOTAL / MEDIA_MAX_FILE) + 1 }, () => ({
+      ...mark,
+      id: crypto.randomUUID(),
+      media: [{ ...media[1], fileId: crypto.randomUUID(), bytes: MEDIA_MAX_FILE }],
+    })),
+  };
+  const all = Object.fromEntries(total.annotations.map((m) => [m.media[0].fileId, files[b]]));
+  await assert.rejects(encodeDrawingFiles(total, all), /Check the drawing attachments/);
+});
+
 test("restore geographic transforms for live UTM and polar sites without changing original projection identifiers", () => {
   for (const crs of ["EPSG:32617", "EPSG:32760", "EPSG:32661", "EPSG:32761"]) {
     const west = crs.endsWith("61") ? 2100000 : 500000;
@@ -134,9 +211,6 @@ test("reject unsafe image sources, unsupported schema versions, broken grid payl
     assert.throws(() => decodeStudy(bad), /offline study/);
   }
   assert.throws(() =>
-    restoreProjection(
-      { dataset: { live: true, crs: "EPSG:4326", referenceFrame: [1, 2, 3, 4] } },
-      transform,
-    ),
+    restoreProjection({ dataset: { live: true, crs: "EPSG:4326", referenceFrame: [1, 2, 3, 4] } }, transform),
   );
 });

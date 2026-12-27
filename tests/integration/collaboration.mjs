@@ -7,6 +7,7 @@ import { build } from "esbuild";
 import { chromium } from "playwright";
 import { Miniflare, Response, convertV4MiniflareOptions } from "miniflare";
 import { unstable_splitSqlQuery } from "wrangler";
+import { fieldFiles } from "../fixtures/mark-media.mjs";
 
 // Every request is in-process, including requests bearing the native client's
 // trusted origin. Never send test identities, device codes or cookies to a site.
@@ -31,9 +32,13 @@ async function worker(t) {
       bindings: {
         GITHUB_CLIENT_ID: "fixture",
         GITHUB_CLIENT_SECRET: "fixture",
-        LANDFORM_INVITES: JSON.stringify([{ subject: "1", emails: [] }, { subject: "2", emails: [] }]),
+        LANDFORM_INVITES: JSON.stringify([
+          { subject: "1", emails: [] },
+          { subject: "2", emails: [] },
+        ]),
       },
       d1Databases: ["DB"],
+      r2Buckets: ["MEDIA"],
       outboundService: async (req) => {
         if (req.url === "https://github.com/login/oauth/access_token") {
           const params = new URLSearchParams(await req.text());
@@ -80,20 +85,37 @@ async function planner(browser, mf, identity) {
       url: origin,
     },
   ]);
+  const uploads = [],
+    mediaReads = [];
   await context.route("**/*", async (route) => {
     const request = route.request(),
       url = new URL(request.url());
-    if (url.origin !== origin) return route.abort();
+    if (url.origin !== origin) {
+      if (url.hostname === "example.org") mediaReads.push(url.pathname);
+      return route.abort();
+    }
     if (url.pathname.startsWith(api + "/")) {
+      const headers = await request.allHeaders();
+      const body = request.postDataBuffer();
+      if (request.method() === "POST" && url.pathname.startsWith(api + "/media/")) {
+        uploads.push({
+          fileId: url.pathname.split("/").at(-1),
+          project: headers["x-project-id"],
+          revision: headers["x-project-revision"],
+          mime: headers["content-type"],
+          body,
+        });
+      }
+      if (request.method() === "GET" && url.pathname.includes("/media/")) mediaReads.push(url.pathname);
       const response = await mf.dispatchFetch(url.href, {
         method: request.method(),
-        headers: await request.allHeaders(),
-        body: request.postDataBuffer(),
+        headers,
+        body,
       });
       return route.fulfill({
         status: response.status,
-        contentType: "application/json",
-        body: await response.text(),
+        headers: Object.fromEntries(response.headers),
+        body: Buffer.from(await response.arrayBuffer()),
       });
     }
     const file = url.pathname.slice(1) || "index.html";
@@ -107,6 +129,8 @@ async function planner(browser, mf, identity) {
   return {
     page,
     panel,
+    uploads,
+    mediaReads,
     click: (action) =>
       panel
         .locator('[data-wp="' + action + '"]')
@@ -117,6 +141,84 @@ async function planner(browser, mf, identity) {
     wait: (value) => panel.getByText(value).first().waitFor(),
     confirm: () => page.locator('.wp-confirm [data-wp="confirm"]').click(),
   };
+}
+
+async function attachFiles(owner, project, marker) {
+  await owner.page.bringToFront();
+  await owner.wait(marker.label);
+  await owner.click("close");
+  await owner.page.click("#atlas-edit-tab");
+  const edit = owner.page.locator("#edit-tools");
+  await edit.locator(".ed-mark").filter({ hasText: marker.label }).click();
+  await edit.locator("[data-edit=edit-mark]").click();
+  const files = await fieldFiles(owner.page);
+  await edit.locator("[data-mark-files]").setInputFiles(files);
+  await edit.locator(".ed-file-field").nth(1).waitFor();
+  assert.equal(owner.uploads.length, 0, "Picking files must not upload them");
+  const [updated] = await Promise.all([
+    owner.page.waitForResponse(
+      (res) => res.request().method() === "PUT" && res.url().endsWith("/annotations/" + marker.id),
+    ),
+    edit.locator("form .primary").click(),
+  ]);
+  assert.equal(updated.status(), 200);
+  await edit.locator(".ed-attachment img").waitFor();
+  assert.equal(owner.uploads.length, 2);
+  for (const { mimeType, buffer } of files) {
+    const upload = owner.uploads.find((upload) => upload.mime === mimeType);
+    assert.equal(upload.project, project.id);
+    assert.equal(upload.revision, String(project.revision));
+    assert.deepEqual(upload.body, buffer);
+  }
+  return owner.uploads.find((upload) => upload.mime === "video/webm");
+}
+
+async function inspectFiles(phone, project, marker, video) {
+  await phone.page.bringToFront();
+  await phone.click("home");
+  await phone.click("refresh");
+  await phone.click("open");
+  await phone.confirm();
+  await phone.wait(/Project opened/);
+  await phone.click("layers");
+  const edit = phone.page.locator("#edit-tools");
+  const item = edit.locator(".ed-mark").filter({ hasText: marker.label });
+  await item.waitFor();
+  assert.deepEqual(phone.mediaReads, [], "Opening a property must not prefetch its private files");
+  await item.click();
+  await edit.locator(".ed-note strong").getByText("after rain").waitFor();
+  assert.equal(await edit.locator("[data-edit=edit-mark]").count(), 0);
+  await phone.page.waitForFunction(
+    () => document.querySelector("#edit-tools .ed-attachment img")?.naturalWidth === 64,
+  );
+  const player = edit.locator(".ed-attachment video");
+  await player.evaluate((element) => {
+    element.muted = true;
+    return element.play();
+  });
+  await phone.page.waitForFunction(() => {
+    const element = document.querySelector("#edit-tools .ed-attachment video");
+    return element?.videoWidth === 64 && element.currentTime > 0;
+  });
+  assert.ok(!phone.mediaReads.includes("/marker.jpg"), "External images still require a separate action");
+  const url = api + "/projects/" + project.id + "/media/" + video.fileId;
+  const range = await phone.page.evaluate(async (url) => {
+    const response = await fetch(url, { headers: { Range: "bytes=8-23" } });
+    return {
+      status: response.status,
+      type: response.headers.get("content-type"),
+      span: response.headers.get("content-range"),
+      bytes: [...new Uint8Array(await response.arrayBuffer())],
+    };
+  }, url);
+  assert.equal(range.status, 206);
+  assert.equal(range.type, video.mime);
+  assert.equal(range.span, "bytes 8-23/" + video.body.length);
+  assert.deepEqual(Buffer.from(range.bytes), video.body.subarray(8, 24));
+  await edit.getByRole("button", { name: "Expand video" }).click();
+  const expanded = phone.page.locator(".ed-viewer[open] video");
+  await expanded.waitFor();
+  return { url, player: await expanded.elementHandle() };
 }
 
 // The JVM runs LandformRoom and LandformScene unchanged. Only the gateway uses
@@ -154,8 +256,8 @@ function headset(t, mf) {
 }
 
 test(
-  "desktop owner, mobile consent and Quest client share the same ACL, aerial, pins and lines",
-  { timeout: 75000 },
+  "desktop owner, mobile viewer and Quest client share the same ACL, aerial, project layers, marks and media",
+  { timeout: 120000 },
   async (t) => {
     const mf = await worker(t);
     const browser = await chromium.launch({
@@ -210,7 +312,64 @@ test(
     ];
     await quest({ op: "line", points: path, label: "Survey path" });
     await owner.wait("Survey path");
+
+    // The signed-in browser creates a layer and rich note. The native client
+    // receives only attachment types over its graphics bridge.
+    const project = list.projects[0];
+    const layerId = await owner.page.evaluate(
+      async ({ project, path }) => {
+        async function post(resource, fields) {
+          const response = await fetch("/api/v1/projects/" + project.id + "/" + resource, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ...fields, revision: project.revision }),
+          });
+          if (!response.ok) throw new Error("Could not save " + resource + " · " + response.status);
+          return response.json();
+        }
+        const { layer } = await post("layers", { name: "Footpaths" });
+        await post("annotations", {
+          id: crypto.randomUUID(),
+          layerId: layer.id,
+          label: "Trail marker",
+          color: "#ab3344",
+          points: [path[1]],
+          note: "Check **after rain**",
+          media: [{ kind: "image", url: "https://example.org/marker.jpg" }],
+        });
+        return layer.id;
+      },
+      { project, path },
+    );
+    const annotated = await quest({ advance: 5000 });
+    assert.equal(annotated.layers[0].name, "Footpaths");
+    const marker = annotated.pins.find((pin) => pin.layerId === layerId);
+    assert.equal(marker.author, "alice");
+    assert.equal(marker.note, "Check **after rain**");
+    assert.deepEqual(marker.attachments, ["image"]);
+    assert.equal(marker.media, undefined);
+    const saved = await quest({ op: "pin", points: [path[0]], layerId, label: "Path start" });
+    const pin = saved.pins.find((item) => item.label === "Path start");
+    assert.equal(pin.layerId, layerId);
+    await owner.wait("Path start");
+    const refreshed = await quest({ advance: 5000 });
+    const current = refreshed.pins.find((item) => item.id === pin.id);
+    assert.equal(current.author, "fern");
+    const deleted = await quest({ op: "delete", id: current.id, version: current.version });
+    assert.ok(!deleted.pins.some((item) => item.id === current.id));
+    const video = await attachFiles(owner, project, marker);
+    await owner.page.click("#project-workspace");
     await owner.click("share");
+    await owner.panel.locator("[data-member]").selectOption("viewer");
+    await owner.wait(/now has viewer access/);
+    const viewer = await quest({ advance: 5000 });
+    assert.equal(viewer.role, "viewer");
+    const updated = viewer.pins.find((item) => item.id === marker.id);
+    assert.deepEqual(updated.attachments.sort(), ["image", "image", "video"]);
+    assert.equal(updated.media, undefined);
+    assert.ok(!JSON.stringify(updated).includes(video.fileId));
+    const { url, player } = await inspectFiles(phone, project, marker, video);
+    assert.ok(!owner.mediaReads.includes("/marker.jpg"));
     await owner.click("remove");
     await owner.confirm();
     await owner.panel.locator('[data-wp="remove"]').waitFor({ state: "detached" });
@@ -218,6 +377,15 @@ test(
     assert.equal(removed.role, "demo");
     assert.equal(removed.projectId, "");
     assert.deepEqual(removed.pins, []);
+    assert.deepEqual(removed.layers, []);
     assert.deepEqual(removed.people, []);
+    const revoked = await phone.page.evaluate(async (url) => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      return (await fetch(url, { headers: { Range: "bytes=8-23" }, cache: "no-store" })).status;
+    }, url);
+    assert.equal(revoked, 404);
+    await phone.page.locator(".ed-viewer").waitFor({ state: "detached" });
+    assert.equal(await phone.page.locator("#edit-tools .ed-attachment :is(img,video)").count(), 0);
+    assert.ok(await player.evaluate((el) => el.paused && !el.hasAttribute("src")));
   },
 );

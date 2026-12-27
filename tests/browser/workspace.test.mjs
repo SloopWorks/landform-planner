@@ -212,6 +212,99 @@ test("project lifecycle, headset consent, permissions and shared marks across ph
   await page.locator("#field-draw-bar [data-finish]").click();
   await wait("Field edge");
   assert.equal(annotations[1].points.length, 2);
+  const map = page.locator("#map"),
+    bar = page.locator("#field-draw-bar"),
+    finish = bar.locator("[data-finish]"),
+    paint = drawer.locator('[value="paint"]');
+  await fill("label", "Proposed border");
+  await paint.click();
+  const { x, y } = await map.evaluate((svg, [x, y]) => {
+    const p = new DOMPoint(x, y).matrixTransform(svg.getScreenCTM());
+    return { x: Math.round(p.x), y: Math.round(p.y) };
+  }, mark.points[0]);
+  const drag = async () => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 18, y - 8, { steps: 4 });
+    await page.mouse.move(x + 30, y + 8, { steps: 4 });
+    await page.mouse.up();
+  };
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, ...touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+  const finger = { x, y, id: 1 };
+  const moved = { ...finger, x: x + 12 };
+  await touch("touchStart", finger);
+  await touch("touchMove", moved);
+  await touch("touchCancel");
+  assert.ok(await finish.isDisabled());
+  await touch("touchStart", finger);
+  await touch("touchMove", moved);
+  await touch("touchStart", moved, { x: x - 16, y, id: 2 });
+  await touch("touchEnd");
+  assert.ok(await finish.isDisabled());
+  await cdp.detach();
+  await drag();
+  assert.ok(await finish.isEnabled(), await bar.innerText());
+  assert.equal(await map.locator("[data-ground-stroke]").getAttribute("stroke"), user.color);
+  assert.equal(annotations.length, 2, "releasing a painted stroke must not send it");
+  await bar.getByText("Clear").click();
+  assert.ok(await finish.isDisabled());
+  assert.equal(await map.locator("[data-ground-stroke]").count(), 0);
+  await drag();
+  await page.keyboard.press("Escape");
+  await drawer.waitFor();
+  assert.equal(annotations.length, 2);
+  assert.equal(await drawer.locator('[name="label"]').inputValue(), "Proposed border");
+  await paint.click();
+  await drag();
+  await finish.click();
+  await wait("Proposed border");
+  assert.equal(await map.locator("[data-ground-stroke]").count(), 0);
+  const { author: painter, authorId: painterId, ...stroke } = annotations[2];
+  assert.equal(painterId, owner.id);
+  assert.equal(painter, user.name);
+  assert.ok(annotationSchema.parse(stroke).points.length >= 4);
+  assert.equal(stroke.color, user.color);
+  assert.equal(await map.locator("[data-project-room] polyline").count(), 2);
+
+  // Dense stylus input stops at the v1 path limit without publishing.
+  await fill("label", "Long stroke");
+  await paint.click();
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await map.evaluate(
+    (svg, { x, y }) => {
+      for (let i = 0; i < 280; i++) {
+        svg.dispatchEvent(
+          new PointerEvent("pointermove", {
+            pointerId: 1,
+            pointerType: "mouse",
+            clientX: x + (i % 2 ? 8 : -8),
+            clientY: y,
+            buttons: 1,
+            bubbles: true,
+          }),
+        );
+      }
+    },
+    { x, y },
+  );
+  await page.mouse.up();
+  assert.match(await bar.innerText(), /256 points reached/);
+  assert.equal(annotations.length, 3);
+  await finish.click();
+  await wait("Long stroke");
+  assert.equal(annotations[3].points.length, 256);
+
+  // Losing editing rights while a stroke is pending cancels it immediately.
+  await fill("label", "Unshared");
+  await paint.click();
+  await drag();
+  project.role = "viewer";
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await wait("Only editors and the owner can add marks.");
+  assert.equal(annotations.length, 4);
+  assert.ok(await bar.isHidden());
   assert.ok(await drawer.locator(".wp-body").evaluate((body) => body.scrollWidth <= body.clientWidth));
   await click("close");
   await page.locator('.wp-bar [data-wp="leave"]').click();
@@ -226,7 +319,17 @@ test("project lifecycle, headset consent, permissions and shared marks across ph
   await confirm();
   await wait("Channel inlet");
   assert.equal(await drawer.locator('[data-form="mark"],[data-wp="erase"]').count(), 0);
+  // A failed sign-out ends live presence but must continue checking access.
+  await click("home");
+  await click("profile");
+  await page.route("**/api/v1/logout", (route) => route.abort(), { times: 1 });
+  const resuming = page.waitForResponse("**/room");
+  await click("logout");
+  await confirm();
+  await wait(/Unable to reach the project service/);
+  await resuming;
   revoked = true;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await wait(/Access changed/);
   await ready();
   assert.ok(await page.locator(".wp-bar").isHidden());

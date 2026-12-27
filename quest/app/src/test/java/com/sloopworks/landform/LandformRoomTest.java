@@ -25,6 +25,7 @@ public final class LandformRoomTest implements LandformRoom.Gateway, LandformRoo
     private boolean approved, changeDuringTransfer;
     private JSONObject state, lastBody;
     private final JSONArray remote = new JSONArray();
+    private final JSONArray layers = new JSONArray();
     private String persisted;
     private LandformRoom room;
     private LandformScene demo, shown;
@@ -90,7 +91,8 @@ public final class LandformRoomTest implements LandformRoom.Gateway, LandformRoo
                  {"annotations":[],"participants":[{"id":"self","name":"Pilot","color":"#0000ff"},
                     {"id":"peer","name":"Sky","color":"#ff3355","point":[1,2,3]}]}
                  """).put("role", role).put("revision", revision)
-                     .put("annotations", new JSONArray(remote.toString()));
+                     .put("annotations", new JSONArray(remote.toString()))
+                     .put("layers", new JSONArray(layers.toString()));
             default -> {
                 assertTrue(path.startsWith("/projects/p1/annotations") || path.equals("/logout"));
                 yield new JSONObject().put("ok", true);
@@ -273,6 +275,29 @@ public final class LandformRoomTest implements LandformRoom.Gateway, LandformRoo
         assertEquals(saved, pins().toString());
     }
 
+    @Test public void layerChoicesHaveOneUninterruptedPropertySession() throws JSONException {
+        login();
+        open();
+        long first = state.getLong("projectSession");
+        assertTrue(first > 0);
+        revision++;
+        advance(4000);
+        assertEquals(first, state.getLong("projectSession"));
+        failWith = 403;
+        advance(4000);
+        assertEquals(0, state.getLong("projectSession"));
+        open();
+        long second = state.getLong("projectSession");
+        assertTrue(second > first);
+        op("logout");
+        assertEquals(0, state.getLong("projectSession"));
+        login();
+        open();
+        assertTrue(state.getLong("projectSession") > second);
+        op("demo");
+        assertEquals(0, state.getLong("projectSession"));
+    }
+
     @Test public void editorsCanRemoveOnlyOwnMarksAndOwnersCanRemoveAny() throws JSONException {
         remote.put(new JSONObject().put("id", "peer-mark").put("authorId", "peer"));
         remote.put(new JSONObject().put("id", "my-mark").put("authorId", "self"));
@@ -291,6 +316,40 @@ public final class LandformRoomTest implements LandformRoom.Gateway, LandformRoo
         op("demo");
         assertEquals("DELETE", lastMethod);
         assertEquals(ROOM, lastPath);
+    }
+
+    @Test public void layerScopeNotesAndDeleteVersionsSurviveTheHeadsetBridge() throws JSONException {
+        login();
+        layers.put(new JSONObject().put("id", "lane").put("name", "Walkway"));
+        remote.put(new JSONObject("""
+            {"id":"m","authorId":"self","layerId":"lane","version":3,"note":"**Check slope**",
+             "media":[{"kind":"image","url":"https://example.org/private.jpg"}]}
+            """));
+        open();
+        JSONObject mark = pins().getJSONObject(0);
+        assertEquals("Walkway", state.getJSONArray("layers").getJSONObject(0).getString("name"));
+        assertEquals("**Check slope**", mark.getString("note"));
+        assertEquals("image", mark.getJSONArray("attachments").getString(0));
+        assertFalse(state.toString().contains("example.org"));
+        int before = calls;
+        send("{\"op\":\"delete\",\"id\":\"m\",\"version\":2}");
+        send("{\"op\":\"pin\",\"layerId\":\"old\",\"points\":[[5,5,2]]}");
+        assertEquals(before, calls);
+        send("{\"op\":\"delete\",\"id\":\"m\",\"version\":3}");
+        assertEquals("DELETE", lastMethod);
+        assertEquals(3, lastBody.getLong("version"));
+        assertEquals(revision, lastBody.getLong("revision"));
+        send("""
+            {"op":"line","layerId":"lane","points":[[5,5,2],[6,5,2]],"note":"Check after rain"}
+            """);
+        assertEquals("POST", lastMethod);
+        assertEquals("lane", lastBody.getString("layerId"));
+        assertEquals("Check after rain", lastBody.getString("note"));
+        assertFalse(lastBody.has("version"));
+        op("demo");
+        assertEquals(0, state.getJSONArray("layers").length());
+        assertEquals(0, pins().length());
+        assertNull(persisted);
     }
 
     @Test public void changedAccessClearsRemoteDetailsAndViewerCannotMutate() throws JSONException {

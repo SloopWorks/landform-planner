@@ -1,4 +1,4 @@
-import type { D1Database, SendEmail } from "@cloudflare/workers-types";
+import type { D1Database, R2Bucket, SendEmail } from "@cloudflare/workers-types";
 import type { Profile } from "../../shared/project.ts";
 import type { ZodType } from "zod";
 
@@ -7,6 +7,7 @@ type Limiter = {
 };
 export interface Bindings {
   DB: D1Database;
+  MEDIA?: R2Bucket;
   IDENTITY_RATE?: Limiter;
   WRITE_RATE?: Limiter;
   GITHUB_CLIENT_ID?: string;

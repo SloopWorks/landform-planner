@@ -53,7 +53,9 @@ export function stations(
     btn("out").disabled = zoom === 1;
     const d = distance(a, b);
     pair.textContent = "A → B  ·  " + u.format(d, "ft", 1) + "  ·  " + angle(bearing(a, b)) + " grid";
-    if (previewOnly) problem.textContent = "Preview only. Use a fine bare-earth survey for field alignment.";
+    if (previewOnly) problem.textContent = v.site.dataset?.proposedGrade
+      ? "Preview only. Clear the proposed grade for field alignment."
+      : "Preview only. Use a fine bare-earth survey for field alignment.";
     else if (d * mPerFt < 3) problem.textContent = "Move the flags at least 3 m apart.";
     for (const id of ["stand", "download", "align", "confirm", "field"]) {
       for (const action of root.querySelectorAll<HTMLButtonElement>(`[data-act="${id}"]`))

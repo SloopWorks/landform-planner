@@ -113,12 +113,15 @@ struct Terrain {
     std::vector<TerrainVertex> vertices;
     std::vector<uint16_t> indices;
     V center;
+    int columns{}, rowCount{};
     float span = 1.f, highest = 0;
     // Misses stay empty. A single missing corner breaks a cell and leaves a visible hole.
     void build(const std::vector<float>& heights, int cols, int rows, float width, float height) {
         if (cols < 2 || rows < 2 || cols > 253 || rows > 253 || !(width > 0 && height > 0) ||
             heights.size() != size_t(cols * rows))
             return;
+        columns = cols;
+        rowCount = rows;
         span = std::max(width, height);
         vertices.clear();
         indices.clear();
@@ -150,6 +153,44 @@ struct Terrain {
         }
     }
 
+    // Team marks follow the rendered mesh. Include
+    // every crossed vertical, horizontal and NW–SE diagonal grid line.
+    void crossings(V start, V finish, std::vector<float>& cuts) const {
+        auto grid = [&](V p) {
+            const V end = vertices.back().point;
+            return V{std::clamp(p.x / end.x, 0.f, 1.f) * (columns - 1), 0,
+                     std::clamp(p.z / end.z, 0.f, 1.f) * (rowCount - 1)};
+        };
+        auto crossLines = [&](float a, float b) {
+            for (float i = std::floor(std::min(a, b)) + 1; i < std::max(a, b); ++i)
+                cuts.push_back((i - a) / (b - a));
+        };
+        V a = grid(start), b = grid(finish);
+        cuts = {1.f};
+        crossLines(a.x, b.x);
+        crossLines(a.z, b.z);
+        crossLines(a.x - a.z, b.x - b.z);
+    }
+
+    // Sample the displayed triangles, including their four-corner hole rule.
+    // Never substitute a missing height, even on a cell edge.
+    optional<V> ground(float x, float z) const {
+        if (indices.empty())
+            return {};
+        const auto& end = vertices.back().point;
+        const int cols = columns, rows = rowCount;
+        float q = std::clamp(x / end.x, 0.f, 1.f) * (cols - 1);
+        float r = std::clamp(z / end.z, 0.f, 1.f) * (rows - 1);
+        int col = std::min(int(q), cols - 2), row = std::min(int(r), rows - 2);
+        auto height = [&](int i) { return vertices[row * cols + col + i].point.y; };
+        float a = height(0), b = height(1), c = height(cols), d = height(cols + 1);
+        if (!std::isfinite(a + b + c + d))
+            return {};
+        float u = q - col, v = r - row;
+        float y = u > v ? a + u * (b - a) + v * (d - b) : a + v * (c - a) + u * (d - c);
+        return V{x, y, z};
+    }
+
     // Test precisely the triangles we draw, so a controller edit stays on the displayed DEM.
     optional<V> intersect(Ray ray) const {
         float best = INFINITY;
@@ -162,11 +203,15 @@ struct Terrain {
                 continue;
             V s = ray.start - a;
             float u = dot(s, h) / det;
-            if (u < 0 || u > 1)
+            // Both triangles of a drawable cell share its NW–SE diagonal.
+            // A ray exactly on it can round just outside both halves.
+            // Tolerate that seam only, never a cell edge next to a gap.
+            const bool firstHalf = i % 6 == 0;
+            if (u < (firstHalf ? -1e-6f : 0.f) || u > 1)
                 continue;
             V q = cross(s, edge1);
             float v = dot(ray.dir, q) / det;
-            if (v < 0 || u + v > 1)
+            if (v < (firstHalf ? 0.f : -1e-6f) || u + v > 1)
                 continue;
             float t = dot(edge2, q) / det;
             if (t > 0 && t < best)

@@ -22,6 +22,8 @@ Aim the center of the view at a visible line or point. The feature turns gold an
 
 Aim at another feature for a gold preview. The current record stays open until you select the new feature. Selecting empty space keeps the record. The card catches presses on its text and buttons, so move it aside to reach a feature behind it. Choose **Layers** to change what is visible or **Back to model** to close the card.
 
+Return to the map and open [Edit](workspace.md#edit-and-inspect) to choose project layers and inspect marks, notes and files.
+
 ## Arrange the panels
 
 **In a headset**, look toward the horizon for status. After placement, aim at clear space and press a trigger or use a pinch mapped to select by the browser to open the menu. Turn your head to highlight a button, then select to activate it. Select outside the menu to bring it back in front of you. Choose **Back to model** to close it.

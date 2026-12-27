@@ -1,9 +1,11 @@
+import { avatar } from "./profile-badge.ts";
 import type { Profile, ProjectSummary, Room } from "../shared/project.ts";
 import { linkProviders, type LinkProvider } from "../shared/account.ts";
 import type { Me, Member, Project } from "./workspace-client.ts";
 import { escape as e } from "./markup.ts";
 
 const icons: Record<string, string> = {
+  brush: "M9 14 19 3a2 2 0 0 1 2 3L11 16M4 16a4 4 0 1 1 7 3Q9 22 2 21q2-2 2-5Z",
   folder: "M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z M3 10h18",
   people:
     "M15 20v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M17 4q6 3 0 7m1 3q4 1 3 6",
@@ -15,18 +17,6 @@ const icons: Record<string, string> = {
 export function icon(key: string) {
   const d = icons[key];
   return `<svg aria-hidden="true" class="od-icon" viewBox="0 0 24 24">${d ? `<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="${d}"/>` : `<use href="#i-${e(key)}"/>`}</svg>`;
-}
-
-function avatar(name: string, color: string) {
-  const fill = /^#[0-9a-f]{6}$/i.test(color) ? color : "#345a4c";
-  const rgb = [1, 3, 5]
-    .map((i) => parseInt(fill.slice(i, i + 2), 16) / 255)
-    .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-  const ink = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2] > 0.179 ? "black" : "white";
-  const words = name.trim().split(/\s+/);
-  const initials = Array.from(words[0])[0] ?? "?";
-  const last = words.length > 1 ? Array.from(words.at(-1)!)[0] : "";
-  return `<span aria-hidden="true" class="wp-avatar" style="background:${fill};color:${ink}">${e((initials + last).toUpperCase())}</span>`;
 }
 
 export const launch = (profile?: Profile | null) =>
@@ -158,6 +148,7 @@ export function library(projects: ProjectSummary[], active?: Project, live = fal
   const stale = current && projects.some((p) => p.id === current.id && p.revision > current.revision);
   const buttons = current
     ? `${action("edit", current.role === "viewer" ? "View notes" : "Save changes", "wp-primary")}
+    ${action("layers", "Edit & inspect layers", "", "layers")}
     <div class="wp-row">${action("share", current.role === "owner" ? "Share" : "Link", "", "link")}
     ${action(live ? "session" : "join", live ? "View session" : "Join session", "", "people")}</div>
     ${stale ? `<p class="wp-warning">A newer version is available.</p>${action("open", "Review and reload", "wp-link", "", current.id)}` : ""}
@@ -176,7 +167,13 @@ export function library(projects: ProjectSummary[], active?: Project, live = fal
   ${list || `<p>${current ? "No other properties saved." : "Your saved properties and projects shared with you will appear here."}</p>`}`;
 }
 
-export function editor(name: string, notes: string, role?: ProjectSummary["role"], finer = false) {
+export function editor(
+  name: string,
+  notes: string,
+  role?: ProjectSummary["role"],
+  finer = false,
+  drawings = false,
+) {
   if (role === "viewer")
     return `<div class="wp-stack"><h3>${e(name)}</h3><p class="wp-notes">${e(notes || "No notes yet.")}</p><p>You have view access. Ask the owner for edit access to make changes.</p></div>`;
   return `<form class="wp-stack" data-form="save">
@@ -189,7 +186,8 @@ export function editor(name: string, notes: string, role?: ProjectSummary["role"
         : ""
     }
     <p>${role ? "Everyone with access gets your changes." : "Only you can access a new project."} Saves the outline, terrain, available imagery, layers, plan, field designs and landscape edits.</p>
-    <p class="wp-fine">Soil logs and camera data stay on this device. Shared marks are saved separately and stay with the original project.</p>
+    ${drawings ? '<label class="wp-finer"><input name="drafts" type="checkbox"><span>Include my project layers and marks<small>Uploads all local drawings, notes, links and original files with your name, including hidden layers. Files may contain location data. Unchecked drawings are discarded when the new project opens.</small></span></label>' : ""}
+    <p class="wp-fine">Private soil logs stay on this device. Shared marks are saved separately and stay with the original project.</p>
     <button class="wp-primary" type="submit">${role ? "Save changes" : "Save project"}</button>
     <div data-conflict hidden class="wp-stack"><p class="wp-warning">Your draft is still here. Keep your edits in a private copy or reopen the saved version.</p>
       ${action("copyDraft", "Save a private copy")}${action("reload", "Reopen saved version")}</div>
@@ -273,7 +271,7 @@ export function liveBar(room: Room | null, offline: boolean) {
 export function session(project: ProjectSummary, role: ProjectSummary["role"]) {
   return `<div class="wp-stack">
     <h3>${e(project.name)}</h3>
-    <p>Your name and map pointer are visible here while connected. Marks are saved as you place them. Save other map edits from Projects.</p>
+    <p>Your name and map pointer are visible here while connected. Shared marks stay with the project. Save other map edits from Projects.</p>
     <div class="wp-row">${action("close", "View map", "wp-primary")}${action("leave", "Leave session")}</div>
     <div data-room-status role="status"></div>
   </div>
@@ -284,8 +282,10 @@ export function session(project: ProjectSummary, role: ProjectSummary["role"]) {
     role === "viewer"
       ? `<p>Only editors and the owner can add marks.</p>`
       : `<form class="wp-stack" data-form="mark">
-    <label>Label<input required name="label" maxlength="160" placeholder="e.g. Check drainage" autocomplete="off"></label>
+    <label>Label or note<input required name="label" maxlength="160" placeholder="e.g. Check drainage" autocomplete="off"></label>
     <div class="wp-row"><button type="submit" value="pin">${icon("pin")}Place pin</button><button type="submit" value="line">${icon("draw")}Draw line</button></div>
+    <button type="submit" value="paint">${icon("brush")}Paint ground</button>
+    <p>Pins share on placement. Drag to paint one stroke, or use Draw line with arrow keys and Enter. Choose Finish to share a line or stroke.</p>
   </form>`
   }
   <div data-room-marks></div>`;

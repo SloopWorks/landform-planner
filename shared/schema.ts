@@ -1,6 +1,16 @@
 import { z } from "zod";
 import { drawable } from "./survey.ts";
-import type { Point, Scene } from "./project.ts";
+import { gradeFits, gradeStrokesSchema } from "./grade.ts";
+import { MAX_PROJECT_LAYERS, MAX_PROJECT_MARKS } from "./project.ts";
+import {
+  IMAGE_TYPES,
+  VIDEO_TYPES,
+  MEDIA_MAX_FILE,
+  MEDIA_MAX_ITEMS,
+  MEDIA_MAX_TOTAL,
+  filesIn,
+} from "./mark-media.ts";
+import type { MarkMedia, Point, Scene } from "./project.ts";
 
 const coordinate = z.number().min(-500000).max(500000);
 const extent = z.number().positive().max(500000);
@@ -20,13 +30,93 @@ const jpeg = z
   .max(2400000)
   .regex(/^data:image\/jpeg;base64,\/9j\/[a-zA-Z0-9+/]+={0,2}$/);
 export const revision = z.number().int().positive();
+// The Worker only stores references. Clients validate again before offering an
+// explicit choice to contact another site. Never turn a mark into a proxy.
+export const mediaUrlSchema = z
+  .string()
+  .max(1024)
+  .regex(/^https:\/\/[^@/?#\\\s]+(?:[/?#][^\s\\<>"\x00-\x1f]*)?$/i)
+  .refine((value) => {
+    try {
+      const url = new URL(value);
+      return (
+        !url.username &&
+        !url.password &&
+        !url.port &&
+        z.regexes.domain.test(url.hostname) &&
+        !/\.(localhost|local|internal|lan|onion|home\.arpa)$/.test(url.hostname)
+      );
+    } catch {
+      return false;
+    }
+  });
+const fileFields = {
+  fileId: z.uuid().regex(/^[0-9a-f-]+$/),
+  bytes: z.number().int().positive().max(MEDIA_MAX_FILE),
+};
+const markMedia = z.union([
+  z.strictObject({
+    kind: z.enum(["image", "video", "link"]),
+    url: mediaUrlSchema,
+  }),
+  z.strictObject({ kind: z.literal("image"), mime: z.enum(IMAGE_TYPES), ...fileFields }),
+  z.strictObject({ kind: z.literal("video"), mime: z.enum(VIDEO_TYPES), ...fileFields }),
+]) satisfies z.ZodType<MarkMedia>;
+function validFiles(annotations: { media?: MarkMedia[] }[]) {
+  const files = filesIn(annotations);
+  return (
+    new Set(files.map((m) => m.fileId)).size === files.length &&
+    files.reduce((n, m) => n + m.bytes, 0) <= MEDIA_MAX_TOTAL
+  );
+}
 export const annotationSchema = z.strictObject({
   revision,
   id: z.uuid(),
   label: text().trim().min(1),
   color,
   points: z.array(pointSchema).min(1).max(256),
+  layerId: z.uuid().optional(),
+  note: text(2000).optional(),
+  media: z
+    .array(markMedia)
+    .max(MEDIA_MAX_ITEMS)
+    .refine((media) => validFiles([{ media }]))
+    .optional(),
 });
+export const annotationUpdateSchema = annotationSchema.extend({ version: revision });
+export const projectLayerSchema = z.strictObject({
+  revision,
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(60)
+    .regex(/^[^\x00-\x1f<>]+$/)
+    .refine((s) => s.toLowerCase() !== "general"),
+});
+export const layerUpdateSchema = projectLayerSchema.extend({ version: revision });
+export const versionedDeleteSchema = z.strictObject({ revision, version: revision });
+const draftId = z.uuid().refine((s) => s === s.toLowerCase());
+export const projectDraftSchema = z
+  .strictObject({
+    layers: z
+      .array(projectLayerSchema.omit({ revision: true }).extend({ id: draftId }))
+      .max(MAX_PROJECT_LAYERS),
+    annotations: z
+      .array(annotationSchema.omit({ revision: true }).extend({ id: draftId }))
+      .max(MAX_PROJECT_MARKS),
+  })
+  .refine(({ layers, annotations }) => {
+    const ids = new Set(layers.map((l) => l.id));
+    return (
+      ids.size === layers.length &&
+      validFiles(annotations) &&
+      new Set(layers.map((l) => l.name.toLowerCase())).size === layers.length &&
+      new Set(annotations.map((m) => m.id)).size === annotations.length &&
+      annotations.every((m) => !m.layerId || ids.has(m.layerId))
+    );
+  });
+export type ProjectDraft = z.infer<typeof projectDraftSchema>;
 const path = z.strictObject({
   id,
   color: color.optional(),
@@ -340,6 +430,7 @@ export const snapshotSchema = z
         .optional(),
     }),
     grid: grid.optional(),
+    gradeStrokes: gradeStrokesSchema.optional(),
     edits,
     field: field.optional(),
     settings: z.strictObject({
@@ -366,5 +457,11 @@ export const snapshotSchema = z
       direction: z.enum(["both", "bearing", "ridge", "valley", "destination"]),
     }),
   })
-  .refine((s) => (s.kind === "grid") === !!s.grid);
+  .refine((s) => (s.kind === "grid") === !!s.grid)
+  .refine((s) => {
+    if (!s.gradeStrokes?.length) return true;
+    const grid =
+      s.kind === "transou" ? { width: 4000, height: 2400, spacing: 3.125, columns: 1280, rows: 768 } : s.grid;
+    return !!grid && gradeFits(grid, s.gradeStrokes);
+  });
 export type Snapshot = z.infer<typeof snapshotSchema>;

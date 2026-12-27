@@ -172,6 +172,7 @@
             <div id="layers-panel" class="layers-panel od-stack" hidden>
               <label>Display units <select id="atlas-units"><option value="imperial">Imperial</option><option value="metric">Metric</option></select></label>
               <button type="button" class="text-button" id="hide-all-layers">Hide all layers</button>
+              <div id="edit-layer-list" hidden></div>
               <label><input id="layer-boundary" type="checkbox" checked> Study outline &amp; address</label>
               <label><input id="ls-enabled" type="checkbox"> Landscape evidence</label>
               <label><input id="layer-design" type="checkbox" checked> Field design</label>
@@ -262,6 +263,7 @@
 
     <div class="atlas-tabs" role="tablist" aria-label="Atlas tools">
       <button type="button" id="mobile-editor" data-atlas-tab="plan" role="tab" aria-selected="true" aria-controls="atlas-plan-dock">Plan</button>
+      <button type="button" id="atlas-edit-tab" data-atlas-tab="edit" role="tab" aria-selected="false" aria-controls="edit-tools" tabindex="-1">Edit</button>
       <button type="button" id="atlas-landscape-tab" data-atlas-tab="landscape" role="tab" aria-selected="false" aria-controls="landscape-tools" tabindex="-1">Landscape</button>
       <button type="button" id="atlas-field-tab" data-atlas-tab="field" role="tab" aria-selected="false" aria-controls="field-tools" tabindex="-1">Field design</button>
       <button type="button" id="mobile-profile" data-atlas-tab="profile" role="tab" aria-selected="false" aria-controls="atlas-profile" tabindex="-1">Line profile</button>
@@ -269,6 +271,7 @@
     </div>
       <div id="field-draw-bar" class="field-draw-bar" hidden><output role="status"></output><button data-undo>Undo point</button><button data-locate>Place my location</button><button data-watch aria-pressed="false">Show live GPS</button><span data-gps-status role="status"></span><button data-cancel>Cancel</button><button data-finish>Finish</button></div>
     <aside class="inspector panel atlas-dock" aria-label="Atlas tools">
+      <div id="edit-tools" role="tabpanel" aria-labelledby="atlas-edit-tab" hidden></div>
       <div id="atlas-plan-dock" role="tabpanel" aria-labelledby="mobile-editor">
       <section class="plan-panel" id="plan-panel" aria-labelledby="plan-title">
         <div class="plan-intro">

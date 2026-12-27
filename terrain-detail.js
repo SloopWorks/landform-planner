@@ -124,7 +124,8 @@ window.LandformDetail = (() => {
     if (left < 0 || top < 0 || right > dataset.width || bottom > dataset.height || right <= left || bottom <= top) {
       throw new RangeError("Detail window is outside the registered terrain.");
     }
-    if (dataset === home) return options.imagery ? bundledPhoto(home, bounds, pixels, signal) : {bounds};
+    if (dataset === home || (home && window.LandformLandscape?.surveyDataset?.(dataset) === home))
+      return options.imagery ? bundledPhoto(home, bounds, pixels, signal) : {bounds};
     const provider = await import("./live-terrain.mjs");
     signal.throwIfAborted();
     return provider.requestPropertyDetail(dataset, options, signal);

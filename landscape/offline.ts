@@ -1,22 +1,36 @@
+import { gradeStrokes, replayGrade, surveyDataset } from "./grade.ts";
 import type { Dataset, Site, Transform } from "./model.ts";
 import type { ViewState } from "./view.ts";
 import type { OfflineState } from "./offline-codec.ts";
-import { base64, decodeStudy, encodeStudy, restoreProjection, validateImage } from "./offline-codec.ts";
+import {
+  base64,
+  decodeStudy,
+  encodeDrawingFiles,
+  restoreProjection,
+  studyParts,
+  validateImage,
+} from "./offline-codec.ts";
 
 interface Host {
+  LandformTerrain: { ground: ViewState["ground"] };
   LandformTransou?: Dataset;
   LandformAerialTextures?: Record<string, string>;
   LandformFieldUnits: { setMetric(value: boolean, persist: boolean): void };
   LandformIO: {
     transform(site: Site): Transform | null;
-    download(name: string, content: string, type: string): void;
+    download(name: string, content: Blob, type: string): void;
   };
 }
 
 const payloadId = "landform-study-snapshot";
 const host = () => window as unknown as Host;
 const input = (id: string) => document.getElementById(id) as HTMLInputElement | HTMLSelectElement;
-const skip = new Set(["assets/atlas-embeddings.js", "assets/transou-terrain.js", "explorer.js", "terrain-detail.js"]);
+const skip = new Set([
+  "assets/atlas-embeddings.js",
+  "assets/transou-terrain.js",
+  "explorer.js",
+  "terrain-detail.js",
+]);
 const textures = "assets/aerial-textures.js";
 const notices = ["assets/vendor-field/NOTICES.txt", "assets/vendor-field/landscape.js.LEGAL.txt"];
 const unavailable = () =>
@@ -106,7 +120,7 @@ async function planner(synthetic: boolean, signal: AbortSignal): Promise<HTMLEle
   policy.content =
     "default-src 'none'; script-src 'nonce-" +
     nonce +
-    "'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'; connect-src 'none'";
+    "'; style-src 'unsafe-inline'; img-src data: blob:; media-src blob:; base-uri 'none'; form-action 'none'; connect-src 'none'";
   doc.head.prepend(policy);
   const payload = doc.createElement("script");
   payload.type = "application/json";
@@ -162,42 +176,56 @@ async function planner(synthetic: boolean, signal: AbortSignal): Promise<HTMLEle
   return doc.documentElement;
 }
 
-export async function saveOffline(v: ViewState): Promise<void> {
+export async function saveOffline(
+  v: ViewState,
+  drawings?: OfflineState["drawings"],
+  files?: Record<string, Blob>,
+): Promise<void> {
   if (v.pending) throw new Error("Wait for the site layers to finish loading.");
   const signal = AbortSignal.timeout(30000);
-  const dataset = v.site.dataset && { ...v.site.dataset };
+  const base = surveyDataset(v.site.dataset);
+  const dataset = base && { ...base };
   const baseLayers: OfflineState["baseLayers"] = { terrainSurface: input("terrain-surface").value };
   for (const box of document.querySelectorAll<HTMLInputElement>('input[type="checkbox"][id^="layer-"]'))
     baseLayers[box.id.slice(6)] = box.checked;
   const state: OfflineState = {
     version: 1,
     site: { ...v.site, dataset },
+    drawings,
+    gradeStrokes: gradeStrokes(v.site.dataset),
     data: { ...v.data, terrain: undefined, terrainError: undefined },
     edits: v.edits,
     maps: v.maps,
     probe: v.probe,
     rain: v.rain,
     sub: v.sub,
-    gw: v.gw?.initialized ? {...v.gw,offline:true,pending:false} : undefined,
-    atlas: v.atlas?.initialized ? {...v.atlas,playing:false,pending:[],offline:true} : undefined,
+    gw: v.gw?.initialized ? { ...v.gw, offline: true, pending: false } : undefined,
+    atlas: v.atlas?.initialized ? { ...v.atlas, playing: false, pending: [], offline: true } : undefined,
     threshold: v.water.threshold,
     settings: v.plan.settings,
-    bundled: !!dataset && v.site.dataset === host().LandformTransou,
+    bundled: !!dataset && base === host().LandformTransou,
     baseLayers,
     metric: v.u.isMetric(),
     terrain: document.getElementById("view-terrain")?.getAttribute("aria-pressed") === "true",
     interval: input("plan-interval").value,
     exaggeration: input("exaggeration").value,
   };
-  const [shell, aerial] = await Promise.all([
+  const [shell, aerial, drawingFiles] = await Promise.all([
     planner(!dataset, signal),
     dataset?.aerial ? overview(dataset.aerial, signal) : undefined,
+    encodeDrawingFiles(drawings, files),
   ]);
   if (dataset) dataset.aerial = aerial;
+  state.drawingFiles = drawingFiles;
+  // Serialize only the clean shell. Put the inert study parts directly in
+  // the download Blob to avoid copying large videos through the HTML parser.
   const payload = shell.querySelector("#" + payloadId)!;
-  payload.textContent = encodeStudy(state);
-  const html = "<!doctype html>\n" + shell.outerHTML;
+  const marker = crypto.randomUUID();
+  payload.textContent = marker;
+  const parts = shell.outerHTML.split(marker);
   payload.textContent = "";
+  if (parts.length !== 2) throw unavailable();
+  const html = new Blob(["<!doctype html>\n", parts[0], ...studyParts(state), parts[1]]);
   const label = state.site.name.replace(/[^a-z0-9_-]+/gi, "-").slice(0, 64);
   host().LandformIO.download("landform-" + label + "-offline.html", html, "text/html;charset=utf-8");
 }
@@ -217,6 +245,8 @@ export function readOffline(): OfflineState | null {
   });
   restoreProjection(state.site, host().LandformIO.transform);
   if (state.bundled) host().LandformTransou = state.site.dataset;
+  if (state.gradeStrokes?.length)
+    state.site.dataset = replayGrade(state.site, state.gradeStrokes, host().LandformTerrain.ground);
   host().LandformFieldUnits.setMetric(state.metric, false);
   const s = state.settings;
   const fields = {

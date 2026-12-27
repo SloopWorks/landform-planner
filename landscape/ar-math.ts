@@ -190,6 +190,7 @@ export function viewpoint(line: ARPath, sample: Sample, span: number) {
 export function fieldSurvey(d: Dataset | undefined) {
   return (
     !!d &&
+    !d.proposedGrade &&
     ((!d.live && !d.localImport && d.crs === "EPSG:6543" && d.planningAllowed !== false) || fineSurvey(d))
   );
 }

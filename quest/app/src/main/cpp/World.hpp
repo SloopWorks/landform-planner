@@ -3,6 +3,8 @@
 #include "CoverModel.hpp"
 #include "Inspection.hpp"
 #include "FieldGuide.hpp"
+#include "ProjectLayers.hpp"
+#include "MarkGeometry.hpp"
 #include <nlohmann/json.hpp>
 #include <string>
 #include <cstdint>
@@ -89,6 +91,18 @@ enum class Tool { Look, Pin, Path, Teleport, MarkA, MarkB, ConfirmFlags, Point }
 class World {
     static constexpr const char* types[] = {"Site note", "Water", "Planting", "Access", "Erosion"};
     static constexpr const char* colors[] = {"#ffd15a", "#54d9ff", "#8cf8b6", "#eceaf5", "#ffa278"};
+    static constexpr const char* quickNotes[] = {"", "Check after rain", "Verify in the field",
+                                                 "Discuss with team", "Measure before work"};
+    size_t quickNote = 0;
+    ProjectLayers projectLayers;
+    MarkGeometry markGeometry;
+    Sketch sketch = Sketch::Path;
+    vector<V> outline;
+    vector<std::pair<V, V>> draftLines;
+    struct MarkDisplay {
+        V color;
+        bool flag{}, path{};
+    };
     int kind = 0, tab = View, page = 0, hover = -1;
     vector<LayerPage> groups;
     vector<Reading> readings;
@@ -97,7 +111,7 @@ class World {
     string voiceNote;
     InspectionCoverage coverage;
     InspectionIndex studyFeatures, annotations;
-    vector<V> annotationColors;
+    vector<MarkDisplay> marks;
     optional<MapHit> aimed, selection;
     size_t inspectionCount = 1;
     bool voiceAvailable = false, speechPending = false;
@@ -138,6 +152,11 @@ class World {
         return ready() && (role == "owner" || role == "editor" || role == "demo");
     }
     bool shared() const { return !state.value("projectId", "").empty(); }
+    bool marking() const { return tool == Tool::Path || tool == Tool::Pin; }
+    bool canMark() const { return writable() && projectLayers.target().visible; }
+    bool selectedRecord() const {
+        return selection && page >= 1 && size_t(page) <= inspectionCount;
+    }
     bool ready() const {
         return sceneVersion > 0 && sceneVersion == state.value("sceneVersion", int64_t{0}) &&
                !terrain.indices.empty();
@@ -183,6 +202,9 @@ class World {
         tool = Tool::Look;
         pendingDelete.clear();
         draft.clear();
+        sketch = Sketch::Path;
+        outline.clear();
+        draftLines.clear();
         candidate.reset();
     }
     void select(Tool t) {
@@ -265,15 +287,21 @@ class World {
         page = 0;
     }
     void save() {
-        if (!writable() || draft.empty() || (tool == Tool::Path && draft.size() < 2))
+        if (!canMark() || draft.empty() || (tool == Tool::Path && draft.size() < 2))
             return;
         auto points = Json::array();
-        for (V p : draft)
+        for (V p : sketch == Sketch::Path ? draft : outline)
             points.push_back(onWire(p));
-        issue({{"op", tool == Tool::Pin ? "pin" : "line"},
-               {"label", types[kind]},
-               {"color", colors[kind]},
-               {"points", points}});
+        Json command{{"op", tool == Tool::Pin ? "pin" : "line"},
+                     {"label", types[kind]},
+                     {"color", colors[kind]},
+                     {"points", std::move(points)}};
+        if (!projectLayers.target().id.empty())
+            command["layerId"] = projectLayers.target().id;
+        if (quickNote)
+            command["note"] = quickNotes[quickNote];
+        quickNote = 0;
+        issue(std::move(command));
         select(Tool::Look);
         notify("Saving · " + string(types[kind]));
     }
@@ -298,19 +326,26 @@ class World {
     // typed segments, including the start flag of each saved path.
     void indexAnnotations() {
         annotations.clear();
-        annotationColors.clear();
+        marks.clear();
+        size_t budget = MarkGeometry::detailBudget;
         for (size_t i = 0; i < pins.size(); ++i) {
             const auto& pin = pins[i];
-            annotationColors.push_back(rgb(argb(pin.value("color", ""))));
+            auto& display = marks.emplace_back(MarkDisplay{rgb(argb(pin.value("color", "")))});
             const auto& pts = pin.at("points");
-            if (pts.empty())
+            if (pts.empty() || !projectLayers.visible(pin))
                 continue;
             const MapFeature mark{MapFeature::Annotation, 0, i};
             V last = fromWire(pts[0]);
-            annotations.add(mark, last);
+            if (auto at = terrain.ground(last.x, last.z)) {
+                annotations.add(mark, *at);
+                display.flag = true;
+            }
             for (size_t j = 1; j < pts.size(); ++j) {
                 V next = fromWire(pts[j]);
-                annotations.add(mark, last, next);
+                markGeometry.drape(last, next, terrain, coverage, budget, [&](V a, V b) {
+                    annotations.add(mark, a, b);
+                    display.path = true;
+                });
                 last = next;
             }
         }
@@ -318,12 +353,36 @@ class World {
 
     void drawAnnotations(float size) {
         annotations.each([&](size_t record, V a, V b, bool point) {
-            const V color = annotationColors[record];
+            const V color = marks[record].color;
             if (point)
                 flag(dynamic, placement.world(a), color, size);
             else
                 dynamic.push_back({placement.world(a), placement.world(b), color, 4});
         });
+    }
+    void cacheDraft() {
+        draftLines.clear();
+        if (draft.size() < 2)
+            return;
+        const auto& points = sketch == Sketch::Path ? draft : outline;
+        size_t budget = MarkGeometry::detailBudget;
+        for (size_t i = 1; i < points.size(); ++i)
+            markGeometry.drape(points[i - 1], points[i], terrain, coverage, budget,
+                               [&](V a, V b) { draftLines.emplace_back(a, b); });
+    }
+    void preview(V end) {
+        size_t budget = MarkGeometry::detailBudget;
+        auto draw = [&](V a, V b) {
+            dynamic.push_back({placement.world(a), placement.world(b), white, 4});
+        };
+        if (sketch == Sketch::Path) {
+            if (markGeometry.inside(end) && markGeometry.edge(draft.back(), end, coverage))
+                markGeometry.drape(draft.back(), end, terrain, coverage, budget, draw);
+        } else if (draft.size() == 1 &&
+                   markGeometry.outline(sketch, draft.front(), end, terrain, coverage, outline)) {
+            for (size_t i = 1; i < outline.size(); ++i)
+                markGeometry.drape(outline[i - 1], outline[i], terrain, coverage, budget, draw);
+        }
     }
 
     MapHit inspect(V sample) const {
@@ -405,8 +464,12 @@ class World {
         auto ground = f.kind == MapFeature::Ground
                           ? optional<V>{sample}
                           : terrain.intersect({{point.x, terrain.highest + 1, point.z}, {0, -1, 0}});
-        string location = "Ground elevation " + (ground ? feet(ground->y) : "unavailable") +
-                          "\n" + feet(point.x) + " east, " + feet(point.z) + " south from grid NW.";
+        // The scene's source caption identifies a browser grade proposal for
+        // display. Only fieldEligible can enable actual field alignment.
+        const string elevation =
+            terrainNote.starts_with("Proposed grade · base ") ? "Proposed elevation " : "Ground elevation ";
+        string location = elevation + (ground ? feet(ground->y) : "unavailable") + "\n" + feet(point.x) +
+                          " east, " + feet(point.z) + " south from grid NW.";
         string metadata;
         if (f.kind == MapFeature::Annotation) {
             const auto& pin = pins[f.record];
@@ -432,18 +495,39 @@ class World {
             paragraphs(cards, "Feature label", name);
         const auto& index = f.kind == MapFeature::Annotation ? annotations : studyFeatures;
         if (auto line = index.measure(*selection))
-            cards.push_back({"Saved line",
+            cards.push_back({f.kind == MapFeature::Annotation ? "Displayed line" : "Saved line",
                              "Horizontal length " + feet(line->length) + "\nVertex elevations " +
-                                 feet(line->low) + " – " + feet(line->high) +
-                                 "\nRelief along line " + feet(line->high - line->low)});
+                                 feet(line->low) + " – " + feet(line->high) + "\nRelief along line " +
+                                 feet(line->high - line->low)});
         if (!metadata.empty())
             paragraphs(cards, f.kind == MapFeature::Annotation ? "Mark details" : "Layer notes", metadata);
+        if (f.kind == MapFeature::Annotation) {
+            const auto& pin = pins[f.record];
+            if (shared())
+                if (auto layer = projectLayers.layer(pin))
+                    paragraphs(cards, "Project layer",
+                               layer->name +
+                                   (layer->author.empty() ? "" : "\nCreated by " + layer->author));
+            auto note = pin.value("note", "");
+            std::replace(note.begin(), note.end(), '\n', ' ');
+            paragraphs(cards, "Mark note", note);
+            if (pin.contains("attachments")) {
+                string types;
+                for (const auto& kind : pin.at("attachments")) {
+                    if (!types.empty())
+                        types += ", ";
+                    types += kind.get<string>();
+                }
+                if (!types.empty())
+                    paragraphs(cards, "Attachments", types + "\nOpen the mark in the browser to view.");
+            }
+        }
         paragraphs(cards, "Terrain source", terrainNote);
         replaceInspection(std::move(cards));
         inspectPanel(1);
     }
-    void refreshAnnotations(const Json& next) {
-        if (pins == next)
+    void refreshAnnotations(const Json& next, bool catalogChanged = false) {
+        if (!catalogChanged && pins == next)
             return;
         auto previous = std::move(pins);
         pins = next;
@@ -454,11 +538,14 @@ class World {
         // Room updates can reorder marks. Keep the selection only when its
         // actual saved record still matches, including author and permissions.
         auto updated = inspect(selection->sample);
-        if (updated.feature.kind == MapFeature::Annotation &&
+        if (!catalogChanged && updated.feature.kind == MapFeature::Annotation &&
             previous.at(selection->feature.record) == pins.at(updated.feature.record)) {
             selection = updated;
             return;
         }
+        clearInspection();
+    }
+    void clearInspection() {
         selection.reset();
         if (tab == Details && page > 0)
             page = size_t(page) <= inspectionCount ? 1 : page - int(inspectionCount) + 1;
@@ -466,6 +553,14 @@ class World {
     }
     void choose(const V& p) {
         legendDirty = true;
+        if (marking() && !markGeometry.inside(p)) {
+            if (sketch != Sketch::Path && draft.size() > 1) {
+                draft.resize(1);
+                cacheDraft();
+            }
+            notify("Mark inside the property outline");
+            return;
+        }
         switch (tool) {
         case Tool::Teleport: {
             if (table()) {
@@ -485,8 +580,26 @@ class World {
             save();
             break;
         case Tool::Path:
-            if (draft.size() < 256)
+            if (sketch != Sketch::Path && !draft.empty()) {
+                draft.resize(1);
+                if (!markGeometry.outline(sketch, draft.front(), p, terrain, coverage, outline)) {
+                    cacheDraft();
+                    notify("Choose a smaller shape on covered ground");
+                    break;
+                }
                 draft.push_back(p);
+                cacheDraft();
+                noticeDuration = 0;
+                break;
+            }
+            if (!draft.empty() && !markGeometry.edge(draft.back(), p, coverage)) {
+                notify("Keep the path inside covered ground");
+                break;
+            }
+            if (draft.size() < 256) {
+                draft.push_back(p);
+                cacheDraft();
+            }
             if (draft.size() == 256)
                 notify("Limit reached · X saves the path");
             break;
@@ -640,20 +753,24 @@ class World {
         if (!draft.empty()) {
             point(swatchColor(gold), "Draft vertex");
             if (draft.size() > 1)
-                contextSymbols.push_back({swatchColor(gold), Symbol::Line, "Draft path"});
+                contextSymbols.push_back({swatchColor(gold), Symbol::Line,
+                                          sketch == Sketch::Circle ? "Draft circle"
+                                          : sketch == Sketch::Rectangle ? "Draft rectangle" : "Draft path"});
         }
-        Legend marks;
-        for (const auto& pin : pins) {
+        Legend key;
+        for (size_t i = 0; i < pins.size(); ++i) {
+            const auto& pin = pins[i];
             const auto count = pin.at("points").size();
-            if (!count)
+            if (!marks[i].flag && !marks[i].path)
                 continue;
             auto color = argb(pin.value("color", ""));
             auto label = pin.value("label", "Mark");
-            marks.add(color, Symbol::Point, (count > 1 ? "Start flag · " : "Pin · ") + label);
-            if (count > 1)
-                marks.add(color, Symbol::Line, "Path · " + label);
+            if (marks[i].flag)
+                key.add(color, Symbol::Point, (count > 1 ? "Start flag · " : "Pin · ") + label);
+            if (marks[i].path)
+                key.add(color, Symbol::Line, "Path · " + label);
         }
-        contextSymbols.insert(contextSymbols.end(), marks.items.begin(), marks.items.end());
+        contextSymbols.insert(contextSymbols.end(), key.items.begin(), key.items.end());
         for (const auto& peer : people)
             if (peer.point || table())
                 point(peer.color, (peer.point ? "Pointer · " : "Participant · ") + peer.name);
@@ -661,11 +778,13 @@ class World {
     int keyPages() const {
         return std::max(1, int((symbolCount() + legendRows - 1) / legendRows));
     }
+    int projectStart() const { return tab == Edit ? projectLayerPage : 1 + int(groups.size()); }
+    bool projectPage() const { return (tab == Edit || tab == Layers) && page >= projectStart(); }
     int pages() const {
         if (tab == View)
             return table() ? 4 : 1;
-        if (tab == Layers)
-            return 1 + int(groups.size());
+        if (tab == Layers || tab == Edit)
+            return projectStart() + (shared() && ready() ? projectLayers.pages() : 0);
         if (tab == LegendView)
             return keyPages();
         if (tab == Details)
@@ -789,13 +908,84 @@ class World {
         else
             command(event);
     }
-    const Json* removable() const {
-        if (!writable())
+    const Json* removable(bool selected = false) const {
+        if (!canMark())
             return nullptr;
+        auto allowed = [&](const Json& pin) {
+            return pin.value("canDelete", !shared()) &&
+                   pin.value("layerId", "") == projectLayers.target().id;
+        };
+        if (selected) {
+            if (!selection || selection->feature.kind != MapFeature::Annotation)
+                return nullptr;
+            const auto& pin = pins[selection->feature.record];
+            return allowed(pin) ? &pin : nullptr;
+        }
         for (auto it = pins.rbegin(); it != pins.rend(); ++it)
-            if (it->value("canDelete", !shared()))
+            if (allowed(*it))
                 return &*it;
         return nullptr;
+    }
+    static string deleteKey(const Json& mark) {
+        return mark.at("id").get<string>() + "/" + to_string(mark.value("version", 1));
+    }
+    void removeMark(bool selected) {
+        if (const auto* mark = removable(selected)) {
+            if (pendingDelete != deleteKey(*mark)) {
+                pendingDelete = deleteKey(*mark);
+                return;
+            }
+            issue({{"op", "delete"}, {"id", mark->at("id")}, {"version", mark->value("version", 1)}});
+            pendingDelete.clear();
+        }
+    }
+    void projectAction(int i) {
+        if (i == 5) {
+            section(Edit);
+            return;
+        }
+        if (i == 4)
+            projectLayers.showAll();
+        else {
+            const size_t row = 2 * (page - projectStart()) + i / 2;
+            if (row >= projectLayers.rows.size() || (marking() && row == projectLayers.active))
+                return;
+            auto& layer = projectLayers.rows[row];
+            if (i % 2 == 0)
+                layer.visible = !layer.visible;
+            else {
+                if (!writable() || marking())
+                    return;
+                projectLayers.active = row;
+                layer.visible = true;
+                section(Edit);
+            }
+        }
+        legendDirty = true;
+        indexAnnotations();
+        aimed.reset();
+        if (selection && selection->feature.kind == MapFeature::Annotation) {
+            auto updated = inspect(selection->sample);
+            if (updated.feature == selection->feature)
+                selection = updated;
+            else
+                clearInspection();
+        }
+    }
+    void editAtSelection(Tool desired, Sketch shape = Sketch::Path) {
+        if (!canMark() || !selection || tool != Tool::Look)
+            return;
+        // Snap to the displayed ground, never an elevated overlay or line.
+        const auto p = selection->nearest;
+        auto ground = terrain.intersect({{p.x, terrain.highest + 1, p.z}, {0, -1, 0}});
+        if (!ground) {
+            panel();
+            notify("No ground here · select a covered point");
+            return;
+        }
+        select(desired);
+        sketch = shape;
+        choose(*ground);
     }
     int controlAt(const optional<V>& uv, bool closingPinch) const {
         if (!uv)
@@ -862,7 +1052,7 @@ class World {
                     section(LegendView);
                 return;
             }
-            if (key == 10 + Details && tab == Layers && page > 0) {
+            if (key == 10 + Details && tab == Layers && page > 0 && !projectPage()) {
                 // Details follows the last layer changed on this page.
                 auto& rows = groups.at(page - 1).rows;
                 int index =
@@ -877,6 +1067,7 @@ class World {
             return;
         }
         if (key == 26 || key == 27) {
+            pendingDelete.clear();
             page = (page + pages() + (key == 26 ? -1 : 1)) % pages();
             return;
         }
@@ -885,8 +1076,12 @@ class World {
             return;
         if (tab == Guide) {
             const auto& card = guideCards[page];
-            if (i == 4)
-                section(card.destination, card.page);
+            if (i == 4) {
+                if (card.destination == Edit && card.page == projectLayerPage && !shared())
+                    section(Team);
+                else
+                    section(card.destination, card.page);
+            }
             if (i == 5) {
                 if (page + 1 < pages())
                     ++page;
@@ -900,7 +1095,9 @@ class World {
                 section(Details);
         } else if (tab == Details) {
             int layer = readings.at(page).layer;
-            if (i == 4 && layer >= 0)
+            if (i == 4 && selectedRecord() && tool == Tool::Look)
+                section(Edit, writable() ? editHerePage : projectLayerPage);
+            else if (i == 4 && layer >= 0)
                 toggle(layer);
             else if (i == 4)
                 section(Layers);
@@ -982,11 +1179,37 @@ class World {
                 placement.exaggeration = placement.exaggeration == 4 ? 1 : placement.exaggeration * 2;
                 break;
             }
+        } else if (projectPage()) {
+            projectAction(i);
         } else if (tab == Layers) {
             layerAction(i);
         } else if (tab == Edit) {
             if (i != 5)
                 pendingDelete.clear();
+            if (page == shapesPage) {
+                auto shape = i % 2 ? Sketch::Rectangle : Sketch::Circle;
+                if (i < 2) {
+                    select(Tool::Path);
+                    sketch = shape;
+                } else if (i < 4)
+                    editAtSelection(Tool::Path, shape);
+                else
+                    section(Edit, i == 4 ? editHerePage : 0);
+                return;
+            }
+            if (page == editHerePage) {
+                if (i < 2)
+                    editAtSelection(i == 0 ? Tool::Pin : Tool::Path);
+                else if (i == 2)
+                    kind = (kind + 1) % std::size(types);
+                else if (i == 3)
+                    quickNote = (quickNote + 1) % std::size(quickNotes);
+                else if (i == 4)
+                    section(Edit);
+                else
+                    removeMark(true);
+                return;
+            }
             switch (i) {
             case 0:
                 select(Tool::Pin);
@@ -1007,18 +1230,9 @@ class World {
             case 4:
                 select(tool == Tool::Point ? Tool::Look : Tool::Point);
                 break;
-            case 5: {
-                auto mark = removable();
-                if (!mark)
-                    return;
-                auto id = mark->at("id").get<string>();
-                if (pendingDelete == id) {
-                    issue({{"op", "delete"}, {"id", id}});
-                    pendingDelete.clear();
-                } else
-                    pendingDelete = id;
+            case 5:
+                removeMark(false);
                 break;
-            }
             }
         } else {
             if (i == 0)
@@ -1055,7 +1269,18 @@ class World {
                 auto& card = guideCards[page];
                 headline = card.title;
                 story = card.description;
-                cell(card.action);
+                if (card.destination == Edit && card.page == projectLayerPage && !shared()) {
+                    story = "Open a shared property in Team to see its projects together. Switch layers in "
+                            "Edit and select a mark for notes. Demo marks stay local.";
+                    cell("Open Team");
+                } else if (card.destination == Edit && card.page != projectLayerPage && shared() &&
+                           !writable()) {
+                    story =
+                        "You have view access. Select a flag or path for its author and notes in Details. "
+                        "Use Edit to share a pointer. Ask the owner for editing access.";
+                    cell("Explore controls");
+                } else
+                    cell(card.action);
                 cell(page + 1 == pages() ? "Finish tour" : "Continue  ›", true);
                 note = "Getting started   " + position;
                 sub = "Close to skip · Guide to replay";
@@ -1079,6 +1304,8 @@ class World {
                           (layer.paths.size() == 1 ? " path · " : " paths · ") +
                           to_string(layer.markers.size()) +
                           (layer.markers.size() == 1 ? " point" : " points");
+                } else if (selectedRecord() && tool == Tool::Look) {
+                    cell(writable() ? "Edit here" : "Project layers");
                 } else {
                     cell("Explore layers");
                     sub = to_string(terrain.vertices.size()) + " terrain nodes · " +
@@ -1086,7 +1313,7 @@ class World {
                 }
                 const bool inspector = panelMode() == PanelMode::Inspector;
                 cell(inspector ? "Close details" : "Back to map");
-                if (selection && page >= 1 && size_t(page) <= inspectionCount) {
+                if (selectedRecord()) {
                     note = "Selection   " + to_string(page) + " / " + to_string(inspectionCount);
                     sub = size_t(page) < inspectionCount ? "Next for more" : "Next for study records";
                     if (inspector)
@@ -1152,6 +1379,32 @@ class World {
                   : !hasStage    ? "Floor tracking unavailable · field disabled"
                   : !canAlign()  ? "Choose two known survey points in Edit first"
                                  : "Field needs two known marks and tracked floor";
+        } else if (projectPage()) {
+            const auto first = size_t(2 * (page - projectStart()));
+            for (size_t index = first; index < first + 2; ++index) {
+                if (index >= projectLayers.rows.size()) {
+                    cells.push_back(nullptr);
+                    cells.push_back(nullptr);
+                    continue;
+                }
+                const auto& layer = projectLayers.rows[index];
+                const bool target = index == projectLayers.active;
+                cell((layer.visible ? "Hide · " : "Show · ") + layer.name, layer.visible,
+                     !marking() || !target);
+                cell(!writable()               ? "View only"
+                     : target && layer.visible ? "Current target"
+                                               : "Use for marks",
+                     target && layer.visible, writable() && !marking());
+                if (hover == 20 + int((index - first) * 2) || hover == 21 + int((index - first) * 2))
+                    sub = layer.name + (layer.author.empty() ? "" : " · " + layer.author);
+            }
+            cell("Show all projects");
+            cell("Edit tools");
+            note = "Project layers   " + to_string(page - projectStart() + 1) + " / " +
+                   to_string(projectLayers.pages());
+            if (sub.empty())
+                sub = marking() ? "Finish or cancel drawing to switch targets"
+                                : "Visibility changes on this headset only";
         } else if (tab == Layers) {
             int total = 0;
             for (auto& l : layers)
@@ -1176,11 +1429,11 @@ class World {
                 cell("Hide overlays");
                 cell("Saved overlays");
                 note = "Layers   " + position + "   ·   " + to_string(total) + " vector overlays on";
-                if (hover == 20 || hover == 21)
-                    sub = cover.note.empty() ? "No 3D cover in this save" : cover.note;
-                else
-                    sub = pages() > 1 ? "Legend for visible colors · Next for overlays"
-                                      : "Legend for visible colors";
+                sub = hover == 20 || hover == 21
+                          ? (cover.note.empty() ? "No 3D cover in this save" : cover.note)
+                      : shared()        ? "‹  Project layers   ·   Legend for visible colors"
+                      : pages() > 1     ? "Legend for visible colors · Next for overlays"
+                                        : "Legend for visible colors";
             } else {
                 auto& group = groups.at(page - 1);
                 for (int k : group.rows) {
@@ -1193,20 +1446,63 @@ class World {
                 if (sub.empty())
                     sub = "Toggle a layer · Details shows colors and sources";
             }
-        } else if (tab == 2) {
-            cell("Place a pin", tool == Tool::Pin, writable());
-            cell(tool == Tool::Path ? "Save path" : "Sketch path", tool == Tool::Path,
-                 writable() && (tool != Tool::Path || draft.size() > 1));
+        } else if (tab == Edit && page == shapesPage) {
+            const bool available = canMark() && tool == Tool::Look;
+            cell("Circle", false, available);
+            cell("Rectangle", false, available);
+            cell("Center at selection", false, available && selection.has_value());
+            cell("Corner at selection", false, available && selection.has_value());
+            cell("Label & note");
+            cell("Edit tools");
+            note = !writable()                       ? "Ask the owner for edit access"
+                   : !projectLayers.target().visible ? "Show your target before editing"
+                   : !available                      ? "Finish or cancel your current tool"
+                                                     : "Choose center and edge, or opposite corners";
+            sub = shared() ? "Target · " + projectLayers.target().name + " · Projects ›"
+                           : "Save a closed path on this headset";
+        } else if (tab == Edit) {
+            const auto& layer = projectLayers.target();
+            const bool here = page == editHerePage;
+            const bool fromPoint = canMark() && tool == Tool::Look && selection;
+            if (here) {
+                cell(shared() ? "Share pin here" : "Save pin here", false, fromPoint);
+                cell("Start path here", false, fromPoint);
+            } else {
+                cell("Place a pin", tool == Tool::Pin, canMark());
+                cell(tool == Tool::Path ? "Save path" : "Sketch path", tool == Tool::Path,
+                     canMark() && (tool != Tool::Path || draft.size() > 1));
+            }
             cell("Label · " + string(types[kind]), false, writable(), argb(colors[kind]));
-            cell("Set flags A + B", false, fieldEligible && hasMR && hasStage && table() && ready());
-            cell(tool == Tool::Point ? "Stop pointing" : "Share pointer", tool == Tool::Point, shared());
-            auto mark = removable();
-            cell(pendingDelete.empty() ? "Delete latest" : "Confirm delete", false, mark != nullptr);
-            note = !mark || pendingDelete.empty() ? state.value("status", "")
-                                                  : "Remove " + mark->value("label", "mark") + " by " +
-                                                        mark->value("author", "team") + "?";
-            sub = useHands ? "Index adds a vertex · Middle menu · Ring undo"
-                           : "Trigger adds a vertex · X saves · B undoes";
+            if (here) {
+                cell(quickNote ? quickNotes[quickNote] : "Note · none", false, writable());
+                cell("Edit tools");
+            } else {
+                cell("Set flags A + B", false, fieldEligible && hasMR && hasStage && table() && ready());
+                cell(tool == Tool::Point ? "Stop pointing" : "Share pointer", tool == Tool::Point,
+                     shared());
+            }
+            auto mark = removable(here);
+            cell(!pendingDelete.empty() ? "Confirm delete"
+                 : here                 ? "Delete selection"
+                                        : "Delete latest",
+                 false, mark != nullptr);
+            note = state.value("status", "");
+            if (here)
+                note =
+                    selection ? "At " + featureName(selection->feature) : "Inspect the map to mark a point";
+            if (mark && !pendingDelete.empty())
+                note =
+                    "Remove " + mark->value("label", "mark") + " by " + mark->value("author", "team") + "?";
+            sub = shared() ? (here ? "Target · " + layer.name + " · Shapes ›"
+                                   : "‹ Projects · " + layer.name + " · Notes ›")
+                           : "Demo · changes stay on this headset · Notes ›";
+            if (!layer.visible)
+                sub = here ? "Show your target before editing · Shapes ›"
+                           : "‹ Projects · show your target before editing";
+            else if (!here && quickNote)
+                sub = string(quickNotes[quickNote]) + " · " + layer.name;
+            else if (here && !shared())
+                sub = "Cycle Note for your next mark · Shapes ›";
         } else {
             auto code = state.value("pairCode", "");
             bool connected = state.value("connected", false);
@@ -1331,6 +1627,16 @@ class World {
             info = "Suggested A gold / B mint · " + fieldDistance();
             help = "Select terrain only if both real marks match";
         }
+        if (sketch != Sketch::Path) {
+            info =
+                string(sketchName(sketch)) + " · " +
+                (draft.size() == 2          ? "Choose again to adjust"
+                 : sketch == Sketch::Circle ? (draft.empty() ? "Set center" : "Set edge")
+                                            : (draft.empty() ? "Set first corner" : "Set opposite corner"));
+            help = useHands ? "Middle menu to save · Ring undo" : "X saves · B undoes";
+        }
+        if (marking() && shared())
+            info += " · " + projectLayers.target().name;
         if (noticeDuration > 0)
             info = notice;
         else if (aimed && aimed->feature.kind != MapFeature::Ground && mode != Mode::Field)
@@ -1412,6 +1718,10 @@ class World {
             z.push_back(h.is_number() ? h.get<float>() : NAN);
         terrain = {};
         terrain.build(z, j.at("cols"), j.at("rows"), j.at("width"), j.at("height"));
+        markGeometry.boundary.clear();
+        if (j.contains("boundary"))
+            for (const auto& xy : j.at("boundary"))
+                markGeometry.boundary.push_back({xy.at(0), 0, xy.at(1)});
         cover.load(j, terrain);
         sceneVersion = j.at("sceneVersion");
         title = j.at("title");
@@ -1425,6 +1735,8 @@ class World {
             section(Layers);
         layers.clear();
         lastLayer = -1;
+        if (marking())
+            clearTool();
         for (const auto& source : j.at("layers")) {
             Layer layer{source.at("title"), argb(source.value("color", "")),
                         source.value("visible", false)};
@@ -1472,17 +1784,35 @@ class World {
             flagB = fromWire(j.at("flags").at("b"));
         }
         people.clear();
+        projectLayers = {};
+        quickNote = 0;
         pins.clear();
         indexAnnotations();
         page = 0;
         vectorsDirty = true;
         reset();
     }
-    void snapshot(Json next) {
+    ProjectLayers::Choices layerChoices() const {
+        return ready() && shared() ? projectLayers.choices(state) : ProjectLayers::Choices{};
+    }
+    void snapshot(Json next, const ProjectLayers::Choices& previous = {}) {
         legendDirty = true;
         version = next.at("version");
+        const bool switched = next.value("projectId", "") != state.value("projectId", "") ||
+                              next.value("projectSession", int64_t{}) != state.value("projectSession", int64_t{});
         state = std::move(next);
         projects = state.value("projects", Json::array());
+        if (!ready() || switched) {
+            projectLayers = {};
+            quickNote = 0;
+            pendingDelete.clear();
+            if (marking())
+                clearTool();
+        }
+        auto target = projectLayers.target().id;
+        bool changed = ready() && shared() && projectLayers.update(state.value("layers", Json::array()));
+        if (ready() && previous.session)
+            projectLayers.restore(state, previous);
         page = std::min(page, pages() - 1);
         people.clear();
         if (!ready()) {
@@ -1499,9 +1829,9 @@ class World {
             reset();
             return;
         }
-        refreshAnnotations(state.at("pins"));
-        auto mark = removable();
-        if (!mark || mark->value("id", "") != pendingDelete)
+        refreshAnnotations(state.at("pins"), switched || changed);
+        auto mark = removable(tab == Edit && page == editHerePage);
+        if (!mark || deleteKey(*mark) != pendingDelete)
             pendingDelete.clear();
         for (const auto& peer : state.at("people")) {
             if (people.size() >= 12)
@@ -1511,8 +1841,13 @@ class World {
                 p.point = fromWire(peer.at("point"));
             people.push_back(std::move(p));
         }
-        if (!writable() && (tool == Tool::Pin || tool == Tool::Path))
-            clearTool();
+        if (!writable() || projectLayers.target().id != target) {
+            quickNote = 0;
+            if (marking()) {
+                clearTool();
+                notify("Layer or access changed · drawing cancelled");
+            }
+        }
         if (tab == LegendView) {
             refreshContext();
             page = std::min(page, pages() - 1);
@@ -1577,9 +1912,10 @@ class World {
             else if (aligning() || ((mode == Mode::Field || mode == Mode::Walk) &&
                                     (tool == Tool::Look || tool == Tool::Teleport)))
                 returnToTable();
-            else if (!draft.empty())
+            else if (!draft.empty()) {
                 draft.pop_back();
-            else
+                cacheDraft();
+            } else
                 select(Tool::Look);
         }
         if ((in.menu || in.headAim) && aligning())
@@ -1746,7 +2082,7 @@ class World {
                     } else if (click)
                         choose(*p);
                     if (!draft.empty())
-                        dynamic.push_back({placement.world(draft.back()), end, white, 2});
+                        preview(*p);
                 }
             }
             if (!looking)
@@ -1813,12 +2149,10 @@ class World {
                     for (const auto& marker : layer.markers)
                         flag(dynamic, placement.world(marker.point), rgb(marker.color), size);
             drawAnnotations(size);
-            for (size_t n = 0; n < draft.size(); n++) {
-                V p = placement.world(draft[n]);
-                flag(dynamic, p, gold, size);
-                if (n)
-                    dynamic.push_back({placement.world(draft[n - 1]), p, gold, 4});
-            }
+            for (V p : draft)
+                flag(dynamic, placement.world(p), gold, size);
+            for (const auto& [a, b] : draftLines)
+                dynamic.push_back({placement.world(a), placement.world(b), gold, 4});
             for (const auto& peer : people)
                 if (peer.point)
                     flag(dynamic, placement.world(*peer.point), rgb(peer.color), table() ? .14f : 1.55f);

@@ -143,6 +143,7 @@ export async function terrainArchive(site: Site, e: Evidence): Promise<Blob> {
     format: "Landform Planner GIS grids v1",
     created: new Date().toISOString(),
     study: site.name,
+    terrainBasis: d.proposedGrade ? "Proposed grade over source terrain" : "Source terrain",
     coordinates: {
       ...ref,
       registration: "PixelIsArea. GeoTransform starts at the northwest corner. Rows run south.",

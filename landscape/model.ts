@@ -2,6 +2,7 @@ import type { Frame, Cover, Grid, Ring, Soils, XY } from "./types.ts";
 import clipping from "polygon-clipping";
 
 export interface Dataset {
+  proposedGrade?: boolean;
   width: number;
   height: number;
   spacing: number;

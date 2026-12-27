@@ -15,6 +15,8 @@
   const localKey = key => demo ? "" : account ? key + ":" + account : key;
   document.body.toggleAttribute("data-demo", demo);
   const imported = window.LandformTransou ?? null;
+  const isBundled = dataset => !!imported && (dataset === imported ||
+    window.LandformLandscape?.surveyDataset?.(dataset) === imported);
   const farmSite = imported ? {
     name: "3805 Transou Rd",
     location: "Pfafftown, North Carolina",
@@ -507,6 +509,7 @@
     graphics.mapFocus(map, landscape?.focus() ?? visibleProfilePoint());
     boundaryVertices?.render();
     if (teamRoutes.length) window.LandformLandscape.plotRoom(map, state.setup ? [] : teamRoutes, state.magnification);
+    projectWorkspace?.preview();
     updateTerrainView();
   }
 
@@ -531,7 +534,9 @@
     state.keyboardCursor = null;
     destinationButton.setAttribute("aria-pressed", String(tool === "destination"));
     if (tool === "boundary") setMapInstruction("Select at least three corners, then finish the boundary.");
-    else if (tool === "field") setMapInstruction("Select field points on the map or use the arrow keys and Enter.");
+    else if (tool === "field") setMapInstruction(fieldWorkspace?.drawHint || (fieldWorkspace?.paint.enabled
+      ? "Drag on covered ground to paint. Finish shares the stroke. Escape cancels."
+      : "Select field points on the map or use the arrow keys and Enter."));
     else if (tool === "destination") setMapInstruction("Choose a destination inside the study area. Use the arrow keys and Enter to place it by keyboard.");
     else if (tool) setMapInstruction(tool === "move" ? "Choose a new starting point inside the study area." : "Choose a starting point inside the study area. Use the arrow keys and Enter to place it by keyboard.");
     else setMapInstruction("");
@@ -581,7 +586,7 @@
   function openSample() {
     U.useDefault(false);
     exitPreview();
-    if (state.site.dataset === imported && !state.site.privateProject) {
+    if (isBundled(state.site.dataset) && !state.site.privateProject) {
       const { site, start, grade, gradePreference, lineType, direction, bearing, destination } = state;
       farmSession = { site, start, grade, gradePreference, lineType, direction, bearing, destination };
     }
@@ -627,6 +632,10 @@
   }
 
   function qualityRows(dataset, print = false) {
+    if (dataset?.proposedGrade) return [
+      ["Working surface", "Proposed grade over the original grid. Verify elevations in the field."],
+      ...qualityRows(window.LandformLandscape.surveyDataset(dataset), print)
+    ];
     if (!dataset) {
       return [
         ["Terrain source", "Bundled synthetic elevation model"],
@@ -696,7 +705,7 @@
     }));
   }
 
-  function renderSite() {
+  function renderSite(fieldDraft) {
     if (currentStudy !== state.site) {
       if ((currentStudy.privateProject && !state.site.privateProject) || currentStudy.dataset !== state.site.dataset ||
           (!currentStudy.dataset && currentStudy.name !== state.site.name)) {
@@ -708,30 +717,32 @@
     const dataset = state.site.dataset;
     const overviewOnly = dataset?.planningAllowed === false;
     if (dataset !== displayedDataset) {
-      if (displayedDataset?.live && displayedDataset.aerial?.startsWith("blob:")) URL.revokeObjectURL(displayedDataset.aerial);
+      if (displayedDataset?.live && displayedDataset.aerial?.startsWith("blob:") &&
+          displayedDataset.aerial !== dataset?.aerial) URL.revokeObjectURL(displayedDataset.aerial);
       displayedDataset = dataset;
       graphics.mountMap(map, dataset);
       state.previousAtlasMarkKey = null;
       terrainView?.reset();
     }
-    fieldWorkspace?.setSite(state.site);
+    fieldWorkspace?.setSite(state.site, fieldDraft);
     landscape?.setSite(state.site);
     byId("atlas-units").value = U.isMetric() ? "metric" : "imperial";
     for (const id of ["plan-interval", "plan-spacing", "plan-guide-spacing"]) {
       for (const option of byId(id).options) option.textContent = U.format(Number(option.value),"ft",2);
     }
     const intervals = byId("plan-interval");
-    const bundledLidar = Boolean(dataset && dataset === imported);
+    const bundledLidar = isBundled(dataset);
     for (const option of intervals.options) option.disabled = Number(option.value) < (bundledLidar ? 1 : dataset?.minimumInterval ?? 5);
     if (intervals.selectedOptions[0]?.disabled) intervals.value = Array.from(intervals.options).find(option => !option.disabled)?.value ?? "80";
     state.interval = Number(intervals.value);
     refreshLayerControls();
-    byId("site-type").textContent = overviewOnly ? "Terrain overview" : dataset?.live ? "Bare-earth study area"
-      : dataset === imported ? "LiDAR study area" : dataset ? "Imported study area" : "Simulated study area";
+    byId("site-type").textContent = dataset?.proposedGrade ? "Proposed grade"
+      : overviewOnly ? "Terrain overview" : dataset?.live ? "Bare-earth study area"
+      : bundledLidar ? "LiDAR study area" : dataset ? "Imported study area" : "Simulated study area";
     byId("site-title").textContent = state.site.name;
     byId("location-name").textContent = state.site.location;
     byId("area-label").textContent = U.format(terrain.acreage(state.site.boundary),"acres",1) + " study area";
-    byId("farm-button").hidden = !farmSite || dataset === imported;
+    byId("farm-button").hidden = !farmSite || bundledLidar;
     byId("line-editor").hidden = Boolean(state.setup) || state.mode !== "manual";
     byId("plan-panel").hidden = Boolean(state.setup) || state.mode !== "plan";
     setup.hidden = !state.setup;
@@ -746,14 +757,14 @@
     byId("view-ar").disabled = Boolean(state.setup || state.tool || !landscape);
     byId("view-terrain").disabled = Boolean(state.setup || state.tool) || !terrainView?.supported;
     byId("view-terrain").title = !terrainView?.supported ? "3D requires WebGL. The map and line profiles are available." : "";
-    byId("parcel-control").hidden = dataset !== imported;
-    byId("parcel-source-link").hidden = dataset !== imported;
+    byId("parcel-control").hidden = !bundledLidar;
+    byId("parcel-source-link").hidden = !bundledLidar;
     const sourceLink = byId("noaa-source-link");
     sourceLink.hidden = Boolean(dataset?.localImport || (dataset?.live && !dataset.source.link));
     sourceLink.href = dataset?.live && dataset.source.link ? dataset.source.link : "https://www.fisheries.noaa.gov/inport/item/66487";
     sourceLink.textContent = dataset?.live ? "Elevation provider" : "NOAA elevation metadata";
-    byId("address-parcel").hidden = dataset !== imported;
-    byId("terrain-context").textContent = dataset === imported
+    byId("address-parcel").hidden = !bundledLidar;
+    byId("terrain-context").textContent = bundledLidar
       ? "The initial planning area covers " + U.format(74.8,"acres",1) + " and surrounds an address parcel of " + U.format(.49,"acres",2) + ". Change study area to switch to the county tax outline."
       : dataset?.live ? "The imagery and terrain share this local property grid. " + (dataset.aerial ? "Elevation gaps stay visible." :
         "No usable overhead imagery was available. The map uses hillshade.")
@@ -1023,6 +1034,7 @@
       else if (Number(pitch) > 0) label = kind + " · " + U.format(Number(pitch), "ft", 2) + "/px";
     }
     const mode = byId("map-mode-label");
+    if (dataset?.proposedGrade) label = "Proposed grade" + (aerial ? " · Aerial imagery" : "");
     if (mode.textContent !== label) mode.textContent = label;
     const credit = dataset?.aerialCredit ?? terrain.aerialCredit;
     if (byId("map-credit").textContent !== credit) byId("map-credit").textContent = credit;
@@ -1080,7 +1092,7 @@
 
   function matchingPlaces() {
     const words = byId("place-search").value.toLowerCase().trim().split(/[\s,]+/).filter(Boolean);
-    const places = state.site.dataset === imported ? [farmPlace] : state.site.dataset ? [] : terrain.places;
+    const places = isBundled(state.site.dataset) ? [farmPlace] : state.site.dataset ? [] : terrain.places;
     return places.filter(place => words.every(word => [place.name, place.county, place.terms].join(" ").toLowerCase().includes(word)));
   }
 
@@ -1206,6 +1218,10 @@
   function loadTerrain() {
     const current = state.setup;
     if (!current || current.loading || state.tool === "boundary") return;
+    if (state.site.dataset?.proposedGrade && current.boundary !== state.site.boundary) {
+      setSetupStatus("This grade uses the current outline. Clear the grade in Edit before replacing the boundary.");
+      return;
+    }
     const request = ++state.loadId;
     current.loading = true;
     setSetupStatus("");
@@ -1568,6 +1584,7 @@
 
   map.addEventListener("wheel", event => {
     event.preventDefault();
+    fieldWorkspace?.paint.cancel();
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? map.clientHeight : 1;
     zoomAt(state.zoom * Math.exp(-event.deltaY * unit * .002),
       mapPointFromEvent(map, event), event.clientX, event.clientY);
@@ -1581,6 +1598,15 @@
     if (event.button !== 0) return;
     if (!pointers.size) gestureMoved = false;
     pointers.set(event.pointerId, {x:event.clientX, y:event.clientY});
+    if (fieldWorkspace?.paint.enabled) {
+      gestureMoved = true;
+      map.setPointerCapture(event.pointerId);
+      if (pointers.size === 1) {
+        fieldWorkspace.paint.start(event);
+        return;
+      }
+      fieldWorkspace.paint.cancel();
+    }
     if (pointers.size === 2) {
       const pair = touchPair();
       pinch = {anchor:mapPointFromEvent(map,pair), zoom:state.zoom, distance:Math.max(1,pair.distance)};
@@ -1593,6 +1619,10 @@
   map.addEventListener("pointermove", event => {
     if (!pointers.has(event.pointerId)) return;
     pointers.set(event.pointerId, {x:event.clientX, y:event.clientY});
+    if (fieldWorkspace?.paint.active) {
+      fieldWorkspace.paint.move(event);
+      return;
+    }
     if (pinch && pointers.size >= 2) {
       const pair = touchPair();
       zoomAt(pinch.zoom * pair.distance / pinch.distance, pinch.anchor, pair.clientX, pair.clientY);
@@ -1606,6 +1636,7 @@
     }
   });
   function releasePointer(event) {
+    fieldWorkspace?.paint.end(event);
     pointers.delete(event.pointerId);
     if (pointers.size < 2) pinch = null;
     if (pan?.id === event.pointerId) pan = null;
@@ -1613,12 +1644,28 @@
   // Mouse releases outside the SVG also end a pending click or drag.
   window.addEventListener("pointerup", releasePointer);
   window.addEventListener("pointercancel", releasePointer);
+  map.addEventListener("lostpointercapture", event => {
+    if (event.target === map) releasePointer(event);
+  });
+  window.addEventListener("blur", () => {
+    fieldWorkspace?.paint.cancel();
+    pointers.clear();
+    pinch = pan = null;
+  });
   map.addEventListener("click", event => {
     if (gestureMoved) return;
     if (state.tool) {
       const point = mapPointFromEvent(map, event);
       if (point) choosePoint(point);
       return;
+    }
+    if (!state.setup && projectWorkspace) {
+      const point = mapPointFromEvent(map, event);
+      const dock = workspace.dataset.atlasDock;
+      const blankPlan = dock === "plan" && !event.target.closest("[data-plan-line]") && !workspace.classList.contains("atlas-map-focus");
+      if (point && projectWorkspace.pick([point.x, point.y],
+          (event.pointerType === "touch" ? 16 : 10) * map.viewBox.baseVal.width / map.getBoundingClientRect().width,
+          dock === "edit" || blankPlan, event.target.closest("[data-edit-mark]")?.dataset.editMark)) return;
     }
     if (!state.setup && landscape?.active()) {
       const p = mapPointFromEvent(map, event);
@@ -1743,7 +1790,7 @@
     } catch(error) {if (setup === state.setup) setSetupStatus(error.message);}
   };
   byId("address-parcel").addEventListener("click", () => {
-    if (!state.setup || state.site.dataset !== imported) return;
+    if (!state.setup || !isBundled(state.site.dataset)) return;
     if (state.tool === "boundary") cancelBoundary();
     state.setup.place = null;
     state.setup.boundary = imported.addressParcel[0];
@@ -1754,7 +1801,7 @@
   let restoreController, liveSelection;
   function saveViewport() {
     if (offline || demo || restoreController || state.setup || state.site.privateProject) return;
-    const kind = state.site.dataset?.live ? "live" : state.site.dataset === imported ? "farm" : state.isSample ? "sample" : null;
+    const kind = state.site.dataset?.live ? "live" : isBundled(state.site.dataset) ? "farm" : state.isSample ? "sample" : null;
     try {
       if (!kind) { localStorage.removeItem(lastFieldKey()); return; }
       localStorage.setItem(lastFieldKey(), JSON.stringify({kind, input:kind === "live" ? liveSelection : null,
@@ -1778,7 +1825,7 @@
         if (site.dataset.aerial?.startsWith("blob:")) URL.revokeObjectURL(site.dataset.aerial);
         input.signal.throwIfAborted();
       }
-      if (state.site.dataset === imported && !state.site.privateProject) {
+      if (isBundled(state.site.dataset) && !state.site.privateProject) {
         const { site: originalSite, start, grade, gradePreference, lineType, direction, bearing, destination } = state;
         farmSession = { site: originalSite, start, grade, gradePreference, lineType, direction, bearing, destination };
       }
@@ -1877,7 +1924,7 @@
         datum: byId("dem-datum").value,
         name: file.name
       });
-      if (state.site.dataset === imported && !state.site.privateProject) {
+      if (isBundled(state.site.dataset) && !state.site.privateProject) {
         const { site, start, grade, gradePreference, lineType, direction, bearing, destination } = state;
         farmSession = { site, start, grade, gradePreference, lineType, direction, bearing, destination };
       }
@@ -1940,6 +1987,8 @@
     root: byId("landscape-tools"), units: U, ground: terrain.ground, core: window.LandformFieldCore,
     transform: window.LandformIO.transform, bundled: imported, redraw: updateMap,
     regenerate: () => recomputePlan(true), draw: fieldWorkspace.draw,
+    localDrawings: () => projectWorkspace?.offlineDrawings?.(),
+    localDrawingFiles: () => projectWorkspace?.offlineDrawingFiles?.(),
     arInputs: () => ({
       contours: terrain.contourData(state.site.dataset, state.interval).lines, interval: state.interval,
       trace: state.mode === "manual" ? state.trace : null, design: fieldWorkspace.getRoutes(false),
@@ -1986,19 +2035,40 @@
   resetViewport();
   const workspaceLink = /^#(?:project=|pair(?:=|$)|workspace$)/.test(location.hash) || new URLSearchParams(location.search).has("signin");
   const studyLink = ["#ar", "#online", "#water", "#subsurface", "#atlas", "#groundwater"].includes(location.hash);
-  if (hosted && landscape) {
+  if (landscape) {
     const pointAt = ([x,y]) => {
       const z = terrain.ground(x,y,state.site.dataset);
       if (Number.isFinite(z) && !terrain.inGap(x,y,state.site.dataset)) return [x,y,z];
     };
     map.addEventListener("pointermove", event => {
-      if (!teamSession || state.view !== "map" || state.setup) return;
+      if (!sharingPointer || state.view !== "map" || state.setup) return;
       const p = mapPointFromEvent(map,event);
       teamCursor = p && terrain.inside(p.x,p.y,state.site.boundary) ? pointAt([p.x,p.y]) : undefined;
     });
-    let teamSession = false;
+    let sharingPointer = false;
     projectWorkspace = window.LandformLandscape.connectWorkspace({
-      enablePlanner,
+      enablePlanner, hosted, measure: U, localDrawings: offline?.drawings, localDrawingFiles: offline?.drawingFiles,
+      presence(enabled) {
+        sharingPointer = enabled;
+        teamCursor = undefined;
+      },
+      ground: terrain.ground,
+      applyGradeSurface(dataset) {
+        if (state.setup || state.tool) throw Error("Finish the active tool before grading.");
+        cancelAnimationFrame(planFrame);
+        planFrame = 0;
+        // Keep the property, team and viewport. Fresh identities invalidate
+        // contours, meshes, field grids and every terrain-dependent result.
+        const fieldDraft = fieldWorkspace.projectField();
+        state.site = currentStudy = {...state.site, dataset};
+        teamCursor = cachedSceneLines = undefined;
+        landscape.regrade(state.site);
+        renderSite(fieldDraft);
+        computeLine();
+        recomputePlan(true);
+        updateViewport();
+        announce(dataset.proposedGrade ? "Proposed grade applied." : "Original terrain restored.");
+      },
       site: () => state.site, bundled: imported, transform: window.LandformIO.transform,
       capture(){
         if (state.setup || state.tool) throw Error("Finish drawing or close the active tool before saving.");
@@ -2054,7 +2124,6 @@
         if (farmSite) openFarm(); else openSample();
       },
       display(routes,active){
-        teamSession = active;
         if (!active) teamCursor = undefined;
         if (JSON.stringify(teamRoutes) === JSON.stringify(routes)) return;
         teamRoutes = routes;
@@ -2062,19 +2131,36 @@
         window.LandformLandscape.plotRoom(map,teamRoutes,state.magnification);
         updateTerrainView();
       },
-      draw(kind){
+      draw(kind,{color,signal,coveredStroke,start,review,radius}){
         return new Promise((resolve,reject) => {
+          const cancel = () => fieldWorkspace.cancelDraw();
+          signal.addEventListener("abort",cancel,{once:true});
+          const { editTools, editOutline, sampleDrawing } = window.LandformLandscape;
+          const tool = editTools[kind];
+          const freehand = tool.kind === "stroke" || tool.kind === "surface";
+          const point = tool.kind === "point";
           fieldWorkspace.draw({
-            label:kind === "pin" ? "Place a shared pin" : "Draw a shared line",
-            min:kind === "pin" ? 1 : 2, max:kind === "pin" ? 1 : 256,
+            label:tool.title, hint:review ? tool.hint + (point ? "" : " Finish to review.") : undefined,
+            min:point ? 1 : 2, max:point ? 1 : tool.kind === "shape" ? 2 : 256,
+            initialPoints:start && !freehand && !point ? [start] : [],
+            preview:review && !point && !freehand ? points => editOutline(kind, points) : undefined,
+            radius, review, freehand, explicitFinish:!point, color,
+            accepts:(a,b) => a && tool.kind !== "shape" ? coveredStroke(a,b,state.site,pointAt) : !!pointAt(b),
             onDone(points){
-              const placed = points.map(pointAt);
-              if (placed.some(p => !p)) reject(Error("A point is missing elevation. Choose a new position."));
+              signal.removeEventListener("abort",cancel);
+              const placed = sampleDrawing(kind,points,state.site,pointAt);
+              if (!placed) reject(Error("Keep the entire drawing on covered ground inside the study. Try a different shape."));
               else resolve(placed);
             },
-            onCancel:() => resolve([])
+            onCancel(){
+              signal.removeEventListener("abort",cancel);
+              resolve([]);
+            }
           });
         });
+      },
+      checkPoint(point){
+        if (!state.setup) return pointAt(point);
       },
       focus([x,y]){
         if (state.view === "terrain") terrainView?.focusAt?.([x,y]);

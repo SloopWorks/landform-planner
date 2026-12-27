@@ -145,7 +145,7 @@ export function buildScene(
   const scene: Scene = {
     schemaVersion: 1,
     fieldEligible,
-    terrainNote,
+    terrainNote: d?.proposedGrade ? "Proposed grade · base " + terrainNote : terrainNote,
     name,
     width,
     height,

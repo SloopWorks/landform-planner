@@ -6,6 +6,7 @@ interface Context {
   line: string;
   count: number;
   field: boolean;
+  proposedGrade?: boolean;
   spatial: boolean;
   credit: string;
 }
@@ -33,13 +34,15 @@ const lessons: Lesson[] = [
     text: ({ count }) =>
       "Use the arrows to change lines. Tap the distance for length, relief and sources. Choose from " +
       count +
-      " groups for this study. Compare one ground surface with any number of lines. Read its color key under Layers or open Legend on the tabletop. Missing data stays unknown.",
+      " groups for this study. Compare one ground surface with any number of lines. Read its color key under Layers or open Legend on the tabletop. Missing data stays unknown. Use Edit on the map to choose project layers, read notes and view photos or videos.",
     action: ["layers", "Choose layers"],
   },
   {
     title: "Check two flags",
-    text: ({ field }) =>
-      field
+    text: ({ field, proposedGrade }) =>
+      proposedGrade
+        ? "The preview follows a proposed grade. Clear the proposal in Edit before using the original survey for field placement."
+        : field
         ? "Set A and B at known ground marks at least 3 m apart. In Camera, stand at A and sight the base of B. Check another landmark, then turn in place. Recheck after moving. Never rely on this overlay for staking or digging."
         : "This terrain supports overview only. Try the preview from A to rehearse a sight line. Use a fine bare-earth survey for field placement.",
     action: ["flags", "Review flags"],

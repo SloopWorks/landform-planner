@@ -223,7 +223,7 @@ function classify(near: number, far: number, slope: number) {
 
 // Match inRing's half-open edge convention without testing every polygon
 // segment for each of up to 1.3 million cells.
-function scanline(ring: Ring, y: number) {
+export function scanline(ring: Ring, y: number) {
   const cuts: number[] = [];
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const [x0, y0] = ring[i],

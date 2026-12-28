@@ -15,7 +15,6 @@ test(
   },
   async (t) => {
     const { chromium } = await import("playwright");
-    const { build } = await import("esbuild");
     const root = fileURLToPath(new URL("../", import.meta.url));
     const dir = await mkdtemp(join(tmpdir(), "landform-offline-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
@@ -23,17 +22,6 @@ test(
       args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
     });
     t.after(() => browser.close());
-    const app = await build({
-      absWorkingDir: root,
-      entryPoints: ["landscape/index.ts"],
-      bundle: true,
-      format: "iife",
-      globalName: "LandformLandscape",
-      platform: "browser",
-      target: "es2022",
-      write: false,
-      minify: true,
-    });
     const errors = [];
     async function tab() {
       const page = await browser.newPage({ viewport: { width: 1460, height: 950 } });
@@ -47,11 +35,6 @@ test(
     await online.route("https://planner.test/**", (route) => {
       const path = new URL(route.request().url()).pathname.slice(1) || "index.html";
       if (path === "api/v1/me") return route.fulfill({ json: { user: null, loginEnabled: false } });
-      if (path === "assets/vendor-field/landscape.js")
-        return route.fulfill({
-          contentType: "text/javascript",
-          body: Buffer.from(app.outputFiles[0].contents),
-        });
       if (!/^(?:assets\/(?:vendor-field\/)?)?[a-zA-Z0-9_.-]+$/.test(path)) return route.abort();
       return route.fulfill({ path: join(root, path) });
     });
@@ -134,6 +117,11 @@ test(
     });
     await second.waitForFunction(() => document.querySelector("#edit-tools video")?.currentTime > 0);
     const encoded = await readFile(join(dir, "study-with-notes.html"), "utf8");
+    const bundle = await readFile(join(root, "assets/vendor-field/landscape.js"), "base64");
+    assert.ok(
+      encoded.includes("data:text/javascript;charset=utf-8;base64," + bundle + '"'),
+      "re-export must preserve the exact production bundle",
+    );
     for (const { name, buffer } of files) {
       assert.ok(encoded.includes(buffer.toString("base64")));
       assert.ok(!encoded.includes(name));

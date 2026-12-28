@@ -1,6 +1,8 @@
 # Reading a landscape
 
-Select **Explore 3D landscape** in the Plan panel to start with the Transou study. In **Landscape → Find address**, search by address, enter a latitude and longitude or select a point. Check the pin before loading. Boundary tools let you choose a square from 200 m to 20 km, draw or edit an outline, or use an imported field. Check **Open in 3D Landscape** to go straight to the scene.
+Select **Explore 3D landscape** in the Plan panel to start with the Transou study. Guests can explore the bundled terrain and completed image review. To load live terrain or prepare a new review, [sign in with an invitation](workspace.md#sign-in-and-manage-your-account) or start the local preview with `npm run dev`.
+
+In **Landscape → Find address**, search by address, enter a latitude and longitude or select a point. Check the pin before loading. Boundary tools let you choose a square from 200 m to 20 km, draw or edit an outline, or use an imported field. Check **Open in 3D Landscape** to go straight to the scene.
 
 The outline defines the study. A pin is a location, and a square around it can cross many property lines. Photon results distinguish addresses from streets and places. **Try US Census address search** submits the query to the [Census Geocoder](https://geocoding.geo.census.gov/geocoder/Geocoding_Services_API.html/), which can return an interpolated street position. The bundled Transou result uses the county address point.
 
@@ -27,7 +29,7 @@ Click on the map or 3D ground, or use **Inspect** to move the probe. Click the w
 | Online AI | Compare source pixels, surface suggestions and inspection points. | A new review uses a local companion and requires confirmation before sending imagery. |
 | Image AI | Run a local cover classifier, compare its suggestions with other sources and inspect possible runoff connections. | Results appear only where imagery and training evidence support a prediction. See the comparison and limitations below. |
 
-Outlines, exclusions and field observations are stored in the current browser for this study geometry. Removing an outline can change the planning area. **Hide all layers** hides the display while preserving edits. **Export field checks** writes WGS84 GeoJSON when a coordinate transform exists and local east/south feet otherwise. Repeated properties on split lines describe totals for the whole line ID. **Save offline** downloads a self-contained HTML study with the elevation grid, overview image, current evidence, model result, notes, outlines and plan settings. The first save requires the hosted app. A downloaded study can be reopened and saved again without a network. It omits address search and additional zoom tiles. The file contains the study location and observations. Share it accordingly.
+The guest demo keeps edits in memory. Use **Save offline** before reloading or signing in. For other local studies, the browser stores outlines, exclusions and field observations by study geometry. Removing an outline can change the planning area. **Hide all layers** hides the display while preserving edits. **Export field checks** writes WGS84 GeoJSON when a coordinate transform exists and local east/south feet otherwise. Repeated properties on split lines describe totals for the whole line ID. **Save offline** downloads a self-contained HTML study with the elevation grid, overview image, current evidence, model result, notes, outlines and plan settings. The first save requires the hosted app. A downloaded study can be reopened and saved again without a network. It omits address search and additional zoom tiles. The file contains the study location and observations. Share it accordingly.
 
 ## How to interpret checks
 

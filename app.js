@@ -483,6 +483,10 @@
     updateMap();
   }
 
+  function drawProjectMarks() {
+    window.LandformLandscape.plotRoom(map, state.setup ? [] : teamRoutes, state.magnification);
+  }
+
   function updateMap() {
     const atlasMarkKey = [state.overlays, state.selectedId, state.magnification, state.setup,
       ...Object.keys(planColors).map(key => layers[key])];
@@ -508,7 +512,7 @@
     landscape?.map(map);
     graphics.mapFocus(map, landscape?.focus() ?? visibleProfilePoint());
     boundaryVertices?.render();
-    if (teamRoutes.length) window.LandformLandscape.plotRoom(map, state.setup ? [] : teamRoutes, state.magnification);
+    if (teamRoutes.length) drawProjectMarks();
     projectWorkspace?.preview();
     updateTerrainView();
   }
@@ -2128,7 +2132,7 @@
         if (JSON.stringify(teamRoutes) === JSON.stringify(routes)) return;
         teamRoutes = routes;
         cachedSceneLines = undefined;
-        window.LandformLandscape.plotRoom(map,teamRoutes,state.magnification);
+        drawProjectMarks();
         updateTerrainView();
       },
       draw(kind,{color,signal,coveredStroke,start,review,manualOnly,radius}){

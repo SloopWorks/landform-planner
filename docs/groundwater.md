@@ -1,6 +1,8 @@
 # Groundwater in Landform
 
-Open **Landscape → Groundwater** or [the public groundwater view](https://landform-planner-explorer.patjackson52.workers.dev/#groundwater). Start with a registered outline. Geographic coordinates locate reported points. Only points within that outline get terrain markers. Offsite records stay on the vicinity map. A missing record says nothing about whether a well exists.
+Open **Landscape → Groundwater** or [the public groundwater view](https://landform-planner-explorer.patjackson52.workers.dev/#groundwater). Guests can inspect the saved Transou records. For **Refresh**, **Explore around well** and the Wake County preview, [sign in with an invitation](workspace.md#sign-in-and-manage-your-account) or start the local preview with `npm run dev`.
+
+Start with a registered outline. Geographic coordinates locate reported points. Only points within that outline get terrain markers. Offsite records stay on the vicinity map. A missing record says nothing about whether a well exists.
 
 ## Reading the workspace
 
@@ -24,7 +26,7 @@ The regional map has a fixed scale because aquifer boundaries have far less prec
 ## Start with two examples
 
 - **Transou, Forsyth County.** The registered example includes seven nearby USGS wells. None of their published coordinates falls within the outline. FO-46 is about 1,528 ft from the study center. Its reported well depth is 133 ft. A single 1948 observation places water 23 ft below local ground. The observation is historical and its date is known only to the year. The [Forsyth County collection service](https://maps.co.forsyth.nc.us/arcgis/rest/services/PublicHealth/PH_Collections/MapServer) identifies itself as an internal test. Landform excludes it.
-- **Wake County.** Choose **Preview 3D wells in Wake County**, leave the square at 800 m, then choose **Load property terrain**. This opens a new study near [USGS station WK-332](https://waterdata.usgs.gov/monitoring-location/USGS-354315078300101). Results depend on agency coverage. The review found eight published points within the outline. Some position uncertainties exceed the width of the study. Treat the geometry as a way of finding records. Confirm locations before relying on them.
+- **Wake County (live terrain).** Choose **Preview 3D wells in Wake County**, leave the square at 800 m, then choose **Load property terrain**. This opens a new study near [USGS station WK-332](https://waterdata.usgs.gov/monitoring-location/USGS-354315078300101). Results depend on agency coverage. The review found eight published points within the outline. Some position uncertainties exceed the width of the study. Treat the geometry as a way of finding records. Confirm locations before relying on them.
 
 ## What changes on screen
 
@@ -49,9 +51,9 @@ The state position code is reproduced without converting it to a numeric toleran
 
 ## Saving and privacy
 
-**Add a well at the probe** records an ID, source, optional total and casing depth, water depth and observation date, and reported yield. Positions are user placed. Each entry is labeled unverified. Records exist for this open study in memory. Save before switching studies or reloading. An offline HTML copy includes field records, source metadata and current display choices. Opening that copy requires no network connection. The hosted **Refresh** control updates USGS data. The state tables change with a new app extract.
+**Add a well at the probe** records an ID, source, optional total and casing depth, water depth and observation date, and reported yield. Positions are user placed. Each entry is labeled unverified. Records exist for this open study in memory. Save before switching studies or reloading. An offline HTML copy includes field records, source metadata and current display choices. Opening that copy requires no network connection. With live access, **Refresh** updates USGS data. The state tables change with a new app extract.
 
-The public lookup sends outward-rounded bounds to the same-origin well service and coarse tile indices to the aquifer service. The latter retrieves USGS vector tiles. Neither groundwater request sends the precise property vertices, selected probe, notes or user-entered records. Imported local elevation grids require an explicit refresh for a new groundwater lookup. Exploring a public well uses the usual terrain and imagery services.
+A live lookup sends outward-rounded bounds to the same-origin well service and coarse tile indices to the aquifer service. The latter retrieves USGS vector tiles. Neither groundwater request sends the precise property vertices, selected probe, notes or user-entered records. Imported local elevation grids require an explicit refresh for a new groundwater lookup. Exploring a public well uses the usual terrain and imagery services.
 
 **Export GeoJSON** includes all returned well points, even those hidden by filters. Identity, reported coordinates, local distance, observation history, displayed reading, construction and accuracy fields travel with the points. The collection includes source statuses, dates, regional unit references and state record indexes with input file hashes. Regional geometry is available from the linked releases. Coordinates are longitude and latitude. Exported measurements use feet, US gallons per minute, feet per day for conductivity and square feet per day for transmissivity. Null means unknown. GIS readers may omit collection metadata and nested arrays. Keep the original file.
 

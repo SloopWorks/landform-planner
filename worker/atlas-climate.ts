@@ -24,6 +24,7 @@ export async function climate(
   fetcher = fetch,
 ): Promise<AtlasLayer> {
   async function read(url: string, body?: string) {
+    signal.throwIfAborted();
     const response = await fetcher(url, {
       signal,
       redirect: "manual",
@@ -285,20 +286,14 @@ export async function handleAtlasClimate(req: Request, fetcher = fetch) {
     Array.from(url.searchParams).length !== 2
   )
     return Response.json({ error: "Choose a study in the contiguous US." }, { status: 400 });
-  const c = new AbortController(),
-    timer = setTimeout(() => c.abort(), 18000),
-    stop = () => c.abort();
-  req.signal.addEventListener("abort", stop);
   try {
-    const layer = await climate(id, +lat.toFixed(4), +lon.toFixed(4), c.signal, fetcher);
-    return Response.json(layer, { headers: { "cache-control": "private,max-age=3600" } });
+    const signal = AbortSignal.any([req.signal, AbortSignal.timeout(18000)]);
+    const layer = await climate(id, +lat.toFixed(4), +lon.toFixed(4), signal, fetcher);
+    return Response.json(layer);
   } catch {
     return Response.json(
       { error: "No verified provider response for this center. Try later." },
       { status: 502 },
     );
-  } finally {
-    clearTimeout(timer);
-    req.signal.removeEventListener("abort", stop);
   }
 }

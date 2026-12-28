@@ -12,6 +12,18 @@ import {
   validateImage,
 } from "../landscape/offline-codec.ts";
 import { MEDIA_MAX_FILE, MEDIA_MAX_TOTAL } from "../shared/mark-media.ts";
+import { exceedsOfflineLimit } from "../landscape/offline-limits.ts";
+
+test("offline application assets and aerial blobs have separate inclusive byte limits", () => {
+  const mib = 1024 * 1024;
+  for (const [path, limit] of [
+    ["assets/vendor-field/landscape.js", 2 * mib],
+    ["blob:https://planner.test/image", 18 * mib],
+  ]) {
+    assert.equal(exceedsOfflineLimit(path, limit), false);
+    assert.equal(exceedsOfflineLimit(path, limit + 1), true);
+  }
+});
 
 const site = {
   name: "Watershed </script><script>alert('untrusted')</script>",

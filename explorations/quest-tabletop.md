@@ -4,11 +4,11 @@ The [native Quest implementation](../docs/quest.md) now complements the web prot
 
 ## What to try today
 
-Open [Field AR](https://landform-planner-explorer.patjackson52.workers.dev/#ar) on a compatible device. Select keylines, drainage or another layer combination before entering **Spatial AR → Low tabletop**. Look down at the model and up for controls. For a physical desk, choose **Place on surface** and select when the placement ring stabilizes. Check the shape of a valley from above and then at eye level. The longest side spans 1.2 m and vertical and horizontal scales match. See [placement and tracking limits](../docs/field-ar-xr.md).
+Open [Field AR](https://landform-planner-explorer.patjackson52.workers.dev/#ar) on a compatible device. Choose the surface tint before entering **Spatial AR → Low tabletop**. After placement, use **Layers** to switch vector layers. To zoom in, hold two pinches and spread your hands or use **Turn & zoom**. Look down at the model and up for controls. For a physical desk, choose **Place on surface** and select when the placement ring stabilizes. Check the shape of a valley from above and then at eye level. At the initial zoom, the longest side spans 1.2 m and vertical and horizontal scales match. See [placement and tracking limits](../docs/field-ar-xr.md).
 
 ## Which improvements need a native app?
 
-An initial WebXR experiment could add scaling, layer switching during a session and adaptive terrain detail. The bundled study spans 2,010 feet on its longest side. The tabletop renderer samples up to 252 intervals along that axis, approximately eight feet per interval. Its source elevation grid has a 3.125 foot spacing. A closer view could use more of those samples on either platform. A larger image or finer mesh cannot recover unmeasured elevations.
+One WebXR experiment could test adaptive terrain detail as you zoom. The bundled study spans 2,010 feet on its longest side. The tabletop renderer samples up to 252 intervals along that axis, approximately eight feet per interval. Its source elevation grid has a 3.125 foot spacing. A closer view could use more of those samples on either platform. A larger image or finer mesh cannot recover unmeasured elevations.
 
 Profile the existing implementation on a physical Quest first. Browser sessions can [change the requested frame rate](https://developers.meta.com/vr/documentation/web/webxr-frames/) and [use persistent anchors](https://developers.meta.com/vr/documentation/web/webxr-mixed-reality/). The current planner uses session anchors where supported. Saving a placement for later would require an explicit user choice and a way to clear it.
 

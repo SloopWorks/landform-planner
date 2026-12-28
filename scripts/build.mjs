@@ -1,6 +1,7 @@
 import { build } from "esbuild";
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { exceedsOfflineLimit } from "../landscape/offline-limits.ts";
 
 const root = new URL("../", import.meta.url);
 const target = new URL("dist/", root);
@@ -49,7 +50,15 @@ for (const path of [...packageRoots].sort()) {
   notices.push(meta.name + " " + meta.version + "\n" +
     (license ? await readFile(new URL(license, directory), "utf8") : String(meta.license)));
 }
-await writeFile(new URL("assets/vendor-field/NOTICES.txt", root), notices.join("\n\n"));
+const noticesFile = "assets/vendor-field/NOTICES.txt";
+await writeFile(new URL(noticesFile, root), notices.join("\n\n"));
+// Check final bytes, including the normalized licenses, before replacing dist.
+const outputs = bundles.flatMap(({ metafile }) => Object.keys(metafile.outputs));
+for (const name of [...outputs, noticesFile]) {
+  const { size } = await stat(new URL(name, root));
+  if (exceedsOfflineLimit(name, size))
+    throw new Error(`${name} (${size} bytes) exceeds the Save offline asset limit.`);
+}
 await rm(target, { recursive: true, force: true });
 await mkdir(target);
 // The static assets binding can omit Content-Length. Keep the Worker in sync

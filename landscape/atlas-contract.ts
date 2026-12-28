@@ -29,7 +29,7 @@ export interface AtlasFrame {
   summary?: string;
 }
 export interface AtlasLayer {
-  id: string; // source slug in docs/atlas-ids.txt
+  id: string; // source slug in atlas-catalog.json
   date: string; // release, data period or retrieval, explicit
   credit: string;
   scope: "study" | "nearby" | "regional";

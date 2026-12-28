@@ -219,6 +219,21 @@ test("author locally, opt into sharing, inspect and edit across visible project 
   await page.locator("#edit-layer-list").getByLabel("Orchard").check();
   await page.click("#layers-button");
   assert.equal(await shown.count(), 2);
+
+  // A passive update can change the marks while the study outline is being edited.
+  await page.click("#atlas-property-menu > summary");
+  await page.click("#custom-button");
+  await page.click("#edit-area");
+  annotations[0] = { ...annotations[0], label: "New graft", version: 2 };
+  await tick();
+  await edit.locator(".ed-mark").filter({ hasText: "New graft" }).waitFor({ state: "attached" });
+  assert.equal(await map.locator("[data-project-room]").count(), 0);
+  await page.click("#cancel-area");
+  assert.equal(await map.locator("[data-project-room]").count(), 0);
+  await page.click("#back-to-editor");
+  assert.deepEqual(await shown.allTextContents(), ["New graft", "Equipment pad"]);
+  await page.click("#atlas-edit-tab");
+
   await page.setViewportSize({ width: 360, height: 815 });
   await edit.locator(".ed-mark").filter({ hasText: "Equipment pad" }).click();
   await act("edit-mark");
@@ -265,6 +280,6 @@ test("author locally, opt into sharing, inspect and edit across visible project 
     .getByText(/Access changed/)
     .waitFor();
   assert.equal(await shown.count(), 0);
-  assert.doesNotMatch(await edit.innerText(), /Orchard|Revised pad|Check graft/);
+  assert.doesNotMatch(await edit.innerText(), /Orchard|Revised pad|Check graft|New graft/);
   assert.deepEqual(errors, []);
 });

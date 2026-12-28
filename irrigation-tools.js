@@ -801,7 +801,7 @@ window.LandformIrrigation = (() => {
     const prepared = sorted.map(paddy => {
       // The field edge is a terminal outlet at the freeboard crest.
       const barrier = paddy.spill || {crest:paddy.low + opts.height,z:paddy.low,p:null};
-      return {...paddy, barrier, capacity:capacity(paddy.cells, barrier.crest), openCapacity:capacity(paddy.cells, barrier.z)};
+      return {...paddy, barrier, capacity:capacity(paddy.cells, barrier.crest)};
     });
     const smallCells = paddies.filter(p=>p.cells.length<4).reduce((sum,p)=>sum+p.cells.length,0);
     if (smallCells > values.size / 8) {

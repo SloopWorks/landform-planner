@@ -991,6 +991,18 @@ test("the hosted demo and revoked sessions stop before all provider calls and ca
   assert.equal(upstream.mock.callCount(), 0);
 });
 
+test("authorized climate responses stay private after provider dispatch", async (t) => {
+  const { env, login } = service(t);
+  const headers = await login(1, "farmer");
+  const upstream = t.mock.method(globalThis, "fetch", () => Response.json({ features: [] }));
+  const request = new Request(origin + "/api/atlas/climate/mtbs?lat=36&lon=-80", { headers });
+  const response = await worker.fetch(request, env, {});
+  assert.equal(upstream.mock.callCount(), 1);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  assert.equal((await response.json()).empty, true);
+});
+
 async function mediaService(t, intercept = "") {
   const { build } = await import("esbuild");
   const { Miniflare, convertV4MiniflareOptions } = await import("miniflare");
@@ -1262,7 +1274,15 @@ test("media limits, container validation, revision changes and quota checks fenc
   await upload(file, { ...writer, "Content-Type": "image/png" }, 415);
   await upload(file, writer, 415, Buffer.alloc(file.data.length));
   await upload(file, writer, 415, Buffer.of(255));
-  await upload(file, writer, 413, Buffer.alloc(MEDIA_MAX_FILE + 1));
+  // A loopback socket can close with EPIPE while the client is still writing
+  // the rejected body. Check the early response and unread body in-process.
+  const oversized = new Request(origin + "/api/v1/media/" + file.ref.fileId, {
+    method: "POST",
+    headers: { ...writer, "Content-Length": String(MEDIA_MAX_FILE + 1), "Content-Type": file.ref.mime },
+    body: Buffer.alloc(MEDIA_MAX_FILE + 1),
+  });
+  assert.equal((await handlePlatform(oversized, env)).status, 413);
+  assert.equal(oversized.bodyUsed, false);
   assert.equal(await row(file), null);
   assert.deepEqual((await bucket.list()).objects, []);
   const noBucket = await handlePlatform(

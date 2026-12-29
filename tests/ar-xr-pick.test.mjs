@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { rotation } from "../landscape/ar-xr-fit.ts";
+import { registerFlags, rotation } from "../landscape/ar-xr-fit.ts";
 import { overlayGeometry } from "../landscape/ar-xr-gl.ts";
 import { detailPages, hitMenu } from "../landscape/ar-xr-menu.ts";
 
@@ -143,4 +143,22 @@ test("field view measures from flag A and allows distant overlays in the registe
   assert.equal(hit.path, path);
   assert.equal(hit.summary, "Horizontal length 10 ft");
   assert.equal(pick(rotation([1, 0, 7], 0, 1), model), undefined);
+});
+
+test("diagonal field flags keep a raised line at survey scale as the viewer moves and turns", () => {
+  const a = point(10, 20, 10);
+  const b = point(22, 36, 13);
+  // A to B is 20 ft (6.096 m) horizontally. The measured 6.2 m along +X is within tolerance.
+  const fit = registerFlags(a, b, [1, 0, -2], [7.2, 0.9144, -2]);
+  assert.ok(fit.matrix, fit.problem);
+  const path = { id: "ridge", points: [point(13, 17, 15), point(15, 17, 15)] };
+  const { pick } = overlayGeometry({ ...scene, tabletop: false, a, layers: [{ ...layer, paths: [path] }] });
+
+  // The midpoint is 4 ft east and 3 ft north of A, perpendicular to AB, and 5 ft higher.
+  // In the room that is 5 ft along -Z and 5 ft up, even with the spacing discrepancy.
+  const [x, y, z] = [1, 1.524, -3.524];
+  assert.equal(pick(down(x, z, y + 0.5), fit.matrix)?.path, path);
+  const eye = [x + 3, y, z + 4];
+  assert.equal(pick(rotation(eye), fit.matrix), undefined);
+  assert.equal(pick(rotation(eye, 0.8, -0.6), fit.matrix)?.path, path);
 });

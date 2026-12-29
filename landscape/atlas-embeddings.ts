@@ -1,6 +1,6 @@
 import proj4 from "proj4";
 import type { Frame, XY } from "./types.ts";
-import type { AtlasGrid, AtlasLayer } from "./atlas-contract.ts";
+import type { AtlasGrid, AtlasLayer } from "../shared/providers/atlas-contract.ts";
 import { inRing } from "./model.ts";
 
 export interface Embeddings {

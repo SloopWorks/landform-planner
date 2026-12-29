@@ -1,3 +1,4 @@
+import { readBytes } from "../shared/providers/response.ts";
 // Fixed USGS Principal Aquifer Viewer source and regional zoom. Tile indices
 // keep property coordinates out of both the upstream URL and request headers.
 const origin = "https://d1el80s3n6jq7s.cloudfront.net";
@@ -44,22 +45,8 @@ export async function handleGroundAquifers(
       void response.body?.cancel().catch(() => {});
       throw new Error();
     }
-    // Bound the decoded stream even when gzip or chunked transfer is used.
-    const reader = response.body.getReader(),
-      bytes = new Uint8Array(cap);
-    let size = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (size + value.length > cap) {
-        void reader.cancel().catch(() => {});
-        throw new Error();
-      }
-      bytes.set(value, size);
-      size += value.length;
-    }
+    const body = await readBytes(response.body, cap);
     signal.throwIfAborted();
-    const body = bytes.subarray(0, size);
     const headers = {
       "Cache-Control": "public, max-age=86400",
       "X-Retrieved": new Date().toISOString().slice(0, 10),

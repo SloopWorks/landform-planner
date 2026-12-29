@@ -171,6 +171,7 @@ export class LiveTabletop {
     }
     if (changed) this.roster();
     if (join) return { authority, grant: grants.get(join.digest) };
+    return undefined;
   }
 
   fetch(req: Request) {

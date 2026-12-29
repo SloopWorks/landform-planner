@@ -148,6 +148,7 @@ function attachedPhoto(
   if (marks.filter(same).length !== 1) return;
   const photos = photoPoints.filter(same);
   if (photos.length === 1 && photos[0].role === mark.role) return photos[0];
+  return undefined;
 }
 
 export function matchedPhotoIndex(

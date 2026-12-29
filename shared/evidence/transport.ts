@@ -19,6 +19,7 @@ export function retryAfter(value: string | null, now = Date.now()) {
       ? Date.parse(raw)
       : NaN;
   if (Number.isSafeInteger(time) && time <= 8640000000000000) return Math.max(now, time);
+  return undefined;
 }
 export function providerError(response: Response) {
   const retry = retryAfter(response.headers.get("Retry-After"));

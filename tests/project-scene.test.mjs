@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildScene } from "../landscape/project-scene.ts";
+import { hasGrid, hasSurvey } from "../landscape/survey-grid.ts";
+import { encodeGrid } from "../landscape/project-grid.ts";
 import { defaultsAtlas } from "../landscape/atlas.ts";
 import { emptyEvidence, emptyEdits } from "../landscape/model.ts";
 import { annotationSchema, sceneSchema } from "../shared/schema.ts";
@@ -28,6 +30,9 @@ test("the APK demo and portable aerial both pass the server scene validator", as
   execFileSync(process.execPath, [script, dir], { stdio: "pipe" });
   const data = JSON.parse(await readFile(join(dir, "demo.json"), "utf8"));
   sceneSchema.parse(data);
+  assert.equal(data.proposedGrade, false);
+  const { proposedGrade, ...legacy } = data;
+  assert.ok(sceneSchema.safeParse(legacy).success);
   const jpeg = await readFile(join(dir, "demo.jpg"));
   sceneSchema.parse({ ...data, image: "data:image/jpeg;base64," + jpeg.toString("base64") });
   for (let col = 0; col < 8; col++) for (let row = 0; row < 5; row++) {
@@ -156,6 +161,30 @@ test("a portable scene never includes device-only bore logs, wells or imported a
   const scene = buildScene(view, {}, undefined, ["wells", "logs", "atlas-nwi"]);
   assert.ok(!scene.layers.some((layer) => ["logs", "wells", "atlas-nwi"].includes(layer.id)));
   assert.doesNotMatch(JSON.stringify(scene), /Private/);
+});
+
+test("grid operations share dimensions and retain native precision and view offsets", () => {
+  const view = field();
+  const source = Float32Array.of(999, 2.25, -32768, 4.5, 8, 999);
+  const data = { columns: 2, rows: 2, width: 4, height: 4, spacing: 2, elevationOffset: 0,
+    elevationScale: 1, elevations: source.subarray(1, 5) };
+  assert.ok(hasSurvey(data));
+  assert.equal(encodeGrid(data).samples, Buffer.from(source.buffer, 4, 16).toString("base64"));
+  for (const error of [{ columns: 3 }, { width: 5 }, { spacing: NaN }, { elevations: source }]) {
+    view.site.dataset = { ...data, ...error };
+    assert.equal(hasGrid(view.site.dataset), false);
+    assert.throws(() => buildScene(view, {}), /grid/i);
+    assert.throws(() => encodeGrid(view.site.dataset));
+  }
+  for (const error of [{ elevationOffset: NaN }, { elevationScale: Infinity }, { elevationScale: 0 }])
+    assert.equal(hasSurvey({ ...data, ...error }), false);
+  for (const change of [{ elevationOffset: 2 }, { elevationScale: 0.01 }, { noData: -999 }]) {
+    assert.ok(hasSurvey({ ...data, ...change }));
+    assert.throws(() => encodeGrid({ ...data, ...change }));
+  }
+  const derived = { ...data, proposedGrade: true, elevations: Float64Array.from(data.elevations) };
+  assert.ok(hasGrid(derived));
+  assert.equal(hasSurvey(derived), false);
 });
 
 test("source holes between mesh nodes survive export, and overview grids cannot propose field anchors", () => {

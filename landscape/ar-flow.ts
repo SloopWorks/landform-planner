@@ -1,4 +1,4 @@
-import type { ARPath } from "./ar-contract.ts";
+import type { ARPath } from "../shared/ar-contract.ts";
 import type { FlowPath } from "./flow-network.ts";
 import { along, clamp, distance, look, raise, type Sample } from "./ar-math.ts";
 
@@ -89,6 +89,7 @@ export function downstreamView(path: ARPath, sample: Sample, lift: number, stop:
     );
     if (origin) return { origin, lift, ...look(raise(origin, lift), target) };
   }
+  return undefined;
 }
 
 export function stopCount(reach: Reach) {

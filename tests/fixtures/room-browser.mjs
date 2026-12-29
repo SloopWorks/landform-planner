@@ -16,7 +16,7 @@ export async function worker(t, live = false) {
       resolveDir: process.cwd(),
     },
     bundle: true,
-    external: ["cloudflare:*"],
+    external: ["cloudflare:*", "node:crypto"],
     format: "esm",
     write: false,
   });
@@ -25,6 +25,7 @@ export async function worker(t, live = false) {
       script: entry.outputFiles[0].text,
       modules: true,
       compatibilityDate: "2026-12-11",
+      compatibilityFlags: ["nodejs_compat"],
       bindings: {
         GITHUB_CLIENT_ID: "fixture",
         GITHUB_CLIENT_SECRET: "fixture",
@@ -98,6 +99,7 @@ export async function planner(browser, mf, identity, { live = false, viewport, o
         })
       ).json()
     ).user.id;
+  let unchangedRooms = 0;
   const uploads = [],
     mediaReads = [];
   await context.route("**/*", async (route) => {
@@ -125,10 +127,13 @@ export async function planner(browser, mf, identity, { live = false, viewport, o
         headers,
         body,
       });
+      const data = Buffer.from(await response.arrayBuffer());
+      if (url.pathname.endsWith("/room") && url.searchParams.has("since") &&
+          response.status === 200 && JSON.parse(data).unchanged) unchangedRooms++;
       return route.fulfill({
         status: response.status,
         headers: Object.fromEntries(response.headers),
-        body: Buffer.from(await response.arrayBuffer()),
+        body: data,
       });
     }
     const file = url.pathname.slice(1) || "index.html";
@@ -173,6 +178,7 @@ export async function planner(browser, mf, identity, { live = false, viewport, o
     page,
     panel,
     uploads,
+    unchangedRooms: () => unchangedRooms,
     mediaReads,
     click: (action) =>
       panel

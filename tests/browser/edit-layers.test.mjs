@@ -219,6 +219,48 @@ test("author locally, opt into sharing, inspect and edit across visible project 
   await page.locator("#edit-layer-list").getByLabel("Orchard").check();
   await page.click("#layers-button");
   assert.equal(await shown.count(), 2);
+
+  // A passive update can change the marks while the study outline is being edited.
+  await page.click("#atlas-property-menu > summary");
+  await page.click("#custom-button");
+  await page.click("#edit-area");
+  annotations[0] = { ...annotations[0], label: "New graft", version: 2 };
+  await tick();
+  await edit.locator(".ed-mark").filter({ hasText: "New graft" }).waitFor({ state: "attached" });
+  assert.equal(await map.locator("[data-project-room]").count(), 0);
+  await page.click("#cancel-area");
+  assert.equal(await map.locator("[data-project-room]").count(), 0);
+  await page.click("#back-to-editor");
+  assert.deepEqual(await shown.allTextContents(), ["New graft", "Equipment pad"]);
+  const assertLabels = async () => {
+    const labels = await map.locator(".map-address-label, [data-project-room] text").evaluateAll((nodes) =>
+      nodes.map((node) => node.getBoundingClientRect().toJSON()),
+    );
+    assert.equal(labels.length, 3);
+    for (const [index, a] of labels.entries()) {
+      assert.ok(a.width > 0 && a.height > 0);
+      for (const b of labels.slice(index + 1))
+        assert.ok(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top,
+          "The address and mark labels must stay separate");
+    }
+    const address = await map.locator(".map-address-label").boundingBox();
+    const flag = await map.locator("[data-edit-mark] path").first().boundingBox();
+    assert.ok(address.x + address.width <= flag.x || flag.x + flag.width <= address.x ||
+      address.y + address.height <= flag.y || flag.y + flag.height <= address.y,
+      "The flag must not obscure the address");
+    await shown.filter({ hasText: "New graft" }).click();
+    await edit.locator("h2").getByText("New graft").waitFor();
+    await act("back");
+  };
+  for (const width of [1320, 360]) {
+    await page.setViewportSize({ width, height: 815 });
+    await assertLabels();
+    await page.click("#zoom-in");
+    await assertLabels();
+    await page.click("#zoom-out");
+  }
+  await page.click("#atlas-edit-tab");
+
   await page.setViewportSize({ width: 360, height: 815 });
   await edit.locator(".ed-mark").filter({ hasText: "Equipment pad" }).click();
   await act("edit-mark");
@@ -265,6 +307,6 @@ test("author locally, opt into sharing, inspect and edit across visible project 
     .getByText(/Access changed/)
     .waitFor();
   assert.equal(await shown.count(), 0);
-  assert.doesNotMatch(await edit.innerText(), /Orchard|Revised pad|Check graft/);
+  assert.doesNotMatch(await edit.innerText(), /Orchard|Revised pad|Check graft|New graft/);
   assert.deepEqual(errors, []);
 });

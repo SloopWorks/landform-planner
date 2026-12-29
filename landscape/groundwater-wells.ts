@@ -1,6 +1,6 @@
-import { boundedBytes } from "./geology-contract.ts";
-import type { GroundLoader, WellData } from "./groundwater-contract.ts";
-import { fieldScale, type Bounds } from "./soils-contract.ts";
+import { boundedBytes } from "../shared/providers/response.ts";
+import type { GroundLoader, WellData } from "../shared/providers/groundwater-contract.ts";
+import { fieldScale, type Bounds } from "../shared/providers/soils-contract.ts";
 import type { Frame } from "./types.ts";
 import sample from "./groundwater-wells-study.json" with { type: "json" };
 

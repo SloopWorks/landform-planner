@@ -2,7 +2,7 @@ import { gunzipSync, strFromU8 } from "fflate";
 import { packed, retrieved } from "./groundwater-nc-data.ts";
 import { center } from "./model.ts";
 import type { Frame } from "./types.ts";
-import type { GroundSource } from "./groundwater-contract.ts";
+import type { GroundSource } from "../shared/providers/groundwater-contract.ts";
 
 export const collections = {
   dwr: "Monitoring wells",

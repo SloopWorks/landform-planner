@@ -1,7 +1,7 @@
 import { contains, groundValue, inRing } from "./model.ts";
 import { escape, fmt } from "./markup.ts";
 import type { ViewState } from "./view.ts";
-import type { AtlasLayer } from "./atlas-contract.ts";
+import type { AtlasLayer } from "../shared/providers/atlas-contract.ts";
 import type { XY } from "./types.ts";
 
 const light = { sun: "Full sun", part: "Part shade", shade: "Shade" };

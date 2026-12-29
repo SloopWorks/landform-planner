@@ -1,6 +1,8 @@
 # Reading a landscape
 
-Select **Explore 3D landscape** in the Plan panel to start with the Transou study. In **Landscape → Find address**, search by address, enter a latitude and longitude or select a point. Check the pin before loading. Boundary tools let you choose a square from 200 m to 20 km, draw or edit an outline, or use an imported field. Check **Open in 3D Landscape** to go straight to the scene.
+Select **Explore 3D landscape** in the Plan panel to start with the Transou study. Guests can explore the bundled terrain and completed image review. To load live terrain or prepare a new review, [sign in with an invitation](workspace.md#sign-in-and-manage-your-account) or start the local preview with `npm run dev`.
+
+In **Landscape → Find address**, search by address, enter a latitude and longitude or select a point. Check the pin before loading. Boundary tools let you choose a square from 200 m to 20 km, draw or edit an outline, or use an imported field. Check **Open in 3D Landscape** to go straight to the scene.
 
 The outline defines the study. A pin is a location, and a square around it can cross many property lines. Photon results distinguish addresses from streets and places. **Try US Census address search** submits the query to the [Census Geocoder](https://geocoding.geo.census.gov/geocoder/Geocoding_Services_API.html/), which can return an interpolated street position. The bundled Transou result uses the county address point.
 

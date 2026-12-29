@@ -300,7 +300,7 @@ export function mountEditPanel(bridge: WorkspaceBridge, confirm: Confirm) {
     if (next.project.id !== context?.project.id || next.user.id !== context?.user.id) reset(!context);
     context = next;
     room = next.room ?? { ...localRoom(), role: next.project.role };
-    const key = JSON.stringify([next.project, blocked(), room.role, room.layers, room.annotations]);
+    const key = JSON.stringify([next.project, blocked(), room.role, room.roomVersion ?? [room.layers, room.annotations]]);
     display();
     if (last === key) return;
     last = key;

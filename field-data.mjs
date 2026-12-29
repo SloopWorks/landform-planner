@@ -141,7 +141,8 @@ export function referenceImageUrl(id, dataset) {
 
 // Coverage envelopes dispatch a query. Valid numeric samples and their file georeference
 // determine actual coverage, including at national or state boundaries.
-export const regionalSources = [
+/** @type {Array<[string, string, number[], number, string, string, string, string, number?]>} */
+const regionalCatalog = [
   [
     "ca",
     "NRCan CanElevation HRDEM",
@@ -324,7 +325,8 @@ export const regionalSources = [
     "IDENA.WCS__ELEVAC_Ras_MDT_2M",
     "Gobierno de Navarra · CC BY 4.0",
   ],
-].map(([id, name, bounds, nativeSpacing, protocol, link, coverage, credit, epsg = 3857]) => ({
+];
+export const regionalSources = regionalCatalog.map(([id, name, bounds, nativeSpacing, protocol, link, coverage, credit, epsg = 3857]) => ({
   id,
   name,
   bounds,

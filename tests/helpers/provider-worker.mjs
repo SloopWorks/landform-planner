@@ -21,7 +21,7 @@ export const google = {
 };
 export const apple = { sub: "apple-orchard", email: owner.emails[1], email_verified: "true" };
 
-const entry = await build({ entryPoints: ["worker/index.mjs"], bundle: true, format: "esm", write: false });
+const entry = await build({ entryPoints: ["worker/index.mjs"], external: ["node:crypto"], bundle: true, format: "esm", write: false });
 const issuer = await generateKeyPair("RS256");
 const signingKey = await generateKeyPair("ES256", { extractable: true });
 const key = { ...(await exportJWK(issuer.publicKey)), alg: "RS256", kid: crypto.randomUUID(), use: "sig" };
@@ -97,6 +97,7 @@ export async function providerWorker(t, overrides = {}) {
       script: entry.outputFiles[0].text,
       modules: true,
       compatibilityDate: "2026-12-11",
+      compatibilityFlags: ["nodejs_compat"],
       bindings,
       d1Databases: ["DB"],
       outboundService: outbound,

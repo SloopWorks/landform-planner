@@ -197,7 +197,7 @@
     return layers[state.mode === "manual" ? "manual" : state.inspectKind] ? state.plotPoint : null;
   }
 
-  let cachedSceneLines, studyDrainage = false, projectWorkspace, teamRoutes = [], sharedMarks = [], teamCursor;
+  let cachedSceneLines, studyDrainage = false, projectWorkspace, teamRoutes = [], sharedMarks = [], teamCursor, sharedCaptionKey;
   let currentStudy = state.site;
   const legend = workspace.querySelector(".atlas-legend");
   let animatedFlow = false, flowSource;
@@ -485,6 +485,10 @@
     updateMap();
   }
 
+  function drawProjectMarks() {
+    window.LandformLandscape.plotRoom(map, state.setup ? [] : teamRoutes, state.magnification);
+  }
+
   function updateMap() {
     const atlasMarkKey = [state.overlays, state.selectedId, state.magnification, state.setup,
       ...Object.keys(planColors).map(key => layers[key])];
@@ -510,7 +514,7 @@
     landscape?.map(map);
     graphics.mapFocus(map, landscape?.focus() ?? visibleProfilePoint());
     boundaryVertices?.render();
-    if (teamRoutes.length) window.LandformLandscape.plotRoom(map, state.setup ? [] : teamRoutes, state.magnification);
+    if (teamRoutes.length) drawProjectMarks();
     projectWorkspace?.preview();
     updateTerrainView();
   }
@@ -1170,27 +1174,10 @@
     byId("setup-status").hidden = !message;
   }
 
-  function closesCleanly(points) {
-    const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-    const touches = (a, b, c) => Math.abs(cross(a, b, c)) < 1e-6
-      && c.every((value, axis) => value >= Math.min(a[axis], b[axis]) && value <= Math.max(a[axis], b[axis]));
-    for (let first = 0; first < points.length; first++) {
-      const a = points[first];
-      const b = points[(first + 1) % points.length];
-      for (let second = first + 2; second < points.length; second++) {
-        if (first === 0 && second === points.length - 1) continue;
-        const c = points[second];
-        const d = points[(second + 1) % points.length];
-        const crosses = cross(a, b, c) * cross(a, b, d) < 0 && cross(c, d, a) * cross(c, d, b) < 0;
-        if (crosses || touches(a, b, c) || touches(a, b, d) || touches(c, d, a) || touches(c, d, b)) return false;
-      }
-    }
-    return terrain.acreage(points) >= .03;
-  }
-
   function finishBoundary() {
     if (state.areaPoints.length < 3) return;
-    if (!closesCleanly(state.areaPoints)) {
+    const valid = terrain.simplePolygon(state.areaPoints, 1e-6) && terrain.acreage(state.areaPoints) >= .03;
+    if (!valid) {
       setSetupStatus("Draw a larger outline with edges that do not cross. Undo the last corner to continue.");
       return;
     }
@@ -2199,11 +2186,12 @@
         currentStudy = farmSite ?? terrain.sample;
         if (farmSite) openFarm(); else openSample();
       },
-      display(routes,active){
+      display(routes,active,captionKey){
         const leaving = teamSession && !active;
         teamSession = active;
         const marks = active ? routes.filter(r => !r.transient) : [];
-        if (leaving || JSON.stringify(sharedMarks) !== JSON.stringify(marks)) {
+        if (leaving || sharedCaptionKey !== captionKey || JSON.stringify(sharedMarks) !== JSON.stringify(marks)) {
+          sharedCaptionKey = captionKey;
           sharedMarks = marks;
           landscape.sessionMarks(active);
         }
@@ -2214,7 +2202,7 @@
             r.color === teamRoutes[i].color && (r.transient || r.version === teamRoutes[i].version));
         teamRoutes = routes;
         cachedSceneLines = undefined;
-        window.LandformLandscape.plotRoom(map,teamRoutes,state.magnification);
+        drawProjectMarks();
         if (!liveOnly) updateTerrainView();
       },
       draw(kind,{color,signal,coveredStroke,start,review,manualOnly,radius,progress}){

@@ -5,6 +5,7 @@ import {
   minimumGradeRadius,
   type GradeStroke,
 } from "../shared/grade.ts";
+import { hasSurvey, type Survey } from "./survey-grid.ts";
 import { fineSurvey } from "../shared/survey.ts";
 import { type Dataset, type Site } from "./model.ts";
 import { scanline } from "./terrain-model.ts";
@@ -24,16 +25,6 @@ export interface GradeInfo {
   changedCells: number;
 }
 
-interface Survey extends Dataset {
-  columns: number;
-  rows: number;
-  elevations: Int16Array | Float32Array;
-  elevationOffset: number;
-  elevationScale?: number;
-  noData?: number;
-  detailSource?: { elevationSpacing?: number };
-}
-
 // Keep the working surface disposable. Every restore and undo starts with
 // the original samples. No survey bytes enter the command list.
 const proposals = new WeakMap<
@@ -44,30 +35,15 @@ export const surveyDataset = (d?: Dataset) =>
   d && (proposals.get(d)?.source ?? d);
 export const gradeStrokes = (d?: Dataset) => d && proposals.get(d)?.strokes;
 
-function usable(d?: Dataset): d is Survey {
-  const g = d as Survey | undefined;
+function usable(g?: Dataset): g is Survey {
   return (
-    !!g &&
-    !g.proposedGrade &&
+    hasSurvey(g) &&
     g.planningAllowed !== false &&
     (fineSurvey(g) ||
       (!g.live &&
         !g.localImport &&
         g.crs === "EPSG:6543" &&
-        g.spacing === 3.125)) &&
-    g.spacing >= 0.05 &&
-    Number.isFinite(g.elevationOffset) &&
-    (g.elevationScale ?? 0.01) > 0 &&
-    Number.isInteger(g.columns) &&
-    Number.isInteger(g.rows) &&
-    Math.min(g.columns, g.rows) >= 2 &&
-    Math.max(g.columns, g.rows) <= 2500 &&
-    Math.abs(g.width - g.columns * g.spacing) < 0.01 &&
-    Math.abs(g.height - g.rows * g.spacing) < 0.01 &&
-    (g.elevations instanceof Int16Array ||
-      g.elevations instanceof Float32Array) &&
-    g.elevations.length === g.columns * g.rows &&
-    g.elevations.length <= 1_300_000
+        g.spacing === 3.125))
   );
 }
 

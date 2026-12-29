@@ -2,18 +2,18 @@ import { parseBasin } from "../shared/evidence/basin.ts";
 import { controlledFetch, providerError, watershedCooldown } from "../shared/evidence/transport.ts";
 import { atlasSources } from "../shared/sources/atlas.ts";
 import clipping from "polygon-clipping";
-import type { AtlasFeature, AtlasLayer, AtlasProvider } from "./atlas-contract.ts";
+import type { AtlasFeature, AtlasLayer, AtlasProvider } from "../shared/providers/atlas-contract.ts";
 import {
   vectorCoverage,
   vectorIds,
   type Attributes,
   type VectorRecord,
   type VectorResult,
-} from "./atlas-vectors-contract.ts";
+} from "../shared/providers/atlas-vectors-contract.ts";
 import { clipRoad } from "./cover-vectors.ts";
 import { workSlice } from "./cover-work.ts";
 import { area, bounds, center, contains } from "./model.ts";
-import type { Bounds } from "./soils-contract.ts";
+import type { Bounds } from "../shared/providers/soils-contract.ts";
 import type { Frame, Ring, XY } from "./types.ts";
 import study from "./atlas-vectors-study.json" with { type: "json" };
 

@@ -121,6 +121,7 @@ export function projectPixel(
   const c = camera(model, station),
     p = project(c, display);
   if (p && p.x >= 0 && p.y >= 0 && p.x < c.width && p.y < c.height) return { x: p.x, y: p.y };
+  return undefined;
 }
 
 // Small pivoted solve. Matrices are local to one iteration.

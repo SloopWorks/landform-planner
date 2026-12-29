@@ -1,6 +1,6 @@
 import { runoff, streamVertex, streamFragment } from "./ar-flow.ts";
 import { distance } from "./ar-math.ts";
-import type { ARLayer, ARPoint } from "./ar-contract.ts";
+import type { ARLayer, ARPoint } from "../shared/ar-contract.ts";
 import type { Sample } from "./ar-math.ts";
 import { paintPanel, type Backdrop, type Menu } from "./ar-xr-menu.ts";
 import { panelDepth, type HeadsetPanel } from "./ar-xr-panels.ts";

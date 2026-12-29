@@ -1,3 +1,4 @@
+import { boundedBytes } from "../shared/providers/response.ts";
 import { classifyRings, VectorTile } from "@mapbox/vector-tile";
 import { PbfReader } from "pbf";
 import clipping from "polygon-clipping";
@@ -5,7 +6,6 @@ import { webMercatorUnit } from "./cover-raster.ts";
 import { workSlice } from "./cover-work.ts";
 import { area, bounds, center, contains } from "./model.ts";
 import {
-  boundedBytes,
   label,
   mapRecord,
   minZoom,
@@ -14,10 +14,10 @@ import {
   tileLimit,
   type GeologicRecord,
   type Row,
-} from "./geology-contract.ts";
+} from "../shared/providers/geology-contract.ts";
 import type { Frame, Ring, Source, XY } from "./types.ts";
 
-export type { GeologicRecord } from "./geology-contract.ts";
+export type { GeologicRecord } from "../shared/providers/geology-contract.ts";
 export interface GeologicUnit extends GeologicRecord {
   rings: Ring[];
   color: string;

@@ -1,11 +1,11 @@
 import { classifyRings, VectorTile, type VectorTileFeature } from "@mapbox/vector-tile";
 import { PbfReader } from "pbf";
 import clipping from "polygon-clipping";
-import { boundedBytes } from "./geology-contract.ts";
+import { boundedBytes } from "../shared/providers/response.ts";
 import { center, bounds } from "./model.ts";
 import { workSlice } from "./cover-work.ts";
-import type { AquiferData, GroundAquifer, GroundSource } from "./groundwater-contract.ts";
-import { usSurveyArea, type Bounds } from "./soils-contract.ts";
+import type { AquiferData, GroundAquifer, GroundSource } from "../shared/providers/groundwater-contract.ts";
+import { usSurveyArea, type Bounds } from "../shared/providers/soils-contract.ts";
 import type { Frame, Ring, XY } from "./types.ts";
 import sample from "./groundwater-aquifers-study.json" with { type: "json" };
 

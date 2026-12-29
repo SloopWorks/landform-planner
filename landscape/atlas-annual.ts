@@ -1,6 +1,6 @@
 import { ProviderError } from "../shared/evidence/transport.ts";
 import { annualYears } from "../shared/sources/atlas.ts";
-import type { AtlasFrame, AtlasGrid, AtlasLayer } from "./atlas-contract.ts";
+import type { AtlasFrame, AtlasGrid, AtlasLayer } from "../shared/providers/atlas-contract.ts";
 import type { Frame } from "./types.ts";
 import { layout, type Layout } from "./atlas-crops-raster.ts";
 

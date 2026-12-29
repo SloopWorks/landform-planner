@@ -5,7 +5,7 @@ import { api } from "./room-browser.mjs";
 
 // The JVM runs LandformRoom and LandformScene unchanged. Only the gateway uses
 // pipes in place of HTTPS, and the clock moves on demand for polling tests.
-export function headset(t, mf, live = false) {
+export function headset(t, mf, live = false, roomResponses = []) {
   const child = spawn(
     process.env.LANDFORM_JAVA,
     [
@@ -67,7 +67,9 @@ export function headset(t, mf, live = false) {
         headers,
         body: JSON.stringify(call.body),
       });
-      send({ status: response.status, body: await response.json() });
+      const body = await response.json();
+      if (call.path.includes("/room?since=")) roomResponses.push(body);
+      send({ status: response.status, body });
     }
   };
   invoke.receive = async (predicate) => {

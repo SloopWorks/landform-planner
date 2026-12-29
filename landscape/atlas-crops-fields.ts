@@ -2,7 +2,7 @@ import { VectorTile } from "@mapbox/vector-tile";
 import { PbfReader } from "pbf";
 import clipping from "polygon-clipping";
 import type { Frame, Ring } from "./types.ts";
-import type { AtlasFeature, AtlasLayer } from "./atlas-contract.ts";
+import type { AtlasFeature, AtlasLayer } from "../shared/providers/atlas-contract.ts";
 import { webMercatorUnit } from "./cover-raster.ts";
 import { bounds } from "./model.ts";
 import { workSlice } from "./cover-work.ts";

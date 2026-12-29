@@ -1,9 +1,9 @@
 import { atlasFor } from "./evidence.ts";
-import { offlineAssetLimit } from "./offline-limits.ts";
 import { gradeStrokes, replayGrade, surveyDataset } from "./grade.ts";
 import type { Dataset, Site, Transform } from "./model.ts";
 import type { ViewState } from "./view.ts";
 import type { OfflineState } from "./offline-codec.ts";
+import { exceedsOfflineLimit } from "./offline-limits.ts";
 import {
   base64,
   decodeStudy,
@@ -52,8 +52,7 @@ async function asset(path: string, signal: AbortSignal): Promise<Uint8Array> {
   } catch {
     throw unavailable();
   }
-  const limit = offlineAssetLimit(path);
-  if (!response.ok || !response.body || Number(response.headers.get("content-length")) > limit)
+  if (!response.ok || !response.body || exceedsOfflineLimit(path, Number(response.headers.get("content-length"))))
     throw unavailable();
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -62,7 +61,7 @@ async function asset(path: string, signal: AbortSignal): Promise<Uint8Array> {
     const { value, done } = await reader.read();
     if (done) break;
     length += value.length;
-    if (length > limit) {
+    if (exceedsOfflineLimit(path, length)) {
       await reader.cancel();
       throw unavailable();
     }

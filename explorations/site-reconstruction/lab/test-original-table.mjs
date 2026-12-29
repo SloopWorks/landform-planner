@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { surveyAxes } from "../../../shared/survey-axes.js";
+import { surveyAxes } from "../../../shared/survey-axes.cjs";
 import "./original-table.js";
 
 // Provide the print buttons while loading the real projected-coordinate adapter.

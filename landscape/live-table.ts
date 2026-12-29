@@ -56,7 +56,7 @@ export const liveTable = {
     if (!host) return;
     const key = profile + "/" + project + "/" + revision;
     if (session?.key === key) {
-      session.render();
+      session.syncLayers();
       return;
     }
     liveTable.leave();
@@ -182,6 +182,7 @@ export const liveTable = {
           if (error instanceof WorkspaceError && [401, 403, 404].includes(error.status))
             host?.denied(error.status === 401 ? 4401 : 4403);
         }
+        return undefined;
       },
     };
   },
@@ -528,6 +529,12 @@ function connect(host: Host, key: string, project: string, revision: number, pro
     key,
     start,
     render,
+    syncLayers() {
+      // The presenter can hide a newly created layer before our HTTP
+      // catalog contains it. Keep the follower's original choices in match.
+      if (following && match && target) setLayers(target.hidden);
+      render();
+    },
     repaint,
     status,
     roster: () => roster,

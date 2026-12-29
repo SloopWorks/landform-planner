@@ -1,4 +1,4 @@
-import type { ARLayer, ARPath } from "./ar-contract.ts";
+import type { ARLayer, ARPath } from "../shared/ar-contract.ts";
 import { runoff } from "./ar-flow.ts";
 import { distance, lineMeasurements } from "./ar-math.ts";
 

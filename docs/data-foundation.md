@@ -42,7 +42,7 @@ The Atlas controller owns a study scope. Identical in-flight crop, vector and cl
 | Local material and packaged examples | Keep their existing controls. Selected local drawings and attachments can travel with a private offline file. A packaged example is independent of a live service. Do not distribute a private file just because it can be saved locally. |
 | Project data | The current snapshot and portable scene have separate byte counts, ordered chunks and project-specific digests. On corruption the service checks access and rereads once. Restore an authorized, matching backup or reimport as a separate project. Never rebuild a survey from the headset scene. |
 
-The save form explains which summaries travel with the project. The citation records client-reported inputs. It cannot authorize a download or attest that a provider issued a particular value. Current-project metadata adds no historical revisions. No provider archive, new object bucket, telemetry, training use or changes to the Quest scene protocol. Review permitted uses anew before expanding distribution. Migration 0006 needs an authorized rollout with old writers drained. See the [service runbook](project-service.md).
+The save form explains which summaries travel with the project. The citation records client-reported inputs. It cannot authorize a download or attest that a provider issued a particular value. Current-project metadata adds no historical revisions. No provider archive, new object bucket, telemetry, training use or changes to the Quest scene protocol. Review permitted uses anew before expanding distribution. Migration 0007 needs an authorized rollout with old writers drained. See the [service runbook](project-service.md).
 
 ## Local verification
 

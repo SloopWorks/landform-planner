@@ -41,6 +41,8 @@ function study() {
         height: 100,
         crs: "local",
         elevations: new Float32Array(200).fill(12),
+        elevationOffset: 0,
+        elevationScale: 1,
         source: { name: "Synthetic", accuracy: "Unverified", url: "https://private.invalid/" },
         planningAllowed: false,
         minimumInterval: 10,

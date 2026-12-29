@@ -1,6 +1,6 @@
 import { parseClimate, climateIds } from "../shared/evidence/climate.ts";
 import { controlledFetch, providerError, readCell } from "../shared/evidence/transport.ts";
-import type { AtlasProvider } from "./atlas-contract.ts";
+import type { AtlasProvider } from "../shared/providers/atlas-contract.ts";
 
 export const loadClimate: AtlasProvider = async (id, f, signal) => {
   if (!climateIds.includes(id)) throw Error("Unknown climate layer.");

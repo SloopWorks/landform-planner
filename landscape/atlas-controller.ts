@@ -25,7 +25,7 @@ import { ProviderError, requestScope } from "../shared/evidence/transport.ts";
 import type { ViewState } from "./view.ts";
 import type { Ring, XY } from "./types.ts";
 import { center, inRing } from "./model.ts";
-import type { AtlasLayer } from "./atlas-contract.ts";
+import type { AtlasLayer } from "../shared/providers/atlas-contract.ts";
 
 export function atlasControls(api: {
   root: HTMLElement;

@@ -25,6 +25,8 @@ async function setup(t, account, address) {
     const url = new URL(route.request().url());
     if (url.origin === origin) {
       const file = url.pathname.slice(1) || "index.html";
+      if (file === "feedback/releases" && route.request().method() === "GET" && !url.search)
+        return route.fulfill({ status: 503 }); // Authentication must still work without the public feed.
       if (file === "api/v1/me") return route.fulfill({ json: account });
       if (account.user && file === "api/v1/projects") return route.fulfill({ json: { projects: [] } });
       if (/^(?:assets\/(?:vendor-field\/)?)?[a-zA-Z0-9_.-]+$/.test(file))

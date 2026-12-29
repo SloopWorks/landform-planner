@@ -10,7 +10,7 @@ import { captureOrigin, batchSize } from "./capture-bridge.ts";
 import { captureGuide, type GuideStep } from "./capture-guide.ts";
 import type { LocalView } from "./study-table.ts";
 import type { ViewState } from "./view.ts";
-import type { ARLayer } from "./ar-contract.ts";
+import type { ARLayer } from "../shared/ar-contract.ts";
 import type { Surface } from "./ar-surfaces.ts";
 
 const button = (key: string, text: string, action = false) =>

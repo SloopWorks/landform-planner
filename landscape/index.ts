@@ -1179,6 +1179,7 @@ export function mount(api: Bridge) {
       }
       if (enabled && surface) surface.map(svg, printFlow);
       else svg.querySelector("[data-landscape]")?.remove();
+      return undefined;
     },
     texture: (base?: HTMLCanvasElement) =>
       enabled && surface && (!panelOnly() || active()) ? surface.texture(base) : base,

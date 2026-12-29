@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { gaussianPlacement } from "../../../shared/gaussian-placement.ts";
-import { surveyAxes } from "../../../shared/survey-axes.js";
+import { surveyAxes } from "../../../shared/survey-axes.cjs";
 import { parsePhotoAnchors } from "../../../shared/photo-anchors.ts";
 import { toSurvey } from "../../../landscape/gaussian-placement.ts";
 const [model, placement, analytic] = process.argv.slice(2);

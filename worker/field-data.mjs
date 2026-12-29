@@ -1,7 +1,16 @@
+// @ts-check
+import { readBytes, SourceTooLarge } from "../shared/providers/response.ts";
 import { UpstreamStatus } from "./providers/atlas-response.ts";
 import proj4 from "proj4";
 import { wmsMapUrl, referenceLayers, regionalSources } from "../field-data.mjs";
 
+/**
+ * @typedef {NonNullable<ReturnType<typeof queryFrame>>} Frame
+ * @typedef {{id: string, link: string, protocol?: string, epsg?: number, coverage?: string,
+ *   layers?: string, renderingRule?: string, wms?: string}} MapSource
+ */
+
+/** @param {URLSearchParams} params */
 function queryFrame(params) {
   const coords = (params.get("bbox") ?? "").split(",");
   const bbox = coords.map(Number);
@@ -26,6 +35,7 @@ function queryFrame(params) {
 
 // WMS exports use an axis-aligned Mercator rectangle. Sample the field CRS
 // along the whole grid so the client can undo rotation and local scale change.
+/** @param {Frame} frame */
 function mercatorFrame(frame) {
   if (frame.epsg === 3857) return { bbox: frame.bbox, warp: null };
   const definition =
@@ -57,6 +67,7 @@ function mercatorFrame(frame) {
   return { bbox, warp };
 }
 
+/** @param {MapSource} source @param {Frame} frame */
 function urlFor(source, frame) {
   const { bbox, width, height, epsg } = frame;
   const [west, south, east, north] = bbox;
@@ -64,6 +75,7 @@ function urlFor(source, frame) {
   const common = { bbox: bbox.join(","), size: width + "," + height };
   const dims = { WIDTH: width, HEIGHT: height };
   const mercator = "http://www.opengis.net/def/crs/EPSG/0/3857";
+  /** @type {Record<string, string | number | boolean>} */
   let args;
   if (!source.protocol) {
     url.pathname += source.renderingRule ? "/exportImage" : "/export";
@@ -88,6 +100,8 @@ function urlFor(source, frame) {
       imageSR: epsg,
       interpolation: "RSP_BilinearInterpolation",
     };
+  } else if (!source.coverage) {
+    throw new Error("Missing raster coverage.");
   } else if (source.protocol === "bil") {
     args = {
       SERVICE: "WMS",
@@ -143,43 +157,19 @@ function urlFor(source, frame) {
     url.searchParams.append("SUBSET", ax[0] + "(" + west + "," + east + ")");
     url.searchParams.append("SUBSET", ax[1] + "(" + south + "," + north + ")");
   }
-  for (const [key, value] of Object.entries(args)) url.searchParams.set(key, value);
+  for (const [key, value] of Object.entries(args)) url.searchParams.set(key, String(value));
   return url;
 }
 
-async function bounded(response, cap) {
-  if (!response.body || Number(response.headers.get("Content-Length")) > cap) {
-    await response.body?.cancel();
-    return null;
-  }
-  const reader = response.body.getReader();
-  const chunks = [];
-  let size = 0;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > cap) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return bytes;
-}
-
+/** @param {number} status @param {string} message */
 const fail = (status, message) => Response.json({ message }, { status, headers: { "Cache-Control": "no-store" } });
+/** @param {Request} request @param {typeof fetch} fetcher */
 export async function handleFieldData(request, fetcher = globalThis.fetch) {
   const url = new URL(request.url);
   const path = /^\/api\/(reference|regional)\/([a-z0-9-]+)$/.exec(url.pathname);
   if (request.method !== "GET") return fail(405, "Use GET for map layers.");
   const sources = path?.[1] === "reference" ? referenceLayers : regionalSources;
+  /** @type {MapSource | null | undefined} */
   const source = path && sources.find((entry) => entry.id === path[2]);
   if (!source || source.protocol === "stac") return fail(404, "Unknown raster source.");
   const frame = queryFrame(url.searchParams);
@@ -202,8 +192,13 @@ export async function handleFieldData(request, fetcher = globalThis.fetch) {
       await response.body?.cancel();
       return fail(response.status === 404 ? 404 : 502, "Raster provider unavailable.");
     }
-    const bytes = await bounded(response, 14 * 1024 * 1024);
-    if (!bytes?.length) return fail(502, "Raster exceeds the supported transfer size.");
+    const limit = 14 * 1024 * 1024;
+    if (!response.body || Number(response.headers.get("Content-Length")) > limit) {
+      void response.body?.cancel().catch(() => {});
+      throw new SourceTooLarge();
+    }
+    const bytes = await readBytes(response.body, limit);
+    if (!bytes.length) throw new SourceTooLarge();
     const type = response.headers.get("Content-Type") ?? "";
     let start = 0;
     if (/multipart/i.test(type)) {
@@ -235,10 +230,12 @@ export async function handleFieldData(request, fetcher = globalThis.fetch) {
     const isBil = source.protocol === "bil" && body.length === frame.width * frame.height * 4 && !/html|xml|json/i.test(type);
     if (source.protocol ? !(isBil || isTiff) : !isPng) return fail(502, "Provider returned no recognizable raster.");
     const contentType = isBil ? "application/octet-stream" : isTiff ? "image/tiff" : "image/png";
+    /** @type {Record<string, string>} */
     const headers = { "Content-Type": contentType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
     if (warp) headers["X-Landform-Warp"] = JSON.stringify(warp);
     return new Response(body, { headers });
-  } catch {
+  } catch (error) {
+    if (error instanceof SourceTooLarge) return fail(502, "Raster exceeds the supported transfer size.");
     return fail(502, "The raster provider could not be reached.");
   }
 }

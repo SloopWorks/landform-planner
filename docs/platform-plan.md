@@ -14,6 +14,8 @@ The browser is the authoring surface for surveys, detailed designs, layer select
 
 Avoid reimplementing hydrology in C++ or putting WebViews in the stereo loop. Only move a measured, performance-critical algorithm into a portable C++/Wasm library if both platforms need local recomputation. Keep fixtures crossing the actual language boundary. Future schema versions need explicit readers and migrations. Preserve the original survey when reducing display resolution.
 
+[ADR-003](decisions/003-live-evidence.md) explains how a live source reaches the study and which evidence can travel with a copy. [ADR-004](decisions/004-project-payload-integrity.md) explains how the Worker verifies the saved snapshot and scene across project revisions.
+
 ## Rendering and model review
 
 The [property foundation](property-foundation.md) describes the study frame, per-sample columns, registration gates and cost limits. [Private Gaussian scenes](gaussian.md) use an independent bounded appearance format. A browser-only placement file binds an exact scene digest to a survey transform and fit hull. Camera stops and survey data never enter a project through this path.
@@ -109,10 +111,9 @@ A file can belong to only one mark. Switching accounts or properties clears prev
 - Property scope includes the survey frame, outline, plan inputs, layer choices, notes and shared annotations. Session scope includes a cursor, optional preview and presenter view in model coordinates. See [Live tabletop](workspace.md#present-a-tabletop). Physical room transforms, precise device position, camera frames and credentials stay on the device. Joining a project does not align two physical rooms.
 - Use name and color for an interoperable avatar. A future [Meta avatar integration](https://developers.meta.com/vr/documentation/unity/meta-avatars-config-project/) needs a supported runtime, permissions and a fallback for non-Meta participants. Revisit co-located shared spatial anchors separately. A current-session flag alignment is approximate and must be checked in the field.
 
-## Release sequence
+## Before wider release
 
-1. Define source review, coordinate contracts and fixtures. Exercise gaps, changes of site and disconnected use.
-2. Deploy an additive D1 schema, invitation-based email, GitHub, Google and Apple sign-in and private projects. Keep anonymous exploration available. Use a single Worker and bounded storage, with no paid model dependency.
-3. Pair a Quest by a short-lived code. Check that a web edit and a headset edit meet in the same place. Exercise rejection, conflicts, token expiry, headset unpair and removal during a session.
-4. Profile on both Quest models and real mobile networks. Measure frame timing, scene parse and upload time, polling volume, D1 writes, cold start and storage before raising limits. Move large immutable payloads to object storage if needed. Measure WebSocket room traffic separately from HTTP fallback. Keep authorization on every reconnect.
-5. Before wider release add recovery history, export and account erasure flows, abuse monitoring with no location logs, quota alerts, signed headset distribution and field trials across known control points. Validate a second region and sparse coverage with the land steward before adding a new data source.
+1. Verify the [guest demo and invited sign-in](project-service.md#run-and-deploy). Exercise gaps in terrain, changes of study and disconnected use. Before adding a data source, validate a second region and sparse coverage with the land steward.
+2. [Test a shared session](project-service.md#verify-the-shared-session) and repeat on a [paired Quest](workspace.md#connect-a-quest). Check that web and headset edits line up. Exercise denial, conflicts, token expiry, unpairing and loss of access during a session.
+3. [Profile Quest 3 and 3S](quest.md#build-and-verify) on real mobile networks. Measure frame timing, scene parsing and upload time, polling volume, D1 writes, cold starts and storage before raising limits. Use these measurements to decide whether large immutable scenes need object storage and to tune WebSocket traffic and polling fallback. Keep authorization on every reconnect.
+4. Add recovery history, export and account erasure flows, abuse monitoring with no location logs and quota alerts. Prepare signed headset distribution and run [field trials](quest.md#field-alignment) against independent control points.

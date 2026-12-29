@@ -1,29 +1,21 @@
+// @ts-check
+/** @import { Env } from "./runtime" */
+import { readText } from "../shared/providers/response.ts";
 import { photonEndpoint, photonResults } from "../address-results.mjs";
 const maxResponseBytes = 128 * 1024;
 
+/** @param {string} message @param {number} status @param {Record<string, string>} headers */
 function response(message, status, headers = {}) {
   return Response.json({ message }, { status, headers: { "Cache-Control": "no-store", ...headers } });
 }
 
+/** @param {ReadableStream<Uint8Array> | null} body @param {number} maxBytes */
 async function limitedJson(body, maxBytes) {
   if (!body) throw new Error("Missing JSON body.");
-  const reader = body.getReader();
-  let bytes = 0;
-  const decoder = new TextDecoder();
-  let text = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    bytes += value.byteLength;
-    if (bytes > maxBytes) {
-      await reader.cancel();
-      throw new Error("JSON exceeds the limit.");
-    }
-    text += decoder.decode(value, { stream: true });
-  }
-  return JSON.parse(text + decoder.decode());
+  return JSON.parse(await readText(body, maxBytes));
 }
 
+/** @param {Request} request @param {Env} env */
 export async function searchLocation(request, env) {
   if (env.ADDRESS_SEARCH === "off") return response("Address search is paused. Enter GPS coordinates or select a point on the map.", 503);
   const origin = request.headers.get("Origin");
@@ -44,7 +36,7 @@ export async function searchLocation(request, env) {
   }
   if (census) {
     const url = new URL("https://geocoding.geo.census.gov/geocoder/locations/onelineaddress");
-    url.search = new URLSearchParams({ address: query, benchmark: "Public_AR_Current", format: "json" });
+    url.search = new URLSearchParams({ address: query, benchmark: "Public_AR_Current", format: "json" }).toString();
     try {
       const upstream = await fetch(url, {
         headers: { Accept: "application/json" }, cache: "no-store", redirect: "manual",

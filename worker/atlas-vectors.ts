@@ -1,3 +1,4 @@
+import { readText, SourceTooLarge as TooLarge } from "../shared/providers/response.ts";
 import { allowsWbd } from "./providers/remote.ts";
 import { sourceFor } from "../shared/sources/atlas.ts";
 import { basinRecords, watersheds, type WatershedResult } from "../shared/evidence/basin.ts";
@@ -10,9 +11,9 @@ import {
   type Attributes,
   type VectorRecord,
   type VectorResult,
-} from "../landscape/atlas-vectors-contract.ts";
-import { usSurveyArea, type Bounds } from "../landscape/soils-contract.ts";
-import type { XY } from "../landscape/types.ts";
+} from "../shared/providers/atlas-vectors-contract.ts";
+import { usSurveyArea, type Bounds } from "../shared/providers/soils-contract.ts";
+import type { XY } from "../shared/providers/types.ts";
 
 const usgs = "https://services.arcgis.com/v01gqwM5QqNysAAi/arcgis/rest/services/";
 const national = "https://hydro.nationalmap.gov/arcgis/rest/services/";
@@ -75,7 +76,6 @@ const limit = 200;
 const invalid = () => {
   throw new Invalid("Invalid response.");
 };
-class TooLarge extends Error {}
 class Invalid extends Error {}
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return invalid();
@@ -96,22 +96,9 @@ async function readService(address: string, signal: AbortSignal, fetcher: typeof
     if (Number(response.headers.get("content-length")) > bytes) throw new TooLarge();
     return invalid();
   }
-  // Limit the decompressed payload even for streamed or compressed replies.
-  const reader = response.body.getReader(),
-    buffer = new Uint8Array(bytes);
-  let size = 0;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    if (size + value.byteLength > bytes) {
-      void reader.cancel().catch(() => {});
-      throw new TooLarge();
-    }
-    buffer.set(value, size);
-    size += value.byteLength;
-  }
+  const text = await readText(response.body, bytes);
   signal.throwIfAborted();
-  const data = object(JSON.parse(new TextDecoder().decode(buffer.subarray(0, size))));
+  const data = object(JSON.parse(text));
   if (data.error) return invalid();
   if (data.exceededTransferLimit || (data.properties && object(data.properties).exceededTransferLimit))
     throw new TooLarge();

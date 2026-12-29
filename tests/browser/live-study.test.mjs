@@ -228,6 +228,19 @@ async function study(t, revoke) {
   assert.equal(await page.inputValue(".sm-table-tools select"), "2");
   await page.check("[data-live-match]");
   await page.locator("#sm-mark").waitFor({ state: "detached" });
+  // A presenter can hide a new layer before the HTTP catalog reaches us.
+  const late = { id: uuid(), name: "Downstream", ...author };
+  send({ ...motion, view: { ...motion.view, yaw: 91, hidden: [layers[0].id, late.id] } });
+  await bearing.filter({ hasText: "91° grid" }).waitFor();
+  layers.push(late);
+  send({ type: "refresh" });
+  const lateLayer = page.locator('[data-live-layer="' + late.id + '"]');
+  await lateLayer.waitFor({ state: "attached" });
+  assert.equal(await lateLayer.isChecked(), false);
+  // The reverse order must work too, and exploring restores local choices.
+  send(motion);
+  await bearing.filter({ hasText: "90° grid" }).waitFor();
+  assert.equal(await lateLayer.isChecked(), true);
   await canvas.press("ArrowRight");
   await control("follow").waitFor();
   await bearing.filter({ hasText: "100° grid" }).waitFor();
@@ -361,6 +374,15 @@ async function study(t, revoke) {
   // A teammate inserts a new pin before the selected one. The selection is
   // tied to the saved mark, independent of its index and duplicate label.
   const downloads = requests.length;
+  layers[0].name = "Creek survey";
+  layers[0].version++;
+  send({ type: "refresh" });
+  await detail.getByText("Creek survey · Avery", { exact: true }).waitFor();
+  annotations[1].author = "Avery Hill";
+  send({ type: "refresh" });
+  await detail.getByText("Creek survey · Avery Hill", { exact: true }).waitFor();
+  assert.ok(await playing.evaluate((v) => v.isConnected && !v.paused));
+  assert.equal(requests.length, downloads);
   annotations.unshift({ ...annotations[0], id: uuid(), points: [[2056, 1250, 860]], media: [] });
   send({ type: "refresh" });
   await page.locator('#sm-mark option[value="pin-2"]').waitFor({ state: "attached" });

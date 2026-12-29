@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { handleAtlasLife } from "../worker/atlas-life.ts";
 import { lifeIds, loadLife, readLife, sampleLife, vegetationLayer } from "../landscape/atlas-life.ts";
 import { plantingMix, plantPanel } from "../landscape/atlas-life-plants.ts";
-import { lifeRegion } from "../landscape/atlas-life-region.ts";
+import { lifeRegion } from "../shared/providers/atlas-life-region.ts";
 import { study } from "../scripts/atlas-crops-frame.mjs";
 import { emptyEvidence, emptyEdits } from "../landscape/model.ts";
 

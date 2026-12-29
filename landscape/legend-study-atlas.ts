@@ -1,5 +1,5 @@
 import type { LegendItem, LegendSection } from "./legend.ts";
-import type { AtlasGrid, AtlasFeature, AtlasLayer } from "./atlas-contract.ts";
+import type { AtlasGrid, AtlasFeature, AtlasLayer } from "../shared/providers/atlas-contract.ts";
 import { proposed, short, sources, type AtlasState } from "./atlas.ts";
 import { atlasInk, atlasPasses, featureInk } from "./atlas-paint.ts";
 import type { ViewState } from "./view.ts";

@@ -2,6 +2,17 @@ import type { Frame, Cover, Grid, Ring, Soils, XY } from "./types.ts";
 import clipping from "polygon-clipping";
 
 export interface Dataset {
+  columns?: number;
+  rows?: number;
+  elevations?: Int16Array | Float32Array | Float64Array;
+  elevationOffset?: number;
+  elevationScale?: number;
+  noData?: number;
+  detailSource?: {
+    elevationSpacing?: number;
+    imagerySpacing?: number | null;
+    overviewImagerySpacing?: number | null;
+  };
   proposedGrade?: boolean;
   width: number;
   height: number;

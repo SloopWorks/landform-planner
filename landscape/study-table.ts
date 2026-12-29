@@ -3,7 +3,7 @@ import { type Sample } from "./ar-math.ts";
 import { runoff } from "./ar-flow.ts";
 import { flowVertices } from "./flow-gl.ts";
 import type { FlowNetwork } from "./flow-network.ts";
-import type { ARPath } from "./ar-contract.ts";
+import type { ARPath } from "../shared/ar-contract.ts";
 import type { Capture, PointView } from "./capture-model.ts";
 import type { StudyOrigin } from "../shared/study-view.ts";
 import type { XY } from "./types.ts";

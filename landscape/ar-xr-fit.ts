@@ -1,4 +1,4 @@
-import type { ARPoint } from "./ar-contract.ts";
+import type { ARPoint } from "../shared/ar-contract.ts";
 
 /** WebXR is right-handed: X, up, Z in metres. Local study coordinates are east, south, up in feet. */
 export type XYZ = [number, number, number];

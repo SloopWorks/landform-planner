@@ -66,6 +66,7 @@ function credentials(env: Bindings, provider: Provider) {
       };
     }
   }
+  return undefined;
 }
 
 export function configured(env: Bindings, provider: Provider): boolean {

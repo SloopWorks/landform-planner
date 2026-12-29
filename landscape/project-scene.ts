@@ -1,10 +1,11 @@
 import { permitted } from "./evidence.ts";
 import { drawable } from "../shared/survey.ts";
+import { hasGrid } from "./survey-grid.ts";
 import { enrichSceneNotes } from "./project-notes.ts";
 import { buildCover } from "./project-cover.ts";
 import type { Dataset } from "./model.ts";
 import type { Scene } from "../shared/project.ts";
-import type { ARLayer, ARPoint } from "./ar-contract.ts";
+import type { ARLayer, ARPoint } from "../shared/ar-contract.ts";
 import { arLayers, type ARExtras } from "./ar-layers.ts";
 import { defaultLayers, distance, fieldSurvey, initialView, mPerFt, surveyFrame } from "./ar-math.ts";
 import { bounds } from "./model.ts";
@@ -63,16 +64,15 @@ const point = ([x, y, z]: ARPoint): ARPoint => [rounded(x), rounded(y), rounded(
 /** Mask the closest display vertices to every missing source cell. Include the
  * one-cell interpolation footprint even if a small hole fell between samples. */
 function retainGaps(d: Dataset | undefined, z: Scene["elevations"], cols: number, rows: number) {
-  if (!d) return;
-  const grid = d as Dataset & { elevations?: ArrayLike<number>; columns: number; noData?: number };
-  if (!grid.elevations) return;
+  if (!d || d.elevations === undefined) return;
+  if (!hasGrid(d)) throw Error("The elevation grid is incomplete or misaligned.");
   const sx = ((cols - 1) * d.spacing) / d.width,
     sy = ((rows - 1) * d.spacing) / d.height;
-  for (let n = 0; n < grid.elevations.length; n++) {
-    const h = grid.elevations[n];
-    if (Number.isFinite(h) && h !== (grid.noData ?? -32768)) continue;
-    const x = (n % grid.columns) + 0.5,
-      y = Math.floor(n / grid.columns) + 0.5;
+  for (let n = 0; n < d.elevations.length; n++) {
+    const h = d.elevations[n];
+    if (Number.isFinite(h) && h !== (d.noData ?? -32768)) continue;
+    const x = (n % d.columns) + 0.5,
+      y = Math.floor(n / d.columns) + 0.5;
     const x1 = Math.min(cols - 1, Math.round((x + 1) * sx)),
       y1 = Math.min(rows - 1, Math.round((y + 1) * sy));
     for (let j = Math.max(0, Math.round((y - 1) * sy)); j <= y1; j++)
@@ -144,6 +144,7 @@ export function buildScene(
   const scene: Scene = {
     schemaVersion: 1,
     fieldEligible,
+    proposedGrade: !!d?.proposedGrade,
     terrainNote: d?.proposedGrade ? "Proposed grade · base " + terrainNote : terrainNote,
     name,
     width,

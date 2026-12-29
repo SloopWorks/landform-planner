@@ -21,6 +21,7 @@ function readLayout(key: string): Layout | undefined {
   } catch {
     // Storage may be unavailable or contain a damaged preference.
   }
+  return undefined;
 }
 
 export function bindOverlayPanel(root: HTMLElement, scope: string, signal: AbortSignal) {

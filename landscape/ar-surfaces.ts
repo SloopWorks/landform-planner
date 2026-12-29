@@ -6,7 +6,7 @@ import { emptyEdits } from "./model.ts";
 import type { LegendSection } from "./legend.ts";
 import { studyLegend } from "./legend-study.ts";
 import type { ViewState } from "./view.ts";
-import type { ARLayer } from "./ar-contract.ts";
+import type { ARLayer } from "../shared/ar-contract.ts";
 
 export interface Surface {
   id: string;

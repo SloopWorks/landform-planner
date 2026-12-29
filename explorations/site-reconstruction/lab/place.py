@@ -21,7 +21,7 @@ MAX_BYTES = 16 * 1024
 
 
 def survey_axes(code, unit, datum):
-    """Verified unit combinations for offline registration. See shared/survey-axes.js."""
+    """Verified unit combinations for offline registration. See shared/survey-axes.cjs."""
     metric = (
         code in (3857, 5070, 6542, 6596, 6598, 27700, 32119, 32148, 32149)
         or 26901 <= code <= 26923

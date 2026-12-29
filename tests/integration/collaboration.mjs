@@ -111,7 +111,8 @@ test(
     t.after(() => browser.close());
     const owner = await planner(browser, mf, "alice");
     const phone = await planner(browser, mf, "fern");
-    const quest = headset(t, mf);
+    const roomResponses = [];
+    const quest = headset(t, mf, false, roomResponses);
     await owner.click("create");
     await owner.fill("name", "Slope planning");
     await owner.submit();
@@ -137,16 +138,23 @@ test(
     assert.equal(live.role, "editor");
     assert.ok(live.aerialBytes > 1000);
     await quest({ advance: 100 });
+    assert.equal(roomResponses.at(-1)?.unchanged, true);
+    assert.equal(roomResponses.at(-1).annotations, undefined);
     await owner.click("home");
     await owner.click("join");
     await owner.confirm();
     await owner.wait(/alice \(you\)/);
+    const nextPoll = owner.page.waitForResponse((res) => res.url().includes("/room?since=") && res.ok());
+    await owner.page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await nextPoll;
+    assert.ok(owner.unchangedRooms() > 0);
     await owner.fill("label", "Check crossing");
     await owner.panel.locator('[value="pin"]').click();
     await owner.page.locator("#map").press("Enter");
     await owner.wait("Check crossing");
 
     const update = await quest({ advance: 5000 });
+    assert.equal(roomResponses.at(-1).annotations[0].label, "Check crossing");
     assert.equal(update.pins[0].label, "Check crossing");
     assert.equal(update.pins[0].canDelete, false);
     assert.equal(update.people[0].name, "alice");
@@ -193,6 +201,9 @@ test(
     assert.equal(marker.note, "Check **after rain**");
     assert.deepEqual(marker.attachments, ["image"]);
     assert.equal(marker.media, undefined);
+    const stable = await quest({ advance: 5000 });
+    assert.equal(roomResponses.at(-1).unchanged, true);
+    assert.deepEqual(stable.pins, annotated.pins);
     assert.equal(marker.photos ?? 0, 0, "External images must never offer a native file preview");
     const saved = await quest({ op: "pin", points: [path[0]], layerId, label: "Path start" });
     const pin = saved.pins.find((item) => item.label === "Path start");

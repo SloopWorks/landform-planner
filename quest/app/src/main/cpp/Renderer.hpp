@@ -381,7 +381,8 @@ class Renderer {
     static constexpr int legendTexture = 2, firstAvatar = 3, avatarCount = 12;
     static constexpr int pointerBuffer = 9, pointerArray = 7;
     static constexpr int orderBuffer = 10, gaussianArray = 8;
-    GLuint textures[firstAvatar + avatarCount]{}, buffers[orderBuffer + 1]{}, arrays[gaussianArray + 1]{};
+    static constexpr int pathBuffer = 11, pathArray = 9;
+    GLuint textures[firstAvatar + avatarCount]{}, buffers[pathBuffer + 1]{}, arrays[pathArray + 1]{};
     Json lastHUD, lastLegend;
     bool visible = false;
     struct Update {
@@ -576,6 +577,7 @@ class Renderer {
         });
     }
     int count = 0;
+    size_t pathCount = 0;
     vector<Label> names;
     std::array<string, avatarCount> cached;
     static void attr(GLuint slot, int n, int step, size_t offset, int divisor = 0) {
@@ -649,6 +651,7 @@ class Renderer {
         segments(1, 2);
         segments(2, 3);
         segments(pointerArray, pointerBuffer);
+        segments(pathArray, pathBuffer);
         glBindVertexArray(arrays[6]);
         glBindBuffer(GL_ARRAY_BUFFER, buffers[8]);
         attr(0, 3, sizeof(FlowStrip), offsetof(FlowStrip, start), 1);
@@ -746,6 +749,10 @@ class Renderer {
             count = all.size();
             upload(buffers[2], all);
             world.vectorsDirty = false;
+        }
+        if (auto paths = world.takeAnnotationPaths()) {
+            upload(buffers[pathBuffer], *paths);
+            pathCount = paths->size();
         }
         upload(buffers[3], world.dynamic, GL_ARRAY_BUFFER, GL_STREAM_DRAW);
         upload(buffers[pointerBuffer], world.pointers, GL_ARRAY_BUFFER, GL_STREAM_DRAW);
@@ -891,7 +898,9 @@ class Renderer {
             glDepthMask(GL_TRUE);
             glDisable(GL_DEPTH_TEST);
         }
-        // Keep the hover ring, field flags and shared sketches above runoff ribbons.
+        // Keep saved paths, hover feedback and sketches above runoff ribbons.
+        if (world.showMarks())
+            strokes(pose, pathArray, pathCount);
         strokes(view, 2, world.dynamic.size());
         glBindVertexArray(0);
         panel.use(view);

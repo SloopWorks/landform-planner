@@ -1,9 +1,9 @@
 import { center, inRing, type Transform } from "./model.ts";
 import type { XY, Ring } from "./types.ts";
 import { btn, escape, fmt, rows } from "./markup.ts";
-import { boundedBytes } from "./geology-contract.ts";
+import { boundedBytes } from "../shared/providers/response.ts";
 import { geologyAt } from "./geology.ts";
-import { usSurveyArea } from "./soils-contract.ts";
+import { usSurveyArea } from "../shared/providers/soils-contract.ts";
 import type { ViewState } from "./view.ts";
 
 export interface FieldLog {

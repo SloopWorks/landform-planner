@@ -99,4 +99,5 @@ export function hitStudy(
     hit = i;
   }
   if (hit >= 0) return [xyz[hit] / frame.k + frame.cx, xyz[hit + 2] / frame.k + frame.cy];
+  return undefined;
 }

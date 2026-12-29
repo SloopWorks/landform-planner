@@ -13,6 +13,22 @@ import {
   validateImage,
 } from "../landscape/offline-codec.ts";
 import { MEDIA_MAX_FILE, MEDIA_MAX_TOTAL } from "../shared/mark-media.ts";
+import { exceedsOfflineLimit } from "../landscape/offline-limits.ts";
+import { gradeInfo } from "../landscape/grade.ts";
+import { encodeGrid } from "../landscape/project-grid.ts";
+
+test("offline application assets and aerial blobs have separate inclusive byte limits", () => {
+  const mib = 1024 * 1024;
+  for (const [path, limit] of [
+    ["assets/vendor-field/landscape.js", 3 * mib],
+    ["assets/vendor-field/field-io.js", 2 * mib],
+    ["other/landscape.js", 2 * mib],
+    ["blob:https://planner.test/image", 18 * mib],
+  ]) {
+    assert.equal(exceedsOfflineLimit(path, limit), false);
+    assert.equal(exceedsOfflineLimit(path, limit + 1), true);
+  }
+});
 
 const site = {
   name: "Watershed </script><script>alert('untrusted')</script>",
@@ -79,6 +95,23 @@ test("interactive offline snapshot keeps typed DEM, class subarray, unknown cell
     const encoded = encodeStudy(state);
     assert.ok(!encoded.includes("<"));
     assert.deepEqual(decodeStudy(encoded), state);
+  }
+});
+
+test("offline studies preserve valid local grids outside the project and grade limits", async (t) => {
+  globalThis.window = {};
+  t.after(() => { delete globalThis.window; });
+  await import("../dem-import.js");
+  for (const [columns, rows, spacing] of [[2501, 80, 1], [600, 600, 0.04]]) {
+    const d = window.LandformDEM.parse(
+      `ncols ${columns} nrows ${rows} xllcorner 0 yllcorner 0 cellsize ${spacing}\n` +
+        "-9999 " + "100 ".repeat(columns * rows - 1),
+      { name: "Synthetic", horizontal: "ft", vertical: "ft", crs: "Local" },
+    );
+    const restored = decodeStudy(encodeStudy(sample(d))).site.dataset;
+    assert.deepEqual(restored, d);
+    assert.equal(gradeInfo(restored).available, false);
+    assert.throws(() => encodeGrid(restored), /cannot be saved/);
   }
 });
 

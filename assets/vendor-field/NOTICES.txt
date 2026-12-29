@@ -331,7 +331,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
-earcut 3.2.5
+earcut 3.3.0
 ISC License
 
 Copyright (c) 2026, Mapbox
@@ -512,7 +512,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
-proj4 2.23.0
+proj4 2.23.1
 ## Proj4js -- Javascript reprojection library. 
  
 Authors:
@@ -788,7 +788,7 @@ web-worker 1.5.0
    See the License for the specific language governing permissions and
    limitations under the License.
 
-wkt-parser 1.9.0
+wkt-parser 1.10.0
 ## Proj4js -- Javascript reprojection library. 
  
 Authors:
@@ -944,7 +944,7 @@ express Statement of Purpose.
     this CC0 or use of the Work.
 
 
-zod 4.6.6
+zod 4.6.7
 MIT License
 
 Copyright (c) 2025 Colin McDonnell

@@ -2,6 +2,8 @@
 
 **Proposed · December 11, 2026**
 
+> This historical proposal describes the original design. See the [current search and terrain guide](../../README.md#terrain-imagery-and-place-search) for the providers, Worker routes and browser processing in use today.
+
 ## Decision
 
 Keep Landform Planner's 2D map, WebGL terrain, and line calculations in the browser. Add a hosted API and a GDAL/PROJ worker that resolve addresses and turn source data into aligned, property-sized assets. Search accepts any valid GPS coordinate and accepts addresses through a worldwide geocoder. The resulting location always carries its actual data coverage. High-resolution bare-earth elevation, current overhead imagery, and parcel boundaries depend on the site and provider.

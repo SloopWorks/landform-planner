@@ -38,9 +38,9 @@ export interface AtlasFrame {
   summary?: string;
 }
 export interface AtlasLayer {
-  weather?: import("../shared/evidence/climate.ts").GridMet;
-  basin?: import("../shared/evidence/basin.ts").BasinResult;
-  id: string; // source slug in docs/atlas-ids.txt
+  weather?: import("../evidence/climate.ts").GridMet;
+  basin?: import("../evidence/basin.ts").BasinResult;
+  id: string; // source slug in atlas-catalog.json
   date: string; // release, data period or retrieval, explicit
   credit: string;
   scope: "study" | "nearby" | "regional";

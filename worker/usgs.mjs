@@ -1,3 +1,13 @@
+// @ts-check
+/**
+ * @typedef {{epsg: number, west: number, south: number, east: number, north: number, columns: number,
+ *   rows: number, sourceIds?: number[]}} Frame
+ * @typedef {{signal?: AbortSignal, deadline?: AbortSignal, fetch?: typeof fetch}} Options
+ * @typedef {typeof elevationCatalog} Catalog
+ * @typedef {Record<string, unknown> & {OBJECTID: number}} Attributes
+ * @typedef {{id: number, native: number | null, acquired: string | null, type?: string, datum?: string | null}} Raster
+ * @typedef {Record<string, string | number>} Parameters
+ */
 import { UpstreamStatus } from "./providers/atlas-response.ts";
 // USGS and USDA image services accept an explicit projected bbox and pixel grid. Query the
 // catalog and lock the selected rasters so reported provenance describes the export.
@@ -29,6 +39,7 @@ const fpacCatalog = {
   fields: "OBJECTID,Name,QQNAME,QQDATE"
 };
 
+/** @param {unknown} text */
 export function parseRasterSourceIds(text) {
   if (typeof text !== "string" || !/^[1-9]\d{0,9}(,[1-9]\d{0,9}){0,7}$/.test(text)) return null;
   const ids = text.split(",").map(Number);
@@ -36,10 +47,12 @@ export function parseRasterSourceIds(text) {
   return ids.every(id => id > offset && id < offset + fpacOffset) && new Set(ids).size === ids.length ? ids : null;
 }
 
+/** @param {unknown} ids */
 function validSourceIds(ids) {
   return ids === undefined || (Array.isArray(ids) && ids.every(Number.isSafeInteger) && parseRasterSourceIds(ids.join(",")) !== null);
 }
 
+/** @param {Frame} frame */
 function validFrame(frame) {
   if (!frame) return false;
   const { epsg, west, south, east, north, columns, rows } = frame;
@@ -53,28 +66,33 @@ function validFrame(frame) {
     && columns * rows <= 1_300_000;
 }
 
+/** @param {Frame} frame */
 function bounds(frame) {
   return [frame.west, frame.south, frame.east, frame.north].join(",");
 }
 
+/** @param {Frame} frame */
 function sampleSpacing(frame) {
   return Math.max((frame.east - frame.west) / frame.columns, (frame.north - frame.south) / frame.rows);
 }
 
+/** @param {number} status @param {string} message */
 function errorResponse(status, message) {
   return Response.json({ message }, { status, headers: { "Cache-Control": "no-store" } });
 }
 
 class ProviderFailure extends Error {
+  /** @param {number} status */
   constructor(status) {
     super("Raster provider request failed.");
     this.status = status;
   }
 }
 
-async function fetchService(service, operation, parameters, { signal, deadline, fetch: fetcher = (...args) => globalThis.fetch(...args) }) {
+/** @param {string} service @param {string} operation @param {Parameters} parameters @param {Options} options */
+async function fetchService(service, operation, parameters, { signal, deadline, fetch: fetcher = (url, init) => globalThis.fetch(url, init) }) {
   const url = new URL(service + "/" + operation);
-  url.search = new URLSearchParams(parameters).toString();
+  url.search = new URLSearchParams(Object.entries(parameters).map(([key, value]) => [key, String(value)])).toString();
   const timeLimit = deadline ?? AbortSignal.timeout(upstreamTimeout);
   const requestSignal = signal ? AbortSignal.any([signal, timeLimit]) : timeLimit;
   let response;
@@ -92,9 +110,10 @@ async function fetchService(service, operation, parameters, { signal, deadline, 
   return response;
 }
 
+/** @param {Response} response @param {number} limit */
 function boundedBody(response, limit) {
   const advertisedSize = Number(response.headers.get("Content-Length"));
-  if (Number.isFinite(advertisedSize) && advertisedSize > limit) {
+  if (!response.body || (Number.isFinite(advertisedSize) && advertisedSize > limit)) {
     return null;
   }
   let size = 0;
@@ -108,6 +127,7 @@ function boundedBody(response, limit) {
   return response.body.pipeThrough(sizeCheck);
 }
 
+/** @param {Catalog} catalog @param {Frame} frame @param {string} relation @param {Options} options */
 async function queryCatalog(catalog, frame, relation, options) {
   const response = await fetchService(catalog.service, "query", {
     f: "json",
@@ -122,9 +142,10 @@ async function queryCatalog(catalog, frame, relation, options) {
   }, options);
   const body = boundedBody(response, catalogSizeLimit);
   if (!body) {
-    await response.body.cancel();
+    await response.body?.cancel();
     throw new ProviderFailure(502);
   }
+  /** @type {unknown} */
   let result;
   try {
     result = await new Response(body).json();
@@ -132,24 +153,33 @@ async function queryCatalog(catalog, frame, relation, options) {
     if (options.signal?.aborted) throw error;
     throw new ProviderFailure(502);
   }
-  if (!Array.isArray(result.features)) throw new ProviderFailure(502);
-  return result.features.map(feature => feature?.attributes).filter(row =>
-    Number.isSafeInteger(row?.OBJECTID) && row.OBJECTID > 0 && row.OBJECTID < fpacOffset
-    && (!frame.sourceIds || frame.sourceIds.includes(row.OBJECTID)));
+  if (!result || typeof result !== "object" || !("features" in result) || !Array.isArray(result.features))
+    throw new ProviderFailure(502);
+  /** @type {Attributes[]} */
+  const rows = [];
+  for (const feature of result.features) {
+    const row = feature?.attributes;
+    if (Number.isSafeInteger(row?.OBJECTID) && row.OBJECTID > 0 && row.OBJECTID < fpacOffset
+        && (!frame.sourceIds || frame.sourceIds.includes(row.OBJECTID))) rows.push(row);
+  }
+  return rows;
 }
 
+/** @param {unknown} milliseconds */
 function dateString(milliseconds) {
-  if (!Number.isFinite(milliseconds) || milliseconds <= 0) return null;
+  if (typeof milliseconds !== "number" || !Number.isFinite(milliseconds) || milliseconds <= 0) return null;
   const date = new Date(milliseconds);
   if (!Number.isFinite(date.getTime())) return null;
   return date.toISOString().slice(0, 10);
 }
 
+/** @param {Raster[]} sources */
 function commonDate(sources) {
   const dates = Array.from(new Set(sources.map(row => row.acquired)));
   return dates.length === 1 ? dates[0] : null;
 }
 
+/** @param {unknown} value */
 function sourceDatum(value) {
   if (typeof value !== "string") return null;
   if (/NAVD\s*88|North American Vertical Datum of 1988/i.test(value)) return "NAVD88";
@@ -157,6 +187,7 @@ function sourceDatum(value) {
   return null;
 }
 
+/** @param {Attributes} row */
 function elevationSource(row) {
   const title = typeof row.title === "string" ? row.title : "";
   let native;
@@ -193,6 +224,7 @@ function elevationSource(row) {
   };
 }
 
+/** @param {Attributes} row */
 function imagerySource(row) {
   // NAIP Plus includes commercial and state imagery. Pin only USDA NAIP scenes
   // backed by the USGS EarthExplorer NAIP collection.
@@ -201,11 +233,12 @@ function imagerySource(row) {
   const native = Number(row.resolution_value);
   return {
     id: row.OBJECTID,
-    native: /^meters?$/i.test(row.resolution_units) && native > 0 && native <= 10 ? native : null,
+    native: typeof row.resolution_units === "string" && /^meters?$/i.test(row.resolution_units) && native > 0 && native <= 10 ? native : null,
     acquired: dateString(row.acquisition_date)
   };
 }
 
+/** @param {Attributes} row */
 function fpacSource(row) {
   // The national catalog also contains reduced-resolution overview tiles.
   // Require an original quarter quad with matching identifiers and capture date.
@@ -217,28 +250,37 @@ function fpacSource(row) {
   return { id: row.OBJECTID, native: Number(match[3]) / 100, acquired };
 }
 
+/** @param {Raster} a @param {Raster} b */
 function orderElevation(a, b) {
   const spacingDifference = (a.native ?? 1.2) - (b.native ?? 1.2);
   return spacingDifference || (b.acquired ?? "").localeCompare(a.acquired ?? "") || b.id - a.id;
 }
 
+/** @param {Raster} a @param {Raster} b */
 function orderImagery(a, b) {
   return (b.acquired ?? "").localeCompare(a.acquired ?? "") || (a.native ?? Infinity) - (b.native ?? Infinity) || b.id - a.id;
 }
 
+/**
+ * @param {Catalog} catalog
+ * @param {(row: Attributes) => Raster | null} transform
+ * @param {typeof orderElevation} sort
+ * @param {Frame} frame
+ * @param {Options} options
+ */
 async function selectSources(catalog, transform, sort, frame, options) {
-  if (frame.sourceIds?.length > 1) {
+  if (frame.sourceIds && frame.sourceIds.length > 1) {
     // Lock the original mosaic order. A nearby overlapping scene may be
     // newer or finer and still belong to a different survey than the overview.
     const overlap = await queryCatalog(catalog, frame, "esriSpatialRelIntersects", options);
-    const indexed = new Map(overlap.map(transform).filter(Boolean).map(source => [source.id, source]));
-    return { sources: frame.sourceIds.map(id => indexed.get(id)).filter(Boolean), full: false };
+    const indexed = new Map(overlap.map(transform).filter(source => source != null).map(source => [source.id, source]));
+    return { sources: frame.sourceIds.map(id => indexed.get(id)).filter(source => source != null), full: false };
   }
   // Within compares the search geometry to the catalog footprint. It selects
   // rasters containing the whole envelope, including the context margin.
-  const covering = (await queryCatalog(catalog, frame, "esriSpatialRelWithin", options)).map(transform).filter(Boolean).sort(sort);
+  const covering = (await queryCatalog(catalog, frame, "esriSpatialRelWithin", options)).map(transform).filter(source => source != null).sort(sort);
   if (covering.length) return { sources: [covering[0]], full: true };
-  const overlapping = (await queryCatalog(catalog, frame, "esriSpatialRelIntersects", options)).map(transform).filter(Boolean).sort(sort);
+  const overlapping = (await queryCatalog(catalog, frame, "esriSpatialRelIntersects", options)).map(transform).filter(source => source != null).sort(sort);
   if (!overlapping.length) return { sources: [], full: false };
 
   const first = overlapping[0];
@@ -251,6 +293,15 @@ async function selectSources(catalog, transform, sort, frame, options) {
   return { sources: compatible.slice(0, sourceLimit), full: false };
 }
 
+/**
+ * @param {Catalog} catalog
+ * @param {Frame} frame
+ * @param {Raster[]} sources
+ * @param {Parameters} render
+ * @param {string} contentType
+ * @param {Headers} headers
+ * @param {Options} options
+ */
 async function exportRaster(catalog, frame, sources, render, contentType, headers, options) {
   const response = await fetchService(catalog.service, "exportImage", {
     f: "image",
@@ -270,12 +321,12 @@ async function exportRaster(catalog, frame, sources, render, contentType, header
   }, options);
   const media = response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
   if (media !== contentType && media !== "application/octet-stream") {
-    await response.body.cancel();
+    await response.body?.cancel();
     throw new ProviderFailure(502);
   }
   const body = boundedBody(response, rasterSizeLimit);
   if (!body) {
-    await response.body.cancel();
+    await response.body?.cancel();
     throw new ProviderFailure(502);
   }
   const acquired = commonDate(sources);
@@ -288,14 +339,16 @@ async function exportRaster(catalog, frame, sources, render, contentType, header
   return new Response(body, { headers });
 }
 
+/** @param {unknown} error @param {string} message */
 function providerError(error, message) {
   if (error instanceof UpstreamStatus) return error.reply();
   if (error instanceof ProviderFailure) return errorResponse(error.status, message);
   throw error;
 }
 
+/** @param {Frame} frame @param {Options} options */
 export async function usgsElevation(frame, options = {}) {
-  if (!validFrame(frame) || !validSourceIds(frame.sourceIds) || frame.sourceIds?.[0] > fpacOffset) {
+  if (!validFrame(frame) || !validSourceIds(frame.sourceIds) || (frame.sourceIds && frame.sourceIds[0] > fpacOffset)) {
     return errorResponse(400, "The elevation request needs a valid, bounded UTM frame and source.");
   }
   try {
@@ -324,6 +377,7 @@ export async function usgsElevation(frame, options = {}) {
   }
 }
 
+/** @param {Catalog} catalog @param {Frame} frame @param {Options} options */
 async function aerialCrop(catalog, frame, options) {
   const fpac = catalog === fpacCatalog;
   try {
@@ -351,6 +405,7 @@ async function aerialCrop(catalog, frame, options) {
   }
 }
 
+/** @param {Frame} frame @param {Options} options */
 export async function usgsImagery(frame, options = {}) {
   if (!validFrame(frame) || !validSourceIds(frame.sourceIds)) return errorResponse(400, "The imagery request needs a valid, bounded UTM frame and source.");
   if (frame.sourceIds) {
@@ -366,13 +421,17 @@ export async function usgsImagery(frame, options = {}) {
   if (frame.epsg < 32610 || frame.epsg > 32619) return aerialCrop(imageryCatalog, frame, { ...options, deadline });
   const usgs = new AbortController();
   const fpac = new AbortController();
+  /** @param {Catalog} catalog @param {AbortController} controller */
   const start = (catalog, controller) => aerialCrop(catalog, frame, {
     ...options, deadline: AbortSignal.any([deadline, controller.signal])
   }).then(response => ({ response, controller }));
   const primary = start(imageryCatalog, usgs);
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer;
+  /** @type {Promise<null>} */
   const delay = new Promise(resolve => { timer = setTimeout(() => resolve(null), 1_200); });
   const early = await Promise.race([primary, delay]).finally(() => clearTimeout(timer));
+  /** @param {Response} response */
   const cooldown = response => response.status === 429 || response.headers.has("Retry-After");
   if (early && (early.response.ok || early.response.status === 404 || cooldown(early.response))) return early.response;
   options.signal?.throwIfAborted();

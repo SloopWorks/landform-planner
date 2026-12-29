@@ -1,6 +1,7 @@
 {
   "name": "landform-planner",
   "private": true,
+  "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
     "schema": "node scripts/project-schema.mjs",
@@ -8,35 +9,35 @@
     "test:collaboration": "npm run build && cd quest && ./gradlew :app:verifyCollaboration",
     "test:projects": "npm run build && node --test --test-concurrency=2 tests/platform*.test.mjs tests/project-scene.test.mjs tests/edit-tools.test.mjs tests/mark-media.test.mjs tests/field-observation.test.mjs tests/field-camera.test.mjs tests/field-model-batch.test.mjs tests/grade.test.mjs tests/browser/edit-layers.test.mjs tests/browser/mark-files.test.mjs tests/browser/field-capture.test.mjs tests/browser/grade.test.mjs tests/browser/workspace.test.mjs tests/browser/project-grids.test.mjs",
     "dev": "npm run build && wrangler dev --local --ip 127.0.0.1 --port 8789 --var LOCAL_TERRAIN:1",
-    "test": "node --test tests/*.test.cjs tests/*.test.mjs",
+    "test": "npm run build && node --test tests/*.test.cjs tests/*.test.mjs",
     "check:cloudflare": "npm run build && wrangler deploy --dry-run",
-    "test:browser": "node --test --test-concurrency=2 tests/browser/*.test.mjs",
-    "test:playback": "node --test tests/browser/scenario-playback.test.mjs",
-    "test:terrain-detail": "node --test tests/browser/terrain-detail*.test.mjs",
+    "test:browser": "npm run build && node --test --test-concurrency=2 tests/browser/*.test.mjs",
+    "test:playback": "npm run build && node --test tests/browser/scenario-playback.test.mjs",
+    "test:terrain-detail": "npm run build && node --test tests/browser/terrain-detail*.test.mjs",
     "vision": "node desktop/start.ts",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json && tsc -p worker/tsconfig.json && tsc -p desktop/tsconfig.json"
   },
   "dependencies": {
     "@mapbox/shp-write": "0.4.3",
     "@mapbox/vector-tile": "3.0.0",
-    "earcut": "3.2.5",
+    "earcut": "3.3.0",
     "fflate": "0.8.4",
     "geotiff": "3.0.5",
     "jose": "6.3.1",
     "pbf": "5.2.1",
     "polygon-clipping": "0.15.7",
-    "proj4": "2.23.0",
+    "proj4": "2.23.1",
     "shpjs": "6.2.0",
-    "zod": "4.6.6"
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/earcut": "3.0.0",
-    "@types/node": "18.19.130",
+    "@cloudflare/workers-types": "5.20261217.1",
+    "@types/node": "24.19.5",
     "esbuild": "0.28.2",
-    "miniflare": "5.20261208.1",
-    "playwright": "1.65.2",
+    "miniflare": "5.20261217.1",
+    "playwright": "1.66.1",
     "prettier": "3.10.3",
-    "typescript": "5.9.3",
-    "wrangler": "4.173.1"
+    "typescript": "7.1.2",
+    "wrangler": "4.177.0"
   }
 }

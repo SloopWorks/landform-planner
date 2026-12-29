@@ -1,7 +1,7 @@
 import { convert } from "../shared/evidence/units.ts";
 import { cell, classify, current, frameFor, nearestFeature } from "./atlas.ts";
 import { center, contains, groundValue, inRing } from "./model.ts";
-import type { AtlasFrame } from "./atlas-contract.ts";
+import type { AtlasFrame } from "../shared/providers/atlas-contract.ts";
 import type { ViewState } from "./view.ts";
 import type { XY } from "./types.ts";
 

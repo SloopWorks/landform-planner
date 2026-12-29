@@ -1,5 +1,5 @@
 import { atlasSources, managedSource, type Definition } from "../shared/sources/atlas.ts";
-import type { AtlasProvider } from "./atlas-contract.ts";
+import type { AtlasProvider } from "../shared/providers/atlas-contract.ts";
 
 type Adapter = Pick<Definition, "id" | "family" | "route"> & { load: AtlasProvider };
 

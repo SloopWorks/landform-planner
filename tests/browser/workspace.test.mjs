@@ -403,6 +403,8 @@ test("project lifecycle, headset consent, permissions and shared marks across ph
   await page.selectOption("#sm-overlay", "flow");
   await page.selectOption("#sm-mark", { label: "Path · Proposed border" });
   await page.locator(".sm-caption").filter({ hasText: /Drainage · Shared marks/ }).waitFor();
+  // Removing the selected path must clear it, even if other paths remain.
+  await page.selectOption("#sm-mark", { label: "Path · Long stroke" });
   const removed = annotations.pop();
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await page.locator("#sm-mark option").filter({ hasText: "Long stroke" }).waitFor({ state: "detached" });

@@ -1,3 +1,6 @@
+// @ts-check
+import { feedback } from "./platform/feedback.ts";
+
 export { LiveTabletop } from "./platform/live-tabletop.ts";
 import { handlePlatform, expireSessions } from "./platform/api.ts";
 import { authenticate } from "./platform/auth.ts";
@@ -27,16 +30,23 @@ const registeredAtlas = registerProviders([
   { id: "hydrobasins", family: "vectors", route: "usgs-hydrobasins", load: handleAtlasVectors },
 ]);
 
+/** @import { Env, Context } from "./runtime" */
+
+/** @type {Record<string, number>} */
+const videos = videoSizes;
+
+/** @param {string} message @param {number} status @param {Record<string, string>} extra */
 function json(message, status, extra = {}) {
   return Response.json({ message }, { status, headers: { "Cache-Control": "private, no-store", ...extra } });
 }
 
+const rasterFields = /** @type {const} */ (["epsg", "west", "south", "east", "north", "columns", "rows"]);
+
+/** @param {URLSearchParams} params @param {number} minimumCell */
 function frameFrom(params, minimumCell) {
-  const fields = ["epsg", "west", "south", "east", "north", "columns", "rows", "lat", "lon"];
-  if (fields.some(key => !params.has(key) || params.get(key).trim() === "")) return null;
-  const frame = Object.fromEntries(fields.map(key => [key, Number(params.get(key))]));
-  const { epsg, west, south, east, north, columns, rows, lat, lon } = frame;
-  if (!Object.values(frame).every(Number.isFinite) ||
+  const values = [...rasterFields, "lat", "lon"].map(key => Number(params.get(key)?.trim() || NaN));
+  const [epsg, west, south, east, north, columns, rows, lat, lon] = values;
+  if (!values.every(Number.isFinite) ||
       !Number.isInteger(epsg) || epsg < 32601 || epsg > 32660 ||
       !Number.isInteger(columns) || !Number.isInteger(rows) || columns < 2 || rows < 2 ||
       columns > 1400 || rows > 1400 || rows * columns > 1_300_000 ||
@@ -46,20 +56,19 @@ function frameFrom(params, minimumCell) {
   const cellY = (north - south) / rows;
   if (cellX < minimumCell - 1e-7 || cellY < minimumCell - 1e-7 || cellX > 1000 || Math.abs(cellX - cellY) > .001 ||
       east - west > 100_000 || north - south > 100_000) return null;
-  if (params.has("sourceIds")) {
-    const sourceIds = parseRasterSourceIds(params.get("sourceIds"));
-    if (!sourceIds) return null;
-    frame.sourceIds = sourceIds;
-  }
-  return frame;
+  const sourceIds = params.has("sourceIds") ? parseRasterSourceIds(params.get("sourceIds")) : undefined;
+  if (sourceIds === null) return null;
+  return { epsg, west, south, east, north, columns, rows, lat, lon, sourceIds };
 }
 
+/** @param {Request} request @param {Env} env @param {Context} ctx @returns {Promise<Response>} */
 async function serve(request, env, ctx) {
   const url = new URL(request.url);
   const path = url.pathname;
+  if (path.startsWith("/feedback/")) return feedback(request, env);
   if (path.startsWith("/api/v1/")) return handlePlatform(request, env, fetch, ctx);
-  if (Object.hasOwn(videoSizes, path) && (request.method === "GET" || request.method === "HEAD")) {
-    return tourVideo(request, env.ASSETS, videoSizes[path]);
+  if (Object.hasOwn(videos, path) && (request.method === "GET" || request.method === "HEAD")) {
+    return tourVideo(request, env.ASSETS, videos[path]);
   }
   if (path.startsWith("/api/")) {
     const origin = request.headers.get("Origin");
@@ -84,6 +93,7 @@ async function serve(request, env, ctx) {
   return env.ASSETS.fetch(request);
 }
 
+/** @param {Request} request @param {Env} env @param {URL} url @returns {Promise<Response>} */
 async function serveProvider(request, env, url) {
   const path = url.pathname;
   if (path === "/api/search" && request.method === "POST") return searchLocation(request, env);
@@ -120,7 +130,9 @@ async function serveProvider(request, env, url) {
 }
 
 export default {
+  /** @param {import("@cloudflare/workers-types").ScheduledController} _event @param {Env} env */
   async scheduled(_event, env) { await expireSessions(env); },
+  /** @param {Request} request @param {Env} env @param {Context} ctx @returns {Promise<Response>} */
   async fetch(request, env, ctx) {
     try {
       return await serve(request, env, ctx);

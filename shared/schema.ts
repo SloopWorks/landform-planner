@@ -191,12 +191,14 @@ export const sceneSchema = z
     layers: z.array(layer).max(64),
     defaultLayers: z.array(id).max(64),
     fieldEligible: z.boolean().optional(),
+    proposedGrade: z.boolean().optional(),
     terrainNote: text(240).optional(),
     flags: z.tuple([pointSchema, pointSchema]).optional(),
     image: jpeg.optional(),
     cover: cover.optional(),
   })
   .refine((s) => {
+    if (s.proposedGrade && s.fieldEligible) return false;
     const ids = new Set(s.layers.map((l) => l.id));
     // Match the native reader's millifeet tolerance for projection and export roundoff.
     const inside = ([x, y]: Point) =>

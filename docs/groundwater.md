@@ -1,6 +1,8 @@
 # Groundwater in Landform
 
-Open **Landscape → Groundwater** or [the public groundwater view](https://landform-planner-explorer.patjackson52.workers.dev/#groundwater). Start with a registered outline. Geographic coordinates locate reported points. Only points within that outline get terrain markers. Offsite records stay on the vicinity map. A missing record says nothing about whether a well exists.
+Open **Landscape → Groundwater** or [the public groundwater view](https://landform-planner-explorer.patjackson52.workers.dev/#groundwater). Guests can inspect the saved Transou records. For **Refresh**, **Explore around well** and the Wake County preview, [sign in with an invitation](workspace.md#sign-in-and-manage-your-account) or start the local preview with `npm run dev`.
+
+Start with a registered outline. Geographic coordinates locate reported points. Only points within that outline get terrain markers. Offsite records stay on the vicinity map. A missing record says nothing about whether a well exists.
 
 ## Reading the workspace
 
@@ -24,7 +26,7 @@ The regional map has a fixed scale because aquifer boundaries have far less prec
 ## Start with two examples
 
 - **Transou, Forsyth County.** The registered example includes seven nearby USGS wells. None of their published coordinates falls within the outline. FO-46 is about 1,528 ft from the study center. Its reported well depth is 133 ft. A single 1948 observation places water 23 ft below local ground. The observation is historical and its date is known only to the year. The [Forsyth County collection service](https://maps.co.forsyth.nc.us/arcgis/rest/services/PublicHealth/PH_Collections/MapServer) identifies itself as an internal test. Landform excludes it.
-- **Wake County.** Choose **Preview 3D wells in Wake County**, leave the square at 800 m, then choose **Load property terrain**. This opens a new study near [USGS station WK-332](https://waterdata.usgs.gov/monitoring-location/USGS-354315078300101). Results depend on agency coverage. The review found eight published points within the outline. Some position uncertainties exceed the width of the study. Treat the geometry as a way of finding records. Confirm locations before relying on them.
+- **Wake County (live terrain).** Choose **Preview 3D wells in Wake County**, leave the square at 800 m, then choose **Load property terrain**. This opens a new study near [USGS station WK-332](https://waterdata.usgs.gov/monitoring-location/USGS-354315078300101). Results depend on agency coverage. The review found eight published points within the outline. Some position uncertainties exceed the width of the study. Treat the geometry as a way of finding records. Confirm locations before relying on them.
 
 ## What changes on screen
 

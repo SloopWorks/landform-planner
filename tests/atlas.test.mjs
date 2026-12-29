@@ -73,6 +73,39 @@ test("satellite change and example search use registered, distinct, masked 64-ch
 });
 const send = (id, f, query = "lat=36.1682&lon=-80.3608") =>
   handleAtlasClimate(new Request("https://landform.test/api/atlas/climate/" + id + "?" + query), f);
+const climateRequest = (signal) =>
+  new Request("https://landform.test/api/atlas/climate/mtbs?lat=36&lon=-80", { signal });
+async function assertClimateFailure(response) {
+  assert.equal(response.status, 502);
+  assert.deepEqual(await response.json(), { error: "No verified provider response for this center. Try later." });
+}
+test("an already cancelled climate request never contacts the provider", async (t) => {
+  const provider = t.mock.fn(() => Response.json({ features: [] }));
+  const response = await handleAtlasClimate(climateRequest(AbortSignal.abort()), provider);
+  assert.equal(provider.mock.callCount(), 0);
+  await assertClimateFailure(response);
+});
+for (const timedOut of [false, true]) {
+  const cause = timedOut ? "the 18-second deadline" : "client cancellation";
+  test(`climate stops an in-flight provider request on ${cause}`, async (t) => {
+    const client = new AbortController();
+    const deadline = new AbortController();
+    const timeout = t.mock.method(AbortSignal, "timeout", () => deadline.signal);
+    const provider = t.mock.fn((_url, { signal }) =>
+      new Promise((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      }),
+    );
+    const pending = handleAtlasClimate(climateRequest(client.signal), provider);
+    assert.equal(provider.mock.callCount(), 1);
+    const { signal } = provider.mock.calls[0].arguments[1];
+    assert.equal(signal.aborted, false);
+    (timedOut ? deadline : client).abort();
+    assert.equal(signal.aborted, true);
+    await assertClimateFailure(await pending);
+    if (timedOut) assert.deepEqual(timeout.mock.calls[0].arguments, [18000]);
+  });
+}
 test("climate routes allowlist providers, enforce bounds and reject malformed, oversized or redirected responses", async () => {
   let calls = 0;
   const fail = () => {
@@ -128,7 +161,10 @@ test("climate normals, gauge coordinates, missing model days and empty burn maps
   ).json();
   assert.equal(water.metrics.length, 1);
   assert.match(water.metrics[0][0], /Stream, estuary/);
-  assert.equal((await (await send("mtbs", () => Response.json({ features: [] }))).json()).empty, true);
+  const burns = await send("mtbs", () => Response.json({ features: [] }));
+  assert.equal(burns.status, 200);
+  assert.doesNotMatch(burns.headers.get("cache-control") ?? "", /max-age/i);
+  assert.equal((await burns.json()).empty, true);
   assert.equal(
     (await send("mtbs", () => Response.json({ features: [], exceededTransferLimit: true }))).status,
     502,

@@ -1,3 +1,4 @@
+import { readText } from "../shared/providers/response.ts";
 import {
   climateIds,
   gridCell,
@@ -38,21 +39,9 @@ async function boundedText(signal: AbortSignal, fetcher: typeof fetch, url: stri
   });
   if (response.status !== 200) throw new UpstreamStatus(response);
   if (!response.body) return invalid();
-  const reader = response.body.getReader(),
-    decoder = new TextDecoder();
-  let n = 0,
-    s = "";
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if ((n += value.byteLength) > 1400000) {
-      void reader.cancel();
-      return invalid();
-    }
-    s += decoder.decode(value, { stream: true });
-  }
+  const text = await readText(response.body, 1_400_000);
   signal.throwIfAborted();
-  return s + decoder.decode();
+  return text;
 }
 
 // Packed daily tenths of a millimetre. The 2025 DAS describes the scale,

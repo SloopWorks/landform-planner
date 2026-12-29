@@ -12,7 +12,7 @@ import { fields } from "./atlas-crops-fields.ts";
 import { ProviderError } from "../shared/evidence/transport.ts";
 import { atlasSources } from "../shared/sources/atlas.ts";
 import { landCover, landCoverPlan, type AnnualOptions } from "./atlas-annual.ts";
-import type { AtlasFeature, AtlasFrame, AtlasGrid, AtlasLayer } from "./atlas-contract.ts";
+import type { AtlasFeature, AtlasFrame, AtlasGrid, AtlasLayer } from "../shared/providers/atlas-contract.ts";
 import type { Frame, XY } from "./types.ts";
 import { contains, bounds } from "./model.ts";
 import study from "./atlas-crops-study.json" with { type: "json" };

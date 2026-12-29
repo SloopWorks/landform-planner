@@ -1,6 +1,6 @@
 import { frameFor } from "./atlas.ts";
 import type { Surface } from "./ar-surfaces.ts";
-import type { ARLayer } from "./ar-contract.ts";
+import type { ARLayer } from "../shared/ar-contract.ts";
 import type { ViewState } from "./view.ts";
 import { metresPerFoot, propertyFrame } from "./property-frame.ts";
 import { groundValue, contains } from "./model.ts";

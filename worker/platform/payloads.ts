@@ -116,7 +116,7 @@ async function decode(id: string, current: number, kind: Kind, chunks: Part[]) {
   }
   const schema = kind === "scene" ? sceneSchema : snapshotSchema;
   const result = schema.safeParse(parseJson(json));
-  if (result.success) return result.data;
+  return result.success ? result.data : undefined;
 }
 
 export async function readPayload(

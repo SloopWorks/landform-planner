@@ -20,8 +20,10 @@ final class LandformScene {
         require(scene.opt("width") instanceof Number && scene.opt("height") instanceof Number);
         require(scene.opt("cols") instanceof Number && scene.opt("rows") instanceof Number);
         require(!scene.has("fieldEligible") || scene.opt("fieldEligible") instanceof Boolean);
+        require(!scene.has("proposedGrade") || scene.opt("proposedGrade") instanceof Boolean);
         require(!scene.has("terrainNote") || scene.opt("terrainNote") instanceof String);
         boolean fieldEligible = Boolean.TRUE.equals(scene.opt("fieldEligible"));
+        require(!fieldEligible || !Boolean.TRUE.equals(scene.opt("proposedGrade")));
         scene.put("fieldEligible", fieldEligible);
         width = scene.getDouble("width");
         height = scene.getDouble("height");

@@ -1,7 +1,7 @@
 import { climateIds } from "../shared/evidence/climate.ts";
 import { loadClimate } from "./atlas-climate.ts";
 import { bindProviders } from "./atlas-providers.ts";
-import type { AtlasFeature, AtlasFrame, AtlasGrid, AtlasLayer, AtlasProvider } from "./atlas-contract.ts";
+import type { AtlasFeature, AtlasFrame, AtlasGrid, AtlasLayer, AtlasProvider } from "../shared/providers/atlas-contract.ts";
 import type { Frame, Ring, XY } from "./types.ts";
 import type { ViewState } from "./view.ts";
 import { bounds, contains, inRing } from "./model.ts";

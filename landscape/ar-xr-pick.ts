@@ -1,6 +1,6 @@
 import { sharedMarkId } from "./ar-layers.ts";
 import { liveTable } from "./live-table.ts";
-import type { ARLayer, ARPath, ARPin } from "./ar-contract.ts";
+import type { ARLayer, ARPath, ARPin } from "../shared/ar-contract.ts";
 import { clamp, lineMeasurements } from "./ar-math.ts";
 import { finite } from "./ar-xr-fit.ts";
 

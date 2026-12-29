@@ -136,18 +136,19 @@ test(
     await a.panel.locator("[data-wp=tabletop]").waitFor();
     assert.equal(await a.panel.locator("[name=preview]").isChecked(), false);
     assert.match(await a.panel.locator("[data-room-people]").innerText(), /fern/i);
-    await p.route("**/room", (route) => route.abort());
+    const roomUrl = (url) => url.pathname.endsWith("/room");
+    await p.route(roomUrl, (route) => route.abort());
     await hide(true);
     await hide(false);
     await a.panel.getByText(/Connection interrupted/).waitFor();
     assert.doesNotMatch(await a.panel.locator("[data-room-people]").innerText(), /fern|Locate/i);
     assert.equal(await p.locator(".wp-faces > *").count(), 0);
     await hide(true);
-    await p.unroute("**/room");
+    await p.unroute(roomUrl);
     await p.context().addCookies(await b.page.context().cookies());
     await p.route("**/me", (route) => route.abort());
     const denied = p.waitForResponse(
-      (response) => response.url().endsWith("/room") && response.status() === 401,
+      (response) => roomUrl(new URL(response.url())) && response.status() === 401,
     );
     const n = visits.length;
     await hide(false);

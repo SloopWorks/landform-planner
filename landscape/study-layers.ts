@@ -1,4 +1,4 @@
-import type { ARLayer } from "./ar-contract.ts";
+import type { ARLayer } from "../shared/ar-contract.ts";
 import type { StudyCrop } from "./study-table.ts";
 
 // arLayers already clips paths against survey gaps and the study boundary.

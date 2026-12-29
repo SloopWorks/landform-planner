@@ -48,6 +48,7 @@ final class LandformRoom {
     private long tokenExpiry, pairExpiry, pairInterval, nextPoll, nextHeartbeat, nextCursor, revision;
     private JSONArray projects = new JSONArray(), people = new JSONArray(), pins, cursor;
     private JSONArray layers = new JSONArray();
+    private String roomVersion = "";
     private int failures;
     private LandformLive live;
     private long nextConnect;
@@ -155,11 +156,11 @@ final class LandformRoom {
                 // download. Confirm current authority again before exposing the result.
                 if (code == 200 || code == 404) {
                     try {
-                        var fresh = room(projectId, false);
+                        var fresh = room(projectId, false, "");
                         if (fresh.getLong("revision") != revision) {
                             disconnect();
                             nextPoll = 0;
-                        } else updateRoom(projectId, fresh);
+                        } else updateRoom(projectId, fresh, "");
                     } catch (IOException | JSONException unavailable) {
                         handleError(unavailable, false);
                     }
@@ -194,6 +195,7 @@ final class LandformRoom {
         } else if (code == 4409 || code == 4410) {
             // Do not keep showing editing tools under a stale role or revision.
             role = "viewer";
+            roomVersion = "";
             status = "Access or map changed · checking…";
         } else status = "Periodic updates · retrying live session";
         publish();
@@ -248,6 +250,7 @@ final class LandformRoom {
         photos = new LandformPhotos();
         projectSession = 0;
         revision = 0;
+        roomVersion = "";
         role = "demo";
         scene = demo;
         pins = localPins;
@@ -314,8 +317,9 @@ final class LandformRoom {
         status = projects.length() > 0 ? "Choose a project" : "Save a study on the web to open it here";
     }
 
-    private JSONObject room(String id, boolean sendPoint) throws IOException, JSONException {
+    private JSONObject room(String id, boolean sendPoint, String since) throws IOException, JSONException {
         String path = "/projects/" + safeId(id) + "/room";
+        if (!since.isEmpty()) path += "?since=" + since;
         if (!sendPoint) return api.send("GET", path, token, null);
         JSONObject beat = new JSONObject();
         if (cursor != null) beat.put("point", cursor);
@@ -329,7 +333,15 @@ final class LandformRoom {
         return false;
     }
 
-    private void updateRoom(String project, JSONObject room) throws JSONException {
+    private void updateRoom(String id, JSONObject room, String since) throws JSONException {
+        String nextVersion = room.optString("roomVersion");
+        if (room.has("roomVersion") && (!nextVersion.startsWith(id + ":")
+                || !nextVersion.substring(id.length() + 1).matches("[0-9]{1,19}")))
+            throw new JSONException("Unknown room version");
+        boolean unchanged = Boolean.TRUE.equals(room.opt("unchanged"));
+        if (unchanged && (since.isEmpty() || !since.equals(nextVersion)
+                || room.has("annotations") || room.has("layers")))
+            throw new JSONException("Incomplete room");
         String access = room.getString("role");
         if (!access.equals("viewer") && !access.equals("owner") && !access.equals("editor"))
             throw new JSONException("Unknown role");
@@ -338,20 +350,27 @@ final class LandformRoom {
             JSONObject peer = all.getJSONObject(i);
             if (!account.equals(peer.getString("id"))) others.put(peer);
         }
-        JSONArray catalog = room.has("layers") ? room.getJSONArray("layers") : new JSONArray();
-        JSONArray marks = room.getJSONArray("annotations");
-        var next = new LandformPhotos();
-        for (int i = 0; i < marks.length(); i++) {
+        JSONArray catalog = unchanged ? layers : !nextVersion.isEmpty() || room.has("layers")
+            ? room.getJSONArray("layers") : new JSONArray();
+        JSONArray marks = unchanged ? pins : room.getJSONArray("annotations");
+        var next = unchanged ? photos : new LandformPhotos();
+        for (int i = 0; !unchanged && i < marks.length(); i++) {
             JSONObject mark = marks.getJSONObject(i);
             if (!hasLayer(catalog, mark.optString("layerId")))
                 throw new JSONException("Unknown project layer");
-            next.extract(project, mark);
-            mark.put("canDelete", access.equals("owner")
-                || (access.equals("editor") && account.equals(mark.optString("authorId"))));
+            next.extract(id, mark);
+        }
+        if (!unchanged || !role.equals(access)) {
+            for (int i = 0; i < marks.length(); i++) {
+                JSONObject mark = marks.getJSONObject(i);
+                mark.put("canDelete", access.equals("owner")
+                    || (access.equals("editor") && account.equals(mark.optString("authorId"))));
+            }
         }
         if (selected != null && (!role.equals(access) ||
                 !selected.equals(next.resolve(selected.mark(), selected.version(), photoIndex)))) clearPhoto();
         photos = next;
+        roomVersion = nextVersion;
         layers = catalog;
         pins = marks;
         people = others;
@@ -376,13 +395,13 @@ final class LandformRoom {
         LandformScene loaded = new LandformScene(data, null);
         // Confirm the ACL and revision after the slow raster transfer. Never mix
         // someone else's new terrain with the old annotation coordinate system.
-        JSONObject after = room(safe, false);
+        JSONObject after = room(safe, false, "");
         if (after.getLong("revision") != before.getLong("revision")) {
             status = "Project changed while loading · open it again";
             return;
         }
         disconnect();
-        updateRoom(safe, after);
+        updateRoom(safe, after, "");
         cursor = null;
         nextHeartbeat = nextCursor = 0;
         nextPoll = time.getAsLong();
@@ -405,7 +424,7 @@ final class LandformRoom {
     private void refreshRoom() throws IOException, JSONException {
         long now = time.getAsLong();
         boolean send = !realtime() && now >= nextHeartbeat;
-        JSONObject room = room(projectId, send);
+        JSONObject room = room(projectId, send, roomVersion);
         if (send) {
             nextHeartbeat = now + HEARTBEAT_MS;
             nextCursor = now + 2000L;
@@ -414,7 +433,7 @@ final class LandformRoom {
             disconnect();
             loadProject(projectId, room);
         } else {
-            updateRoom(projectId, room);
+            updateRoom(projectId, room, roomVersion);
         }
     }
 
@@ -484,7 +503,10 @@ final class LandformRoom {
             pins.put(mark.put("author", scene == demo ? "Demo" : user));
         }
         if (scene == demo) sink.saveDemo(pins.toString());
-        else nextPoll = 0;
+        else {
+            roomVersion = "";
+            nextPoll = 0;
+        }
         status = scene == demo ? "Saved on this headset" : "Saved to project";
     }
 
@@ -496,6 +518,7 @@ final class LandformRoom {
     }
 
     private void handleError(Exception issue, boolean saving) {
+        roomVersion = "";
         disconnect();
         int http = issue instanceof LandformApi.HttpError ? ((LandformApi.HttpError) issue).status : 0;
         if (http == 401 && !token.isEmpty()) {
@@ -610,7 +633,7 @@ final class LandformRoom {
                     clearPhoto();
                     status = "Loading terrain…";
                     publish();
-                    loadProject(id, room(id, false));
+                    loadProject(id, room(id, false, ""));
                     break;
                 case "photo":
                     photo(cmd, expectedSceneVersion);

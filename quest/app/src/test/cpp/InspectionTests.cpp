@@ -239,6 +239,7 @@ static void snappedLocation() {
 static void roomChanges() {
     World w(false, false);
     start(w, scene());
+    assert(strokes(w, rgb(argb("")), 4) == 0); // Saved paths never enter the frame stream.
     auto path = w.placement.world({10, 37, 3});
     w.step(aim(path, RightTouch, false), .014f);
     assert(strokes(w, gold, 5) == 1);
@@ -258,6 +259,7 @@ static void roomChanges() {
     auto next = room();
     next["pins"].erase(0);
     w.snapshot(next);
+    assert(w.takeAnnotationPaths().value().empty());
     w.step(home(), .014f);
     assert(w.hud["headline"] == "Pin · Bench");
     button(w, 27);
@@ -272,6 +274,75 @@ static void roomChanges() {
     w.snapshot(next);
     w.step(aim(path, RightTouch, true), .014f);
     assert(!w.showVectors() && w.hud.contains("hint") && w.outbox.empty());
+}
+
+static void savedPaths() {
+    World w(true, true);
+    auto data = scene();
+    data["layers"].clear();
+    start(w, data);
+    auto paths = w.takeAnnotationPaths().value();
+    assert(paths.size() == 1 && paths[0].width == 4);
+    assert((paths[0].start - V{6, 37, 3}).length() < .001f);
+    assert((paths[0].end - V{13, 37, 3}).length() < .001f);
+    assert(strokes(w, paths[0].color, 3) == 2); // Start flag and Bench remain dynamic.
+    w.placement.yaw = .3f;
+    w.placement.scale *= 1.2f;
+    w.placement.exaggeration = 2.f;
+    auto next = room();
+    next["people"] = {{{"name", "Peer"}, {"point", {1, 1, 37}}}};
+    w.snapshot(next);
+    w.step(home(), .014f);
+    assert(!w.takeAnnotationPaths() && w.showMarks());
+    assert((w.dynamic.front().start - w.placement.world(paths[0].start)).length() < .0001f);
+    // The stereo views must put cached endpoints at the same locations as
+    // their dynamic flags, even after rotating and scaling the tabletop.
+    for (float eye : {-.032f, .032f}) {
+        auto view = Matrix::view({eye, 1.6f, 0}, {1, 0, 0}, up, {0, 0, 1});
+        auto pose = (view * w.placement.transform()).m;
+        V p = paths[0].start;
+        V point{pose[0] * p.x + pose[4] * p.y + pose[8] * p.z + pose[12],
+                pose[1] * p.x + pose[5] * p.y + pose[9] * p.z + pose[13],
+                pose[2] * p.x + pose[6] * p.y + pose[10] * p.z + pose[14]};
+        assert((point + V{eye, 1.6f, 0} - w.placement.world(p)).length() < .0001f);
+    }
+    next["pins"][0]["points"] = {{5, 3, 37}, {15, 3, 37}};
+    w.snapshot(next);
+    assert(w.takeAnnotationPaths().value().front().start.x == 5);
+    next["sceneVersion"] = 2;
+    w.snapshot(next);
+    assert(!w.showMarks() && w.takeAnnotationPaths().value().empty());
+    data["sceneVersion"] = 2;
+    data["elevations"] = {42, 42, 42, 42};
+    w.load(data);
+    w.snapshot(next);
+    assert(w.takeAnnotationPaths().value().front().start.y == 42);
+}
+
+static void denseSavedPaths() {
+    World w(true, true);
+    auto data = scene(), next = room();
+    data["layers"].clear();
+    data["width"] = data["height"] = 512;
+    data["cols"] = data["rows"] = 193;
+    data["elevations"] = vector<float>(193 * 193, 37);
+    next["pins"].clear();
+    for (int i = 0; i < 100; ++i) {
+        auto points = Json::array();
+        for (int j = 0; j < 256; ++j)
+            points.push_back({.5f + j * 2, .25f + i * 5, 37});
+        next["pins"].push_back({{"id", to_string(i)}, {"points", std::move(points)}});
+    }
+    w.load(data);
+    w.snapshot(next);
+    const auto count = w.takeAnnotationPaths().value().size();
+    assert(count > 25500 && count <= 25500 + MarkGeometry::detailBudget);
+    w.snapshot(next);
+    for (int i = 0; i < 20; ++i) {
+        w.step(home(), .014f);
+        w.placement.yaw += .01f;
+        assert(!w.takeAnnotationPaths() && w.dynamic.size() == 300);
+    }
 }
 
 static Json layeredRoom() {
@@ -510,7 +581,9 @@ static void revisionChoices() {
     button(w, 12);
     button(w, 26);
     button(w, 20); // Hide General.
+    assert(!w.showMarks() && w.takeAnnotationPaths().value().empty());
     button(w, 23); // Target East park.
+    assert(!w.takeAnnotationPaths()); // No visibility change.
     button(w, 21);
     w.step(aim(w.placement.anchor, LeftTouch, true), .014f);
     const auto choices = w.layerChoices();
@@ -525,6 +598,7 @@ static void revisionChoices() {
     World replacement(true, true);
     replacement.load(data);
     replacement.snapshot(next, choices);
+    assert(replacement.takeAnnotationPaths().value().empty());
     replacement.step(home(), .014f);
     replacement.step(aim(replacement.placement.world({10, 37, 3}), LeftTouch, false), .014f);
     assert(replacement.hud["hint"] != "Path · Fence");
@@ -679,7 +753,8 @@ static void shapeCoverage() {
 static void gradeAndLegend() {
     World w(true, true);
     auto data = scene();
-    data["terrainNote"] = "Proposed grade · base Synthetic test grid";
+    data["proposedGrade"] = true;
+    data["terrainNote"] = "Renamed test source";
     data["fieldEligible"] = false;
     data["elevations"] = {41, 41, 41, 41};
     data["layers"].clear();
@@ -715,12 +790,37 @@ static void gradeAndLegend() {
     assert(w.hud["legend"].size() == 2);
 }
 
+static void proposalCompatibility() {
+    for (bool legacy : {true, false}) {
+        World w(true, true);
+        auto data = scene();
+        data["terrainNote"] = "Proposed grade · base Synthetic test grid";
+        data["fieldEligible"] = true;
+        data["flags"] = {{"a", {0, 0, 37}}, {"b", {10, 0, 37}}};
+        if (!legacy)
+            data["proposedGrade"] = false;
+        start(w, data);
+        w.step(aim(w.placement.world({16, 37, 14}), RightTouch, true), .014f);
+        auto story = w.hud["story"].get<string>();
+        assert(story.starts_with(legacy ? "Proposed elevation 37 ft" : "Ground elevation 37 ft"));
+        button(w, 10);
+        assert(w.hud["cells"][3]["enabled"] == !legacy);
+    }
+}
+
 static void missingAndDense() {
     World w(true, true);
     auto data = scene();
     data["cols"] = 6;
     data["elevations"] = {37, 37, nullptr, 37, 37, 37, 37, 37, nullptr, 37, 37, 37};
     start(w, data);
+    auto next = room();
+    next["pins"][0]["points"] = {{1, 3, 37}, {19, 3, 37}};
+    w.snapshot(next);
+    auto lines = w.takeAnnotationPaths().value();
+    assert(!lines.empty());
+    for (const auto& line : lines)
+        assert(line.end.x <= 4 || line.start.x >= 12);
     auto gap = w.placement.world({8, 37, 8});
     w.step(aim(gap, LeftTouch, true), .014f);
     assert(w.hud.contains("hint") && strokes(w, gold, 5) == 0);
@@ -751,6 +851,8 @@ int main() {
     overlappingMarks();
     snappedLocation();
     roomChanges();
+    savedPaths();
+    denseSavedPaths();
     layerInspection();
     layeredEditing();
     richDetails();
@@ -762,5 +864,6 @@ int main() {
     shapePreview(Sketch::Circle);
     shapePreview(Sketch::Rectangle);
     gradeAndLegend();
+    proposalCompatibility();
     missingAndDense();
 }

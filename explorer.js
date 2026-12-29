@@ -103,23 +103,7 @@ window.LandformExplorer = (() => {
     return Math.abs(area) / 2;
   }
 
-  function simplePolygon(points) {
-    const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-    const onSegment = (a, b, c) => Math.abs(cross(a, b, c)) < 1e-12 &&
-      c.every((value, axis) => value >= Math.min(a[axis], b[axis]) && value <= Math.max(a[axis], b[axis]));
-    for (let first = 0; first < points.length; first++) {
-      const a = points[first];
-      const b = points[(first + 1) % points.length];
-      for (let second = first + 2; second < points.length; second++) {
-        if (!first && second === points.length - 1) continue;
-        const c = points[second];
-        const d = points[(second + 1) % points.length];
-        if ((cross(a, b, c) * cross(a, b, d) < 0 && cross(c, d, a) * cross(c, d, b) < 0) ||
-            onSegment(a, b, c) || onSegment(a, b, d) || onSegment(c, d, a) || onSegment(c, d, b)) return false;
-      }
-    }
-    return true;
-  }
+  const simplePolygon = points => window.LandformTerrain.simplePolygon(points, 1e-12);
 
   function readGeoJSON(text) {
     let feature;

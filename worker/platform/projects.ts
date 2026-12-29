@@ -8,7 +8,7 @@ import {
   projectDraftSchema,
   pointSchema,
 } from "../../shared/schema.ts";
-import type { ProjectSummary, Room, Participant, Annotation, ProjectLayer } from "../../shared/project.ts";
+import type { ProjectSummary, RoomResponse, Participant, Annotation, ProjectLayer } from "../../shared/project.ts";
 import type { Bindings, Session } from "./http.ts";
 import { read, parse, reply, check, handlePattern, idPattern, digest } from "./http.ts";
 import { draftInserts, editLayer, editMark, inFrame } from "./project-edits.ts";
@@ -72,6 +72,8 @@ async function save(req: Request, db: DB, user: Session, previous?: Row) {
     const survey = snapshot.kind === "transou" || (g && fineSurvey(g));
     const proposed = !!snapshot.gradeStrokes?.length;
     check(!proposed || survey, 400, "Grade proposals need fine survey data.");
+    check(scene.proposedGrade === undefined || scene.proposedGrade === proposed);
+    scene.proposedGrade = proposed;
     check(
       !scene.fieldEligible || (survey && !proposed),
       400,
@@ -229,20 +231,25 @@ async function room(req: Request, db: DB, user: Session, row: Row) {
         .bind(id, user.id, user.digest, point ? JSON.stringify(point) : null, now + 35000, id, user.id),
     );
   }
+  // Compare inside the authorized batch, never against the earlier route
+  // lookup. LIMIT 0 skips both collections even for a presence heartbeat.
+  const since = new URL(req.url).searchParams.get("since");
+  const version = "p.id || ':' || p.room_version";
+  const limit = `LIMIT CASE WHEN (SELECT ${version} FROM projects p WHERE p.id=?)=? THEN 0 ELSE -1 END`;
   statements.push(
-    db.prepare(`SELECT role,revision ${accessible} AND p.id=?`).bind(user.id, id),
+    db.prepare(`SELECT role,revision,${version} roomVersion ${accessible} AND p.id=?`).bind(user.id, id),
     db
       .prepare(
         `SELECT t.id,t.name,t.version,p.name author,t.author authorId FROM project_layers t
-      JOIN profiles p ON p.id=t.author WHERE t.project=? AND ${allowed} ORDER BY created,t.id`,
+      JOIN profiles p ON p.id=t.author WHERE t.project=? AND ${allowed} ORDER BY created,t.id ${limit}`,
       )
-      .bind(id, id, user.id),
+      .bind(id, id, user.id, id, since),
     db
       .prepare(
         `SELECT t.id,label,t.color,points,t.layer_id layerId,t.note,t.media,t.version,p.name author,t.author authorId FROM annotations t
-      JOIN profiles p ON p.id=t.author WHERE t.project=? AND ${allowed} ORDER BY created,t.id`,
+      JOIN profiles p ON p.id=t.author WHERE t.project=? AND ${allowed} ORDER BY created,t.id ${limit}`,
       )
-      .bind(id, id, user.id),
+      .bind(id, id, user.id, id, since),
     db
       .prepare(
         `SELECT p.id,p.name,p.color,t.point FROM presence t JOIN profiles p ON t.person=p.id
@@ -253,7 +260,7 @@ async function room(req: Request, db: DB, user: Session, row: Row) {
   const [access, layers, marks, participants] = (await db.batch<Record<string, unknown>>(statements)).slice(
     -4,
   );
-  const current = access.results[0] as Pick<Room, "revision" | "role"> | undefined;
+  const current = access.results[0] as Required<Pick<RoomResponse, "revision" | "role" | "roomVersion">> | undefined;
   check(current, 404, missing);
   const people = new Map<string, Participant>();
   for (const p of participants.results) {
@@ -266,9 +273,10 @@ async function room(req: Request, db: DB, user: Session, row: Row) {
         point: point ? JSON.parse(point) : undefined,
       });
   }
+  const state = { ...current, participants: [...people.values()] };
+  if (current.roomVersion === since) return reply({ ...state, unchanged: true } satisfies RoomResponse);
   return reply({
-    ...current,
-    participants: [...people.values()],
+    ...state,
     layers: layers.results as unknown as ProjectLayer[],
     annotations: marks.results.map(
       (m) =>
@@ -280,7 +288,7 @@ async function room(req: Request, db: DB, user: Session, row: Row) {
           points: JSON.parse(String(m.points)),
         }) as Annotation,
     ),
-  } satisfies Room);
+  } satisfies RoomResponse);
 }
 
 export async function projects(req: Request, db: DB, user: Session, parts: string[]) {

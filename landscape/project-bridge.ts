@@ -1,6 +1,6 @@
 import { evidenceAtSave } from "./evidence.ts";
 import { fieldAngle, fieldPosition } from "./field-observation.ts";
-import { fineSurvey } from "../shared/survey.ts";
+import { decodeGrid, encodeGrid } from "./project-grid.ts";
 import { editGrade, gradeInfo, gradeStrokes, replayGrade, surveyDataset } from "./grade.ts";
 import { mountWorkspace } from "./workspace.ts";
 import { outlinePoints } from "./workspace-paint.ts";
@@ -11,7 +11,7 @@ import type { Dataset, Site, Transform } from "./model.ts";
 import type { ViewState } from "./view.ts";
 import type { Point, Room } from "../shared/project.ts";
 import type { ARExtras } from "./ar-layers.ts";
-import { base64, restoreProjection } from "./offline-codec.ts";
+import { restoreProjection } from "./offline-codec.ts";
 import { snapshotSchema, type Snapshot } from "../shared/schema.ts";
 import { loadStudy } from "./study.ts";
 import { studyGeology } from "./geology-study.ts";
@@ -47,53 +47,9 @@ interface Host extends Omit<
   bundled?: Dataset;
   capture(): Inputs & { view: ViewState; extras: ARExtras };
   apply(site: ProjectSite, data: Snapshot): void;
-  display(features: ReturnType<typeof routes>, active: boolean): void;
+  display(features: ReturnType<typeof routes>, active: boolean, captionKey?: string): void;
 }
 
-function encodeGrid(dataset: Dataset, aerial?: string) {
-  const d = dataset as Dataset & { elevations: Float32Array };
-  if (!(d.elevations instanceof Float32Array)) throw Error("This elevation format cannot be saved.");
-  return {
-    ...dataset,
-    aerial,
-    samples: base64(new Uint8Array(d.elevations.buffer, d.elevations.byteOffset, d.elevations.byteLength)),
-  };
-}
-function decodeGrid(grid: NonNullable<Snapshot["grid"]>, name: string) {
-  const { samples, width, height, ...meta } = grid;
-  const bytes = atob(samples);
-  if (bytes.length !== meta.columns * meta.rows * 4) throw Error("The saved elevation grid is incomplete.");
-  const raw = new Uint8Array(bytes.length);
-  for (let i = 0; i < bytes.length; i++) raw[i] = bytes.charCodeAt(i);
-  const elevations = new Float32Array(raw.buffer);
-  let low = Infinity,
-    high = -Infinity;
-  for (const z of elevations) {
-    if (z === -32768) continue;
-    if (!Number.isFinite(z) || z < -50000 || z > 50000) throw Error("Unsupported elevation sample.");
-    low = Math.min(low, z);
-    high = Math.max(high, z);
-  }
-  if (high < low) throw Error("No usable elevation samples.");
-  return {
-    ...meta,
-    name,
-    width,
-    height,
-    coverage: [
-      [0, 0],
-      [width, 0],
-      [width, height],
-      [0, height],
-    ],
-    planningAllowed: fineSurvey(meta),
-    minimumInterval: Math.max(meta.minimumInterval, (high - low) / 300),
-    elevations,
-    noData: -32768,
-    elevationOffset: 0,
-    elevationScale: 1,
-  };
-}
 function routes(room: Room | null) {
   const feature = (id: string, label: string, color: string, points: Point[]) => ({
     id: "team-" + id,
@@ -120,14 +76,46 @@ function routes(room: Room | null) {
       ]
     : [];
 }
+function overlaps(a: DOMRect, b: DOMRect, padding: number) {
+  return (
+    a.x < b.x + b.width + padding &&
+    b.x < a.x + a.width + padding &&
+    a.y < b.y + b.height + padding &&
+    b.y < a.y + a.height + padding
+  );
+}
+
+// The sample address normally sits to the right of its dot. Mirror that
+// offset if a flag covers it, or move below the dot near the left edge.
+function placeAddress(map: SVGSVGElement, label: SVGTextElement, symbols: DOMRect[], padding: number) {
+  const box = label.getBBox();
+  const dot = map.querySelector<SVGCircleElement>(".map-address-point");
+  if (!dot || !box.width || !symbols.some((s) => overlaps(box, s, padding))) return box;
+  const left = 2 * dot.cx.baseVal.value - box.x - box.width;
+  const mirrored = new DOMRect(left, box.y, box.width, box.height);
+  if (left >= map.viewBox.baseVal.x + padding && !symbols.some((s) => overlaps(mirrored, s, padding))) {
+    label.setAttribute("dx", String(left - box.x));
+    box.x = left;
+  } else {
+    const below = dot.cy.baseVal.value + dot.r.baseVal.value + padding;
+    label.setAttribute("dy", String(below - box.y));
+    box.y = below;
+  }
+  return box;
+}
+
 export function plotRoom(map: SVGSVGElement, team: ReturnType<typeof routes>, scale: number) {
   map.querySelector("[data-project-room]")?.remove();
+  const addressLabel = map.querySelector<SVGTextElement>(".map-address-label");
+  addressLabel?.removeAttribute("dx");
+  addressLabel?.removeAttribute("dy");
   if (!team.length) return;
   const ns = "http://www.w3.org/2000/svg";
   const group = document.createElementNS(ns, "g");
   group.setAttribute("data-project-room", "");
   group.setAttribute("pointer-events", "none");
-  const occupied: Array<{ left: number; right: number; y: number }> = [];
+  const labels: SVGTextElement[] = [];
+  const symbols: DOMRect[] = [];
   for (const { id, points, marker, label, color, transient } of team) {
     const [x, y] = points[0];
     const item = document.createElementNS(ns, "g");
@@ -149,6 +137,11 @@ export function plotRoom(map: SVGSVGElement, team: ReturnType<typeof routes>, sc
     }
     const mark = document.createElementNS(ns, marker ? "circle" : "polyline");
     if (marker) {
+      symbols.push(
+        transient
+          ? new DOMRect(x - 7 * scale, y - 7 * scale, 14 * scale, 14 * scale)
+          : new DOMRect(x - 5 * scale, y - 28 * scale, 24 * scale, 33 * scale),
+      );
       mark.setAttribute("cx", String(x));
       mark.setAttribute("cy", String(y));
       mark.setAttribute("r", String((transient ? 7 : 5) * scale));
@@ -165,30 +158,38 @@ export function plotRoom(map: SVGSVGElement, team: ReturnType<typeof routes>, sc
     mark.setAttribute("stroke-width", String((marker ? 2 : 4) * scale));
     const name = document.createElementNS(ns, "text");
     name.textContent = label.slice(0, 40);
-    const left = x + (marker && !transient ? 23 : 9) * scale,
-      right = left + name.textContent.length * 8 * scale;
-    let baseline = y - 6 * scale;
-    while (
-      occupied.some((box) => box.left < right && box.right > left && Math.abs(box.y - baseline) < 15 * scale)
-    ) {
-      baseline += 17 * scale;
-    }
-    occupied.push({ left, right, y: baseline });
-    name.setAttribute("x", String(left));
-    name.setAttribute("y", String(baseline));
+    name.setAttribute("x", String(x + (marker && !transient ? 23 : 9) * scale));
+    name.setAttribute("y", String(y - 6 * scale));
     name.setAttribute("fill", "#15382d");
     name.setAttribute("stroke", "white");
     name.setAttribute("stroke-width", String(3 * scale));
     name.setAttribute("paint-order", "stroke");
     name.style.font = "600 " + 13 * scale + "px system-ui";
     item.append(mark, name);
+    labels.push(name);
   }
   map.append(group);
+  // Measure once in SVG coordinates. Account for the white halos without
+  // shifting the flags or changing the geometry used for selection.
+  const padding = 3 * scale;
+  const address = addressLabel && placeAddress(map, addressLabel, symbols, padding);
+  const occupied = address?.width ? [address] : [];
+  labels
+    .map((label) => label.getBBox())
+    .forEach((box, index) => {
+      const start = box.y;
+      for (const other of occupied.sort((a, b) => a.y - b.y)) {
+        if (overlaps(box, other, padding)) box.y = other.y + other.height + padding;
+      }
+      if (box.y > start) labels[index].setAttribute("dy", String(box.y - start));
+      occupied.push(box);
+    });
 }
 
 export function connectWorkspace(host: Host) {
   const checkPoint = (point: [number, number]) => {
     if (tracePointOnStudy(point, host.site().boundary)) return host.checkPoint(point);
+    return undefined;
   };
   return mountWorkspace({
     ...host,
@@ -217,7 +218,15 @@ export function connectWorkspace(host: Host) {
     },
     outlinePoints: (path) => outlinePoints(path, host.site(), (p) => host.checkPoint(p)),
     name: () => host.site().name,
-    showRoom: (room, local) => host.display(routes(room), !!room && !local),
+    showRoom(room, local) {
+      // A rename changes the selected caption without changing any geometry.
+      // Keep the comparison key separate from all spatial and export data.
+      const active = !!room && !local;
+      const captionKey = active
+        ? room.roomVersion ?? JSON.stringify([room.layers, room.annotations.map((a) => a.author)])
+        : undefined;
+      host.display(routes(room), active, captionKey);
+    },
     finerImage: () => canRefine(surveyDataset(host.site().dataset)),
     async capture(finer = false) {
       const { view: active, extras, ...inputs } = host.capture();

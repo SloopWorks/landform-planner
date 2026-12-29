@@ -15,7 +15,7 @@ import type { Inference } from "./inference.ts";
 import type { XY } from "./types.ts";
 import { maskedPixels } from "./vision-inspect.ts";
 import { example } from "./study-review.ts";
-import type { AtlasLayer } from "./atlas-contract.ts";
+import type { AtlasLayer } from "../shared/providers/atlas-contract.ts";
 import { reviewFacts } from "./vision-atlas.ts";
 
 export interface OnlineResult {

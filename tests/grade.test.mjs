@@ -227,6 +227,11 @@ test("grade changes contours, field samples, study runoff, slope and a portable 
     base.elevations.map((z) => z === null),
   );
   assert.equal(portable.fieldEligible, false);
+  assert.equal(portable.proposedGrade, true);
+  assert.equal(base.proposedGrade, false);
+  assert.ok(sceneSchema.safeParse({ ...portable, terrainNote: "Renamed" }).success);
+  assert.ok(!sceneSchema.safeParse({ ...portable, fieldEligible: true }).success);
+  assert.ok(!sceneSchema.safeParse({ ...portable, proposedGrade: "true" }).success);
   assert.equal(portable.flags, undefined);
   assert.match(portable.terrainNote, /Proposed grade/);
 });

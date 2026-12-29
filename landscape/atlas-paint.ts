@@ -1,4 +1,4 @@
-import type { AtlasFeature, AtlasFrame, AtlasGrid } from "./atlas-contract.ts";
+import type { AtlasFeature, AtlasFrame, AtlasGrid } from "../shared/providers/atlas-contract.ts";
 import { classify, frameFor, frames, proposed, type AtlasState } from "./atlas.ts";
 import type { ViewState } from "./view.ts";
 import { bounds } from "./model.ts";

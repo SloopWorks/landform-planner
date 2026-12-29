@@ -1,5 +1,5 @@
 import type { ViewState } from "./view.ts";
-import type { ARPoint } from "./ar-contract.ts";
+import type { ARPoint } from "../shared/ar-contract.ts";
 import { angle } from "./ar-hud.ts";
 import { bearing, distance, fieldSurvey, mPerFt, type Sample } from "./ar-math.ts";
 import { downloadFlags } from "./ar-flags.ts";

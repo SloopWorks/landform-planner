@@ -1,16 +1,33 @@
+// @ts-check
 "use strict";
 
-window.LandformTerrain = (() => {
+/** @import { XY, Ring } from "./landscape/types.ts" */
+/** @import { ElevationGrid } from "./landscape/survey-grid.ts" */
+
+(() => {
+  /** @typedef {ElevationGrid & { parcels?: Ring[], addressParcel?: Ring[] }} MapGrid */
+  /** @typedef {{ x: number, y: number }} Position */
+  /** @typedef {Position & { z: number, outwardDistance: number }} TracePoint */
+  /** @typedef {{ points: TracePoint[], stop: string }} Leg */
+  /** @typedef {{ mode?: "both" | "bearing" | "destination" | "ridge" | "valley", bearing?: number, destination?: Position | null }} TraceOptions */
+  /** @typedef {Position & { kind: string }} Target */
+  /** @typedef {(x: number, y: number) => number} Sample */
+  /** @typedef {{ lines: { level: number, lines: Ring[] }[], spacing: number, paths: string, labels: string }} Contours */
+
   const width = 1200;
   const height = 720;
   const grid = 3.125;
   const extent = { x: -400, y: -550, right: 1600, bottom: 1275 };
+  /** @type {Ring} */
   const siteBoundary = [[209, 328], [281, 235], [440, 192], [651, 204], [815, 259], [956, 379], [916, 492], [788, 559], [580, 565], [383, 532], [238, 477]];
+  /** @type {Ring} */
   const pilotBoundary = [[120, 126], [1063, 132], [1111, 592], [1015, 645], [135, 631]];
   const gap = { x: 908, y: 479, rx: 71, ry: 104 };
   const sample = { name: "Mill Creek Field", location: "Forsyth County, North Carolina", boundary: siteBoundary };
   const aerialCredit = "Map services and data available from U.S. Geological Survey, National Geospatial Program.";
-  const aerialUrl = (window.location?.protocol === "file:" && window.LandformAerialTextures?.["assets/forsyth-aerial.jpg"])
+  /** @type {Window & { LandformAerialTextures?: Record<string, string> }} */
+  const host = window;
+  const aerialUrl = (host.location?.protocol === "file:" && host.LandformAerialTextures?.["assets/forsyth-aerial.jpg"])
     || new URL("assets/forsyth-aerial.jpg", document.baseURI).href;
   const places = [
     { id: "lewisville", name: "Lewisville", county: "Forsyth County · Pilot example", terms: "forsyth county nc north carolina", boundary: siteBoundary, center: [600, 360] },
@@ -18,16 +35,23 @@ window.LandformTerrain = (() => {
     { id: "outside", name: "Yadkinville", county: "Yadkin County · Outside pilot", terms: "outside pilot coverage yadkin county nc north carolina", boundary: [[38, 296], [118, 263], [200, 282], [210, 429], [85, 467], [26, 417]], center: [516, 360], outside: true }
   ];
 
+  /** @param {number} value */
   const sq = value => value * value;
+  /** @param {number} value @param {number} min @param {number} max */
   const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+  /** @param {Ring} points */
   const coordList = points => points.map(([x, y]) => x.toFixed(1) + "," + y.toFixed(1)).join(" ");
+  /** @param {Ring} points */
   const pathFrom = points => points.length ? "M" + coordList(points).replaceAll(" ", " L") : "";
+  /** @param {number} x @param {number} y @param {number} cx @param {number} cy @param {number} rx @param {number} ry */
   const gauss = (x, y, cx, cy, rx, ry) => Math.exp(-(sq((x - cx) / rx) + sq((y - cy) / ry)));
 
+  /** @param {number} x */
   function valleyCenter(x) {
     return 475 + 49 * Math.sin((x - 300) / 230) + 27 * Math.sin((x - 80) / 125);
   }
 
+  /** @param {number} x @param {number} y */
   function planningElevation(x, y) {
     return 780 + .024 * x + .127 * (430 - y)
       + 67 * gauss(x, y, 295, 138, 256, 210)
@@ -40,18 +64,21 @@ window.LandformTerrain = (() => {
       + 2.1 * Math.sin((x + 1.33 * y) / 34);
   }
 
+  /** @param {number} x @param {number} y */
   function sourceElevation(x, y) {
     return planningElevation(x, y)
       + .9 * Math.exp(-sq((x - 603) / 30)) * (.68 + .32 * Math.cos(y / 62))
       + .10 * Math.sin((x + .35 * y) / 13);
   }
 
+  /** @param {number} position @param {number} spacing @param {number} max */
   function rasterIndex(position, spacing, max) {
     const index = clamp(position / spacing - .5, 0, max);
     const center = Math.round(index);
     return Math.abs(index - center) < 1e-9 ? center : index;
   }
 
+  /** @param {number} x @param {number} y @param {ElevationGrid} [dataset] */
   function ground(x, y, dataset) {
     if (dataset) {
       if (x < 0 || x > dataset.width || y < 0 || y > dataset.height) return NaN;
@@ -83,6 +110,7 @@ window.LandformTerrain = (() => {
     return upper * (1 - wy) + lower * wy;
   }
 
+  /** @param {number} x @param {number} y @param {Ring} polygon */
   function inside(x, y, polygon) {
     let result = false;
     for (let a = 0, b = polygon.length - 1; a < polygon.length; b = a++) {
@@ -93,11 +121,37 @@ window.LandformTerrain = (() => {
     return result;
   }
 
+  /** @param {number} x @param {number} y @param {ElevationGrid} [dataset] */
   function inGap(x, y, dataset) {
     if (dataset) return !Number.isFinite(ground(x, y, dataset));
     return sq((x - gap.x) / gap.rx) + sq((y - gap.y) / gap.ry) < 1;
   }
 
+  /** An unclosed ring. Tolerance applies to the cross product in the caller's squared units.
+   * @param {Ring} points
+   * @param {number} tolerance
+   */
+  function simplePolygon(points, tolerance) {
+    /** @param {XY} a @param {XY} b @param {XY} c */
+    const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    /** @param {XY} a @param {XY} b @param {XY} c */
+    const onSegment = (a, b, c) => Math.abs(cross(a, b, c)) < tolerance &&
+      c.every((value, axis) => value >= Math.min(a[axis], b[axis]) && value <= Math.max(a[axis], b[axis]));
+    for (let first = 0; first < points.length; first++) {
+      const a = points[first];
+      const b = points[(first + 1) % points.length];
+      for (let second = first + 2; second < points.length; second++) {
+        if (!first && second === points.length - 1) continue;
+        const c = points[second];
+        const d = points[(second + 1) % points.length];
+        if ((cross(a, b, c) * cross(a, b, d) < 0 && cross(c, d, a) * cross(c, d, b) < 0) ||
+            onSegment(a, b, c) || onSegment(a, b, d) || onSegment(c, d, a) || onSegment(c, d, b)) return false;
+      }
+    }
+    return true;
+  }
+
+  /** @param {Ring} points */
   function acreage(points) {
     const area = points.reduce((total, [x, y], index) => {
       const [nextX, nextY] = points[(index + 1) % points.length];
@@ -106,12 +160,17 @@ window.LandformTerrain = (() => {
     return Math.abs(area) / (2 * 43560);
   }
 
+  /** @param {Position} a @param {Position} b */
   const distanceBetween = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  /** @param {Position} a @param {Position} b */
   const angleBetween = (a, b) => Math.atan2(b.y - a.y, b.x - a.x);
+  /** @param {number} a @param {number} b */
   const angleDelta = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+  /** @param {Position} a @param {Position} b @param {number} t */
   const interpolate = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
   const zTolerance = .003;
 
+  /** @param {Position} anchor @param {number} bearing @param {number} rate @param {Sample} sample @param {number} cell */
   function initialHeadings(anchor, bearing, rate, sample, cell) {
     const radius = Math.min(8, cell);
     const dx = (sample(anchor.x + radius, anchor.y) - sample(anchor.x - radius, anchor.y)) / (2 * radius);
@@ -125,7 +184,9 @@ window.LandformTerrain = (() => {
   }
 
   // On a circle the horizontal distance is fixed, even when the line turns back in X or Y.
+  /** @param {Position} current @param {number} heading @param {number} radius @param {number} target @param {Sample} sample */
   function nextOnGrade(current, heading, radius, target, sample) {
+    /** @param {number} offset */
     const evaluate = offset => {
       const x = current.x + radius * Math.cos(heading + offset);
       const y = current.y + radius * Math.sin(heading + offset);
@@ -158,6 +219,7 @@ window.LandformTerrain = (() => {
     return roots.sort((a, b) => Math.abs(a.offset) - Math.abs(b.offset));
   }
 
+  /** @param {Position} a @param {Position} b @param {Ring} boundary */
   function crossesBoundary(a, b, boundary) {
     const vx = b.x - a.x;
     const vy = b.y - a.y;
@@ -182,14 +244,24 @@ window.LandformTerrain = (() => {
     });
   }
 
+  /**
+   * @param {TracePoint} anchor
+   * @param {number} heading
+   * @param {number} rate
+   * @param {{sample: Sample, usable: (point: Position) => string | null,
+   *   crosses: (a: Position, b: Position) => boolean, step: number,
+   *   cell: number, limit: number, reach?: number}} options
+   * @returns {Leg}
+   */
   function traceLeg(anchor, heading, rate, { sample, usable, crosses, step, cell, limit, reach = Infinity }) {
     const points = [anchor];
     const initialHeading = heading;
     const minimumStep = Math.max(.15, step / 16);
     for (let i = 0; i < limit; i++) {
-      const current = points.at(-1);
+      const current = points[points.length - 1];
       const remaining = reach - current.outwardDistance;
       if (remaining < minimumStep) return { points, stop: "reach" };
+      /** @type {TracePoint | undefined} */
       let next;
       let obstruction;
       for (let radius = Math.min(step, remaining); radius >= minimumStep && !next; radius /= 2) {
@@ -235,6 +307,7 @@ window.LandformTerrain = (() => {
     return { points, stop: "limit" };
   }
 
+  /** @param {Leg[]} legs @param {"ridge" | "valley"} mode @param {number} step @param {number} cell @param {Sample} sample */
   function terrainFeature(legs, mode, step, cell, sample) {
     const radius = Math.max(26, 5 * cell);
     const sign = mode === "valley" ? 1 : -1;
@@ -247,6 +320,7 @@ window.LandformTerrain = (() => {
         if (point.outwardDistance < radius || point.outwardDistance - probed < step) continue;
         probed = point.outwardDistance;
         const direction = angleBetween(leg.points[index - 1], leg.points[index + 1]);
+        /** @param {number} distance */
         const reliefAt = distance => {
           const dx = Math.cos(direction) * distance;
           const dy = Math.sin(direction) * distance;
@@ -263,6 +337,7 @@ window.LandformTerrain = (() => {
     return feature;
   }
 
+  /** @param {Leg[]} legs @param {Position} target @param {Sample} sample */
   function nearestApproach(legs, target, sample) {
     let best;
     for (const leg of legs) {
@@ -286,21 +361,24 @@ window.LandformTerrain = (() => {
     return best;
   }
 
+  /** @param {TracePoint} anchor @param {Leg[]} legs @param {Target | null} [target] @param {number} [targetDistance] */
   function traceResult(anchor, legs, target, targetDistance) {
     const [first, second] = legs;
     const reverse = second ? first.points.slice(1).reverse() : [];
     const startIndex = reverse.length;
-    const priorLength = second ? first.points.at(-1).outwardDistance : 0;
+    const priorLength = second ? first.points[first.points.length - 1].outwardDistance : 0;
     const points = [...reverse.map(point => ({ ...point, distance: priorLength - point.outwardDistance })),
       ...((second ?? first).points.map(point => ({ ...point, distance: priorLength + point.outwardDistance })))];
-    const distance = points.at(-1).distance;
+    const last = points[points.length - 1];
+    const distance = last.distance;
     const endings = legs.map((leg, index) => ({
       stop: leg.stop,
-      point: second && index === 0 ? points[0] : points.at(-1),
-      change: leg.points.at(-1).z - anchor.z,
-      distance: leg.points.at(-1).outwardDistance
+      point: second && index === 0 ? points[0] : last,
+      change: leg.points[leg.points.length - 1].z - anchor.z,
+      distance: leg.points[leg.points.length - 1].outwardDistance
     }));
     const events = [];
+    /** @type {Partial<Record<string, string>>} */
     const blocked = {
       gap: "Trace ends at a data gap",
       resolution: "Trace could not continue on this grid",
@@ -315,19 +393,30 @@ window.LandformTerrain = (() => {
     const totalChange = endings.reduce((sum, ending) => sum + ending.change, 0);
     return {
       points, start: points[startIndex], startIndex, stop: endings.find(ending => blocked[ending.stop])?.stop ?? endings[0].stop,
-      legs: endings, distance, change: points.at(-1).z - points[0].z, average: distance ? 100 * totalChange / distance : 0,
+      legs: endings, distance, change: last.z - points[0].z, average: distance ? 100 * totalChange / distance : 0,
       events, target, targetDistance
     };
   }
 
+  /**
+   * @param {Position} start
+   * @param {number} grade
+   * @param {number | TraceOptions} settings
+   * @param {Ring} boundary
+   * @param {ElevationGrid} [dataset]
+   */
   function trace(start, grade, settings, boundary, dataset) {
+    /** @type {TraceOptions} */
     const options = typeof settings === "number" ? { mode: "bearing", bearing: settings < 0 ? 270 : 90 } : settings;
     const mode = options?.mode ?? "both";
     const destination = mode === "destination" ? options.destination : null;
+    /** @type {Sample} */
     const sample = (x, y) => !dataset && inGap(x, y) ? NaN : ground(x, y, dataset);
+    /** @param {Position} point */
     const usable = point => !inside(point.x, point.y, boundary) ? "boundary" :
       !Number.isFinite(sample(point.x, point.y)) ? "gap" : null;
     const anchor = { x: start.x, y: start.y, z: sample(start.x, start.y), outwardDistance: 0 };
+    /** @param {string} stop @param {Target | null} [target] @param {number} [miss] */
     const onlyStart = (stop, target = null, miss) => traceResult(anchor, [{ points: [anchor], stop }], target, miss);
     const obstructed = usable(anchor);
     if (obstructed) return onlyStart(obstructed);
@@ -341,7 +430,9 @@ window.LandformTerrain = (() => {
     const ys = boundary.map(point => point[1]);
     const span = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
     const limit = clamp(Math.ceil(span * 7 / step), 100, 2200);
+    /** @param {Position} a @param {Position} b */
     const crosses = (a, b) => crossesBoundary(a, b, boundary);
+    /** @param {number} heading */
     const follow = heading => traceLeg(anchor, heading, rate, { sample, usable, crosses, step, cell, limit });
     const first = follow(headings[0]);
     if (mode === "bearing") return traceResult(anchor, [first]);
@@ -364,13 +455,18 @@ window.LandformTerrain = (() => {
     return traceResult(anchor, [second, first]);
   }
 
+  /** @type {WeakMap<ElevationGrid, Map<number, Contours>>} */
   const contourCache = new WeakMap();
+  /** @type {Map<number, Contours>} */
   const sampleContours = new Map();
 
+  /** @param {ElevationGrid} [dataset] @returns {Contours} */
   function contourData(dataset, interval = 10) {
+    /** @type {Map<number, Contours>} */
     const cache = dataset ? (contourCache.get(dataset) ?? new Map()) : sampleContours;
     if (dataset) contourCache.set(dataset, cache);
-    if (cache.has(interval)) return cache.get(interval);
+    const saved = cache.get(interval);
+    if (saved) return saved;
     const spacing = dataset ? dataset.spacing * Math.max(1, Math.ceil(Math.max(dataset.columns, dataset.rows) / 700)) : 8;
     const bounds = dataset ? { x: 0, y: 0, right: dataset.width, bottom: dataset.height } : extent;
     const originX = bounds.x + (dataset ? dataset.spacing / 2 : 0);
@@ -382,6 +478,7 @@ window.LandformTerrain = (() => {
       const y = originY + row * spacing;
       return !dataset && inGap(x, y) ? NaN : ground(x, y, dataset);
     }));
+    /** @type {Map<number, Ring[]>} */
     const levels = new Map();
     for (let row = 0; row < rows; row++) {
       for (let col = 0; col < cols; col++) {
@@ -391,14 +488,15 @@ window.LandformTerrain = (() => {
         const cell = [values[row][col], values[row][col + 1], values[row + 1][col + 1], values[row + 1][col]];
         if (!cell.every(Number.isFinite)) continue;
         for (let level = Math.ceil(Math.min(...cell) / interval) * interval; level < Math.max(...cell); level += interval) {
+          /** @type {Ring} */
           const hits = corners.flatMap(([ax, ay], edge) => {
             const next = (edge + 1) % 4;
             if ((cell[edge] > level) === (cell[next] > level)) return [];
             const fraction = (level - cell[edge]) / (cell[next] - cell[edge]);
             return [[ax + (corners[next][0] - ax) * fraction, ay + (corners[next][1] - ay) * fraction]];
           });
-          if (!levels.has(level)) levels.set(level, []);
-          const segments = levels.get(level);
+          const segments = levels.get(level) ?? [];
+          levels.set(level, segments);
           if (hits.length === 4) {
             const diagonal = (cell[0] - level) * (cell[2] - level) - (cell[1] - level) * (cell[3] - level);
             if (diagonal >= 0) segments.push([hits[0], hits[1]], [hits[2], hits[3]]);
@@ -408,14 +506,19 @@ window.LandformTerrain = (() => {
       }
     }
 
+    /** @param {Ring[]} segments */
     function joinSegments(segments) {
+      /** @type {Map<string, number[]>} */
       const byEnd = new Map();
+      /** @param {XY} point */
       const key = point => point.map(value => value.toFixed(2)).join(",");
       segments.forEach((segment, index) => segment.forEach(point => {
         const id = key(point);
-        if (!byEnd.has(id)) byEnd.set(id, []);
-        byEnd.get(id).push(index);
+        const indices = byEnd.get(id) ?? [];
+        indices.push(index);
+        byEnd.set(id, indices);
       }));
+      /** @type {Set<number>} */
       const used = new Set();
       return segments.flatMap(([a, b], index) => {
         if (used.has(index)) return [];
@@ -423,7 +526,7 @@ window.LandformTerrain = (() => {
         const dots = [a, b];
         for (const head of [false, true]) {
           while (true) {
-            const id = key(head ? dots[0] : dots.at(-1));
+            const id = key(head ? dots[0] : dots[dots.length - 1]);
             const nextIndex = byEnd.get(id)?.find(candidate => !used.has(candidate));
             if (nextIndex === undefined) break;
             used.add(nextIndex);
@@ -444,11 +547,16 @@ window.LandformTerrain = (() => {
     const labels = anchors.flatMap(([x, y]) => {
       const level = Math.round(ground(x, y, dataset) / interval) * interval;
       const dots = byLevel.find(candidate => candidate.level === level)?.lines.flat() ?? [];
-      const best = dots.reduce((nearest, point) => {
+      let best;
+      let nearest = dataset ? 17500 : 1700;
+      for (const point of dots) {
         const distance = sq(point[0] - x) + sq(point[1] - y);
-        return distance < nearest.distance ? { point, distance } : nearest;
-      }, { distance: Infinity });
-      return best.distance < (dataset ? 17500 : 1700) ? [{ x: best.point[0], y: best.point[1], level }] : [];
+        if (distance < nearest) {
+          best = point;
+          nearest = distance;
+        }
+      }
+      return best ? [{ x: best[0], y: best[1], level }] : [];
     });
     const result = {
       lines: byLevel,
@@ -456,7 +564,10 @@ window.LandformTerrain = (() => {
       paths: byLevel.map(({ level, lines }) => '<path class="map-contour' + (level % (2 * interval) === 0 ? ' index' : '') + '" d="' + lines.map(pathFrom).join(" ") + '"/>').join(""),
       labels: labels.map(({ x, y, level }) => '<text class="map-label" data-elevation-ft="' + level + '" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '">' + level + '</text>').join("")
     };
-    if (cache.size >= 3) cache.delete(cache.keys().next().value);
+    if (cache.size >= 3) {
+      const oldest = cache.keys().next();
+      if (!oldest.done) cache.delete(oldest.value);
+    }
     cache.set(interval, result);
     return result;
   }
@@ -468,6 +579,7 @@ window.LandformTerrain = (() => {
     {min:12, map:[191,119,49,100], mesh:[.77,.48,.20,.53]},
     {min:25, map:[170,82,48,144], mesh:[.69,.34,.19,.60]}
   ];
+  /** @param {ElevationGrid} [dataset] */
   function terrainRasters(dataset) {
     const canvas = document.createElement("canvas");
     const aspect = dataset ? dataset.width / dataset.height : 625 / 570;
@@ -480,6 +592,7 @@ window.LandformTerrain = (() => {
     const noData = dataset ? context.createImageData(canvas.width, canvas.height) : null;
     let missingCells = false;
     const bounds = dataset ? { x: 0, y: 0, right: dataset.width, bottom: dataset.height } : extent;
+    /** @type {Sample} */
     const surface = dataset ? (x, y) => ground(clamp(x, 0, dataset.width), clamp(y, 0, dataset.height), dataset) : planningElevation;
     const delta = dataset ? dataset.spacing * 2 : 3;
     for (let row = 0; row < canvas.height; row++) {
@@ -515,7 +628,7 @@ window.LandformTerrain = (() => {
     const hillshade = canvas.toDataURL("image/png");
     context.putImageData(slope, 0, 0);
     const slopeImage = canvas.toDataURL("image/png");
-    if (!missingCells) return { hillshade, slope: slopeImage };
+    if (!missingCells || !noData) return { hillshade, slope: slopeImage };
     context.putImageData(noData, 0, 0);
     return { hillshade, slope: slopeImage, noData: canvas.toDataURL("image/png") };
   }
@@ -536,11 +649,13 @@ window.LandformTerrain = (() => {
     noData: gap
   };
 
+  /** @param {MapGrid} [dataset] */
   function baseLayers(dataset, interval = 10) {
     const contours = contourData(dataset, interval);
     const rasters = terrainRasters(dataset);
     const bounds = dataset ? { x: 0, y: 0, right: dataset.width, bottom: dataset.height } : extent;
     const imageBox = 'x="' + bounds.x + '" y="' + bounds.y + '" width="' + (bounds.right - bounds.x) + '" height="' + (bounds.bottom - bounds.y) + '" preserveAspectRatio="none"';
+    /** @param {string} id @param {string} [src] */
     const raster = (id, src) => src ? '<g data-layer="' + id + '"><image ' + imageBox + ' href="' + src + '"/></g>' : "";
     if (dataset) {
       const photo = dataset.aerial ? new URL(dataset.aerial, document.baseURI).href : "";
@@ -552,6 +667,7 @@ window.LandformTerrain = (() => {
         + '<g data-layer="parcels">' + parcels + addressParcel + '</g>';
     }
     const treePatterns = woods.map(d => '<path d="' + d + '" fill="#65865b" opacity=".105"/>').join("");
+    /** @type {Ring} */
     const streamPoints = Array.from({ length: 40 }, (_, index) => {
       const x = -150 + index * 44;
       return [x, valleyCenter(x) + 9 * Math.sin(x / 35)];
@@ -573,5 +689,9 @@ window.LandformTerrain = (() => {
       + '<g data-layer="contours">' + contours.paths + contours.labels + '</g>';
   }
 
-  return { width, height, grid, slopeBands, sample, places, aerialCredit, mapping, pilotBoundary, gap, acreage, inside, inGap, ground, trace, traceLeg, initialHeadings, pathFrom, coordList, baseLayers, contourData, clamp };
+  Object.assign(window, { LandformTerrain: {
+    width, height, grid, slopeBands, sample, places, aerialCredit, mapping, pilotBoundary, gap,
+    acreage, simplePolygon, inside, inGap, ground, trace, traceLeg, initialHeadings, pathFrom, coordList,
+    baseLayers, contourData, clamp
+  } });
 })();

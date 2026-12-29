@@ -4,7 +4,7 @@ import { controlledFetch, providerError } from "../shared/evidence/transport.ts"
 import { readAnnualProof } from "../shared/evidence/annual.ts";
 import { scanline } from "./terrain-model.ts";
 import type { Frame } from "./types.ts";
-import type { AtlasGrid } from "./atlas-contract.ts";
+import type { AtlasGrid } from "../shared/providers/atlas-contract.ts";
 
 export const cropRoot = "/api/atlas/crops/";
 export function envelope(frame: Frame) {

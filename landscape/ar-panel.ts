@@ -1,7 +1,7 @@
 import { baseLegend, legendSample, renderLegend, slopeLegend, type LegendSection } from "./legend.ts";
 import { featureLegend } from "./ar-legend.ts";
 import type { ARInputs } from "./ar.ts";
-import type { ARLayer } from "./ar-contract.ts";
+import type { ARLayer } from "../shared/ar-contract.ts";
 import type { ViewState } from "./view.ts";
 import { imageAsset, readImage, surfaceChoices } from "./ar-surfaces.ts";
 

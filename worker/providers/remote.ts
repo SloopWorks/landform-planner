@@ -219,6 +219,7 @@ function target(kind: string, q: URLSearchParams): Source | undefined {
         "?alt=media",
     );
   }
+  return undefined;
 }
 
 // These sources need large-file offsets and exact body lengths. Check both
@@ -244,8 +245,10 @@ async function readBytes(response: Response, limit: number, signal: AbortSignal)
       bytes.set(value, length);
       length += value.length;
     }
+    return undefined;
   } finally {
     signal.removeEventListener("abort", cancel);
+    reader.releaseLock();
   }
 }
 

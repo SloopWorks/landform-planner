@@ -83,9 +83,13 @@ struct ProjectLayers {
     }
     // Two rows per six-cell menu, each with a visibility and a target control.
     int pages() const { return int((rows.size() + 1) / 2); }
-    void showAll() {
-        for (auto& row : rows)
+    bool showAll() {
+        bool changed = false;
+        for (auto& row : rows) {
+            changed |= !row.visible;
             row.visible = true;
+        }
+        return changed;
     }
 };
 } // namespace land

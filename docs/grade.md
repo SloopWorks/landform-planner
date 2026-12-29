@@ -25,4 +25,6 @@ The brush integrates a smooth radial weight along each segment. One straight pas
 - Brush paths must stay within the outline without crossing missing elevations. Only valid cell centers inside the outline can change. The same interpolation and no-data rules apply to the original and working grids.
 - The browser rebuilds the working grid locally, invalidates terrain-dependent analyses and creates the portable scene from that surface. The Worker stores the source snapshot and scene at the same revision. No additional elevation service, remote computation or paid AI is involved.
 
+Portable v1 scenes carry `proposedGrade` as a boolean. The Worker checks it against the snapshot's grade strokes and supplies it for older writers. A proposed surface cannot have `fieldEligible` set to true. The original survey keeps its native samples and offsets. The browser uses a separate double-precision working grid for the proposal.
+
 Run `node --test tests/grade.test.mjs`, then build and run `LANDFORM_OFFLINE_BROWSER=1 node --test tests/browser/grade.test.mjs`. Verify field alignment separately on physical hardware after returning to original terrain.

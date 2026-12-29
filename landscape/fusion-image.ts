@@ -14,7 +14,6 @@ type Aerial = Dataset & {
   aerialType?: string;
   aerialDate?: string;
   aerialNativeSpacing?: number; // metres
-  detailSource?: { imagerySpacing?: number | null; overviewImagerySpacing?: number | null }; // feet
 };
 type Detail = {
   bounds: number[];

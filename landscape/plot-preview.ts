@@ -1,5 +1,5 @@
 import type { Sample } from "./ar-math.ts";
-import type { ARPath } from "./ar-contract.ts";
+import type { ARPath } from "../shared/ar-contract.ts";
 import type { ViewState } from "./view.ts";
 import type { XY } from "./types.ts";
 import { planPlot, type Plot } from "./plot-plan.ts";

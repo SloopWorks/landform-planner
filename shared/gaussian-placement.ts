@@ -1,6 +1,6 @@
 // Private local sidecar. Never include the survey, hull or digest in a project.
 import { z } from "zod";
-import { surveyAxes } from "./survey-axes.js";
+import { surveyAxes } from "./survey-axes.cjs";
 
 export const maxPlacementBytes = 16 * 1024;
 const metres = z.number().min(-1e6).max(1e6);

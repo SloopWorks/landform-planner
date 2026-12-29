@@ -1,6 +1,6 @@
 import { panelLines, type legendRows } from "./ar-legend.ts";
 import type { PickResult } from "./ar-xr-pick.ts";
-import type { ARLayer } from "./ar-contract.ts";
+import type { ARLayer } from "../shared/ar-contract.ts";
 import type { HeadsetPanel } from "./ar-xr-panels.ts";
 import type { FlowClock } from "./ar-flow.ts";
 

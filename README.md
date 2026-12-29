@@ -1,8 +1,8 @@
 # Landform Planner
 
-Search for an address or GPS coordinates in a zoomable world map, outline the study area, then load terrain into the 2D and 3D atlas.
+Explore the bundled Transou study in 2D and 3D. To load live terrain, [sign in with an invitation](docs/workspace.md#sign-in-and-manage-your-account) or [run the local preview](#run-the-cloudflare-preview). Search by address or GPS coordinates and outline the study area on the map.
 
-Browse the [design studies and interactive explorations](explorations/README.md) or [run the planner locally](#run-the-cloudflare-preview). The bundled public study includes real geographic data. Keep private project exports, field notes and credentials outside the repository.
+Browse the [design studies and interactive explorations](explorations/README.md). The bundled public study includes real geographic data. Keep private project exports, field notes and credentials outside the repository.
 
 Open [Site model](docs/site-model.md) from Plan, Landscape or Property atlas to compare terrain, imagery and study overlays from the same viewpoint. Use **Photos & video** to open a private 3D view or work with the [local reconstruction lab](explorations/site-reconstruction/README.md). Review camera coverage, follow the capture guide and inspect the result on a tabletop, in a supported XR browser or on [Quest](docs/quest.md#open-a-private-site-model). Captures stay out of shared projects and saved studies. Comparing a capture with terrain requires a separate location-bearing file and a verified survey reference.
 
@@ -14,7 +14,7 @@ On a referenced study, [match a building corner](docs/landmarks.md) across the m
 
 ## Public deployment
 
-Open the [free sample](https://landform-planner-explorer.patjackson52.workers.dev/), [visit the product page](https://sloopworks.com/landform/) or [join the beta waitlist](https://sloopworks.com/landform/#waitlist). The public sample uses bundled data and a completed review. It cannot request live property data or spend hosted AI credits.
+Open the [free sample](https://landform-planner-explorer.patjackson52.workers.dev/), [visit the product page](https://sloopworks.com/landform/) or [join the beta waitlist](https://sloopworks.com/landform/#waitlist). Guests can inspect the bundled data and a completed image review without contacting live providers or using AI credits.
 
 [Watch the full video tour](https://landform-planner-explorer.patjackson52.workers.dev/tour/) (1:05) or the [vertical mobile tour](https://landform-planner-explorer.patjackson52.workers.dev/tour/#mobile) (0:30). Both videos have chapter navigation and downloadable MP4s. The planner links to the videos from **Info** and loads no media during map use.
 
@@ -54,7 +54,7 @@ The [field guide](docs/property-atlas.md) documents all 42 sources, the 33 prepa
 
 ## Groundwater
 
-[Open Groundwater](https://landform-planner-explorer.patjackson52.workers.dev/#groundwater) or choose **Landscape → Groundwater**. Compare USGS well depths and dated water levels, inspect the regional aquifer map, or add a sourced field record at the probe. Only wells mapped inside the study receive 3D markers. Choose **Preview 3D wells in Wake County → Load property terrain** for a site with several monitored wells. The [groundwater guide](docs/groundwater.md) covers the state indexes, local records and exports. The [well](docs/groundwater-wells.md) and [aquifer](docs/groundwater-aquifers.md) references explain position accuracy, map scale and source limits.
+[Open Groundwater](https://landform-planner-explorer.patjackson52.workers.dev/#groundwater) or choose **Landscape → Groundwater**. Compare USGS well depths and dated water levels, inspect the regional aquifer map, or add a sourced field record at the probe. The vicinity map shows seven nearby wells. None lies inside the Transou outline, so the sample has no 3D well markers. With live terrain access, choose **Preview 3D wells in Wake County → Load property terrain** to try a site with 3D markers. The [groundwater guide](docs/groundwater.md) covers the state indexes, local records and exports. The [well](docs/groundwater-wells.md) and [aquifer](docs/groundwater-aquifers.md) references explain position accuracy, map scale and source limits.
 
 ## Subsurface Explorer
 
@@ -62,13 +62,13 @@ The [field guide](docs/property-atlas.md) documents all 42 sources, the 33 prepa
 
 ## Landscape analysis
 
-Choose **Explore 3D landscape** for the bundled LiDAR study. Use **Landscape → Find address** to open another study with terrain, canopy, buildings, soil, drainage and optional on-device image analysis. [Landscape guide, source coverage and interpretation](docs/landscape.md)
+Choose **Explore 3D landscape** for the bundled LiDAR study. With live terrain access, use **Landscape → Find address** to open another study with terrain, canopy, buildings, soil, drainage and optional on-device image analysis. [Landscape guide, source coverage and interpretation](docs/landscape.md)
 
 [Open Water on the example study](https://landform-planner-explorer.patjackson52.workers.dev/#water) or choose **Landscape → Water → Follow water in 3D** in a local build. Tap a channel on the tabletop, scrub the ground profile, compare contributing catchments and step along the route in **First person**. The [water guide](docs/landscape.md#follow-a-route) explains the colors, missing data and how to open a storm minute in **Field design → Drainage → Flow tabletop & VR**. Motion shows modeled direction. The storm timeline controls simulation time independently.
 
 In [Field AR](docs/field-ar.md), choose **Layers → Water → Inspect runoff**. On [Quest](docs/quest.md#follow-the-runoff), open **Layers → Water only** to inspect a saved reach. Verify culverts, ponding and outlets in the field.
 
-[Explore a completed Codex review in 3D](https://landform-planner-explorer.patjackson52.workers.dev/#online). Compare the original pixels with suggested cover, follow the numbered field checks, then move between **Landforms**, **Wetness**, **Soil** and **Geology** at the same point. The [image review guide](docs/intelligence.md) covers the local companion, consent, model usage, and limitations. The included review runs from saved predictions.
+[Explore a completed Codex review in 3D](https://landform-planner-explorer.patjackson52.workers.dev/#online). Compare the original pixels with suggested cover, follow the numbered field checks, then move between **Landforms**, **Wetness**, **Soil** and **Geology** at the same point. To run a new review, sign in with an invitation or use the local preview, then start the [review companion](docs/intelligence.md#run-a-new-review) on your computer.
 
 Use **Export GIS grids** to get a ZIP of [terrain derivatives](docs/terrain-model.md) and available model results. GeoTIFFs retain the original projected frame where available. Field check GeoJSON uses WGS84 for registered studies.
 
@@ -81,9 +81,9 @@ npm ci
 npm run dev
 ```
 
-Open [http://127.0.0.1:8789/](http://127.0.0.1:8789/). Select **Explore properties**. Try `36.16849, -80.36104` for a U.S. bare-earth terrain example or `-33.5730, 150.7010` for the global overview. A bare `index.html` file still opens the bundled example and accepts local elevation imports.
+Open [http://127.0.0.1:8789/](http://127.0.0.1:8789/). This loopback preview enables live terrain without an account. Private projects still require sign-in and permission. Select **Explore properties**. Try `36.16849, -80.36104` for a U.S. bare-earth terrain example or `-33.5730, 150.7010` for the global overview. A bare `index.html` file still opens the bundled example and accepts local elevation imports.
 
-Run `npm run typecheck` and `npm test` for the model, data and export tests. Run `npm run test:browser` for the browser journeys after installing Playwright Chromium. Use `npm run check:cloudflare` for deployment validation. The deployment check is a dry run. Include the offline roundtrip with `LANDFORM_OFFLINE_BROWSER=1 npm test` after installing Chromium. [Field verification results](docs/field-verification-2026-12-15.md)
+Run `npm run typecheck` and `npm test` for the model, data and export checks. Install Playwright Chromium with `npx playwright install chromium`, then run `npm run test:browser` for the browser journeys. Both test commands build the app first. Use `LANDFORM_OFFLINE_BROWSER=1 npm test` to include saving, reopening, editing and re-exporting a study offline. Run `npm run check:cloudflare` for a deployment dry run. [Field verification results](docs/field-verification-2026-12-15.md)
 
 ## Map workspace
 

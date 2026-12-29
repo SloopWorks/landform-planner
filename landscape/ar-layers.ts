@@ -1,5 +1,5 @@
 import symbols from "../shared/legend-symbols.json" with { type: "json" };
-import type { ARLayer, ARPoint, ARPath, ARPin } from "./ar-contract.ts";
+import type { ARLayer, ARPoint, ARPath, ARPin } from "../shared/ar-contract.ts";
 import type { ViewState } from "./view.ts";
 import type { Dataset, Route } from "./model.ts";
 import type { Ring, XY } from "./types.ts";
@@ -308,6 +308,7 @@ function group(
       }
     }
     if (id === "flow" || id === "shared-marks") return layer.paths.slice(before);
+    return undefined;
   }
   function publish(out: ARLayer[], partial = false) {
     if (!layer.paths.length && !layer.pins.length) return;

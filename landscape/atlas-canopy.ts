@@ -1,6 +1,6 @@
 import { clipRoad } from "./cover-vectors.ts";
 import { bounds, contains, groundValue, isBlocking, labels } from "./model.ts";
-import type { AtlasFeature } from "./atlas-contract.ts";
+import type { AtlasFeature } from "../shared/providers/atlas-contract.ts";
 import type { Grid, ProposedTree, Ring, XY } from "./types.ts";
 import type { ViewState } from "./view.ts";
 

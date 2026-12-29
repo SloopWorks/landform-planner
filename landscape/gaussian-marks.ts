@@ -1,5 +1,5 @@
 import { gaussianPlacement, type Placement } from "../shared/gaussian-placement.ts";
-import type { ARLayer } from "./ar-contract.ts";
+import type { ARLayer } from "../shared/ar-contract.ts";
 import type { Sample } from "./ar-math.ts";
 import { gridCuts } from "./analysis.ts";
 import { insidePlacement, toDisplay } from "./gaussian-placement.ts";

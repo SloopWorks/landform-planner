@@ -468,7 +468,13 @@ test("precise requests never check or populate the shared Worker cache", async (
 test("workerd refetches successful, precise crops and catalogs without a shared copy", async (t) => {
   const { build } = await import("esbuild");
   const { Miniflare, convertV4MiniflareOptions, Response: Upstream } = await import("miniflare");
-  const entry = await build({ entryPoints: ["worker/index.mjs"], bundle: true, format: "esm", write: false });
+  const entry = await build({
+    entryPoints: ["worker/index.mjs"],
+    external: ["node:crypto"],
+    bundle: true,
+    format: "esm",
+    write: false,
+  });
   let catalogs = 0,
     crops = 0;
   const worker = new Miniflare(
@@ -476,6 +482,7 @@ test("workerd refetches successful, precise crops and catalogs without a shared 
       script: entry.outputFiles[0].text,
       modules: true,
       compatibilityDate: "2026-12-11",
+      compatibilityFlags: ["nodejs_compat"],
       bindings: { LOCAL_TERRAIN: "1" },
       outboundService(request) {
         const url = new URL(request.url);

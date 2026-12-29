@@ -1,5 +1,5 @@
 import { metresPerSurveyFoot } from "../shared/evidence/units.ts";
-import { surveyAxes } from "../shared/survey-axes.js";
+import { surveyAxes } from "../shared/survey-axes.cjs";
 import type { Dataset, Transform } from "./model.ts";
 import { mPerFt } from "./ar-math.ts";
 

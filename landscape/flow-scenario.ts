@@ -133,6 +133,7 @@ export function openFlowScenario(input: Scenario) {
     const sample: Sample = (x, y) => {
       const z = ground(x, y);
       if (Number.isFinite(z)) return [x, y, z];
+      return undefined;
     };
     // Give each field center exactly one mesh vertex. Resampling the
     // nearest-cell elevation on a finer grid would create artificial steps.

@@ -3,12 +3,12 @@ import { intersectsImagery } from "../shared/evidence/imagery-grid.ts";
 import { imagerySource } from "../shared/sources/imagery.ts";
 import { validImageryFrame, type ImageryFrame } from "../shared/providers/imagery-contract.ts";
 import { workSlice } from "./cover-work.ts";
-import { detailChoice, matchesWindow, observationMatches } from "./imagery-choice.ts";
+import { detailChoice, matchesWindow, observationDay, observationMatches } from "./imagery-choice.ts";
 import type { StudyImages } from "./imagery-discovery.ts";
 import { observationProbe } from "./imagery-inspect.ts";
 import { clipAerialWindow, decodeAerial } from "./imagery-raster.ts";
 import { readPinnedImage } from "./imagery-read.ts";
-import type { ImageryChoice, ImageryContext, ImageryObservation, ImageryPreference, ViewCrop } from "./imagery-types.ts";
+import type { ImageContributor, ImageryChoice, ImageryContext, ImageryObservation, ImageryPreference, ViewCrop } from "./imagery-types.ts";
 import { cropFrame, fieldMask, imageGrid, mapPlane, sampling } from "./imagery-window.ts";
 
 export function stopImageryReads(context: ImageryContext, error: unknown) {
@@ -22,9 +22,14 @@ export function stopImageryReads(context: ImageryContext, error: unknown) {
   }
 }
 
+export function contributor(item: ImageryObservation, i: number): ImageContributor {
+  const { id, product, label, credit } = item;
+  return { id, product, label, credit, date: observationDay(item, i) };
+}
+
 function cropResult(
   bounds: number[], grid: ImageryFrame, rgba: Uint8ClampedArray<ArrayBuffer>,
-  provenance: Uint16Array, labels:string[], degraded:boolean, credits:string[],
+  provenance: Uint16Array, labels:string[], degraded:boolean, contributors:ImageContributor[],
 ): ViewCrop {
   const { columns, rows } = grid;
   const [left, top, right, bottom] = bounds;
@@ -35,7 +40,8 @@ function cropResult(
   if (!ctx) throw Error("No imagery display.");
   ctx.putImageData(new ImageData(rgba,columns,rows),0,0);
   return {
-    bounds, image, degraded, credits, replace:true,
+    bounds, image, degraded, contributors, replace:true,
+    credits:[...new Set(contributors.map(c => c.credit))],
     close(){ image.width = image.height = 0; },
     // Retain two bytes per texel and a small table, never the decoded inputs.
     sample(x,y) {
@@ -146,7 +152,10 @@ async function windowInputs(library: StudyImages, choice: ImageryChoice, prefere
     // Recheck competing dated scenes before using one to fill a finer hole.
     const target = item.native && item.native < .99*item.delivered && (
       library.scenes.has(item.id) ||
-      pin && (shown.has(index) || item.native < coarse || item.native === coarse && !represented(item))
+      // A newer coarser tile can enter between preview centers. Its
+      // date or the absence of a preferred neighbor can decide this crop.
+      pin && (shown.has(index) || item.native < coarse || !represented(item) ||
+        preference.priority === "recent" && !!item.days && !preference.date)
     );
     inputs.push({index,item,target:!!target});
   }
@@ -191,7 +200,7 @@ export function zoomRead(library: StudyImages, choice: ImageryChoice, preference
     const step = sampling(window);
     const select = detailChoice(fieldMask(context.site,window,undefined,bounds),preference);
     const size = columns*rows, provenance = new Uint16Array(size);
-    const labels = ["No eligible sample here."], credits = [""];
+    const labels = ["No eligible sample here."], contributors: ImageContributor[] = [];
     const coarser = [false], alternatives = [0];
     const rgba = new Uint8ClampedArray(size*4), packed = new Uint32Array(rgba.buffer);
     let failed = false;
@@ -239,7 +248,8 @@ export function zoomRead(library: StudyImages, choice: ImageryChoice, preference
           const fallback = unavailable ? {...source,overview:true} : source;
           key = labels.push(observationProbe(fallback,i,unavailable))-1;
           alternatives[key] = labels.push(observationProbe(fallback,i,true))-1;
-          credits[key] = source.credit;
+          contributors[key] = contributor(source,i);
+          if (unavailable) contributors[key].fallback = true;
           coarser[key] = source.native === null || Math.max(source.native, source.delivered) > step*1.001;
           codes[code]=key;
         }
@@ -254,11 +264,14 @@ export function zoomRead(library: StudyImages, choice: ImageryChoice, preference
       const key = provenance[i];
       if (!key || !packed[i]) continue;
       used[key]=1;
-      if (fallback[i]) provenance[i] = alternatives[key];
+      if (fallback[i]) {
+        provenance[i] = alternatives[key];
+        contributors[key].fallback = true;
+      }
     }
     if (failed) context.onLimit?.(context.zoom.stopped ?? Error("Detail unavailable here."));
     const degraded = failed || used.some((present,key) => present && coarser[key]);
-    const visible = [...new Set(credits.filter((_,key) => used[key]))];
+    const visible = contributors.filter((_,key) => used[key]);
     return cropResult(bounds,window,rgba,provenance,labels,degraded,visible);
   };
 }

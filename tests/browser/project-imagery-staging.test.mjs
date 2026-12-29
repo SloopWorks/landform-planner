@@ -241,3 +241,26 @@ test("a failed first POST cannot put a sharper JPEG into an unchecked retry", as
   await saveChanges(page, writes);
   assert.ok(writes[1].snapshot.grid.aerial === accepted && writes[1].scene.image === accepted);
 });
+
+for (const sharper of [false,true]) test("save twice with a single missing PNG pixel, sharper " + sharper, async t => {
+  const { page, requests } = await openImagery(t, browser, { overviewGap:true });
+  const writes = await projectService(page);
+  await page.click("#project-workspace");
+  await page.click(".wp-drawer [data-wp=create]");
+  assert.match(await page.textContent(".wp-drawer [data-form=save]"), /dates and coverage without the image/);
+  if (sharper) await page.check(".wp-drawer [name=finer]");
+  await page.click(".wp-drawer [data-form=save] [type=submit]");
+  await page.locator(".wp-drawer").getByText(/Project saved.*Image omitted/).waitFor();
+  assert.equal(await saveChanges(page, writes),0);
+  assert.equal(requests.filter(url => url.pathname === "/api/us/imagery").length, sharper ? 2 : 1);
+  for (const {snapshot,scene} of writes) {
+    assert.equal(snapshot.grid.aerial,undefined);
+    assert.equal(scene.image,undefined);
+    assert.equal(snapshot.grid.imageryCoverage,"footprint");
+    assert.equal(snapshot.grid.aerialDate,"2025-06-18");
+    assert.equal(scene.width,snapshot.grid.width);
+    assert.equal(scene.height,snapshot.grid.height);
+  }
+  assert.ok(await page.locator("#satellite-review").evaluate(panel => panel.hidden));
+  assert.match(await page.getAttribute('#map [data-layer="aerial"] image',"href"),/^blob:/);
+});

@@ -182,10 +182,10 @@ export function editor(
     ${
       finer
         ? `<label class="wp-finer"><input type="checkbox" name="finer"><span>Save a sharper aerial if available
-    <small>Request the full study bounds from the imagery provider for this project and Quest. If unavailable, keep the overview.</small></span></label>`
+    <small>Request the full study bounds from the imagery provider for this project and Quest. If unavailable, keep a complete overview.</small></span></label>`
         : ""
     }
-    <p>${role ? "Everyone with access gets your changes." : "Only you can access a new project."} Saves the outline, terrain, available imagery, layers, plan, field designs and landscape edits. Includes available imagery dates, coverage and a summary of loaded gridMET precipitation.</p>
+    <p>${role ? "Everyone with access gets your changes." : "Only you can access a new project."} Saves the outline, terrain, layers, plan, field designs and landscape edits. Saves the original image or an approved sharper one. If gaps are detected, the project keeps the available dates and coverage without the image. Includes any loaded gridMET precipitation summary.</p>
     ${drawings ? '<label class="wp-finer"><input name="drafts" type="checkbox"><span>Include my project layers and marks<small>Uploads all local drawings, notes, links and original files with your name, including hidden layers. Files may contain location data. Unchecked drawings are discarded when the new project opens.</small></span></label>' : ""}
     <p class="wp-fine">Soil logs and private Site model captures stay on this device. Shared marks are saved separately and stay with the original project.</p>
     <button class="wp-primary" type="submit">${role ? "Save changes" : "Save project"}</button>

@@ -136,8 +136,11 @@ async function serveProvider(request, env, url) {
     if (!provider) return json("This API path is unavailable.", 404);
     const frame = frameFrom(url.searchParams, provider === usgsImagery ? .15 : .75);
     if (!frame) return json("The requested terrain grid or source is outside the supported bounds.", 400);
+    const masks = provider === usgsImagery ? url.searchParams.getAll("mask") : [];
+    if (masks.length > 1 || (masks.length === 1 && masks[0] !== "1")) return json("Invalid imagery mask option.", 400);
     // A normalized crop still identifies the property. Never share the query or result.
-    return provider(frame, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(25_000)]) });
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(25_000)]);
+    return provider(frame, { signal, mask: masks.length === 1 });
   }
   return json("This API path is unavailable.", 404);
 }

@@ -14,6 +14,8 @@ test("the wire, decoder and displayed photograph preserve two adjacent finer til
   assert.deepEqual(left,[...colors[201],255]);
   assert.deepEqual(right,[...colors[202],255]);
   assert.equal(requests.length,4);
+  assert.equal(requests[0].searchParams.get("mask"),"1");
+  assert.equal(log.find(call=>call.operation==="image").format,"png32");
   assert.match(await page.textContent("#imagery-evidence"), /U\.S\. Geological Survey, National Geospatial Program/);
   assert.deepEqual(log.filter(call=>call.operation==="image").map(call=>call.id),[100,201,202]);
   assert.equal(requests.some(u=>!u.pathname.includes("/us/imagery")&&!u.pathname.includes("/usgs-naip/")),false);
@@ -70,23 +72,24 @@ test("actual overview decode stays available for recent, detail, date, season an
   assert.equal(requests.length,initial);
 });
 
-async function partialUSGS(t, overview = .4, detail = 1) {
+async function partialUSGS(t, overview = .4, detail = 1, black = false) {
   const encoder = await browser.newPage({offline:true,serviceWorkers:"block"});
   t.after(() => encoder.close());
   await encoder.context().route(/^https?:/, route => route.abort());
   return openImagery(t,browser,{intercept: async url => {
     if (url.pathname !== "/api/us/imagery") return;
     const zoom = url.searchParams.has("sourceIds");
-    const data = await encoder.evaluate(({width,height,coverage,zoom}) => {
+    const data = await encoder.evaluate(({width,height,coverage,zoom,black}) => {
       const canvas = document.createElement("canvas");
       canvas.width = width;
       canvas.height = height;
       const paint = canvas.getContext("2d");
+      if (black && zoom) paint.fillRect(0,0,width,height);
       paint.fillStyle = zoom ? "#ff0000" : "#0033ff";
       paint.fillRect(0,0,Math.floor(coverage * width),height);
       return canvas.toDataURL("image/png").split(",")[1];
     }, {width:+url.searchParams.get("columns"), height:+url.searchParams.get("rows"),
-      coverage:zoom ? detail : overview, zoom});
+      coverage:zoom ? detail : overview, zoom, black});
     return new Response(Buffer.from(data,"base64"), {headers:{
       "Content-Type":"image/png", "X-Imagery-Coverage":"partial", "X-Imagery-Delivery":"usgs-naip",
       "X-Raster-Source-Ids":"100", "X-Imagery-Native-Meters":"1", "X-Acquisition-Date":"2025-06-18",
@@ -129,9 +132,9 @@ async function centerRGB(page, surface) {
   }, png.toString("base64"));
 }
 
-for (const mode of ["Map","3D"]) for (const fallback of [false,true])
-test(mode + " probes visible USGS " + (fallback ? "overview beneath a detail gap" : "detail over a restored overview gap"), async t => {
-  const {page,requests} = fallback ? await partialUSGS(t,.65,.2) : await partialUSGS(t);
+for (const mode of ["Map","3D"]) for (const fallback of [false,"transparent","black"])
+test(mode + " probes visible USGS " + (fallback ? "overview beneath a "+fallback+" detail gap" : "detail over a restored overview gap"), async t => {
+  const {page,requests} = fallback ? await partialUSGS(t,.65,.2,fallback === "black") : await partialUSGS(t);
   await page.click("#atlas-info-tab");
   await page.click("#imagery-original");
   const map = mode === "Map";
@@ -156,7 +159,7 @@ test(mode + " probes visible USGS " + (fallback ? "overview beneath a detail gap
   if (fallback) assert.ok(b > 2 * Math.max(g,r), "the blue overview remains visible through the gap");
   else assert.ok(r > 2 * Math.max(g,b), "the visible point is the red detail image");
   assert.ok(requests.length > before);
-  assert.ok(requests.slice(before).every(url => url.pathname === "/api/us/imagery" && url.searchParams.get("sourceIds") === "100"));
+  assert.ok(requests.slice(before).every(url => url.pathname === "/api/us/imagery" && url.searchParams.get("sourceIds") === "100" && url.searchParams.get("mask") === "1"));
   if (fallback) {
     assert.match(await probe.textContent(), /Overview pixel.*Tile date 2025-06-18.*local day unknown/);
     assert.doesNotMatch(await probe.textContent(), /Detail pixel/);

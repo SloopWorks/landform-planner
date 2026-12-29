@@ -25,6 +25,8 @@ export interface Dataset {
   aerialDate?: string | null;
   aerialType?: string | null;
   aerialCredit?: string | null;
+  /** Live only, non-enumerable. The verified footprint excludes part of the original. */
+  aerialClipped?: boolean;
   live?: boolean;
   planningAllowed?: boolean;
   aerial?: string;

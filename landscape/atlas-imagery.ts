@@ -3,6 +3,7 @@ import { exposureOptions, imageryProbe, tileDate, type Acquisition } from "./ima
 import { imagerySession, type ImagerySession } from "./imagery-session.ts";
 import type { ImageryChoice, ImageryObservation } from "./imagery-types.ts";
 import { fieldMask } from "./imagery-window.ts";
+import { scanline } from "./terrain-model.ts";
 import { areaBox, resetArea } from "./atlas-imagery-area.ts";
 import { bounds, type Site } from "./model.ts";
 import type { AtlasState } from "./atlas.ts";
@@ -84,14 +85,69 @@ export function atlasDates(items: readonly Observation[], inside: Uint8Array) {
     .map((x) => x.item);
 }
 
+type Span = { first: number; last: number };
+const clippedCell = 2;
+
+// A vertical line through a painted part of a row either crosses the study
+// at the row midpoint or reaches a boundary edge within the row. Project
+// both onto x to include thin diagonals, even when no cell corner is inside.
+// Only cells with a clipped x extent need more than one byte after this pass.
+function displayFootprint({ dataset, boundary }: Site, { columns, rows }: ImagerySession["grid"]) {
+  const { width, height } = dataset!;
+  const visible = new Uint8Array(columns * rows);
+  // Pack clipped bounds in row order. A deeply indented outline can cut
+  // nearly every cell. Avoid retaining a separate object for each one.
+  const partial: number[] = [];
+  const x = Array.from({ length: columns + 1 }, (_, i) => (i * width) / columns);
+  const first = new Float64Array(columns), last = new Float64Array(columns);
+  function project(left: number, right: number) {
+    if (left >= right) return;
+    // Compare against the actual edges, including the preceding candidate
+    // if converting the first intersection to a column rounded it upwards.
+    const start = Math.max(0, Math.floor((left * columns) / width) - 1);
+    for (let col = start; col < columns && x[col] < right; col++) {
+      if (x[col + 1] <= left) continue;
+      first[col] = Math.min(first[col], left);
+      last[col] = Math.max(last[col], right);
+    }
+  }
+  const edges = boundary.map((a, i) => {
+    const b = boundary[(i + 1) % boundary.length];
+    return a[1] < b[1] ? [a, b] : [b, a];
+  });
+  for (let row = 0; row < rows; row++) {
+    first.fill(Infinity);
+    last.fill(-Infinity);
+    const top = (row * height) / rows, bottom = ((row + 1) * height) / rows;
+    const cuts = scanline(boundary, (top + bottom) / 2);
+    for (let k = 1; k < cuts.length; k += 2) project(cuts[k - 1], cuts[k]);
+    for (const [[x0, y0], [x1, y1]] of edges) {
+      // Touching a row boundary alone paints no area on that row.
+      if (y0 >= bottom || y1 <= top || x0 === x1) continue;
+      const a = y0 < top ? x0 + ((x1 - x0) * (top - y0)) / (y1 - y0) : x0;
+      const b = y1 > bottom ? x0 + ((x1 - x0) * (bottom - y0)) / (y1 - y0) : x1;
+      project(Math.min(a, b), Math.max(a, b));
+    }
+    for (let col = 0; col < columns; col++) {
+      if (first[col] >= last[col]) continue;
+      const i = row * columns + col;
+      if (first[col] > x[col] || last[col] < x[col + 1]) {
+        visible[i] = clippedCell;
+        partial.push(Math.max(first[col], x[col]), Math.min(last[col], x[col + 1]));
+      } else visible[i] = 1;
+    }
+  }
+  return { visible, partial, x, extent: bounds(boundary) };
+}
+
 interface Listing {
   site: Site;
   version: number;
   inside: Uint8Array;
+  display: ReturnType<typeof displayFootprint>;
   dates: Acquisition[];
 }
 
-type Span = { first: number; last: number };
 export interface ImagePane {
   date: Acquisition;
   choice: ImageryChoice;
@@ -144,7 +200,8 @@ function listing(site: Site, session: ImagerySession) {
   const cached = listings.get(session);
   if (cached?.site === site && cached.version === session.version) return cached;
   const inside = fieldMask(site, session.grid);
-  const result = { site, inside, version: session.version, dates: atlasDates(session.items, inside) };
+  const display = displayFootprint(site, session.grid);
+  const result = { site, inside, display, version: session.version, dates: atlasDates(session.items, display.visible) };
   listings.set(session, result);
   return result;
 }
@@ -238,6 +295,7 @@ export function syncAtlasImagery(a: AtlasState, site: Site): void {
 function buildPane(state: ImageryReview, date: Acquisition): ImagePane {
   const {
     inside,
+    display: { visible, partial, x },
     session: {
       items,
       grid: { columns },
@@ -250,16 +308,17 @@ function buildPane(state: ImageryReview, date: Acquisition): ImagePane {
   const contributors = items.map((item) => ({ item, ...span() }));
   const gap = span(),
     fallback = span();
-  const dx = state.site.dataset!.width / columns;
-  function include(row: Span, x: number) {
-    row.first = Math.min(row.first, x);
-    row.last = Math.max(row.last, x + dx);
+  function include(row: Span, first: number, last: number) {
+    row.first = Math.min(row.first, first);
+    row.last = Math.max(row.last, last);
   }
-  for (let i = 0; i < inside.length; i++) {
-    if (!inside[i]) continue;
-    const x = (i % columns) * dx;
-    include(contributors[choice.source[i]] ?? gap, x);
-    if (choice.fallback[i]) include(fallback, x);
+  for (let i = 0, edge = 0; i < visible.length; i++) {
+    if (!visible[i]) continue;
+    const clipped = visible[i] === clippedCell, col = i % columns;
+    const first = clipped ? partial[edge++] : x[col];
+    const last = clipped ? partial[edge++] : x[col + 1];
+    include(contributors[choice.source[i]] ?? gap, first, last);
+    if (choice.fallback[i]) include(fallback, first, last);
   }
   return { date, choice, contributors: contributors.filter((row) => row.last > row.first), gap, fallback };
 }
@@ -281,7 +340,7 @@ export function imagePair(a: AtlasState): ImagePane[] {
 export function imagePasses(a: AtlasState) {
   const state = imageReview(a);
   if (!state?.opacity) return [];
-  const b = bounds(state.site.boundary);
+  const b = state.display.extent;
   const split = b.left + (b.width * state.split) / 100;
   return imagePair(a).flatMap((pane, i, all) => {
     const side = all.length === 1 ? "" : i ? "Right" : "Left";

@@ -34,7 +34,7 @@ function raster(width, height, west, north, step, bands, data) {
   }));
 }
 
-function scene(date, scenario) {
+function scene(date, scenario, previous) {
   const id = "S2A_17PNK_" + date.replaceAll("-", "") + "_0_L2A";
   const path = "17/P/NK/" + date.slice(0, 4) + "/" + Number(date.slice(5, 7)) + "/" + id;
   const base = "s3://sentinel-cogs/sentinel-s2-l2a-cogs/" + path;
@@ -45,14 +45,14 @@ function scene(date, scenario) {
   const mask = Uint8Array.from({ length: 221 * 12 }, (_, i) => {
     const x = (i % 221 - 110) * 20;
     if (scenario === "capped" || (scenario === "cloudy" && Math.abs(x) < 1600)) return 9;
-    if (scenario === "unused") return date === older ? 6 : x === 0 ? 9 : 5;
+    if (scenario === "unused") return date === previous ? 6 : x === 0 ? 9 : 5;
     // The west edge pins the older day, beyond the eventual zoom window.
     // Its only clear sample near the probe is the stripe the overview missed.
     const water = x === 0 || x < -1700 || (scenario === "outage" && x === 60);
-    if (date === older) return water ? 6 : 9;
+    if (date === previous) return water ? 6 : 9;
     return water ? 9 : 5;
   });
-  const color = date === older ? [10, 20, 250] : [250, 20, 10];
+  const color = date === previous ? [10, 20, 250] : [250, 20, 10];
   return { feature, path,
     scl: raster(221, 12, centerX - 2210, centerY + 120, 20, 1, mask),
     tci: raster(442, 24, centerX - 2210, centerY + 120, 10, 3,
@@ -67,7 +67,7 @@ function range(route, bytes) {
     headers: { "Content-Range": "bytes " + start + "-" + last + "/" + bytes.length } });
 }
 
-async function openStudy(t, scenario, width = 1280) {
+async function openStudy(t, scenario, width = 1280, previous = older) {
   const page = await browser.newPage({ viewport: { width, height: 820 }, offline: true, serviceWorkers: "block" });
   const errors = [], reads = [], unavailable = new Set();
   page.on("pageerror", error => errors.push(error.message));
@@ -76,8 +76,8 @@ async function openStudy(t, scenario, width = 1280) {
     assert.deepEqual(errors, []);
   });
   const dates = scenario === "capped"
-    ? Array.from({ length: 12 }, (_, i) => "2026-05-" + (10 + i)) : [newer, older];
-  const scenes = dates.map(date => scene(date, scenario));
+    ? Array.from({ length: 12 }, (_, i) => "2026-05-" + (10 + i)) : [newer, previous];
+  const scenes = dates.map(date => scene(date, scenario, previous));
   const dem = raster(frame.columns, frame.rows, frame.west, frame.north, frame.spacing, 1,
     new Uint8Array(frame.columns * frame.rows).fill(105));
   await page.addInitScript(input => {
@@ -198,6 +198,7 @@ for (const mode of ["Map", "3D"]) {
     assert.deepEqual(reads.slice(restored), pins);
     const surface = page.locator(mode === "Map" ? "#map" : "#terrain-3d");
     assert.match(await surface.evaluate(el => el.imageCredits.join(" ")), /Copernicus Sentinel data 2025, 2026/);
+    assert.deepEqual(await surface.evaluate(el => el.imageContributors.map(c => c.date).sort()), [older, newer]);
 
     // The priority preview re-reads the competing pins independently.
     await page.selectOption("#imagery-priority", "recent");
@@ -212,6 +213,7 @@ for (const mode of ["Map", "3D"]) {
 async function assertEmptyCrop(page) {
   assert.equal(await page.locator('#map [data-layer="aerial"] image[clip-path]').count(), 1);
   assert.equal(await page.locator("#map").evaluate(el => el.imageCredits), undefined);
+  assert.equal(await page.locator("#map").evaluate(el => el.imageContributors), undefined);
   const painted = await page.locator("#map [data-aerial-detail]").evaluate(async element => {
     const image = new Image();
     image.src = element.getAttribute("href");
@@ -322,30 +324,141 @@ for (const failed of [older + " SCL", newer + " TCI"]) {
   });
 }
 
-for (const mode of ["Map","3D"]) {
-  test(mode+" finest detail recovers from a loaded date absent from the original overview", async t => {
-    const {page,reads}=await openStudy(t,"unused");
-    const start=reads.length;
-    assert.ok(reads.includes(older+" TCI"));
-    if (mode==="3D") {
+for (const mode of ["Map", "3D"]) for (const [previous, width] of [["2026-05-30", 320], ["2026-05-30", 375], [older, 1280]]) {
+  test(mode + " labels a zoom-only Sentinel fallback from " + previous + " at " + width, async t => {
+    const { page, reads } = await openStudy(t, "unused", width, previous);
+    const start = reads.length;
+    assert.ok(reads.includes(previous + " TCI"));
+    if (mode === "3D") {
       await page.click("#view-terrain");
       await page.locator('#terrain-3d[data-aerial-status="ready"]').waitFor();
     }
     await page.click("#imagery-center");
-    const probe=page.locator("#satellite-probe");
-    assert.match(await probe.textContent(),/2026-06-02.*Non-vegetated/);
-    await zoom(page,mode,mode==="Map" ? 7 : 11);
-    assert.equal(await centerColor(page,mode),"older");
-    assert.match(await probe.textContent(),/2025-12-31.*Water.*Fallback/);
-    const surface=page.locator(mode==="Map" ? "#map" : "#terrain-3d");
-    assert.match(await surface.evaluate(el=>el.imageCredits.join(" ")),/Copernicus Sentinel data 2025/);
-    assert.deepEqual(reads.slice(start).sort(),[newer+" SCL",newer+" TCI",older+" SCL",older+" TCI"].sort());
+    const probe = page.locator("#satellite-probe");
+    const surface = page.locator(mode === "Map" ? "#map" : "#terrain-3d");
+    const badge = page.locator("#map-mode-label");
+    const legend = page.locator('#map-legend [data-key="aerial"]');
+    const toggle = page.locator(".atlas-legend > summary");
+    assert.match(await probe.textContent(), /2026-06-02.*Non-vegetated/);
+    assert.match(await badge.textContent(), /2026-06-02/);
+    await toggle.click();
+    await legend.waitFor();
+    assert.match(await legend.textContent(), /2026-06-02/);
+    assert.ok(!(await legend.textContent()).includes(previous));
 
-    const used=reads.length;
+    // Keep the legend open through the paint. Same-year Sentinel observations
+    // carry exactly the same publisher credit despite their different dates.
+    await zoom(page, mode, mode === "Map" ? 7 : 11);
+    assert.match(await probe.textContent(), new RegExp(previous + ".*Water.*Fallback"));
+    assert.match(await badge.textContent(), /Multiple dates/);
+    const key = await legend.textContent();
+    assert.ok(key.includes(previous) && key.includes(newer), key);
+    const title = await page.textContent("#imagery-title");
+    assert.ok(title.includes(previous) && title.includes(newer), title);
+    assert.match(key, /coarser or older/);
+    const years = previous === older ? "2025, 2026" : "2026";
+    const credit = "Contains modified Copernicus Sentinel data " + years;
+    assert.equal(await page.textContent("#map-credit"), credit);
+    assert.equal(key.split(credit).length, 2, key);
+    assert.ok((await surface.evaluate(el => el.imageCredits.join(" "))).includes("Copernicus Sentinel data " + previous.slice(0, 4)));
+    assert.deepEqual(await surface.evaluate(el => el.imageContributors.map(c => c.id).sort()),
+      [previous, newer].map(date => "S2A_17PNK_" + date.replaceAll("-", "") + "_0_L2A"));
+    assert.deepEqual(reads.slice(start).sort(), [newer + " SCL", newer + " TCI", previous + " SCL", previous + " TCI"].sort());
+    const overlaps = await page.locator(".atlas-legend-content").evaluate(key => {
+      const box = key.getBoundingClientRect();
+      if (box.left < 0 || box.right > innerWidth || key.scrollWidth > key.clientWidth) return ["clipped key"];
+      return [...document.querySelectorAll("#zoom-in, #zoom-out, #fit-map, #map-credit, .map-badge")]
+        .filter(el => {
+          const b = el.getBoundingClientRect();
+          return b.width && b.height && b.left < box.right && b.right > box.left && b.top < box.bottom && b.bottom > box.top;
+        }).map(el => el.id || el.className);
+    });
+    assert.deepEqual(overlaps, []);
+    await capture(page, "key-" + mode.toLowerCase() + "-" + width);
+    await toggle.click();
+    assert.equal(await centerColor(page, mode), "older");
+    assert.ok(await badge.evaluate(el => el.parentElement.getBoundingClientRect().right <= innerWidth));
+    await capture(page, "mixed-" + mode.toLowerCase() + "-" + width);
+
+    const used = reads.length;
+    await toggle.click();
+    if (mode === "3D" && previous === older) {
+      await page.click("#view-map");
+      assert.equal(await surface.evaluate(el => el.imageContributors), undefined);
+      assert.match(await badge.textContent(), /2026-06-02/);
+      assert.doesNotMatch(await legend.textContent(), /2025/);
+      await page.click("#view-terrain");
+      await page.locator('#terrain-3d[data-aerial-status="ready"]').waitFor();
+    }
+    await page.click("#fit-map");
+    await page.waitForFunction(id => !document.getElementById(id).dataset.imagePitch, await surface.getAttribute("id"));
+    assert.match(await badge.textContent(), /2026-06-02/);
+    assert.doesNotMatch(await legend.textContent(), /Multiple dates|coarser or older|2025/);
+    assert.ok(!(await legend.textContent()).includes(previous));
+    assert.ok(!(await page.textContent("#imagery-title")).includes(previous));
+    assert.doesNotMatch(await page.textContent("#map-credit"), /2025/);
+    assert.equal(await surface.evaluate(el => el.imageContributors), undefined);
+    await toggle.click();
     await page.click("#imagery-original");
-    await zoom(page,mode,mode==="Map" ? 1 : 2);
-    assert.equal(await centerColor(page,mode),"terrain","Original keeps only its original contributors");
-    assert.deepEqual(reads.slice(used),[newer+" SCL",newer+" TCI"]);
-    assert.match(await probe.textContent(),/Cloud.*No clear sample/);
+    await zoom(page, mode, mode === "Map" ? 8 : 13);
+    assert.equal(await centerColor(page, mode), "terrain", "Original keeps only its original contributors");
+    assert.deepEqual(reads.slice(used), [newer + " SCL", newer + " TCI"]);
+    assert.match(await probe.textContent(), /Cloud.*No clear sample/);
+    assert.doesNotMatch(await badge.textContent(), /Multiple dates/);
+    assert.doesNotMatch(await page.textContent("#map-credit"), /2025/);
+    await toggle.click();
+    assert.ok(!(await legend.textContent()).includes(previous));
+  });
+}
+
+for (const unknown of [false, true]) {
+  test("NC detail keeps a " + (unknown ? "missing" : "second") + " flight day separate on one pin", async t => {
+    const { openImagery } = await import("../fixtures/imagery-browser.mjs");
+    const { page } = await openImagery(t, browser, {
+      width: 375,
+      onQuery(delivery, features) {
+        if (delivery !== "seams") return;
+        const [west, east] = features;
+        const middle = west.geometry.rings[0][2][0];
+        const other = structuredClone(east);
+        // The central metre is narrower than an overview pixel. Only
+        // the detail window sees March (or a gap in the exposure map).
+        for (const p of west.geometry.rings[0]) if (p[0] === middle) p[0] -= .5;
+        for (const p of east.geometry.rings[0]) if (p[0] === middle) p[0] += .5;
+        east.attributes = west.attributes;
+        if (!unknown) {
+          for (const p of other.geometry.rings[0]) p[0] = middle + (p[0] === middle ? -.5 : .5);
+          features.push(other);
+        }
+      },
+    });
+    await page.click("#atlas-info-tab");
+    await page.click("#imagery-review-lookup > summary");
+    await page.selectOption("#imagery-provider", "nc-2024");
+    await page.click("#imagery-search");
+    await page.locator("#imagery-provider:enabled").waitFor({ state: "attached" });
+    await page.selectOption("#satellite-date", "item:nc-2024:301");
+    await page.click("#imagery-center");
+    const badge = page.locator("#map-mode-label");
+    const key = page.locator('#map-legend [data-key="aerial"]');
+    await page.click(".atlas-legend > summary");
+    await key.waitFor();
+    assert.match(await badge.textContent(), /2026-02-28/);
+    await zoom(page, "Map", 9);
+    assert.match(await badge.textContent(), unknown ? /unknown/i : /Multiple dates/);
+    assert.match(await key.textContent(), /2026-02-28/);
+    assert.match(await key.textContent(), unknown ? /unknown/i : /2026-03-02/);
+    assert.equal((await page.textContent("#map-credit")).split("NC OneMap").length, 2);
+    // The registered frame center differs from the outline-fit viewport.
+    // Pick the central strip directly and verify the contributor at the tap.
+    await page.click(".atlas-legend > summary");
+    const image = await page.locator('#map [data-layer="aerial"] image:not([data-aerial-detail])').boundingBox();
+    await page.mouse.click(image.x + image.width / 2, image.y + image.height / 2);
+    assert.match(await page.textContent("#satellite-probe"), unknown ? /Exposure day unknown/ : /2026-03-02/);
+    await page.click(".atlas-legend > summary");
+    await page.selectOption("#satellite-date", "2026-02-28");
+    assert.match(await badge.textContent(), /2026-02-28/);
+    assert.doesNotMatch(await key.textContent(), /2026-03-02|unknown/i);
+    assert.equal(await page.locator("#map").evaluate(el => el.imageContributors), undefined);
   });
 }

@@ -21,7 +21,7 @@ type Provider = {
   ): Promise<Detail | null>;
 };
 const limit = 1024;
-const acceptedImages = new WeakMap<Dataset, { source: string; url: string; refined: boolean }>();
+const acceptedImages = new WeakMap<Dataset, { source: string; url?: string; refined: boolean }>();
 function provider() {
   return (globalThis as { LandformDetail?: Provider }).LandformDetail;
 }
@@ -31,24 +31,26 @@ function provider() {
 export function guardProjectImage(dataset?: Dataset) {
   const source = dataset?.aerial;
   const session = imagerySession(dataset);
+  const clipped = dataset?.aerialClipped;
   return () => {
     if (
-      dataset?.aerial !== source ||
+      dataset?.aerial !== source || dataset?.aerialClipped !== clipped ||
       (source && (session !== imagerySession(dataset) || session?.context.denied || session?.context.signal.aborted))
     )
       throw Error("Map imagery changed. Review it and save again.");
   };
 }
 
-// First save closes the live session. Keep exactly the JPEG accepted by the
-// server for subsequent saves, provided its original grant still holds.
+// First save closes the live session. Keep exactly the JPEG or omission
+// accepted by the server. The authorized original stays local to this tab.
+// Clearing its coverage metadata here would invalidate subsequent saves.
 export function retainProjectImage(
   dataset: Dataset | undefined,
   image: string | undefined,
   refined: boolean,
   checkImage: () => void,
 ) {
-  if (!dataset?.live || !dataset.aerial || !image) return false;
+  if (!dataset?.live || !dataset.aerial) return false;
   try {
     checkImage();
   } catch {
@@ -62,7 +64,7 @@ export function retainProjectImage(
 // this option only when the full frame can improve on the current overview.
 export function canRefine(dataset?: Dataset): boolean {
   const session = imagerySession(dataset);
-  if (session?.context.denied || session?.context.signal.aborted) return false;
+  if (dataset?.aerialClipped || session?.context.denied || session?.context.signal.aborted) return false;
   if (!session && dataset?.aerial && acceptedImages.get(dataset)?.source === dataset.aerial) return false;
   const native = dataset?.detailSource?.imagerySpacing;
   const overview = dataset?.detailSource?.overviewImagerySpacing;
@@ -72,7 +74,7 @@ export function canRefine(dataset?: Dataset): boolean {
   return spacing < overview * 0.99 && Math.min(dataset.width, dataset.height) >= spacing * 2;
 }
 
-function encode(image: HTMLImageElement | ImageBitmap | HTMLCanvasElement, checkAlpha: boolean) {
+function encode(image: HTMLImageElement | ImageBitmap | HTMLCanvasElement, aerial: boolean) {
   const ratio = Math.min(1, 1536 / Math.max(image.width, image.height));
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(image.width * ratio));
@@ -80,11 +82,11 @@ function encode(image: HTMLImageElement | ImageBitmap | HTMLCanvasElement, check
   const ctx = canvas.getContext("2d")!;
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-  // A JPEG cannot retain the provider's gap mask. Keep the existing overview
-  // rather than flatten a partly transparent replacement into black patches.
-  if (checkAlpha) {
-    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    for (let i = 3; i < data.length; i += 4) if (data[i] !== 255) return;
+  // JPEG cannot retain transparency. Opaque black is also possible
+  // padding on the live aerial service. Satellite masks use alpha.
+  const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i+3] !== 255 || (aerial && !(data[i] || data[i+1] || data[i+2]))) return;
   }
   for (const quality of [0.91, 0.82, 0.7]) {
     const url = canvas.toDataURL("image/jpeg", quality);
@@ -118,7 +120,7 @@ async function refined(dataset: Dataset, assertCurrent: () => void) {
       !(pitch < dataset.detailSource!.overviewImagerySpacing! * 0.99)
     )
       return;
-    return encode(image, true);
+    return encode(image, dataset.aerialType === "Aerial imagery");
   } finally {
     if (detail?.close) detail.close();
     else if (detail?.image && "close" in detail.image) detail.image.close();
@@ -135,6 +137,7 @@ export async function projectImage(
   if (!source || !dataset) return { image: undefined, refined: false };
   const stored = imagerySession(dataset) ? undefined : acceptedImages.get(dataset);
   if (stored?.source === source) return { image: stored.url, refined: stored.refined };
+  if (dataset.aerialClipped) return { image: undefined, refined: false };
   if (requestDetail && canRefine(dataset)) {
     const image = await refined(dataset, assertCurrent).catch((error) => {
       if (imageryStopped(error)) throw error;
@@ -150,7 +153,7 @@ export async function projectImage(
     photo.src = source;
     await photo.decode();
     assertCurrent();
-    image = encode(photo, false);
+    image = encode(photo, dataset.aerialType === "Aerial imagery" && source.startsWith("blob:"));
   } catch (error) {
     if (imageryStopped(error)) throw error;
   }

@@ -73,13 +73,13 @@ async function aerialTrial({ worker, rasterRequest, read }, scenario) {
     };
   }
   const signal = new AbortController().signal;
-  const url = "/api/us/imagery?" + new URLSearchParams({ ...frame, lat: 36.1, lon: -80.3 });
+  const url = "/api/us/imagery?" + new URLSearchParams({ ...frame, lat: 36.1, lon: -80.3, mask: 1 });
   const original = start(discovery);
   const reply = await rasterRequest(url, signal, discovery, 8 * MiB);
   const h = reply.headers;
   assert.equal((await reply.arrayBuffer()).byteLength, 4);
   const pin = {
-    ...original(), id: h.get("X-Raster-Source-Ids"), recordDate: h.get("X-Acquisition-Date"),
+    ...original(), format: h.get("Content-Type"), id: h.get("X-Raster-Source-Ids"), recordDate: h.get("X-Acquisition-Date"),
     nativeM: +h.get("X-Imagery-Native-Meters"), deliveredM: +h.get("X-Imagery-Sample-Meters"),
   };
   const report = { original: pin };
@@ -94,6 +94,7 @@ async function aerialTrial({ worker, rasterRequest, read }, scenario) {
   session = beginImagery({
     dataset, site, frame, signal, discovery, zoom, domestic: true, overviewService,
     overviewPins: [Number(pin.id)], overviewNative: pin.nativeM, overviewSampling: pin.deliveredM,
+    overviewAlpha: pin.format === "image/png",
   }, () => {});
   await session.ready();
   const { choice, items } = session;

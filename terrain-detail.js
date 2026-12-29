@@ -204,18 +204,29 @@ window.LandformDetail = (() => {
     const signal = AbortSignal.any([parent, controller.signal]);
     const count = columns * rows;
     const image = document.createElement("canvas");
-    const samples = [], replacements = [], credits = [];
+    const samples = [], replacements = [], credits = [], contributors = [];
     let next = 0, painted = 0, degraded = false, ctx;
     const check = () => {
       signal.throwIfAborted();
       if (selected(dataset) !== view) throw new DOMException("Imagery changed", "AbortError");
     };
+    function paintedContributors() {
+      // A scene can win several classes or tiles. Keep one entry per actual
+      // day and ID in tile order, with fallback if any winning cell used it.
+      const used = new Map();
+      for (const c of contributors.flat()) {
+        const key = c.id + "/" + c.date;
+        if (!used.has(key) || c.fallback) used.set(key, c);
+      }
+      return [...used.values()];
+    }
     const snapshot = () => ({
       bounds, image, degraded: degraded || painted < count,
       // NW, NE, SW, SE. A single column or row owns both halves of that
       // axis. Freeze the flags with the probe lookup at each paint.
       replaced: [0, columns - 1, count - columns, count - 1].map(i => replacements[i] === true),
       credits: [...new Set(credits.flat())],
+      contributors: paintedContributors(),
       sample: sampler(bounds, columns, rows, samples.slice(), image.width, image.height),
     });
     const close = () => { image.width = image.height = 0; };
@@ -245,6 +256,7 @@ window.LandformDetail = (() => {
           ctx.drawImage(tile.image, col * w, row * h, w, h);
           samples[index] = tile.sample;
           replacements[index] = tile.replace;
+          if (Array.isArray(tile.contributors)) contributors[index] = tile.contributors;
           if (Array.isArray(tile.credits)) credits[index] = tile.credits.filter(c => typeof c === "string" && c);
           degraded ||= Boolean(tile.degraded) || w !== actualWidth || h !== actualHeight;
           if (++painted === 1 && count > 1) onProgress?.(snapshot());
@@ -342,6 +354,7 @@ window.LandformDetail = (() => {
       unclip?.();
       unclip = null;
       delete svg.imageCredits;
+      delete svg.imageContributors;
       if (installedUrl) URL.revokeObjectURL(installedUrl);
       installed = installedUrl = installedSample = null;
     }
@@ -404,6 +417,7 @@ window.LandformDetail = (() => {
         if (unclip) image.setAttribute("image-rendering", "pixelated");
         layer.append(image);
         if (crop.credits?.length) svg.imageCredits = crop.credits;
+        if (crop.contributors?.length) svg.imageContributors = crop.contributors;
         svg.dataset.imagePitch = crop.degraded ? "mixed" :
           String(Math.max((east - x) / width, (south - y) / height, source.imagerySpacing));
         svg.dispatchEvent(new Event("aerialdetailchange"));

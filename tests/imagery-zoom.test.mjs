@@ -13,7 +13,7 @@ const feet = (m) => m / 0.3048;
 const bounds = [248, 248, 256, 256].map(feet);
 const collection = "usgs-naip:2023-06-12";
 
-async function neighbors(t, older = false) {
+async function neighbors(t, { older = false, newerOverlap = false } = {}) {
   const width = feet(512);
   const dataset = { width, height: width, live: true };
   const site = { dataset, boundary: [[0, 0], [width, 0], [width, width], [0, width]] };
@@ -28,11 +28,19 @@ async function neighbors(t, older = false) {
     onQuery(id, features) {
       if (id !== "usgs-naip") return;
       for (const { attributes, geometry } of features) {
-        if (older && attributes.OBJECTID === 100) {
-          attributes.resolution_value = 0.3;
+        if ((older || newerOverlap) && attributes.OBJECTID === 100) {
+          if (older) attributes.resolution_value = 0.3;
           attributes.acquisition_date = Date.UTC(2019, 5, 12);
         }
-        for (const point of geometry.rings[0]) if (point[0] === frame.west + 256) point[0] -= 0.3;
+        if (newerOverlap && attributes.OBJECTID === 202) {
+          attributes.resolution_value = 0.6;
+          attributes.acquisition_date = Date.UTC(2025, 5, 12);
+        }
+        for (const point of geometry.rings[0]) {
+          if (point[0] !== frame.west + 256) continue;
+          if (!newerOverlap) point[0] -= 0.3;
+          else if (attributes.OBJECTID === 202) point[0] -= 0.35;
+        }
       }
     },
   });
@@ -75,7 +83,7 @@ test("an equal-pitch neighbor with support elsewhere supplies the last zoom colu
 });
 
 test("a fully represented older equal-pitch edition stays cached", async (t) => {
-  const { crop, reads } = await neighbors(t, true);
+  const { crop, reads } = await neighbors(t, { older: true });
   const result = await crop({ priority: "detail" });
   assert.deepEqual(reads(), [201, 202]);
   assert.match(result.sample(feet(255.85), feet(251)), /usgs-naip:202/);
@@ -93,4 +101,19 @@ test("a spent zoom budget leaves the selected collection empty at the seam", asy
   assert.match(result.sample(feet(255.85), feet(251)), /No eligible sample/);
   assert.equal(result.degraded, true);
   result.close();
+});
+
+test("recent checks a newer coarse tile entering between overview centers", async t => {
+  const { crop, reads } = await neighbors(t, { newerOverlap: true });
+  // The west tile ends at +256 m. The east tile starts at +255.65 m,
+  // beyond +255.6 on the preview but before +255.692 on its delivered crop.
+  for (const priority of ["recent", "detail"]) {
+    const result = await crop({ priority });
+    const last = priority === "recent" ? 202 : 201;
+    assert.match(result.sample(feet(255.85), feet(251)), new RegExp("usgs-naip:" + last));
+    assert.deepEqual([...result.image.data.slice(-4)], [...colors[last], 255]);
+    assert.match(result.sample(feet(255), feet(251)), /usgs-naip:201/);
+    if (priority === "recent") assert.deepEqual(reads().sort(), [201, 202]);
+    result.close();
+  }
 });

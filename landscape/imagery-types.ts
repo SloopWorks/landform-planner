@@ -95,6 +95,7 @@ export type SatelliteInspection = {
   planeBytes: number;
   supportBytes?: number;
   scenes: SatelliteScene[];
+  catalog?: { returned:number; rejected:number; filtered:number; duplicates:number };
   checked: number;
   available: number;
   stop: string;
@@ -115,6 +116,7 @@ export type ImageryContext = {
   domestic: boolean;
   initialSignal?: AbortSignal;
   overviewService?: string;
+  overviewAlpha?: boolean;
   overviewPins?: number[];
   satellite?: SatelliteInspection;
   satelliteNotice?: string;
@@ -126,11 +128,17 @@ export type ImageryContext = {
   overviewSampling?: number;
   signal: AbortSignal;
 };
+// One entry per contributing observation and actual exposure day. A tile
+// record or edition date never substitutes for an unknown exposure.
+export type ImageContributor = Pick<ImageryObservation, "id" | "date" | "product" | "credit" | "label"> & {
+  fallback?: boolean;
+};
 export type ViewCrop = {
   bounds: number[];
   image?: HTMLCanvasElement | ImageBitmap;
   degraded?: boolean;
   credits?: string[]; // only the observations painted in this crop
+  contributors?: ImageContributor[];
   replace?: boolean; // image includes every eligible fallback, including explicit gaps
   close?(): void;
   sample?(x: number, y: number): string;
@@ -138,6 +146,9 @@ export type ViewCrop = {
 export type ImageryView = {
   url: string | null; // null hides all other imagery
   label: string;
+  legend?: string;
+  fallback?: boolean;
+  contributors?: ImageContributor[];
   zoomLabel?: string; // a matching pin can lie entirely between preview centers
   credit: string;
   imagerySpacing: number | null; // feet

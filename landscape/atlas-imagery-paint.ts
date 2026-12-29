@@ -86,7 +86,7 @@ function overlays(c: Canvas, state: ImageryReview, { choice }: ImagePane, k: num
     edges = 0;
     c.beginPath();
   }
-  const sourceAt = (i: number) => (state.inside[i] ? source[i] : 255);
+  const sourceAt = (i: number) => (state.display.visible[i] ? source[i] : 255);
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < columns; x++) {
       const i = y * columns + x,

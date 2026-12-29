@@ -4,6 +4,12 @@
 
 A preview can show a sample only where the pinned tile and the delivered data both support it. A matching grid establishes the location of a pixel in the requested frame. Photographic alignment, visible ground detail, haze, occlusion and clarity remain unknown without independent evidence. A smaller output pixel alone gives no additional optical detail.
 
+## Checking the US overview
+
+The browser requests `mask=1` from the [US imagery route](interfaces.md#aerial-requests) for the original image and each direct crop. This asks for PNG32 within the existing 8 MiB response limit. The browser checks the requested dimensions and the 8-bit RGBA header, then decodes the image. It withholds transparent, partly transparent and all-black samples. A JPEG, RGB-only PNG or older response without a verified alpha channel can still supply a visual original. It cannot win a sample, supply a fallback date or authorize direct sharpening. Another registered read can establish its own support. The [codec benchmark](overview-codecs.md) measures the cost with the published example.
+
+If there are gaps, the browser retains one bit per original sample to identify them. An intersecting catalog pin with matching service, ID, record date and native spacing can remove more samples. Clip both the original centers and the new comparison centers to its footprint, including interior holes. The displayed preview and Atlas then use a permitted neighbor or leave a gap. Restoring the raw original does not restore support at a clipped point. In that case only the separately checked preview can request sharper detail. No photographic accuracy follows from a matching footprint or an opaque pixel.
+
 ## Reading a window
 
 The [Worker](../../worker/providers/imagery.ts) requests a projected nearest-neighbor TIFF with a fixed band order and LZ77 compression. [Esri's Export Image reference](https://developers.arcgis.com/rest/services-reference/enterprise/export-image/) describes the options. The returned file still has to pass the [TIFF reader](../../landscape/imagery-tiff.ts). A response can be unavailable even when its catalog record is eligible.

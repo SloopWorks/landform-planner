@@ -13,13 +13,13 @@ The planner can identify the winning sample among the eligible observations it a
 | What day is this image from? | [Aerial evidence](aerial-photography.md), [satellite evidence](sentinel.md) and [timeline](timeline.md) | A flight interval, a tile record and an exposure day have different meanings. Selecting one date keeps gaps. The fifth-scene test changed from 16 to 64 clear samples out of 64. Its first day still has 16. |
 | How do I compare a smaller area? | [Divider, opacity, probes and clipped area](timeline.md) | Both sides share the same map and camera. Read the contributors, masks and valid area inside the selected outline. RGB differences are visual. |
 | Which measurements are supported? | [Image registration](registration.md), [NC four-band window](nc-analysis.md), [native HLS delivery](hls-service.md) and [indices](indices.md) | Relative NC greenness is uncalibrated. Registered HLS supports NDVI, NDMI and MNDWI with quality checks. A paired NDVI estimate requires compatible grids, dates and enough distinct common samples. A resized reference is visual only. |
-| What reached a real provider? | [Delivery decisions](sources.md) and [transfer measurements](transfer.md) | The local experiments use the published Transou imagery and synthetic transports. They cannot establish live uptime, endpoint behavior, current local coverage or field accuracy. |
+| What reached a real provider? | [Delivery decisions](sources.md) and [transfer measurements](transfer.md) and [overview masks](overview-codecs.md) | The local experiments use the published Transou imagery and synthetic transports. They cannot establish live uptime, endpoint behavior, current local coverage or field accuracy. |
 
 ## Permissions follow the study
 
 Check [source, delivery and operation](sources.md) separately. Opening another recipient's review sends nothing. Confirm a named lookup to share a study rectangle, which can reveal the property. The hosted Worker checks the invitation and current session before provider access. The study cancels stale reads on replacement, account change, access loss and the first successful private save. An ordinary gap, provider refusal, rate limit and expired session have different recovery paths.
 
-The display preview has no project, AI, print, offline or field destination. The original can still use its existing permitted paths. A sharper project JPEG requires a separate save choice, a complete registered frame and a valid original grant. The 3D camera discards a recording if a restricted layer arrives. It waits for an exportable frame before allowing capture again. [Project operations](../project-service.md) and [the workspace](../workspace.md) explain first save, offline access and account changes. There is no new snapshot, project, scene or Quest schema.
+The display preview has no project, AI, print, offline or field destination. The original can still use its existing permitted paths. A sharper project JPEG requires a separate save choice, a complete registered frame and a valid original grant. The project omits imagery with known gaps because JPEG would hide them. The original stays in the open tab and the saved property retains its dates and coverage. The 3D camera discards a recording if a restricted layer arrives. It waits for an exportable frame before allowing capture again. [Project operations](../project-service.md) and [the workspace](../workspace.md) explain first save, offline access and account changes. There is no new snapshot, project, scene or Quest schema.
 
 ## Reproduce the evidence
 
@@ -35,6 +35,7 @@ python3 explorations/data-sources/catalog/check.py
 LANDFORM_OFFLINE_BROWSER=1 node --test --test-concurrency=2 tests/imagery-*.test.mjs tests/atlas-*.test.mjs tests/nc-imagery.test.mjs tests/project-imagery.test.mjs tests/live-terrain.test.mjs
 LANDFORM_OFFLINE_BROWSER=1 node --test --test-concurrency=2 tests/browser/imagery-*.test.mjs tests/browser/atlas-*.test.mjs tests/browser/project-imagery-staging.test.mjs tests/browser/terrain-progress.test.mjs tests/offline-browser.test.mjs
 node scripts/imagery-benchmark/optics.mjs
+node scripts/imagery-benchmark/overview-codecs.mjs
 node scripts/imagery-benchmark/transfer.mjs
 node scripts/benchmark-imagery.mjs
 ~~~

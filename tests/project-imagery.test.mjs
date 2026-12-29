@@ -30,7 +30,7 @@ test("saving requests the complete registered window only on opt-in and closes r
   t.after(() => Object.assign(globalThis, previous));
   globalThis.Image = class {width=160; height=80; async decode() {}};
   globalThis.document = {createElement: () => ({
-    getContext: () => ({drawImage() {}, getImageData() {return {data:[23,34,45,mode==="gap"?0:255]};}}),
+    getContext() { return {drawImage() {}, getImageData: () => ({data:[23,34,45,mode==="gap" && this.width!==160?0:255]})}; },
     toDataURL() { return this.width===160 ? base : mode==="overflow" ? fine + "X".repeat(2400000) : fine; }
   })};
   globalThis.LandformDetail = {async request(dataset, request, signal) {
@@ -199,4 +199,46 @@ test("only the accepted original survives the change from live study to saved pr
   const before = guardProjectImage(empty);
   empty.aerial = "blob:late";
   assert.ok(!retainProjectImage(empty, undefined, false, before));
+});
+
+test("a project JPEG never flattens a gapped original or reintroduces it on update", async t => {
+  const calls = images(t);
+  let pixel;
+  globalThis.document.createElement = () => ({
+    getContext: () => ({ drawImage() {}, getImageData: () => ({ data: pixel }) }),
+    toDataURL() { calls.push("encode"); return "data:image/jpeg;base64,/9j/AAAA"; },
+  });
+  for (pixel of [[5,10,40,0], [90,0,0,254], [0,0,0,255]]) {
+    const dataset = { ...live(), aerialType: "Aerial imagery", imageryCoverage: "footprint" };
+    const check = guardProjectImage(dataset);
+    const omitted = await projectImage(dataset);
+    assert.deepEqual(omitted, { image:undefined, refined:false });
+    assert.ok(retainProjectImage(dataset, omitted.image, omitted.refined, check));
+    assert.equal(canRefine(dataset), false);
+    assert.deepEqual(await projectImage(dataset,true), omitted);
+    assert.equal(dataset.imageryCoverage,"footprint");
+  }
+  const satellite = { ...live(), aerialType:"Satellite imagery", imageryCoverage:.75 };
+  pixel = [0,0,0,0];
+  assert.equal((await projectImage(satellite)).image, undefined);
+  assert.equal(calls.filter(c => c==="encode").length, 0);
+  pixel = [0,46,10,255];
+  assert.ok((await projectImage({ ...live(), aerialType:"Aerial imagery" })).image);
+});
+
+test("a gapped original may only be replaced by a complete, explicitly requested image", async t => {
+  images(t);
+  const dataset = { ...live(), aerialType:"Aerial imagery" };
+  let color = [110,35,140,255];
+  globalThis.document.createElement = () => ({
+    getContext() { return { drawImage() {}, getImageData: () => ({ data: this.width===160 ? [0,0,0,0] : color }) }; },
+    toDataURL: () => "data:image/jpeg;base64,/9j/AAAA",
+  });
+  globalThis.LandformDetail = { request: async () => ({
+    bounds: [0,0,640,320], image: {width:640,height:320}, close() {},
+  }) };
+  assert.equal((await projectImage(dataset)).image, undefined);
+  assert.equal((await projectImage(dataset,true)).refined, true);
+  color = [0,0,0,255];
+  assert.equal((await projectImage(dataset,true)).image, undefined);
 });

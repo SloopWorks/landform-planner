@@ -67,10 +67,13 @@ test("detail values are in feet, north-up, located at exact-bounds cell centers,
 });
 
 function imageryHeader(width, height) {
-  const bytes = new DataView(new ArrayBuffer(24));
+  const bytes = new DataView(new ArrayBuffer(26));
   bytes.setUint32(0, 0x89504e47);
   bytes.setUint32(4, 0x0d0a1a0a);
+  bytes.setUint32(8, 13);
   bytes.setUint32(12, 0x49484452);
+  bytes.setUint8(24, 8);
+  bytes.setUint8(25, 6);
   bytes.setUint32(16, width);
   bytes.setUint32(20, height);
   return bytes.buffer;
@@ -109,6 +112,7 @@ test("live viewport loads are independently bounded and pinned, and old cached o
       } });
     }
     assert.equal(url.pathname, "/api/us/imagery");
+    assert.deepEqual(params.getAll("mask"), ["1"]);
     return new Response(imageryHeader(width, height), { headers: {
       "Content-Type": "image/png", "X-Imagery-Native-Meters": .3,
       ...(dated && {"X-Acquisition-Date": changedDay ? "2025-04-01" : "2024-04-01"}),
@@ -631,7 +635,7 @@ test("a cross-border terrain survey outside the imagery mask keeps the reviewed 
   assert.ok(library.targets.some(t => t.id === "sentinel-2"));
   await library.load("sentinel-2",context.signal,{start:"2024-06-01", end:"2024-06-02"});
   assert.equal(calls.filter(path => path === "/api/remote/earth").length,1);
-  assert.match(library.reports.at(-1),/2024-06-01 to 2024-06-02 UTC.*0 of 0.*No usable/i);
+  assert.match(library.reports.at(-1),/2024-06-01 to 2024-06-02 UTC.*0 records returned.*No eligible scenes.*No usable/i);
 });
 
 test("the initial USGS overview, catalog and tiles share one 35 s deadline, later explicit searches are independent", async t => {
@@ -687,4 +691,61 @@ test("the initial USGS overview, catalog and tiles share one 35 s deadline, late
   await session.search("usgs-naip");
   assert.deepEqual(starts,[0,7,17,36]);
   assert.equal(context.discovery.requests,28);
+});
+
+test("US original asks for an alpha mask and distinguishes older opaque responses", async t => {
+  const {loadLiveTerrain}=await import("../live-terrain.mjs");
+  const requests=[];
+  let kind;
+  t.mock.method(globalThis,"fetch",async raw=>{
+    const url=new URL(raw,"https://test.invalid");
+    if(url.pathname==="/api/us/elevation") return surveyResponse(url);
+    requests.push(url);
+    const w=+url.searchParams.get("columns"), h=+url.searchParams.get("rows");
+    const bytes=new Uint8Array(32), view=new DataView(bytes.buffer);
+    if (kind==="jpeg") {
+      bytes.set([255,216,255,192,0,17,8]);
+      view.setUint16(7,h);
+      view.setUint16(9,w);
+    } else {
+      bytes.set(new Uint8Array(imageryHeader(w,h)));
+      view.setUint32(8,13);
+      bytes.set([8,kind==="rgba" ? 6 : 2],24);
+    }
+    return new Response(bytes,{headers:{"Content-Type":kind==="jpeg"?"image/jpeg":"image/png",
+      "X-Imagery-Coverage":"footprint","X-Imagery-Native-Meters":"0.6","X-Raster-Source-Ids":"41",
+      "X-Acquisition-Date":"2025-06-18","X-Imagery-Delivery":"usgs-naip"}});
+  });
+  for(kind of ["rgba","jpeg","rgb"]) {
+    const {loadImagery,imageryContext:context}=await loadLiveTerrain(study);
+    await loadImagery();
+    t.after(()=>URL.revokeObjectURL(context.dataset.aerial));
+    assert.ok(context.dataset.aerial.startsWith("blob:"));
+    assert.deepEqual(requests.at(-1).searchParams.getAll("mask"),["1"]);
+    assert.equal(context.overviewAlpha,kind==="rgba");
+    assert.equal(context.dataset.detailSource.imagerySpacing !== null,kind==="rgba");
+    assert.equal(context.overviewService,"usgs-naip");
+    assert.equal(context.discovery.requests,31);
+  }
+  assert.equal(requests.length,3);
+  // Even if the overview was masked, an intervening Worker change must
+  // not silently introduce an opaque detail or project replacement.
+  kind="rgba";
+  const {loadImagery,site:{dataset}}=await loadLiveTerrain(study);
+  await loadImagery();
+  t.after(()=>URL.revokeObjectURL(dataset.aerial));
+  kind="jpeg";
+  const previous=globalThis.createImageBitmap;
+  let decoded=0;
+  globalThis.createImageBitmap=async()=>{ decoded++; throw Error("unexpected image decode"); };
+  t.after(()=>{globalThis.createImageBitmap=previous;});
+  for (const display of [false,true]) {
+    const {image}=await requestPropertyDetail(dataset,{ ...detailRequest,elevation:false,display });
+    assert.equal(image,undefined);
+  }
+  assert.equal(requests.length,6);
+  assert.equal(decoded,0);
+  dataset.aerialClipped=true;
+  await requestPropertyDetail(dataset,{...detailRequest,elevation:false});
+  assert.equal(requests.length,6,"a catalog exclusion blocks an unverified direct crop");
 });

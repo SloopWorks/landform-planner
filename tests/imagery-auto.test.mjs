@@ -33,7 +33,7 @@ async function study(t, { frame = primaryFrame, original = 100, ids = twelve, in
   const site = { dataset, boundary: [[0,0],[0,height],[width,height],[width,0]] };
   const discovery = { requests: 31, remaining: 39 * MiB };
   const context = { dataset, site, frame, discovery, signal, domestic, overviewService: usgs,
-    overviewPins: [original], overviewNative: .3, overviewSampling: 1 };
+    overviewAlpha: true, overviewPins: [original], overviewNative: .3, overviewSampling: 1 };
   const library = new StudyImages(context);
   const before = { Image: globalThis.Image, document: globalThis.document, ImageData: globalThis.ImageData };
   globalThis.Image = class {

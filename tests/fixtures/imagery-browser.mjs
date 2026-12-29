@@ -54,15 +54,16 @@ export async function openImagery(t,browser,{width=1280,height=820,region="nc",s
   }
   const spacing={on:2,nb:2,ib:15}[region];
   const internationalFrame=spacing?makeFrame(makeArea(input),spacing):undefined;
-  const {provider,log}=imageryService({internationalFrame,...settings,jpeg:async (width,height,color)=>{
-    const bytes=await drawing.evaluate(({width,height,color})=>{
+  const {provider,log}=imageryService({internationalFrame,...settings,overviewImage:async (width,height,color,type)=>{
+    const bytes=await drawing.evaluate(({width,height,color,type,gap})=>{
       const image=document.createElement("canvas");
       image.width=width; image.height=height;
       const ctx=image.getContext("2d");
       ctx.fillStyle="rgb("+color.join(",")+")";
       ctx.fillRect(0,0,width,height);
-      return image.toDataURL("image/jpeg",.95).split(",")[1];
-    },{width,height,color});
+      if (gap) ctx.clearRect(2,2,1,1);
+      return image.toDataURL(type,.95).split(",")[1];
+    },{width,height,color,type,gap:settings.overviewGap});
     return Buffer.from(bytes,"base64");
   }});
   const analysis=ncProvider(settings.nc);

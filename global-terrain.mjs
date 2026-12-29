@@ -578,6 +578,7 @@ function pinnedScenes(scenes, period) {
 
 async function chooseScenes(frame, signal, budget, period, reserve) {
   const pins = new Map();
+  const counts = { returned: 0, rejected: 0, filtered: 0, duplicates: 0 };
   let limited = false, incomplete = false, failure;
   // At the date line check the two halves in sequence. A refused first
   // request must stop the second before it discloses any further location.
@@ -597,10 +598,13 @@ async function chooseScenes(frame, signal, budget, period, reserve) {
       limited ||= features.length === maxScenes;
       incomplete ||= catalog.limited === true ||
         (Number.isSafeInteger(catalog.numberMatched) && catalog.numberMatched > features.length);
+      counts.returned += features.length;
       for (const feature of features) {
         const pin = catalogPin(feature, period);
-        if (!pin || !requested(pin, period)) continue;
+        if (!pin) { counts.rejected++; continue; }
+        if (!requested(pin, period)) { counts.filtered++; continue; }
         const previous = pins.get(pin.id);
+        if (previous) counts.duplicates++;
         if (!previous || pin.cloud < previous.cloud) pins.set(pin.id, pin);
       }
     } catch (error) {
@@ -611,7 +615,8 @@ async function chooseScenes(frame, signal, budget, period, reserve) {
   }
   if (!pins.size && failure) throw failure;
   const sorted = [...pins.values()].sort((a, b) => a.cloud - b.cloud || byDay(a, b));
-  return { candidates: sorted.slice(0, maxScenes), available: pins.size, limited: limited || pins.size > maxScenes, incomplete, failure };
+  return { candidates: sorted.slice(0, maxScenes), available: pins.size, catalog: counts,
+    limited: limited || pins.size > maxScenes, incomplete, failure };
 }
 
 export function pixelIndex(grid, crop, positions, index) {
@@ -978,7 +983,7 @@ export function classificationLabel(code) {
   return classifications[code] ?? "Unknown quality";
 }
 
-function sentinelCredit(dates) {
+export function sentinelCredit(dates) {
   const years = [...new Set(dates.map(day => day.slice(0, 4)))].sort();
   return "Contains modified Copernicus Sentinel data " + years.join(", ");
 }
@@ -1059,6 +1064,9 @@ function displayScene(loaded, columns, rows, report, texture) {
   return {
     ...(texture ? {
       image: canvas, sample: textureSampler(texture.provenance, columns, rows, texture.pins, ranked),
+      contributors: ranked.filter(item => item.count).map(({id, scene}) => ({
+        id, product: "satellite", date: scene.date, credit: sentinelCredit([scene.date]),
+      })),
       degraded: report.checked < texture.pins.length && covered < totalPixels || report.unavailable,
     } : { url: canvas.toDataURL("image/png") }),
     credit: dates.length ? sentinelCredit(dates) : "", scenes,
@@ -1070,8 +1078,16 @@ function displayScene(loaded, columns, rows, report, texture) {
 
 export function satelliteReport(s) {
   const period = s.start && s.end ? s.start + " to " + s.end + " UTC · " : "Past 370 days · ";
-  return "Sentinel-2 · " + period + "Checked " + s.checked + " of " + s.available +
-    " returned scenes. " + s.stop;
+  const counts = s.catalog;
+  const receipt = counts ? [
+    counts.returned + (counts.returned === 1 ? " record returned" : " records returned"),
+    counts.rejected + " rejected",
+    counts.filtered + " outside the filter",
+    counts.duplicates + (counts.duplicates === 1 ? " duplicate" : " duplicates"),
+  ].join(" · ") + ". " : "";
+  const checked = s.available ? "Checked " + s.checked + " of " + s.available +
+    (s.available === 1 ? " eligible scene." : " eligible scenes.") : "No eligible scenes to check.";
+  return ("Sentinel-2 · " + period + receipt + checked + " " + s.stop).trim();
 }
 
 /** Create a texture for the exact study frame. Cloud and missing pixels are transparent.
@@ -1129,7 +1145,8 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
     rgba: new Uint8ClampedArray(cells * 4), provenance: new Uint16Array(cells), pins: candidates.sort(byDay),
   } : undefined;
   const loaded = [];
-  const report = { start: period.start, end: period.end, available: search.available ?? candidates.length, checked: 0, stop: "" };
+  const report = { start: period.start, end: period.end, catalog: search.catalog,
+    available: search.available ?? candidates.length, checked: 0, stop: "" };
   const outputGrid = { ...frame, columns, rows };
   let geometry, firstError = search.failure, painted = 0, completed = 0, halted;
   for (const [ordinal, pin] of candidates.entries()) {
@@ -1200,7 +1217,8 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
   if (!loaded.length && firstError && firstError.code !== "raster-missing") throw firstError;
   if (limited) report.stop += (report.stop ? " " : "") + "Catalog limit of 12 scenes reached. More may exist.";
   else if (search.incomplete) report.stop += (report.stop ? " " : "") + "Catalog page incomplete. More scenes may exist.";
-  report.stop ||= "Checked all returned scenes.";
+  if (!report.stop && report.available && report.checked === report.available)
+    report.stop = "Reached the end of the eligible catalog entries.";
   report.unavailable = !!firstError;
   if (firstError) report.stop += " Some imagery was unavailable.";
   if (!loaded.length) {

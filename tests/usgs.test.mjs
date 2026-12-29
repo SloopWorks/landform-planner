@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import worker from "../worker/index.mjs";
 import { usgsElevation, usgsImagery } from "../worker/usgs.mjs";
 
 const frame = { epsg: 32617, west: 557212, south: 4002571, east: 557724, north: 4003083, columns: 256, rows: 256 };
@@ -117,6 +118,91 @@ test("the adjacent imagery fallback preserves alpha and omits mixed acquisition 
   assert.equal(imagery.headers.get("X-Acquisition-Date"), null);
   assert.equal(provider.calls.at(-1).searchParams.get("format"), "png32");
   await imagery.arrayBuffer();
+});
+
+const overview = "http://localhost/api/us/imagery?" + new URLSearchParams({ ...frame, lat: 36, lon: -80 });
+const local = { LOCAL_TERRAIN: "1" };
+
+test("the NAIP mask changes only the format of a complete overview or pinned crop", async t => {
+  const fpac = { OBJECTID: 42, Name: "m_3608054_sw_17_030_20250627", QQNAME: "3608054SW030", QQDATE: Date.UTC(2025, 5, 27) };
+  const usgs = "imagery.nationalmap.gov";
+  for (const [host, row, pin, partial] of [
+    [usgs, fineImagery, "", false],
+    [usgs, fineImagery, "112944", false],
+    ["apps.geo.fpac.usda.gov", fpac, String(2 ** 31 + 42), false],
+    [usgs, fineImagery, "", true],
+  ]) {
+    const url = overview + (pin ? "&sourceIds=" + pin : "");
+    const requests = [];
+    for (const mask of ["", "&mask=1"]) {
+      const png = partial || !!mask;
+      const contentType = png ? "image/png" : "image/jpeg";
+      const provider = upstream({ [partial ? "overlapping" : "covering"]: [row], contentType });
+      const transport = t.mock.method(globalThis, "fetch", provider.fetch);
+      const result = await worker.fetch(new Request(url + mask, {
+        headers: { "X-Landform-Profile": "fixture" },
+      }), local);
+      transport.mock.restore();
+      assert.equal(result.status, 200);
+      assert.equal(result.headers.get("Content-Type"), contentType);
+      assert.equal(result.headers.get("Cache-Control"), "private, no-store");
+      assert.equal(result.headers.get("X-Imagery-Coverage"), partial ? "partial" : "footprint");
+      assert.equal(result.headers.get("X-Raster-Source-Ids"), pin || "112944");
+      await result.arrayBuffer();
+      assert.equal(provider.calls.length, partial ? 3 : 2);
+      for (const { arguments: [address, init] } of transport.mock.calls) {
+        assert.equal(address.host, host);
+        assert.equal(init.cache, "no-store");
+        assert.equal(init.headers, undefined);
+        for (const key of ["lat", "lon", "mask"]) assert.equal(address.searchParams.has(key), false);
+      }
+      const exportParams = provider.calls.at(-1).searchParams;
+      assert.equal(exportParams.get("format"), png ? "png32" : "jpg");
+      assert.deepEqual(JSON.parse(exportParams.get("mosaicRule")).lockRasterIds, [row.OBJECTID]);
+      exportParams.delete("format");
+      requests.push(provider.calls.map(address => address.href));
+    }
+    assert.deepEqual(requests[0], requests[1]);
+  }
+});
+
+test("a NAIP mask requires one exact 1 and preserves origin, access, quota and frame checks", async t => {
+  const transport = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
+  const limit = t.mock.fn(async () => ({ success: false }));
+  const request = new Request(overview + "&mask=1");
+  assert.equal((await worker.fetch(request, { RASTER_RATE: { limit } })).status, 401);
+  const crossSite = new Request(request, { headers: { Origin: "https://outside.invalid" } });
+  assert.equal((await worker.fetch(crossSite, { ...local, RASTER_RATE: { limit } })).status, 403);
+  assert.equal(limit.mock.callCount(), 0);
+  assert.equal((await worker.fetch(request, { ...local, RASTER_RATE: { limit } })).status, 429);
+  assert.equal(limit.mock.callCount(), 1);
+  for (const suffix of ["mask", "mask=", "mask=0", "mask=01", "mask=1+", "mask=true", "mask=1&mask=1",
+    "mask=1&mask=0", "mask=private", "mask=1&sourceIds=42,42"]) {
+    const result = await worker.fetch(new Request(overview + "&" + suffix), local);
+    assert.equal(result.status, 400, suffix);
+    assert.equal(result.headers.get("Cache-Control"), "private, no-store");
+    assert.doesNotMatch(await result.text(), /private|557212/);
+  }
+  assert.equal((await worker.fetch(new Request(request.url.replace("columns=256", "columns=1401")), local)).status, 400);
+  assert.equal(transport.mock.callCount(), 0);
+});
+
+test("masked NAIP export never retries a JPEG, oversized PNG or provider denial", async t => {
+  for (const [type, status, expected] of [["image/jpeg", 200, 502], ["image/png", 200, 502], ["text/plain", 403, 403]]) {
+    const transport = t.mock.method(globalThis, "fetch", async url => {
+      if (url.pathname.endsWith("/query")) return catalogue([fineImagery]);
+      const headers = { "Content-Type": type, "X-Private": "private" };
+      if (type === "image/png") headers["Content-Length"] = String(8 * 1024 * 1024 + 1);
+      return new Response("private", { status, headers });
+    });
+    const result = await worker.fetch(new Request(overview + "&mask=1"), local);
+    transport.mock.restore();
+    assert.equal(result.status, expected);
+    assert.equal(result.headers.has("X-Private"), false);
+    assert.doesNotMatch(await result.text(), /private/);
+    assert.deepEqual(transport.mock.calls.map(call => call.arguments[0].host),
+      ["imagery.nationalmap.gov", "imagery.nationalmap.gov"]);
+  }
 });
 
 test("missing coverage, invalid frames and upstream errors are distinguishable", async () => {

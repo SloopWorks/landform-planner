@@ -309,7 +309,8 @@
     z-index: 4;
     left: 0;
     bottom: calc(100% + 4px);
-    width: min(348px, calc(100vw - 20px));
+    /* Keep the zoom buttons reachable beside an open key on phones. */
+    width: min(348px, calc(100vw - 56px));
     max-height: min(48dvh, max(84px, var(--atlas-control-height, 70dvh) - 145px));
     overscroll-behavior: contain;
     overflow: auto;
@@ -801,6 +802,11 @@
   }
 }
 @media screen and (max-width: 530px) {
+  /* In 3D the badge sits above the legend button, below the open key. */
+  .atlas-shell .map-stage:has(.terrain-3d:not([hidden])) .atlas-legend-content {
+    bottom: calc(100% + 48px);
+    max-height: min(48dvh, max(84px, var(--atlas-control-height, 70dvh) - 190px));
+  }
   .atlas-shell .map-stage:has(.terrain-3d:not([hidden])) .map-badge {
     top: auto;
     left: 6px;

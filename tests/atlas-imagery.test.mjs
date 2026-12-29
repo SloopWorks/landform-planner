@@ -4,14 +4,16 @@ import { beginImagery } from "../landscape/imagery-session.ts";
 import { defaultsAtlas } from "../landscape/atlas.ts";
 import { atlasFor } from "../landscape/evidence.ts";
 import { atlasLegend } from "../landscape/legend-study-atlas.ts";
-import { imageryProbe } from "../landscape/imagery-inspect.ts";
+import { composePixels, imageryProbe } from "../landscape/imagery-inspect.ts";
 import {
   atlasDates,
   atlasImagery,
   atlasImageryCredit,
   startAtlasImagery,
   syncAtlasImagery,
+  imageAt,
   imagePair,
+  imagePasses,
   imageSupport,
   releaseAtlasImages,
 } from "../landscape/atlas-imagery.ts";
@@ -160,6 +162,105 @@ test("visual swipes use the original study grid, with independent support, credi
   assert.equal(atlasImagery(a), false);
   assert.equal(atlasImageryCredit(a), "");
   assert.deepEqual(imagePair(a), []);
+});
+
+test("a painted edge strip keeps its acquisition, probe, credit and sampling without adding centers", (t) => {
+  const { session, site, atlas: a, view } = study(t);
+  site.boundary = [[0, 0], [340, 0], [340, 200], [0, 200]];
+  const strip = [0, 0, 0, 1, 0, 0, 0, 1];
+  const date = "2026-01-01";
+  const b = image("B", date, strip);
+  b.rgba[3 * 4] = 210;
+  session.items.splice(0, session.items.length,
+    image("A", date, strip.map((v) => 1 - v)), b, image("older", "2020-01-01"));
+  session.preference = { priority: "detail", date };
+  const review = startAtlasImagery(a, site);
+  const [pane] = imagePair(a);
+  view.probe = [320, 50];
+  assert.match(imageAt(review, pane, view.probe), /Aerial B/);
+  assert.deepEqual([...composePixels(session.items, pane.choice).slice(12, 16)], [210, 80, 90, 255]);
+  assert.deepEqual(pane.choice.selected, [6, 0, 0]);
+  assert.deepEqual(imageSupport(a), { total: 6, valid: [6], common: 6 });
+  assert.equal(atlasImageryCredit(a), "Publisher A · Publisher B");
+  const sampling = () => imageDetails(view, review).split('data-section="pa-image-sources"')[1];
+  assert.match(sampling(), /Publisher A.*Publisher B/s);
+  assert.doesNotMatch(sampling(), /Publisher older/);
+  assert.match(JSON.stringify(atlasLegend(view, true, false)), /Publisher B/);
+  const onlyB = review.dates.findIndex((d) => d.preference.acquisition === "B");
+  assert.ok(onlyB >= 0);
+  Object.assign(review, { pin: review.index, index: 0, split: 88 });
+  assert.equal(atlasImageryCredit(a), "Publisher A · Publisher older");
+  assert.doesNotMatch(sampling(), /Publisher B/);
+  review.split = 89;
+  assert.equal(atlasImageryCredit(a), "Publisher A · Publisher B · Publisher older");
+  assert.match(sampling(), /Publisher B/);
+  assert.equal(imagePair(a)[0], pane);
+  review.split = 0;
+  assert.equal(atlasImageryCredit(a), "Publisher older");
+  assert.doesNotMatch(sampling(), /Publisher [AB]/);
+  assert.match(imageDetails(view, review), /Aerial B/);
+  review.split = 100;
+  assert.equal(atlasImageryCredit(a), "Publisher A · Publisher B");
+  assert.doesNotMatch(sampling(), /Publisher older/);
+  review.opacity = 0;
+  assert.equal(atlasImageryCredit(a), "");
+  assert.doesNotMatch(sampling(), /Publisher/);
+  assert.deepEqual(imageSupport(a), { total: 6, valid: [6, 6], common: 6 });
+  Object.assign(review, { opacity: 100, pin: -1, index: onlyB });
+  assert.equal(atlasImageryCredit(a), "Publisher B");
+  assert.deepEqual(imageSupport(a), { total: 6, valid: [0], common: 0 });
+  assert.match(imageAt(review, imagePair(a)[0], [250, 50]), /No eligible/);
+});
+
+test("a concave outline clips both sides before divider, fallback and gap attribution", (t) => {
+  // The two cut cells can have their centers outside or inside the field.
+  for (const [edge, total, covered] of [[120, 6, 6], [160, 8, 7]]) {
+    const { session, site, atlas: a, view } = study(t);
+    site.boundary = [
+      [0, 0], [400, 0], [400, 200], [400 - edge, 200], [400 - edge, 100], [edge, 100], [edge, 200], [0, 200],
+    ];
+    const date = "2026-01-01";
+    session.items.splice(0, session.items.length,
+      image("fine", date, [1, 1, 1, 1, 1, 0, 0, 1]),
+      { ...image("coarse", date, [0, 0, 0, 0, 0, 1, 0, 0]), native: 2 });
+    const review = startAtlasImagery(a, site);
+    Object.assign(review, { pin: 0, quality: true });
+    const pass = (split, i) => {
+      review.split = split;
+      return imagePasses(a)[i];
+    };
+    assert.deepEqual(imageSupport(a), { total, valid: [covered, covered], common: covered });
+    const percent = edge / 4;
+    assert.equal(pass(percent - 1, 1).fallback, true);
+    assert.equal(pass(percent, 1).fallback, false);
+    assert.equal(pass(percent, 1).sources.some((s) => s.id === "coarse"), false);
+    assert.equal(pass(100 - percent, 0).gap, false);
+    assert.equal(pass(101 - percent, 0).gap, true);
+    assert.match(JSON.stringify(atlasLegend(view, true, false)), /dots.*stripes|stripes.*dots/);
+  }
+});
+
+test("a narrow diagonal flight can cross a cell between centers and corners, but mere contact contributes nothing", (t) => {
+  const { session, site, atlas: a, view } = study(t);
+  site.boundary = [[0, 25], [400, 125], [400, 130], [0, 30]];
+  const labels = ["2026-03-01", "2026-03-02", "2026-03-03"];
+  session.items.splice(0, session.items.length,
+    { ...image("line", null), days: { labels, index: Uint8Array.of(1, 1, 1, 3, 3, 3, 2, 2) } },
+    image("touch", "2025-01-01", [0, 0, 0, 1, 0, 0, 0, 0]));
+  const review = startAtlasImagery(a, site);
+  assert.deepEqual(review?.dates.map((entry) => entry.preference.date), labels.slice(0, 2));
+  Object.assign(review, { pin: 1, index: 0, split: 70 });
+  const [bottom, top] = imagePair(a);
+  assert.deepEqual(imageSupport(a), { total: 0, valid: [0, 0], common: 0 });
+  assert.match(imageDetails(view, review), /No sample centers/);
+  assert.match(imageAt(review, top, [290, 99]), /2026-03-01/);
+  assert.match(imageAt(review, bottom, [290, 101]), /2026-03-02/);
+  assert.deepEqual(imagePasses(a).map((p) => p.sources.length), [0, 1]);
+  review.split = 72;
+  assert.deepEqual(imagePasses(a).map((p) => p.sources.length), [1, 1]);
+  review.split = 75;
+  assert.deepEqual(imagePasses(a).map((p) => p.sources.length), [1, 0]);
+  assert.equal(atlasImageryCredit(a), "Publisher line");
 });
 
 test("preview clips to the outline, rejects no support, and fixes an area independent of probe and swipe", (t) => {

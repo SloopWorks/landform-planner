@@ -6,7 +6,7 @@ A choice describes only the permitted observations loaded on a common grid. A se
 
 ## Eligibility
 
-Check registration, source availability, plane lengths, positive finite sample spacing and time filters before comparing pixels. Only an original overview with known delivered spacing can remain as a last resort when native spacing is unknown. Require opaque samples. Sentinel-2 also requires its matching [scene classification](../imagery-fusion.md#inspect-a-single-day) to report vegetation, non-vegetated ground or water (4, 5 or 6). Aerial coverage has unknown clarity. A zero clear count on aerial imagery gives no evidence of clouds.
+Check registration, source availability, plane lengths, positive finite sample spacing and time filters before comparing pixels. Only an original overview with known delivered spacing can remain as a last resort when native spacing is unknown. The [original US aerial](pixels.md#checking-the-us-overview) also needs verified alpha and a supported center. Require opaque samples. Sentinel-2 also requires its matching [scene classification](../imagery-fusion.md#inspect-a-single-day) to report vegetation, non-vegetated ground or water (4, 5 or 6). Aerial coverage has unknown clarity. A zero clear count on aerial imagery gives no evidence of clouds.
 
 An acquisition ID or collection limits eligible records. An exact day must match the exposure at that center. Satellite days use UTC. A one-based flight code picks its own day. Zero leaves the day unknown even if the tile carries a date. Without an exposure map, the verified flight day applies. An inclusive month range also accepts a known acquisition interval wholly inside it when there is no exposure map or flight day. A release year, season description or overlapping interval cannot establish an exact day. No other date shows through a gap.
 
@@ -26,6 +26,10 @@ Read each row from left to right and stop at the first difference. A known nativ
 - Resolve remaining ties by more eligible centers inside the outline or selected area, then by ascending observation ID. The working rectangle supplies context beyond that area. Its padding cannot increase any count.
 
 The source byte indexes the original observation and therefore its date and class. A value of 255 leaves a gap. A separate byte marks fallback when a preferred observation with usable coverage in the area lacks a sample here. Differences in coverage or ID alone do not mark a neighboring tile as fallback.
+
+## When zoom changes the candidates
+
+The working grid can miss a narrow tile or flight. At zoom, recheck intersecting pins that had no winning center, including a coarser flight that could win by date. Under **Most recent clear view**, competing flight days on a single pin can also change the answer. Reapply the same preference, coverage and date checks at the new centers. The [zoom examples](../../tests/imagery-zoom.test.mjs) include a newer 0.6 m strip between 0.8 m centers. A sample that was finer in the overview cannot hide a newer eligible neighbor at the requested scale.
 
 ## Reproduce the result
 

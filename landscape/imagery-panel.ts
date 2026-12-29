@@ -57,6 +57,9 @@ function summarize(session: ImagerySession) {
     ? (context.satellite ? "Sentinel-2 overview · " + (dataset.aerialDate || "Date unknown") :
       "Original overview · " + tileDate(dataset.aerialDate))
     : "No original image";
+  if (dataset.aerial && !context.satellite && context.overviewAlpha !== true && (session.original || !view)) {
+    return [original, "Visual reference only. The original has no verified coverage mask."];
+  }
   if (session.original) return [original, "Showing the starting view. Choose a priority or acquisition to preview loaded images."];
   if (analysisVisible && view?.url) return [
     view.label,
@@ -155,6 +158,7 @@ export function mountImageryPanel(options: { center(): void; openInfo(): void })
   const summary = review.querySelector("summary")!;
   let session: ImagerySession | undefined;
   let lastChoice: ImagerySession["choice"] | undefined;
+  let overviewTitle = "";
   let boundary: ImagerySession["context"]["site"]["boundary"] | undefined;
   let acquisitions: ReturnType<typeof exposureOptions> = [];
 
@@ -299,10 +303,11 @@ export function mountImageryPanel(options: { center(): void; openInfo(): void })
     write("imagery-date-label", "Acquisition");
     summary.textContent = "Review lookup";
     lastChoice = undefined;
+    overviewTitle = "";
     boundary = undefined;
   }
   return {
-    update(current: ImagerySession | undefined, visible: boolean, detail?: string) {
+    update(current: ImagerySession | undefined, visible: boolean, detail?: string, detailTitle?: string) {
       const active = current?.context.denied || current?.context.signal.aborted ? undefined : current;
       if (active !== session) {
         clear();
@@ -323,11 +328,17 @@ export function mountImageryPanel(options: { center(): void; openInfo(): void })
       write("imagery-budget", "Study search · " + remaining(discovery) + " of 32 reads and 40 MiB. " +
         "Zoom · " + remaining(zoom) + " of 32 reads and 64 MiB.");
       reviewLookup();
-      if (lastChoice === session.choice) return;
+      // A new texture can change the contributing days without changing
+      // the selected overview, its coverage counts or the filter controls.
+      if (lastChoice === session.choice) {
+        write("imagery-title", detailTitle ?? overviewTitle);
+        return;
+      }
       lastChoice = session.choice;
       const { items, preference } = session;
       const [title, status] = summarize(session);
-      write("imagery-title", title);
+      overviewTitle = title;
+      write("imagery-title", detailTitle ?? overviewTitle);
       write("satellite-status", status);
       write("imagery-original", session.original ? "Preview loaded imagery" : "Original overview");
       write("imagery-scope", "Only loaded imagery is ranked. " + describeGrid(session) +

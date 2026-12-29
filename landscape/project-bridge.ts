@@ -308,13 +308,15 @@ export function connectWorkspace(host: Host) {
           host.saved?.(!view.site.privateProject && retainProjectImage(dataset, image, refined, checkImage));
         },
         scene: buildScene(source, extras, image, preferred),
-        imageNote: finer
-          ? refined
-            ? "Finer image saved."
-            : image
-              ? "Overview saved. Finer image unavailable."
-              : "No image available."
-          : "",
+        imageNote: !image && dataset?.aerial
+          ? "Image omitted. The project and Quest will open without a photograph."
+          : finer
+            ? refined
+              ? "Finer image saved."
+              : image
+                ? "Overview saved. Finer image unavailable."
+                : "No image available."
+            : "",
       };
     },
     async restore(raw) {

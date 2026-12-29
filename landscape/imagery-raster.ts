@@ -34,12 +34,7 @@ function validated(read: AerialRead) {
 
 // Merge crossings before pairing to retain disjoint parts, holes and islands
 // regardless of winding. Compare projected centers directly at shared edges.
-function maskRows(
-  grid: ImageryFrame,
-  { item, exposures }: Pick<AerialRead, "item" | "exposures">,
-  rgba: Uint8ClampedArray,
-  previous?: ExposureDays,
-) {
+function scanGrid(grid: ImageryFrame) {
   const { west, east, north, south, columns, rows } = grid;
   const dx = (east - west) / columns,
     dy = (north - south) / rows;
@@ -63,6 +58,35 @@ function maskRows(
     }
   }
 
+  function outside(row: number, rings: Footprint, clear: (start: number, end: number) => void) {
+    let cursor = row * columns;
+    spans(row, rings, (start, end) => {
+      if (cursor < start) clear(cursor, start);
+      cursor = end;
+    });
+    if (cursor < (row + 1) * columns) clear(cursor, (row + 1) * columns);
+  }
+  return { spans, outside };
+}
+
+// The initial PNG can have a different number of cells than the later TIFF
+// request. Test both its original centers and the comparison grid's centers.
+export function outsideFootprint(
+  grid: ImageryFrame, rings: Footprint, clear: (start: number, end: number) => void,
+) {
+  const { outside } = scanGrid(grid);
+  for (let row = 0; row < grid.rows; row++) outside(row, rings, clear);
+}
+
+function maskRows(
+  grid: ImageryFrame,
+  { item, exposures }: Pick<AerialRead, "item" | "exposures">,
+  rgba: Uint8ClampedArray,
+  previous?: ExposureDays,
+) {
+  const { west, east, north, south, columns, rows } = grid;
+  const { spans, outside } = scanGrid(grid);
+  const clear = (start: number, end: number) => rgba.fill(0, start * 4, end * 4);
   const labels = [...new Set(exposures.map((e) => e.date))].sort();
   // Cached coordinates can lose a day but never acquire one. Keep the
   // unknown-day plane even if all exposure bounds miss this smaller crop.
@@ -80,13 +104,7 @@ function maskRows(
   const squares = new Int32Array(columns + 1);
   function mask(row: number) {
     const offset = row * columns;
-    let cursor = offset;
-    const limit = cursor + columns;
-    spans(row, item.rings, (start, end) => {
-      rgba.fill(0, cursor * 4, start * 4);
-      cursor = end;
-    });
-    rgba.fill(0, cursor * 4, limit * 4);
+    outside(row, item.rings, clear);
     if (!index || !lines.length) return;
     counts.fill(0);
     sums.fill(0);

@@ -1,13 +1,14 @@
+import { sentinelCredit } from "../global-terrain.mjs";
 import { imagerySource } from "../shared/sources/imagery.ts";
 import { chooseImagery } from "./imagery-choice.ts";
 import { StudyImages, type Period } from "./imagery-discovery.ts";
 import { imageryProbe, paintedImage, tileDate } from "./imagery-inspect.ts";
 import { sampleAxis } from "./imagery-sampling.ts";
 import type {
-  ImageryChoice, ImageryContext, ImageryPreference, ImageryView,
+  ImageContributor, ImageryChoice, ImageryContext, ImageryPreference, ImageryView,
 } from "./imagery-types.ts";
 import { fieldMask, sampling } from "./imagery-window.ts";
-import { finestSpacing, stopImageryReads, zoomRead } from "./imagery-zoom.ts";
+import { contributor, finestSpacing, stopImageryReads, zoomRead } from "./imagery-zoom.ts";
 import type { Dataset } from "./model.ts";
 import { ncAnalysisWindow, readNcAnalysis, type NcAnalysis } from "./nc-imagery.ts";
 
@@ -218,7 +219,7 @@ export class ImagerySession {
         await this.library.load(id,signal,period,automatic);
         signal.throwIfAborted();
         const added=this.items.length-count;
-        this.notice=this.library.evidenceChanges!==changes ? "Flight maps changed. Only confirmed days are shown." :
+        this.notice=this.library.evidenceChanges!==changes ? this.library.correction :
           added ? "Loaded "+added+(added===1?" observation.":" observations.") :
             (this.reports.at(-1) ?? "No new observations.");
         if(added) this.original=false;
@@ -270,6 +271,7 @@ export class ImagerySession {
     if(this.original || !this.view) {
       if(satellite) return "Overview pixel · "+satellite.sample(x/d.width,y/d.height);
       if(!d.aerial) return "No original image.";
+      if(this.context.overviewAlpha!==true) return "Original image · Local support unknown · " + (d.aerialCredit ?? "No coverage mask");
       if(!this.library.hasOriginalSample(x/d.width,y/d.height)) return "No clear sample.";
       return "Overview pixel · "+tileDate(d.aerialDate)+" · "+(d.aerialCredit || "Clarity unknown");
     }
@@ -283,7 +285,7 @@ export class ImagerySession {
   // differently after the outline's coverage has been considered.
   private matchesStartingImage(contributorCount: number) {
     const { satellite } = this.context;
-    if (!satellite) return this.items.every(item => item.overview);
+    if (!satellite) return !this.library.originalMasked && this.items.every(item => item.overview);
     const { observations } = satellite;
     // A loaded scene can own no overview centres yet be the only clear
     // source at zoom. The original's short pin list is for Restore only.
@@ -319,13 +321,38 @@ export class ImagerySession {
     return true;
   }
 
+  // The active texture can add a day or an unknown exposure even when
+  // neither the publisher credit nor the tile ID changes.
+  private readonly captions = new WeakMap<ImageContributor[], {
+    overview: ImageContributor[]; labels: ReturnType<typeof contributorLabels>;
+  }>();
+  displayLabels(detail?: ImageContributor[]) {
+    const overview = this.view?.contributors;
+    if (!detail?.length || !overview) return this.view;
+    const current = this.captions.get(detail);
+    if (current?.overview === overview) return current.labels;
+    const labels = contributorLabels([...overview, ...detail], !overview.length);
+    this.captions.set(detail, {overview, labels});
+    return labels;
+  }
+
   private paint(event:Change) {
     this.selected.abort();
     this.selected=new AbortController();
     const {preference:p,library,items}=this;
     this.choice=chooseImagery(items,this.inside,p);
-    const shown=new Set(this.choice.source);
-    const selected=items.filter((_,i)=>shown.has(i));
+    const {source}=this.choice;
+    const seen: Uint8Array[] = [], contributors: ImageContributor[] = [];
+    for (let i=0; i<source.length; i++) {
+      const index = source[i], item = items[index];
+      if (!item) continue;
+      const codes = seen[index] ??= new Uint8Array(256);
+      const code = item.days?.index[i] ?? 0;
+      if (codes[code]) continue;
+      codes[code] = 1;
+      contributors.push(contributor(item,i));
+    }
+    const selected=items.filter((_,i)=>seen[i]);
     const unfiltered=!p.acquisition && !p.collection && !p.date && !p.season;
     const overview=unfiltered && p.priority==="detail" && this.matchesStartingImage(selected.length);
     this.view=undefined;
@@ -336,15 +363,13 @@ export class ImagerySession {
         if(this.analysisVisible) this.view=localAnalysis(this.analysisVisible,this.context.dataset);
         else if(selected.length || Number.isFinite(finest)) {
           const {columns,rows}=this.grid;
-          const days=new Set(selected.map(i=>i.recordDate ? "Tile date "+i.recordDate : i.date));
-          const titles=new Set(selected.map(i=>i.label??i.id));
-          const title=!titles.size ? "Zoom to check for detail" : titles.size>1 ? "Mixed imagery" : [...titles][0];
-          const day=p.date || (days.size>1 ? "Multiple dates" : [...days][0]);
+          const day=p.date ? " · "+p.date : "";
           this.view={
             url:paintedImage(items,this.choice,columns,rows).toDataURL("image/png"),
-            label:title+(day?" · "+day:""),
-            zoomLabel:titles.size ? undefined : "Flight detail"+(day?" · "+day:""),
-            credit:[...new Set(selected.map(i=>i.credit))].join(" · "),
+            contributors,
+            ...(contributors.length ? contributorLabels(contributors) : {
+              label:"Zoom to check for detail"+day, zoomLabel:"Flight detail"+day, credit:"",
+            }),
             imagerySpacing:Number.isFinite(finest)?finest/.3048:null,
             // An enlarged comparison grid does not make a coarser
             // observation native. Keep refinements available for it.
@@ -358,4 +383,30 @@ export class ImagerySession {
     }
     this.update(event);
   }
+}
+
+function contributorLabels(contributors: ImageContributor[], zoomOnly = false) {
+  const titles = new Set<string>(), days = new Set<string>(), credits = new Set<string>();
+  const satellite = new Set<string>();
+  let unknown = false;
+  for (const c of contributors) {
+    titles.add(c.label ?? c.id);
+    if (c.date) days.add(c.date);
+    else unknown = true;
+    if (c.product === "satellite" && c.date) satellite.add(c.date);
+    else credits.add(c.credit);
+  }
+  if (satellite.size) credits.add(sentinelCredit([...satellite]));
+  const dates = [...days].sort();
+  const title = zoomOnly ? "Flight detail" : titles.size > 1 ? "Mixed imagery" : [...titles][0];
+  let label = title + " · " + (dates[0] ?? "Date unknown");
+  if (dates.length > 1) label = "Multiple dates";
+  else if (unknown && dates.length) label = "Some dates unknown";
+  const summary = dates.length > 4 ? [dates[0] + " to " + dates.at(-1) + " (" + dates.length + " days)"] : dates;
+  if (unknown) summary.push("Date unknown");
+  const utc = !unknown && contributors.every(c => c.product === "satellite") ? " UTC" : "";
+  return {
+    label, legend: title + " · " + summary.join(", ") + utc,
+    credit: [...credits].join(" · "), fallback: contributors.some(c => c.fallback),
+  };
 }

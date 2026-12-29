@@ -177,9 +177,11 @@ export function imageryService(settings={}) {
     const [width,height]=p.get("size").split(",").map(Number);
     if(settings.delay) await settings.delay(id,init.signal);
     if(settings.fail?.[id])return record(null,"application/json",call,settings.fail[id]);
-    if(p.get("format")==="jpg"){
-      const data=await settings.jpeg?.(width,height,colors[id])??Uint8Array.of(255,216,255,217);
-      return record(data,"image/jpeg",call);
+    if(p.get("format")==="jpg" || p.get("format")==="png32"){
+      const type=p.get("format")==="jpg"?"image/jpeg":"image/png";
+      const stub=type==="image/jpeg" ? [255,216,255,217] : [137,80,78,71];
+      const data=await settings.overviewImage?.(width,height,colors[id],type)??Uint8Array.from(stub);
+      return record(data,type,{...call,format:p.get("format")});
     }
     const [x,y,r,n]=p.get("bbox").split(",").map(Number);
     const dx=(r-x)/width,dy=(n-y)/height;

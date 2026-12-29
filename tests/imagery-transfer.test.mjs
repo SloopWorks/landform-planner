@@ -9,6 +9,7 @@ test("the original USGS pin is reused and both fine tiles reach the zoom window"
   assert.equal(globalThis.fetch, before);
   const { original, selection, zoom, localReads } = aerial.adjacent;
   assert.equal(original.id, "100");
+  assert.equal(original.format, "image/png");
   assert.equal(original.nativeM, 1);
   assert.equal(original.calls, 2);
   assert.equal(original.reads, 1);

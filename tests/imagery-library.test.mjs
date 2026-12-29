@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { canRefine, guardProjectImage, projectImage } from "../landscape/project-imagery.ts";
 import { zoomRead } from "../landscape/imagery-zoom.ts";
 import worker from "../worker/index.mjs";
 import { StudyImages } from "../landscape/imagery-discovery.ts";
@@ -181,6 +182,7 @@ function partialOriginal(t, decode = async () => {}) {
   const setup = study(t);
   const { context } = setup;
   const { columns, rows } = context.frame;
+  context.overviewAlpha = true;
   Object.assign(context.dataset, { aerial: "blob:partial", aerialDate: "2025-06-18", aerialCredit: "Fixture NAIP" });
   const before = globalThis.Image;
   t.after(() => { globalThis.Image = before; });
@@ -526,7 +528,7 @@ for (const columns of [256, 800]) {
       fail:{201:503},frame:{...primaryFrame,columns,rows:columns},
     });
     Object.assign(context.dataset,{aerial:"blob:registered",aerialDate:"2025-06-18",aerialCredit:"Fixture NAIP"});
-    Object.assign(context,{overviewService:"usgs-naip",overviewPins:[100],overviewNative:1,overviewSampling:512/columns});
+    Object.assign(context,{overviewService:"usgs-naip",overviewPins:[100],overviewNative:1,overviewSampling:512/columns,overviewAlpha:true});
     const before = globalThis.Image;
     t.after(()=>{ globalThis.Image=before; });
     globalThis.Image = class {
@@ -681,4 +683,81 @@ test("a withdrawn flight can no longer schedule a zoom or lend its former cells 
     assert.match(crop.sample(260/.3048,253/.3048),/2026-03-02/);
     crop.close();
   }
+});
+
+test("a matched NAIP overview respects the reviewed footprint, padding and coarser neighbors", async t=>{
+  const {context,hits,signal}=study(t,{onQuery(id,features){
+    if(id!=="usgs-naip") return;
+    const {west,south}=primaryFrame;
+    for(const {geometry,attributes} of features) {
+      if (attributes.OBJECTID!==100) attributes.resolution_value=2;
+      else geometry.rings.push([[200,48],[211,48],[211,466],[200,466],[200,48]].map(([x,y])=>[west+x,south+y]));
+    }
+  }});
+  Object.assign(context.dataset,{aerial:"blob:fixture",aerialDate:"2025-06-18",aerialCredit:"Original NAIP"});
+  Object.assign(context,{overviewService:"usgs-naip",overviewPins:[100],overviewNative:1,overviewSampling:1,overviewAlpha:true});
+  const before=globalThis.Image;
+  t.after(()=> {globalThis.Image=before;});
+  globalThis.Image=class{naturalWidth=512; naturalHeight=512; async decode(){}};
+  images(t,{drawImage(){},getImageData(_x,_y,w,h){
+    const data=new Uint8ClampedArray(w*h*4).fill(255);
+    for(let y=0;y<h;y++) data.fill(0,4*(y*w+99),4*(y*w+99)+3);
+    return {data};
+  }});
+  context.dataset.detailSource={imagerySpacing:1,overviewImagerySpacing:6};
+  const session=beginImagery(context,()=>{});
+  t.after(()=>session.dispose());
+  const check=guardProjectImage(context.dataset);
+  await session.ready();
+  assert.throws(check,/changed/i,"a new footprint invalidates a staged JPEG");
+  assert.equal(context.dataset.aerialClipped,true);
+  assert.ok(!Object.keys(context.dataset).includes("aerialClipped"));
+  assert.equal(canRefine(context.dataset),false);
+  assert.equal((await projectImage(context.dataset,true)).image,undefined);
+  assert.equal(hits.length,3);
+  const probe=x=>session.probe(x/.3048,250/.3048);
+  for (const priority of ["detail","recent"]) {
+    session.select({priority});
+    assert.match(probe(203), /usgs-naip:201.*Fallback/);
+    assert.match(probe(99.5), /usgs-naip:201.*Fallback/);
+    assert.match(probe(139), /usgs-naip:100/);
+    const crop=await zoomRead(session.library,session.choice,{priority},signal,.5)(
+      [96,220,224,284].map(m=>m/.3048),256,signal);
+    for (const x of [203,99.5]) assert.match(crop.sample(x/.3048,250/.3048),/usgs-naip:201/);
+    assert.match(crop.sample(139/.3048,250/.3048),/usgs-naip:100/);
+    crop.close();
+  }
+  const {defaultsAtlas}=await import("../landscape/atlas.ts");
+  const {startAtlasImagery,imagePair,imageAt}=await import("../landscape/atlas-imagery.ts");
+  const atlas=defaultsAtlas(false);
+  atlas.lens="field";
+  const review=startAtlasImagery(atlas,context.site);
+  review.index=review.dates.findIndex(d=>d.preference.collection==="usgs-naip:2025-06-18");
+  assert.ok(review.index>=0);
+  const pane=imagePair(atlas)[0];
+  for (const x of [203,99.5]) assert.match(imageAt(review,pane,[x/.3048,250/.3048]),/No eligible/);
+  session.restore();
+  for (const x of [203,99.5]) assert.match(probe(x),/No clear sample/);
+  assert.match(probe(139),/Tile date 2025-06-18/);
+  assert.equal(context.dataset.aerial,"blob:fixture");
+  session.dispose();
+  // A grade operation can release the displays before the underlying survey is saved.
+  assert.equal(canRefine(context.dataset),false);
+  assert.equal((await projectImage(context.dataset,true)).image,undefined);
+});
+
+for (const alpha of [false,undefined]) test("an unverified original stays separate from coverage, alpha " + alpha, async t=>{
+  const {context}=partialOriginal(t);
+  context.overviewAlpha=alpha;
+  const session=beginImagery(context,()=>{});
+  t.after(()=>session.dispose());
+  await session.ready();
+  assert.equal(session.choice.covered,0);
+  assert.match(session.reports.join(" "),/coverage mask/i);
+  assert.equal(context.dataset.aerial,"blob:partial");
+  assert.match(session.probe(20,30),/support unknown/i);
+  await session.search("usgs-naip");
+  assert.ok(session.items.length && !session.items.some(i=>i.overview));
+  session.restore();
+  assert.match(session.probe(20,30),/support unknown/i);
 });

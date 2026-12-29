@@ -198,7 +198,9 @@ async function imageryDimensions(blob) {
   const bytes = new DataView(await blob.slice(0, 128 * 1024).arrayBuffer());
   if (bytes.byteLength < 24) return null;
   if (bytes.getUint32(0) === 0x89504e47 && bytes.getUint32(4) === 0x0d0a1a0a && bytes.getUint32(12) === 0x49484452) {
-    return [bytes.getUint32(16), bytes.getUint32(20)];
+    const alpha = bytes.byteLength >= 26 && bytes.getUint32(8) === 13 &&
+      bytes.getUint8(24) === 8 && bytes.getUint8(25) === 6;
+    return { width:bytes.getUint32(16), height:bytes.getUint32(20), alpha };
   }
   if (bytes.getUint16(0) !== 0xffd8) return null;
   for (let offset = 2; offset + 8 < bytes.byteLength;) {
@@ -209,7 +211,7 @@ async function imageryDimensions(blob) {
     const length = bytes.getUint16(offset);
     if (length < 2 || offset + length > bytes.byteLength) break;
     if ([0xc0, 0xc1, 0xc2, 0xc3].includes(marker) && length >= 8) {
-      return [bytes.getUint16(offset + 5), bytes.getUint16(offset + 3)];
+      return { width:bytes.getUint16(offset + 5), height:bytes.getUint16(offset + 3), alpha:false };
     }
     offset += length;
   }
@@ -227,7 +229,9 @@ async function loadUSImagery(frame, signal, refine = false, budget) {
   const divisor = !refine && frame.columns % 2 === 0 && frame.rows % 2 === 0 && Math.max(frame.columns, frame.rows) > 820 ? 2 : 1;
   imageFrame.columns /= divisor;
   imageFrame.rows /= divisor;
-  const response = await rasterRequest(endpoint("/api/us/imagery", imageFrame), responseSignal(signal, refine ? 27_000 : 10_000), budget, 8 * 1024 * 1024);
+  // Older Workers can ignore this flag and still supply a visual original.
+  const response = await rasterRequest(endpoint("/api/us/imagery", imageFrame) + "&mask=1",
+    responseSignal(signal, refine ? 27_000 : 10_000), budget, 8 * 1024 * 1024);
   if (!response) return null;
   if (!/^image\/(?:jpeg|png)\b/.test(response.headers.get("Content-Type") || "")) {
     await response.body.cancel();
@@ -235,9 +239,9 @@ async function loadUSImagery(frame, signal, refine = false, budget) {
   }
   const bytes = await response.blob();
   const dimensions = await imageryDimensions(bytes);
-  if (!dimensions || dimensions[0] !== imageFrame.columns || dimensions[1] !== imageFrame.rows)
+  if (!dimensions || dimensions.width !== imageFrame.columns || dimensions.height !== imageFrame.rows)
     throw invalidGrid("The aerial image does not match the requested frame.");
-  const sampleSpacing = Math.max((frame.east - frame.west) / dimensions[0], (frame.north - frame.south) / dimensions[1]);
+  const sampleSpacing = Math.max((frame.east - frame.west) / dimensions.width, (frame.north - frame.south) / dimensions.height);
   let alternative;
   try {
     const other = JSON.parse(response.headers.get("X-Imagery-Alternative") ?? "null");
@@ -250,7 +254,7 @@ async function loadUSImagery(frame, signal, refine = false, budget) {
   // response, a pinned crop or a different service grants no further scope.
   const delivery = !refine && pins?.length && pins.every(id => id < 2 ** 31) &&
     response.headers.get("X-Imagery-Delivery") === "usgs-naip" ? "usgs-naip" : undefined;
-  return { alternative, delivery, blob: bytes, type: "Aerial imagery", sourceIds: pins, sampleSpacing, credit: response.headers.get("X-Imagery-Credit") || "USDA NAIP · USGS The National Map",
+  return { alternative, delivery, alpha:dimensions.alpha, blob: bytes, type: "Aerial imagery", sourceIds: pins, sampleSpacing, credit: response.headers.get("X-Imagery-Credit") || "USDA NAIP · USGS The National Map",
     date: response.headers.get("X-Acquisition-Date"), nativeSpacing: headerMeters(response.headers, "X-Imagery-Native-Meters"),
     coverage: response.headers.get("X-Imagery-Coverage") };
 }
@@ -681,6 +685,7 @@ export async function loadLiveTerrain({ lat, lon, name, boundary, signal: parent
       if (imagery.inspection) Object.defineProperty(dataset, "satelliteOverview", {value: imagery.inspection, configurable:true});
       if (imagery.alternative) Object.defineProperty(dataset, "aerialAlternative", {value: imagery.alternative, configurable:true});
       imageryContext.overviewService = imagery.delivery;
+      imageryContext.overviewAlpha = imagery.alpha;
       imageryContext.overviewPins = imagery.sourceIds;
       imageryContext.overviewNative = imagery.nativeSpacing;
       imageryContext.overviewSampling = imagery.sampleSpacing;
@@ -734,10 +739,10 @@ function registerDetail(dataset, frame, terrain, imagery, context) {
   let readImagery;
   if (Number.isFinite(nativeImagery) && nativeImagery > 0 && imageryLimit < overviewImagery * .99) {
     // Mixed source records have no common date against which to recheck a crop.
-    if (imagery.sourceIds && /^\d{4}-\d{2}-\d{2}$/.test(imagery.date)) {
+    if (imagery.alpha && imagery.sourceIds && /^\d{4}-\d{2}-\d{2}$/.test(imagery.date)) {
       readImagery = async (crop, signal, pixels, budget) => {
         const result = await loadUSImagery({ ...crop, sourceIds: imagery.sourceIds }, signal, true, budget);
-        return result && compatibleIds(imagery.sourceIds, result.sourceIds)
+        return result?.alpha && compatibleIds(imagery.sourceIds, result.sourceIds)
           && result.nativeSpacing === nativeImagery && result.date === imagery.date
           ? result : null;
       };
@@ -842,9 +847,9 @@ function releaseImage(image) {
   else if (image?.getContext) image.width = image.height = 0;
 }
 
-function satelliteDetail({ sample, coverage, credit, degraded }, [left, top, right, bottom]) {
+function satelliteDetail({ sample, coverage, credit, degraded, contributors }, [left, top, right, bottom]) {
   return {
-    replace: true, degraded, credits: coverage > 0 ? [credit] : [],
+    replace: true, degraded, contributors, credits: coverage > 0 ? [credit] : [],
     sample: (x, y) => sample((x - left) / (right - left), (y - top) / (bottom - top)),
   };
 }
@@ -855,24 +860,30 @@ function satelliteDetail({ sample, coverage, credit, degraded }, [left, top, rig
 function aerialDetail({ credit, date, nativeSpacing, sourceIds }, [left, top, right, bottom], ctx, lifetime) {
   const { width, height } = ctx.canvas;
   const pixels = ctx.getImageData(0, 0, width, height);
-  let gaps, fractional = false, valid = 0;
+  let gaps, changed = false, valid = 0;
+  const { data } = pixels;
   for (let i = 0; i < width * height; i++) {
-    const alpha = pixels.data[4 * i + 3];
-    if (alpha === 255) { valid++; continue; }
+    const j = 4 * i;
+    // Opaque black can be NAIP fill. A gap must reveal the same permitted
+    // overview in the texture and at the probe.
+    const color = data[j] || data[j+1] || data[j+2];
+    if (data[j+3] === 255 && color) { valid++; continue; }
     gaps ??= new Uint8Array(Math.ceil(width * height / 8));
     gaps[i >> 3] |= 1 << (i & 7);
-    if (alpha) {
-      pixels.data.fill(0, 4 * i, 4 * i + 4);
-      fractional = true;
+    if (data[j+3] || color) {
+      data.fill(0, j, j + 4);
+      changed = true;
     }
   }
-  if (fractional) ctx.putImageData(pixels, 0, 0);
+  if (changed) ctx.putImageData(pixels, 0, 0);
   const pitch = Math.max((right - left) / width, (bottom - top) / height) / feetPerMeter;
   const label = ["Detail pixel", tileDate(date), credit,
     sourceIds.length === 1 ? "Tile " + sourceIds[0] : "Mosaic", "Clarity unknown",
     nativeSpacing + " m at source", Number(pitch.toPrecision(4)) + " m delivered"].join(" · ");
   return {
     degraded: !!gaps, credits: valid ? [credit] : [],
+    contributors: valid ? [{ id: sourceIds.length === 1 ? "original:" + sourceIds[0] : "original",
+      product: "aerial", date: null, credit }] : [],
     sample(x, y) {
       if (lifetime.aborted || !(x >= left && x < right && y >= top && y < bottom)) return "";
       const col = Math.floor((x - left) * width / (right - left));
@@ -910,7 +921,7 @@ async function registeredDetailImage(data, crop, signal, inspect) {
     const context = canvas.getContext("2d");
     if (!context) return null;
     // Keep display masks on the same centers as color when removing padding.
-    if (inspect) context.imageSmoothingEnabled = false;
+    if (inspect || data.sourceIds) context.imageSmoothingEnabled = false;
     context.drawImage(input, 0, 0, input.width * scaleX, input.height * scaleY, 0, 0, canvas.width, canvas.height);
     inspect?.(context);
     output = canvas;
@@ -957,7 +968,7 @@ export async function requestPropertyDetail(dataset, request, signal) {
   const { elevationSpacing, overviewElevationSpacing, imagerySpacing, overviewImagerySpacing } = dataset.detailSource;
   const demFrame = request.elevation && readElevation
     ? projectDetailFrame(frame, bounds, request.pixels, elevationSpacing, overviewElevationSpacing) : null;
-  const photoFrame = request.imagery && readImagery
+  const photoFrame = request.imagery && readImagery && !dataset.aerialClipped
     ? projectDetailFrame(frame, bounds, request.pixels, imagerySpacing, overviewImagerySpacing) : null;
   async function read(start) {
     try {
@@ -980,6 +991,10 @@ export async function requestPropertyDetail(dataset, request, signal) {
     }),
     photoFrame && read(async active => {
       const data = await readImagery(photoFrame, active, request.pixels, request.display ? context.zoom : undefined);
+      if (dataset.aerialClipped || (!request.display && data?.degraded)) {
+        releaseImage(data?.image);
+        return null;
+      }
       if (request.display && data?.sample) {
         provenance = satelliteDetail(data, bounds);
         if (data.degraded) context.onLimit?.(context.zoom.stopped ?? Error("Detail unavailable here."));

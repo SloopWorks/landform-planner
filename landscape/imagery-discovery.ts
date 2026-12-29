@@ -1,11 +1,12 @@
 import { checkRegionalReserve, loadGlobalImagery, mapSatellitePlane, satelliteReport, stopFallback } from "../global-terrain.mjs";
+import { sampleAxis } from "./imagery-sampling.ts";
 import { projectedCenters } from "./imagery-projection.ts";
 import { supportBytes } from "./imagery-support.ts";
-import { intersectsImagery } from "../shared/evidence/imagery-grid.ts";
+import { coversImageryFrame, intersectsImagery } from "../shared/evidence/imagery-grid.ts";
 import { imageryDeliveries, imagerySource } from "../shared/sources/imagery.ts";
 import { validImageryFrame, type ImageryFrame } from "../shared/providers/imagery-contract.ts";
 import { catalogByteLimit, imageByteLimit, readCatalog, readPinnedImage } from "./imagery-read.ts";
-import { clipAerial, decodeAerial, naipTiming } from "./imagery-raster.ts";
+import { clipAerial, decodeAerial, naipTiming, outsideFootprint } from "./imagery-raster.ts";
 import { imageGrid, mapPlane, planeLimit, retainedBytes, sampling } from "./imagery-window.ts";
 import type {
   AerialRead, ImageryContext, ImageryObservation, SatelliteInspection, SatelliteScene,
@@ -68,6 +69,8 @@ export class StudyImages {
   readonly reports: string[] = [];
   readonly mappedDays = new Set<string>();
   evidenceChanges = 0;
+  correction = "";
+  originalMasked = false;
   onEvidenceChange?: () => void;
   private originalSupport?: { url: string; columns: number; rows: number; gaps?: Uint8Array };
   analysisBytes = 0;
@@ -91,6 +94,8 @@ export class StudyImages {
 
   clear() {
     this.originalSupport = undefined;
+    this.originalMasked = false;
+    this.correction = "";
     this.items.length = this.targets.length = this.reports.length = 0;
     this.pins.clear();
     this.mappedDays.clear();
@@ -104,6 +109,57 @@ export class StudyImages {
     if (!mask || mask.url !== this.context.dataset.aerial || !(u >= 0 && u < 1 && v >= 0 && v < 1)) return false;
     const i = Math.floor(v * mask.rows) * mask.columns + Math.floor(u * mask.columns);
     return !mask.gaps || !(mask.gaps[i >> 3] & (1 << (i & 7)));
+  }
+
+  private correct(message: string) {
+    this.correction = message;
+    this.reports.push(message);
+    this.evidenceChanges++;
+    this.onEvidenceChange?.();
+  }
+
+  // Keep a single bit per missing source sample. A revised footprint or
+  // opaque padding can only remove support from the immutable overview.
+  private applyOriginalGaps(rgba: Uint8ClampedArray, columns: number, rows: number) {
+    const mask = this.originalSupport;
+    if (!mask?.gaps) return;
+    const x = sampleAxis(mask.columns, columns), y = sampleAxis(mask.rows, rows);
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < columns; col++) {
+        const cell = y[row] * mask.columns + x[col];
+        if (mask.gaps[cell >> 3] & (1 << (cell & 7))) {
+          const i = (row * columns + col) * 4;
+          rgba.fill(0, i, i + 4);
+        }
+      }
+    }
+  }
+
+  private bindOriginal(item: ImageryObservation, read: AerialRead) {
+    this.pins.set(item.id, read);
+    const original = this.originalSupport;
+    const {rings} = read.item;
+    if (!original || coversImageryFrame(this.grid, [rings])) return;
+    const { columns, rows } = original;
+    // A new pin is bound only while there is room for another comparison
+    // plane. Preserve that limit even for an unusually small display grid.
+    const bytes = Math.ceil(columns * rows / 8);
+    if (!original.gaps && bytes > this.remainingBytes) {
+      this.originalSupport = undefined;
+      item.rgba.fill(0);
+    } else {
+      outsideFootprint({ ...this.grid, columns, rows }, rings, (first, end) => {
+        const gaps = original.gaps ??= new Uint8Array(bytes);
+        for (let i = first; i < end; i++) gaps[i >> 3] |= 1 << (i & 7);
+      });
+      this.applyOriginalGaps(item.rgba, this.grid.columns, this.grid.rows);
+      outsideFootprint(this.grid, rings, (first, end) => item.rgba.fill(0, first * 4, end * 4));
+    }
+    this.originalMasked = true;
+    // Grading can close the live session before the original survey is
+    // saved. The raw PNG alone cannot reconstruct a catalog-only exclusion.
+    Object.defineProperty(this.context.dataset, "aerialClipped", {value:true, configurable:true});
+    this.correct("The tile footprint leaves gaps in the original image. Preview coverage was reduced.");
   }
 
   private async decodeOriginal(signal: AbortSignal) {
@@ -150,6 +206,7 @@ export class StudyImages {
     signal.throwIfAborted();
     if (!original || mask !== this.originalSupport || mask.url !== original.url ||
         columns !== original.columns || rows !== original.rows) return;
+    this.applyOriginalGaps(original.rgba, columns, rows);
     const delivered = Math.max(sampling(source),this.context.overviewSampling || 0,item.native || 0);
     return mapPlane({...item,rgba:original.rgba,delivered},columns,rows,grid,source);
   }
@@ -161,6 +218,11 @@ export class StudyImages {
     signal.throwIfAborted();
     if (this.context.denied || this.context.signal.aborted) return;
     if (satellite) return this.addSatellite(satellite, signal);
+    if (!dataset.aerial) return;
+    if (this.context.overviewAlpha !== true) {
+      this.reports.push("The original image has no verified coverage mask. View it separately with Original overview.");
+      return;
+    }
     const original = await this.decodeOriginal(signal);
     signal.throwIfAborted();
     if (!original || this.context.denied || original.url !== dataset.aerial) return;
@@ -169,7 +231,10 @@ export class StudyImages {
     // delivered pixel, including holes too small for the comparison grid.
     let gaps: Uint8Array | undefined;
     for (let i = 0; i < columns * rows; i++) {
-      if (rgba[4 * i + 3] === 255) continue;
+      const offset = 4 * i;
+      if (rgba[offset + 3] === 255 && (rgba[offset] || rgba[offset+1] || rgba[offset+2])) continue;
+      if (rgba[offset + 3] === 255) this.originalMasked = true;
+      rgba.fill(0, offset, offset + 4);
       gaps ??= new Uint8Array(Math.ceil(columns * rows / 8));
       gaps[i >> 3] |= 1 << (i & 7);
     }
@@ -337,9 +402,7 @@ export class StudyImages {
       if (changed) {
         this.mappedDays.clear();
         for (const read of this.pins.values()) this.noteFlights(read);
-        this.evidenceChanges++;
-        this.reports.push(d.label + " · Flight maps changed. Only confirmed days are shown.");
-        this.onEvidenceChange?.();
+        this.correct(d.label + " · Flight maps changed. Only confirmed days are shown.");
       }
     }
     // The catalog is ordered by native sampling, year, date and stable ID.
@@ -364,7 +427,7 @@ export class StudyImages {
         const revision = this.pins.get(key)?.item.revision;
         if (revision && revision !== item.revision) failed++;
         else if (!revision && prior.overview && prior.recordDate === item.date && prior.native === item.native) {
-          this.pins.set(key,read);
+          this.bindOriginal(prior, read);
         }
         continue;
       }

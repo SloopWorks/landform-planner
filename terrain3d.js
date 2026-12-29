@@ -1064,10 +1064,14 @@ window.LandformTerrain3D = (() => {
     // The installed texture owns the credits. Keep the labels out of HTML
     // and refresh them before either display event reaches the map legend.
     function syncImageCredits() {
-      const credits = visible && !canvas.hidden && settings.layers.aerial && uploadedDetail?.record.credits;
-      if (canvas.imageCredits === (credits?.length ? credits : undefined)) return;
-      if (credits?.length) canvas.imageCredits = credits;
+      const record = visible && !canvas.hidden && settings.layers.aerial ? uploadedDetail?.record : null;
+      const credits = record?.credits?.length ? record.credits : undefined;
+      const contributors = record?.contributors?.length ? record.contributors : undefined;
+      if (canvas.imageCredits === credits && canvas.imageContributors === contributors) return;
+      if (credits) canvas.imageCredits = credits;
       else delete canvas.imageCredits;
+      if (contributors) canvas.imageContributors = contributors;
+      else delete canvas.imageContributors;
       lastStats = "";
     }
 
@@ -1558,7 +1562,7 @@ window.LandformTerrain3D = (() => {
         entry.image.width <= photoPixels && entry.image.height <= photoPixels;
       const progress = entry => {
         if (validImage(entry)) onProgress({bounds, image: entry.image, degraded: true,
-          replaced: entry.replaced, credits: entry.credits, sample: entry.sample});
+          replaced: entry.replaced, credits: entry.credits, contributors: entry.contributors, sample: entry.sample});
       };
       const [ground, picture] = await Promise.all([
         elevation ? read({pixels, elevation: true, imagery: false}).catch(() => null) : null,
@@ -1573,6 +1577,7 @@ window.LandformTerrain3D = (() => {
         degraded: picture?.degraded,
         replaced: usable ? picture.replaced : undefined,
         credits: usable ? picture.credits : undefined,
+        contributors: usable ? picture.contributors : undefined,
         sample: usable ? picture.sample : undefined,
         close() { ground?.close?.(); if (usable) picture.close?.(); }
       };
@@ -1821,7 +1826,7 @@ window.LandformTerrain3D = (() => {
         clearPins();
         wells?.hide();
         if (photoView) refreshImagery();
-        else { stopFlow(); cancelRequest(); }
+        else { stopFlow(); cancelRequest(); syncImageCredits(); }
       } else {
         if (photoView && selected() === photoView) setPhoto(photoAsset());
         schedule();
@@ -1949,6 +1954,7 @@ window.LandformTerrain3D = (() => {
     function destroy() {
       stopped = true;
       delete canvas.imageCredits;
+      delete canvas.imageContributors;
       stopFlow();
       flowRenderer?.destroy();
       clearPins();

@@ -3,6 +3,7 @@
  * @typedef {{epsg: number, west: number, south: number, east: number, north: number, columns: number,
  *   rows: number, sourceIds?: number[]}} Frame
  * @typedef {{signal?: AbortSignal, deadline?: AbortSignal, fetch?: typeof fetch}} Options
+ * @typedef {Options & {mask?: boolean}} ImageryOptions
  * @typedef {typeof elevationCatalog} Catalog
  * @typedef {Record<string, unknown> & {OBJECTID: number}} Attributes
  * @typedef {{id: number, native: number | null, acquired: string | null, type?: string, datum?: string | null, survey?: string}} Raster
@@ -484,7 +485,7 @@ export async function usgsElevation(frame, options = {}) {
   }
 }
 
-/** @param {Catalog} catalog @param {Frame} frame @param {Options} options */
+/** @param {Catalog} catalog @param {Frame} frame @param {ImageryOptions} options */
 async function aerialCrop(catalog, frame, options) {
   const fpac = catalog === fpacCatalog;
   try {
@@ -505,18 +506,20 @@ async function aerialCrop(catalog, frame, options) {
     if (sources.every(row => row.native != null && row.native === sources[0].native)) {
       headers.set("X-Imagery-Native-Meters", String(sources[0].native));
     }
+    // A covering footprint can still contain missing pixels.
+    const png = !full || options.mask;
     return await exportRaster(catalog, frame, sources, {
-      format: full ? "jpg" : "png32",
+      format: png ? "png32" : "jpg",
       compressionQuality: 90,
       ...(fpac ? { bandIds: "0,1,2", renderingRule: '{"rasterFunction":"None"}' }
         : { renderingRule: '{"rasterFunction":"NaturalColor"}' })
-    }, full ? "image/jpeg" : "image/png", headers, options);
+    }, png ? "image/png" : "image/jpeg", headers, options);
   } catch (error) {
     return providerError(error, "USDA aerial imagery is temporarily unavailable. Hillshade is available when elevation loads.");
   }
 }
 
-/** @param {Frame} frame @param {Options} options */
+/** @param {Frame} frame @param {ImageryOptions} options */
 export async function usgsImagery(frame, options = {}) {
   if (!validFrame(frame) || !validSourceIds(frame.sourceIds)) return errorResponse(400, "The imagery request needs a valid, bounded UTM frame and source.");
   const registration = naipRegistration(frame.sourceIds);

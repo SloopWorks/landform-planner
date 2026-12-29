@@ -100,6 +100,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
   let screen = "";
   let shareBack = "home";
   let busy = false;
+  let access = new AbortController();
   let loading: AbortController | undefined;
   let staging: AbortController | undefined;
   let waiting = false;
@@ -171,13 +172,13 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
   function pair() {
     if (me.user) show("pair", "Pair headset", ui.pairing(me.user), "profile");
   }
-  function updateTrigger() {
+  function updateTrigger(user = me.user) {
     const demo = document.body.hasAttribute("data-demo");
-    button.innerHTML = demo ? '<span class="wp-caption">Sign in</span>' : ui.launch(me.user);
+    button.innerHTML = demo ? '<span class="wp-caption">Sign in</span>' : ui.launch(user);
     button.title = demo
       ? "Sign in"
-      : me.user
-        ? `Projects and account · @${me.user.handle}`
+      : user
+        ? `Projects and account · @${user.handle}`
         : "Projects and account";
     button.setAttribute("aria-label", demo ? "Sign in" : "Projects and account");
     button.hidden = false;
@@ -231,6 +232,36 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     editor.reset();
     members = [];
     if (reset) bridge.reset();
+  }
+  // A cached document may paint before /me returns. Forget project access
+  // now, including an approved Open whose response has yet to arrive.
+  function discardSession(cached = false) {
+    generation++;
+    accountRead++;
+    eager = waiting = changed = false;
+    loading?.abort();
+    staging?.abort();
+    access.abort();
+    access = new AbortController();
+    if (active) clearProject(false, false);
+    projects = [];
+    linking = undefined;
+    intent = { open: false, done: false, error: null, project: "", pair: false };
+    for (const prompt of document.querySelectorAll<HTMLDialogElement>(".wp-confirm")) {
+      prompt.close();
+      prompt.replaceChildren();
+    }
+    panel.close();
+    head.replaceChildren();
+    body.replaceChildren();
+    notice();
+    // Keep only the identity check on return. Opening Projects always
+    // rechecks /me and membership before another project can be selected.
+    if (!cached) {
+      feedback.reset();
+      me = { user: null, access: "demo", loginEnabled: false };
+    }
+    updateTrigger(null);
   }
   function identify(next: Me) {
     if (next.access === "demo" || (!loopback && (next.access !== "full" || !next.user?.id)))
@@ -309,7 +340,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
   async function api<T>(current: number, path: string, method = "GET", data?: unknown): Promise<T> {
     check(current);
     try {
-      const signal = loading && screen === "loading" && method === "GET" ? loading.signal : undefined;
+      const signal = loading && screen === "loading" && method === "GET" ? loading.signal : access.signal;
       const result = await request<T>(
         path,
         method,
@@ -1168,7 +1199,10 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     if (response.user?.id !== me.user?.id || (me.user && response.access === "demo")) {
       generation++;
       if (identify(response) && panel.open) home();
-    } else if (response.user) updateConnections(response);
+    } else if (response.user) {
+      if (response.access === "full") bridge.enablePlanner?.(response.user.id);
+      updateConnections(response);
+    }
   }
   function updateConnections(response: Me) {
     const provider = linking;
@@ -1179,6 +1213,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     }
     const previous = me;
     me = response;
+    updateTrigger();
     const slot = body.querySelector<HTMLElement>("[data-connections]");
     if (!slot || !panel.open) return;
     const markup = ui.connections(me);
@@ -1238,5 +1273,5 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
         if (eager && loopback) identify(me);
       });
   }
-  return { siteChanged, ...mapControls, ...checks };
+  return { siteChanged, discardSession, ...mapControls, ...checks };
 }

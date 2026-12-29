@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { writeArrayBuffer } from "geotiff";
-import { loadGlobalImagery, rasterRequest } from "../global-terrain.mjs";
+import { loadGlobalImagery, rasterRequest, satelliteReport } from "../global-terrain.mjs";
 import { StudyImages } from "../landscape/imagery-discovery.ts";
 import { fieldMask } from "../landscape/imagery-window.ts";
 import { zoomRead } from "../landscape/imagery-zoom.ts";
@@ -207,8 +207,22 @@ test("catalog ignores inconsistent collection, UTC date, tile, host or scene ide
     { ...row, assets: { ...row.assets, visual: { href: row.assets.visual.href.replace("https://", "https://user@") } } },
   ];
   const logs = install(t, list);
-  assert.equal(await loadGlobalImagery({ frame }), null);
+  let notice;
+  assert.equal(await loadGlobalImagery({ frame, onEmpty: text => { notice = text; } }), null);
   assert.equal(logs.requests.length, 1);
+  assert.match(notice, /11 records returned.*11 rejected.*No eligible scenes to check/);
+  assert.doesNotMatch(notice, /Checked all returned/);
+});
+
+test("the search receipt separates rejected, filtered and duplicate records from attempted scenes", async t => {
+  const row = feature(1), other = feature(2);
+  const logs = install(t, [row, {...row, collection:"unknown"}, other, row, feature(3)]);
+  const { inspection } = await loadGlobalImagery({ frame, start:"2024-06-01", end:"2024-06-02" });
+  assert.deepEqual(inspection.catalog, { returned:5, rejected:1, filtered:1, duplicates:1 });
+  assert.equal(inspection.available, 2);
+  assert.equal(inspection.checked, 2);
+  assert.equal(logs.requests.length, 5);
+  assert.match(satelliteReport(inspection), /5 records returned.*1 rejected.*1 outside the filter.*1 duplicate.*2 of 2 eligible scenes/);
 });
 
 test("a 12-date catalog stops before retaining more than 24 MiB at full resolution", async t => {

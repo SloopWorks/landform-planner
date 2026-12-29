@@ -1,4 +1,4 @@
-import { imageAt, imagePair, imageSupport, type ImageryReview } from "./atlas-imagery.ts";
+import { imageAt, imagePair, imagePasses, imageSupport, type ImageryReview } from "./atlas-imagery.ts";
 import { areaSelection, comparisonArea } from "./atlas-imagery-area.ts";
 import { describeObservation, imageryReferences } from "./imagery-inspect.ts";
 import { escape as e, fmt, pct, rows } from "./markup.ts";
@@ -52,12 +52,9 @@ const archives = `<details data-section="pa-archives"><summary>Unregistered arch
 </details>`;
 
 export function imageDetails(v: ViewState, review: ImageryReview) {
-  const {
-    session: { items },
-  } = review;
   const panes = imagePair(v.atlas);
   const { total, valid, common } = imageSupport(v.atlas)!;
-  const count = (n: number) => fmt(n, 0) + " of " + fmt(total, 0) + " · " + pct(n, total);
+  const count = (n: number) => total ? fmt(n, 0) + " of " + fmt(total, 0) + " · " + pct(n, total) : "No sample centers";
   const support: [string, string][] = [];
   const probes: string[] = [],
     sources: string[] = [];
@@ -67,13 +64,15 @@ export function imageDetails(v: ViewState, review: ImageryReview) {
     const side = compare ? (i ? "Right" : "Left") : "Image";
     support.push([side, count(valid[i])]);
     probes.push(`<p><b>${side} · ${e(pane.date.label)}</b><br>${e(imageAt(review, pane, v.probe))}</p>`);
-    const readings = items.flatMap((item, j) => {
-      if (!pane.choice.selected[j]) return [];
-      credits.add(item.credit);
-      return ["<p>" + e(item.id) + " · " + e(describeObservation(item)) + "</p>"];
-    });
-    sources.push("<h3>" + side + " · " + e(pane.date.label) + "</h3>" + readings.join(""));
   });
+  for (const { pane, side, sources: items } of imagePasses(v.atlas)) {
+    const readings = items.map((item) => {
+      credits.add(item.credit);
+      return "<p>" + e(item.id) + " · " + e(describeObservation(item)) + "</p>";
+    });
+    sources.push("<h3>" + (side || "Image") + " · " + e(pane.date.label) + "</h3>" +
+      (readings.join("") || "<p>No eligible imagery in view.</p>"));
+  }
   const links = imageryReferences([...credits].join(" · ")).map(ref =>
     `<a target="_blank" rel="noreferrer noopener" href="${ref.source}">${e(ref.name)} source ↗</a>` +
     `<a target="_blank" rel="noreferrer noopener" href="${ref.license}">${e(ref.title)} ↗</a>`
@@ -84,14 +83,14 @@ export function imageDetails(v: ViewState, review: ImageryReview) {
       <p><b>Visual comparison only.</b> Lighting and season can change how the field looks. Check a fixed landmark.</p>
       <h3>Coverage · ${e(areaSelection(v.atlas)?.fixed ? "fixed area" : "study outline")}</h3>
       ${rows(support)}
-      <p>Counts show valid display samples. Several can come from one source pixel.</p>
+      <p>Coverage counts sample centers. A visible edge can fall between centers. Several samples can come from one source pixel.</p>
     </div>
     <h3>At the probe</h3>
     <div class="pa-image-probes">${probes.join("")}</div>
     <button type="button" data-atlas="inspect-center">Inspect map center</button>
     <details data-section="pa-image-sources"><summary>Sources &amp; sampling</summary>
-      <p>These loaded views share a grid. Zoom enlarges the comparison. Use Info to inspect finer imagery where available.</p>
-      ${sources.join("")}${links.join("")}
+      <p>Sources follow the visible sides. Zoom enlarges the shared grid. Use Info to inspect finer imagery where available.</p>
+      ${sources.join("") || "<p>Imagery hidden.</p>"}${links.join("")}
     </details>
     ${archives}
   </div>`;

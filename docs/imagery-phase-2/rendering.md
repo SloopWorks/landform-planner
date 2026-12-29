@@ -8,6 +8,12 @@ The study keeps its original overview. A temporary view can supply a different o
 
 The active view owns both the overview and the detail. Transparent pixels reveal that view's permitted overview or terrain. Map and 3D use the same north-up window, measured east and south in local feet at pixel edges. A probe uses the owner of the displayed cell, including at a shared edge. An empty detail lookup defers to the overview readout. A failed or misaligned tile leaves its neighbors in place. A coarser neighbor retains its own sampling and the window reports mixed detail. These display samples do not enter measurements.
 
+### Read the dates at zoom
+
+The Map and 3D badge summarizes the selected overview and its installed detail. **Multiple dates** means at least two verified days contributed. **Some dates unknown** means a dated image appears alongside imagery without a verified day. Open **Legend & sources** to read the dates and credits. **Info** shows the same dates while a preview is zoomed. If more than four days contribute, the key shows the earliest and latest with the number of distinct days. Use **Inspect map center** or tap the map for the exact source at a point.
+
+An image ID and its observed day travel with each completed patch. Several Sentinel days in one year share one credit. Conversely, a single NC OneMap tile can cross several flight days. Unknown exposure areas keep their own status. Opaque black NAIP fill and partial alpha defer to the permitted original underneath. Fitting the study, resetting the camera or changing the selection removes the previous detail and its dates. The print sheet still uses the original overview.
+
 ### Limits and lifetime
 
 - Map requests enough samples for its viewport with 1.5× headroom at device pixel ratio 1, capped at 2×. The 3D detail texture can use up to 2,048 pixels per dimension, subject to the device texture limit. The elevation pass keeps a single window of 512, 768 or 1,024 pixels. It keeps the existing mesh, survey and coverage checks.
@@ -31,6 +37,8 @@ The [large-property test](../../tests/browser/imagery-deep-zoom.test.mjs) uses i
 | 12 km | 360 × 820 | 2.18625 → 0.07627 | 0.60152 → 0.07624 | 1 / 1 |
 
 ### Local checks
+
+Run `node --test --test-concurrency=1 tests/browser/imagery-sentinel-zoom.test.mjs tests/browser/imagery-seams.test.mjs` after building. These synthetic checks cover an older clear observation between cloudy samples, same-year and cross-year credits, a narrow NC exposure or unknown day inside one tile and the return to the overview. At 320, 375 and 1,280 CSS pixels the open key leaves the zoom controls, badge and credit clear in both Map and 3D.
 
 After an isolated build, run `node --test tests/browser/terrain-detail*.test.mjs tests/browser/imagery-deep-zoom.test.mjs tests/project-imagery.test.mjs` and `node scripts/benchmark-imagery.mjs`. The [synthetic checks](../../tests/browser/terrain-detail-imagery.test.mjs) include a missing quadrant, alpha, a shifted edge, a late fine reply after a coarser neighbor, retirement, delayed results across date changes, a missing original, hidden textures, WebGL recovery and a separate elevation request. The [packaged example](../../tests/browser/terrain-detail.test.mjs) checks real tile joins and scratch release.
 

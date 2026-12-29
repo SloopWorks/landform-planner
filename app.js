@@ -10,9 +10,10 @@
   const hosted = !offline && /^https?:$/.test(location.protocol);
   let demo = hosted;
   let account = "";
+  let checkingProfile = false;
   // Keep demo work in memory. Never guess which signed-in user owns a
   // browser's old, unscoped addresses, camera position or field notes.
-  const localKey = key => demo ? "" : account ? key + ":" + account : key;
+  const localKey = key => demo || checkingProfile ? "" : account ? key + ":" + account : key;
   document.body.toggleAttribute("data-demo", demo);
   const imported = window.LandformTransou ?? null;
   const isBundled = dataset => !!imported && (dataset === imported ||
@@ -206,6 +207,11 @@
   let currentStudy = state.site;
   const legend = workspace.querySelector(".atlas-legend");
   let animatedFlow = false, flowSource;
+  let legendContributors;
+  const imageContributors = () => (state.view === "terrain" ? canvas : map).imageContributors;
+  function displayedImagery() {
+    return imagery()?.displayLabels(imageContributors()) ?? imageView();
+  }
   function drawLegend(print = false) {
     if ((!print && !legend.open) || !window.LandformLandscape) return;
     const {dataset} = state.site;
@@ -219,12 +225,12 @@
     const studyFlow = studyDrainage && Boolean(landscape?.getFlowLinks()?.length) && !state.setup;
     const lines = Object.fromEntries(Object.entries(planColors)
       .filter(([key]) => !slice && !state.setup && layers[key] && state.plan?.[key].length));
-    const preview = !print && imageView();
+    const preview = !print && displayedImagery();
     const session = imagery();
     const sections = soilOnly ? [] : window.LandformLandscape.mapLegend({
       flat, layers:slice ? {slope:layers.slope} : layers, lines, manual, surface:surfaceFor(state.view,print),
-      imagery:preview ? {label:preview.label,credit:preview.credit,analysis:Boolean(session?.analysisVisible),
-        fallback:session?.choice.fallback.includes(1)} : undefined,
+      imagery:preview ? {label:preview.legend ?? preview.label,credit:preview.credit,analysis:Boolean(session?.analysisVisible),
+        fallback:preview.fallback || session?.choice.fallback.includes(1)} : undefined,
       satellite:dataset?.aerialType === "Satellite imagery" ? dataset.aerialDate : undefined,
       aerialStatus:flat ? undefined : canvas.dataset.aerialStatus,
       range:flat ? undefined : terrainView?.reliefRange()?.map(n => U.format(n, "ft", 1)),
@@ -841,7 +847,8 @@
         ? terrainView?.sampleImagery?.(x,y) : aerialDetail?.sample?.(x,y));
       text = detail || session.probe(x,y);
     }
-    imageryPanel?.update(session, visible, text);
+    const detailTitle = visible && imageContributors() ? displayedImagery()?.legend : undefined;
+    imageryPanel?.update(session, visible, text, detailTitle);
   }
 
   function paintImagery(dataset) {
@@ -1127,11 +1134,9 @@
       if (pitch === "mixed") label = kind + " · Mixed detail";
       else if (Number(pitch) > 0) label = kind + " · " + U.format(Number(pitch), "ft", 2) + "/px";
     }
-    const preview = imageView();
-    const extra = preview && aerial ? ((in3D ? canvas : map).imageCredits ?? [])
-      .filter(value => !preview.credit.includes(value)) : [];
+    const preview = displayedImagery();
     if (aerial && preview) {
-      label = extra.length ? preview.zoomLabel ?? "Mixed imagery" : preview.label;
+      label = preview.label;
       if (pitch === "mixed") label += " · Mixed detail";
       else if (Number(pitch) > 0) label += " · " + U.format(Number(pitch), "ft", 2) + "/px";
     }
@@ -1141,8 +1146,7 @@
     if (dataset?.proposedGrade) label = "Proposed grade" + (aerial || studyCredit ? " · Aerial imagery" : "");
     if (pendingImagery && pendingImagery.dataset === dataset) label += " · Imagery loading";
     if (mode.textContent !== label) mode.textContent = label;
-    const credit = studyCredit ?? (preview ? [preview.credit, ...extra].filter(Boolean).join(" · ")
-      : dataset?.aerialCredit ?? terrain.aerialCredit);
+    const credit = studyCredit ?? preview?.credit ?? dataset?.aerialCredit ?? terrain.aerialCredit;
     const attribution = byId("map-credit");
     if (attribution.baseCredit !== credit) {
       attribution.baseCredit = credit;
@@ -1152,6 +1156,13 @@
       }
     }
     attribution.hidden = !credit || (studyCredit === undefined && (!aerial || aerialStatus !== "ready"));
+    // 3D also reports camera motion. Redraw an open legend only when the
+    // installed detail actually changes, including when it disappears.
+    const contributors = aerial ? imageContributors() : undefined;
+    if (legendContributors !== contributors) {
+      legendContributors = contributors;
+      drawLegend();
+    }
     imageryReadout();
   }
 
@@ -1905,7 +1916,7 @@
   const lastFieldKey = () => localKey("landform-last-atlas-view");
   let restoreController, liveSelection;
   function saveViewport() {
-    if (offline || demo || restoreController || state.setup || state.site.privateProject) return;
+    if (offline || demo || checkingProfile || restoreController || state.setup || state.site.privateProject) return;
     const kind = state.site.dataset?.live ? "live" : isBundled(state.site.dataset) ? "farm" : state.isSample ? "sample" : null;
     try {
       if (!kind) { localStorage.removeItem(lastFieldKey()); return; }
@@ -1916,11 +1927,13 @@
   }
   window.addEventListener("pagehide",saveViewport);
   window.addEventListener("pagehide", event => {
-    pendingTerrain?.abort();
-    // A cached page can paint before the account check finishes or if it
-    // fails. Release live pixels and recordings before the browser freezes it.
-    if (event.persisted && account) discardAccountImagery(true);
-    else stopImagery();
+    if (event.persisted && account) {
+      projectWorkspace?.discardSession?.(true);
+      resetAccountStudy(true);
+    } else {
+      pendingTerrain?.abort();
+      stopImagery();
+    }
   });
   let interacted = false;
   function cancelRestore() { interacted = true; restoreController?.abort(); }
@@ -1941,7 +1954,7 @@
     for (const source of new Set([dataset, survey])) {
       if (source.aerial?.startsWith("blob:")) URL.revokeObjectURL(source.aerial);
       for (const field of ["aerial","aerialCredit","aerialType","aerialDate","aerialNativeSpacing",
-          "satelliteOverview","aerialAlternative","imageryCoverage","imageryContributions"]) delete source[field];
+          "satelliteOverview","aerialAlternative","aerialClipped","imageryCoverage","imageryContributions"]) delete source[field];
       window.LandformLandscape?.previewImagery?.(source);
       if (source !== dataset) graphics.addAerial(map, source);
     }
@@ -1962,6 +1975,26 @@
       imageryStatus.set(dataset, "Live imagery was cleared. Reopen this study to load it again.");
       renderTerrainInfo(dataset);
     }
+  }
+
+  function resetAccountStudy(cached = false) {
+    pendingTerrain?.abort();
+    discardAccountImagery(cached);
+    if (!state.site.privateProject) return;
+    // A saved photograph belongs to the property. Replace the whole study
+    // before navigation, even if the browser never finishes the reload.
+    // The example itself may have this profile's saved notes and drawings.
+    checkingProfile = !!account;
+    farmSession = null;
+    fieldWorkspace.cancelDraw();
+    currentStudy = farmSite ?? terrain.sample;
+    if (farmSite) openFarm(); else openSample();
+    terrainView?.refreshImagery?.();
+    state.printReturn = null;
+    clearPrintImages();
+    for (const id of ["sheet-title", "sheet-location", "sheet-status", "sheet-engineering",
+        "sheet-profile-title", "sheet-profile", "sheet-metrics", "sheet-checks"]) byId(id).replaceChildren();
+    announce("Private property closed. Reopen it from Projects after signing in.");
   }
 
   function stopImagery(discard = false) {
@@ -2003,7 +2036,10 @@
     if (error.status !== 401) return false;
     // Recheck the account before reusing a private viewport or study.
     demo = true;
-    discardAccountImagery();
+    account = "";
+    document.body.setAttribute("data-demo", "");
+    projectWorkspace?.discardSession?.();
+    resetAccountStudy();
     location.reload();
     return true;
   }
@@ -2115,6 +2151,7 @@
     }
   let explorer;
   function enablePlanner(userId = "") {
+    if (account && userId === account) checkingProfile = false;
     if (explorer || offline) return;
     demo = false;
     account = userId;
@@ -2401,15 +2438,7 @@
         announce("Opened " + site.name + ".");
       },
       units(value){ U.setMetric(value === "metric"); },
-      reset(){
-        pendingTerrain?.abort();
-        discardAccountImagery();
-        if (!state.site.privateProject) return;
-        farmSession = null;
-        fieldWorkspace.cancelDraw();
-        currentStudy = farmSite ?? terrain.sample;
-        if (farmSite) openFarm(); else openSample();
-      },
+      reset: resetAccountStudy,
       display(routes,active,captionKey){
         const leaving = teamSession && !active;
         teamSession = active;

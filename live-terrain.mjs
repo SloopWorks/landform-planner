@@ -1,5 +1,7 @@
 import proj4 from "proj4";
 import { fromArrayBuffer } from "geotiff";
+import { coversImageryRegion } from "./shared/evidence/imagery-grid.ts";
+import { imagerySource } from "./shared/sources/imagery.ts";
 import { boundedRasterWindow, checkRegionalReserve, northUpAnchor, loadGlobalTerrain, loadGlobalImagery, rasterRequest, stopFallback } from "./global-terrain.mjs";
 
 import { canadianSurveyProjects, sourcesForArea, loadRegionalTerrain, loadRegionalDetail, loadGemTerrain } from "./regional-terrain.mjs";
@@ -213,7 +215,13 @@ async function imageryDimensions(blob) {
   return null;
 }
 
+function eligibleUSImagery(frame) {
+  const delivery = imagerySource(frame.sourceIds?.[0] > 2 ** 31 ? "fpac-naip" : "usgs-naip");
+  return delivery && coversImageryRegion(delivery.region, frame);
+}
+
 async function loadUSImagery(frame, signal, refine = false, budget) {
+  if (!eligibleUSImagery(frame)) return null;
   const imageFrame = { ...frame };
   const divisor = !refine && frame.columns % 2 === 0 && frame.rows % 2 === 0 && Math.max(frame.columns, frame.rows) > 820 ? 2 : 1;
   imageFrame.columns /= divisor;
@@ -276,11 +284,11 @@ function normalizeElevation(data, frame) {
   return { feet, coverage: valid / feet.length, range: high - low };
 }
 
-async function findImagery(frame, useUS, signal, budget, onPreview, reserveRegional) {
+async function findImagery(frame, useUS, signal, budget, onPreview, reserveRegional, onEmpty) {
   // An empty, slow or failed US overview is not authority to disclose the
   // study to Earth Search. The user can review that provider separately.
   if (useUS) return loadUSImagery(frame, signal, false, budget);
-  const image = await loadGlobalImagery({ frame, signal, budget, onPreview, reserveRegional });
+  const image = await loadGlobalImagery({ frame, signal, budget, onPreview, reserveRegional, onEmpty });
   return image ? { ...image, type: "Satellite imagery" } : null;
 }
 
@@ -644,10 +652,14 @@ export async function loadLiveTerrain({ lat, lon, name, boundary, signal: parent
         source.surveys = surveys;
       }
       const imagery = await findImagery(frame, useUS, active, optional,
-        preview && (image => { if (matches() && !active.aborted) preview(image); }), reserveRegional);
+        preview && (image => { if (matches() && !active.aborted) preview(image); }), reserveRegional,
+        notice => { if (matches() && !active.aborted) imageryContext.satelliteNotice = notice; });
       active.throwIfAborted();
       if (!matches()) return;
-      if (!imagery) return "No usable overhead imagery was available.";
+      if (!imagery) {
+        if (useUS && !eligibleUSImagery(frame)) return "Outside eligible USGS imagery coverage. Review another source.";
+        return imageryContext.satelliteNotice ?? "No usable overhead imagery was available.";
+      }
       if (imagery.blob && typeof createImageBitmap === "function") {
         const bitmap = await createImageBitmap(imagery.blob);
         bitmap.close();
@@ -728,7 +740,10 @@ function registerDetail(dataset, frame, terrain, imagery, context) {
       };
     } else if (imagery.scenes?.length) {
       readImagery = (crop, signal, pixels, budget) =>
-        loadGlobalImagery({ frame: crop, signal, scenes: imagery.scenes, pixels, textureOnly: true, budget });
+        loadGlobalImagery({
+          frame: { ...crop, east: crop.west + crop.width, south: crop.north - crop.height },
+          signal, scenes: imagery.scenes, pixels, nativeZoom: true, textureOnly: true, budget,
+        });
     }
   }
   const elevationSpacing = readElevation ? elevationLimit * feetPerMeter : null;
@@ -815,6 +830,13 @@ function releaseImage(image) {
   else if (image?.getContext) image.width = image.height = 0;
 }
 
+function satelliteDetail({ sample, coverage, credit, degraded }, [left, top, right, bottom]) {
+  return {
+    replace: true, degraded, credits: coverage > 0 ? [credit] : [],
+    sample: (x, y) => sample((x - left) / (right - left), (y - top) / (bottom - top)),
+  };
+}
+
 async function registeredDetailImage(data, crop, signal) {
   if (!data) return null;
   const input = data.image ?? (data.blob ? await createImageBitmap(data.blob) : null);
@@ -822,6 +844,13 @@ async function registeredDetailImage(data, crop, signal) {
   let output;
   try {
     signal?.throwIfAborted();
+    // Satellite crops are read at the final pixel centers. A provider
+    // raster with square posted pixels still needs the padded-edge crop.
+    if (data.sample) {
+      if (input.width !== crop.outputColumns || input.height !== crop.outputRows) return null;
+      output = input;
+      return output;
+    }
     const scaleX = crop.width / (crop.columns * crop.spacing);
     const scaleY = crop.height / (crop.rows * crop.spacing);
     if (Math.abs(scaleX - 1) < 1e-8 && Math.abs(scaleY - 1) < 1e-8
@@ -891,6 +920,7 @@ export async function requestPropertyDetail(dataset, request, signal) {
       return null;
     }
   }
+  let provenance;
   const [elevation, image] = await Promise.all([
     demFrame && read(async active => {
       const data = await readElevation(demFrame, active);
@@ -900,6 +930,7 @@ export async function requestPropertyDetail(dataset, request, signal) {
     }),
     photoFrame && read(async active => {
       const data = await readImagery(photoFrame, active, request.pixels, request.display ? context.zoom : undefined);
+      if (request.display && data?.sample) provenance = satelliteDetail(data, bounds);
       return registeredDetailImage(data, photoFrame, active);
     }),
   ]);
@@ -908,5 +939,5 @@ export async function requestPropertyDetail(dataset, request, signal) {
     current.throwIfAborted();
     studySignal(context);
   }
-  return { bounds, ...(elevation && { elevation }), ...(image && { image, close: () => releaseImage(image) }) };
+  return { bounds, ...(elevation && { elevation }), ...(image && { ...provenance, image, close: () => releaseImage(image) }) };
 }

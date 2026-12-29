@@ -111,6 +111,7 @@ export type ImageryContext = {
   overviewService?: string;
   overviewPins?: number[];
   satellite?: SatelliteInspection;
+  satelliteNotice?: string;
   reads?: AbortController;
   denied?: number;
   onDenied?(status: number): void;

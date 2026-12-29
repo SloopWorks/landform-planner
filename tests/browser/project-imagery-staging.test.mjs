@@ -203,3 +203,41 @@ for (const [status, count, finer] of [[403, 1, false], [410, 2, true]]) {
     assert.ok(!JSON.stringify(writes[0]).includes("data:image/"));
   });
 }
+
+test("a failed first POST cannot put a sharper JPEG into an unchecked retry", async t => {
+  const { page, requests } = await openImagery(t, browser);
+  const writes = await projectService(page);
+  let attempted;
+  await page.route("**/api/v1/projects", async route => {
+    if (attempted || route.request().method() !== "POST") return route.fallback();
+    attempted = route.request().postDataJSON();
+    return route.fulfill({ status: 503, json: { error: "Write unavailable" } });
+  });
+  await page.click("#project-workspace");
+  await page.click(".wp-drawer [data-wp=create]");
+  const finer = page.locator(".wp-drawer [name=finer]");
+  const save = page.locator(".wp-drawer [data-form=save] [type=submit]");
+  await finer.check();
+  const rejected = page.waitForResponse(r => r.url().endsWith("/api/v1/projects") && r.status() === 503);
+  await save.click();
+  await rejected;
+  await page.locator(".wp-drawer:not([aria-busy])").waitFor();
+  await finer.uncheck();
+  await save.click();
+  await page.locator(".wp-drawer").getByText(/Project saved/).waitFor();
+  assert.equal(writes.length, 1);
+  const accepted = writes[0].snapshot.grid.aerial;
+  assert.ok(accepted && accepted === writes[0].scene.image);
+  const widths = await page.evaluate(async images => Promise.all(images.map(async src => {
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    return image.width;
+  })), [attempted.snapshot.grid.aerial, accepted]);
+  const reads = requests.filter(url => url.pathname === "/api/us/imagery");
+  assert.equal(reads.length, 2, "the retry made no new request");
+  assert.ok(widths[0] > widths[1], "the retry kept the original overview");
+  assert.equal(widths[1], Number(reads[0].searchParams.get("columns")));
+  await saveChanges(page, writes);
+  assert.ok(writes[1].snapshot.grid.aerial === accepted && writes[1].scene.image === accepted);
+});

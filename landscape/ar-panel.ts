@@ -176,6 +176,12 @@ export function layerPanel(
     refresh,
     updateGroups,
     sync,
+    dispose() {
+      seq++;
+      images.clear();
+      items = [];
+      sections = [];
+    },
     resetFilter() {
       search.value = "";
       only.setAttribute("aria-pressed", "false");

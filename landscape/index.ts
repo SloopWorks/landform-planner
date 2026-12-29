@@ -1142,7 +1142,13 @@ export function mount(api: Bridge) {
       clearAtlasImagery(atlas);
       surface = undefined;
     },
-    revokeImagery() {
+    revokeImagery(accessLost = false) {
+      if (accessLost) {
+        // Closing also withdraws private comparison dialogs and pending
+        // decodes. Keep unrelated local scenes and drafts until a site reset.
+        fieldAR?.close();
+        models.close();
+      }
       const reviewing = maps.mode === "ai" || maps.mode === "online";
       const hadResults = !!data.online || !!data.inference;
       clearInference();

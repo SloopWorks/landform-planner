@@ -16,14 +16,19 @@ export interface Surface {
   draw: () => HTMLCanvasElement;
 }
 export function imageAsset(v: ViewState, key: "aerial" | "hillshade" | "slope") {
-  if (!v.site.dataset && key !== "aerial") return;
-  const file = v.site.dataset?.aerial;
-  if (key === "aerial" && file)
+  const { dataset } = v.site;
+  if (key === "aerial") {
+    // The map can be showing a temporary preview even when there is no
+    // registered original. Only the simulated field has a fixed backdrop.
+    const file = dataset ? dataset.aerial : "assets/forsyth-aerial.jpg";
+    if (!file) return;
     return (
       (window as Window & { LandformAerialTextures?: Record<string, string> }).LandformAerialTextures?.[
         file
       ] ?? file
     );
+  }
+  if (!dataset) return;
   return document.querySelector('#map [data-layer="' + key + '"] image')?.getAttribute("href") ?? undefined;
 }
 export function readImage(src: string) {

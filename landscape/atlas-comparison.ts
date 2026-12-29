@@ -1,6 +1,7 @@
 import type { AtlasFrame, AtlasGrid } from "../shared/providers/atlas-contract.ts";
 import type { Layout } from "./atlas-crops-raster.ts";
-import { noPixel, probeText, type HlsObservation } from "./atlas-hls.ts";
+import { nativeIndices, noPixel, probeText, type HlsObservation } from "./atlas-hls.ts";
+import { nativePixelAt } from "./atlas-hls-raster.ts";
 import type { XY } from "./types.ts";
 
 // Keep proof on the exact live read. A copy, a local import or the older
@@ -63,15 +64,21 @@ function nativeHls(frame: AtlasFrame) {
   return record.hls.proof.date === frame.date && record.grid.unit === "NDVI" ? record : undefined;
 }
 export const verifiedHls = (frame: AtlasFrame) => !!nativeHls(frame);
-export function hlsProbe(frame: AtlasFrame, [x, y]: XY) {
+function probeSample(frame: AtlasFrame, point: XY) {
   const record = nativeHls(frame);
-  if (!record?.hls) return "";
-  const { grid: g, pixels } = record;
-  const col = Math.floor(((x - g.left) * g.columns) / g.width);
-  const row = Math.floor(((y - g.top) * g.rows) / g.height);
-  const pixel =
-    col >= 0 && col < g.columns && row >= 0 && row < g.rows ? pixels[col + row * g.columns] : noPixel;
-  return probeText(record.hls, pixel);
+  if (!record?.hls) return;
+  const { plan, hls } = record;
+  return { hls, pixel: nativePixelAt(plan, hls.proof.frame, point) };
+}
+export function hlsProbe(frame: AtlasFrame, point: XY) {
+  const sample = probeSample(frame, point);
+  return sample ? probeText(sample.hls, sample.pixel) : "";
+}
+// Undefined indicates an unverified frame. Null means no usable NDVI here.
+export function hlsNdvi(frame: AtlasFrame, point: XY) {
+  const sample = probeSample(frame, point);
+  if (!sample) return;
+  return sample.pixel === noPixel ? null : nativeIndices(sample.hls.samples, sample.pixel)[0];
 }
 
 function pairedMaps(id: string, left: AtlasFrame, right: AtlasFrame, box?: readonly number[]) {

@@ -1,5 +1,5 @@
 import { imageryStopped } from "../shared/evidence/imagery-access.ts";
-import { imagerySession, type ImagerySession } from "./imagery-session.ts";
+import { imagerySession } from "./imagery-session.ts";
 import type { Dataset } from "./model.ts";
 
 type Detail = {
@@ -21,7 +21,7 @@ type Provider = {
   ): Promise<Detail | null>;
 };
 const limit = 1024;
-const cache = new WeakMap<Dataset | ImagerySession, { source: string; url: string; refined: boolean }>();
+const acceptedImages = new WeakMap<Dataset, { source: string; url: string; refined: boolean }>();
 function provider() {
   return (globalThis as { LandformDetail?: Provider }).LandformDetail;
 }
@@ -54,7 +54,7 @@ export function retainProjectImage(
   } catch {
     return false;
   }
-  cache.set(dataset, { source: dataset.aerial, url: image, refined });
+  acceptedImages.set(dataset, { source: dataset.aerial, url: image, refined });
   return true;
 }
 
@@ -63,7 +63,7 @@ export function retainProjectImage(
 export function canRefine(dataset?: Dataset): boolean {
   const session = imagerySession(dataset);
   if (session?.context.denied || session?.context.signal.aborted) return false;
-  if (dataset?.aerial && cache.get(session ?? dataset)?.source === dataset.aerial) return false;
+  if (!session && dataset?.aerial && acceptedImages.get(dataset)?.source === dataset.aerial) return false;
   const native = dataset?.detailSource?.imagerySpacing;
   const overview = dataset?.detailSource?.overviewImagerySpacing;
   if (!dataset?.live || !dataset.aerial || !native || !overview || !(native > 0 && overview > 0))
@@ -133,18 +133,15 @@ export async function projectImage(
   assertCurrent();
   const source = dataset?.aerial;
   if (!source || !dataset) return { image: undefined, refined: false };
-  const owner = imagerySession(dataset) ?? dataset;
-  const stored = cache.get(owner);
+  const stored = imagerySession(dataset) ? undefined : acceptedImages.get(dataset);
   if (stored?.source === source) return { image: stored.url, refined: stored.refined };
   if (requestDetail && canRefine(dataset)) {
     const image = await refined(dataset, assertCurrent).catch((error) => {
       if (imageryStopped(error)) throw error;
     });
     assertCurrent();
-    if (image) {
-      cache.set(owner, { source, url: image, refined: true });
-      return { image, refined: true };
-    }
+    // An attempted save is provisional. Only onSaved retains this JPEG.
+    if (image) return { image, refined: true };
   }
   let image;
   try {

@@ -114,4 +114,6 @@ test("Atlas explains who receives the study area before requesting satellite obs
   assert.match(sources.hls.access, /study bounds to Microsoft Planetary Computer/);
   assert.match(sources.hls.access, /privacy.*international/i);
   assert.match(sources.opera.access, /study bounds to NASA CMR and GIBS/);
+  assert.match(sources.opera.caveat, /GIBS.*nearest available.*requested catalog day/i);
+  assert.match(sources.opera.caveat, /observation day unverified/i);
 });

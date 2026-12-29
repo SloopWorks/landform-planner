@@ -107,6 +107,7 @@ export async function planImage(v: ViewState, width: number, height: number, pho
   if (url || photo) {
     try {
       const img = photo ?? (await readImage(url!));
+      if (url && url !== imageAsset(v, "aerial")) throw Error("The study image changed.");
       // Full-frame registered color only. Never treat imagery as a height.
       const k = Math.min(1, 1280 / Math.max(img.width, img.height));
       canvas.width = Math.max(1, Math.round(k * img.width));

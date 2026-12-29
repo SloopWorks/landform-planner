@@ -35,7 +35,7 @@ import { fieldGuide, lineSummary } from "./ar-guide.ts";
 import { downstreamView, featuredReach, flowClock, runoff, stopCount } from "./ar-flow.ts";
 import { stations } from "./ar-stations.ts";
 import { createPhone, type PhoneState } from "./ar-phone.ts";
-import { drawLocator } from "./ar-map.ts";
+import { clearLocator, drawLocator } from "./ar-map.ts";
 import { startXR, xrAvailable } from "./ar-xr.ts";
 import { bindOverlayPanel } from "./ar-overlay-panel.ts";
 
@@ -210,7 +210,12 @@ export function openAR(
     phone.stop();
     launch?.abort();
     xr?.stop();
+    panel.dispose();
     drawing?.destroy();
+    drawing = base = tint = placeAt = undefined;
+    clearLocator(mini);
+    clearLocator(map);
+    gl.width = gl.height = 0;
     root.close();
     root.remove();
     onClose();
@@ -271,13 +276,14 @@ export function openAR(
     e.preventDefault();
     drawing = undefined;
     invalidate();
-  });
+  }, { signal });
   gl.addEventListener("webglcontextrestored", () => {
     setupDrawing();
     refresh();
-  });
+  }, { signal });
   async function backdrop() {
     for (const name of ["aerial", "hillshade"] as const) {
+      if (closed) return;
       const url = imageAsset(v, name);
       if (!url) continue;
       try {

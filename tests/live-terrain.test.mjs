@@ -268,7 +268,7 @@ function surveyResponse(url, wrongCrs = false) {
   const values = new Uint8Array(width * height).fill(95);
   values[1] = 255;
   return new Response(writeArrayBuffer(values, {
-    width, height, ProjectedCSTypeGeoKey: wrongCrs ? 32616 : 32617, ModelTiepoint: [0, 0, 0, west, north, 0],
+    width, height, ProjectedCSTypeGeoKey: wrongCrs ? 32616 : +p.get("epsg"), ModelTiepoint: [0, 0, 0, west, north, 0],
     ModelPixelScale: [step, step, 0], GDAL_NODATA: "255",
   }), { headers: { "Content-Type": "image/tiff", "X-Terrain-Quality": "bare-earth",
     "X-Terrain-Native-Meters": "1", "X-Raster-Source-Ids": "41" } });
@@ -531,4 +531,31 @@ test("abandoning a live study fences terrain detail even before its overview arr
     await assert.rejects(loadImagery(), { name:"AbortError" });
     assert.equal(calls, previous);
   }
+});
+
+test("a cross-border terrain survey outside the imagery mask keeps the reviewed lookup available", async t => {
+  const {loadLiveTerrain} = await import("../live-terrain.mjs");
+  const {StudyImages} = await import("../landscape/imagery-discovery.ts");
+  const calls = [];
+  t.mock.method(globalThis,"fetch", async raw => {
+    const url = new URL(raw,"https://test.invalid");
+    calls.push(url.pathname);
+    if (url.pathname === "/api/us/elevation") return surveyResponse(url);
+    if (url.pathname === "/api/remote/earth") return Response.json({features:[]});
+    return new Response(null,{status:url.pathname === "/api/us/imagery" ? 400 : 404});
+  });
+  const {loadImagery,imageryContext: context} = await loadLiveTerrain({
+    lat:48.999, lon:-110,
+    boundary:[[[-110.02,48.995],[-109.98,48.995],[-109.98,49.005],[-110.02,49.005],[-110.02,48.995]]],
+  });
+  assert.equal(context.domestic,true);
+  const notice = await loadImagery();
+  assert.ok(!calls.includes("/api/us/imagery") && !calls.includes("/api/remote/earth"));
+  assert.match(notice,/outside|eligible/i);
+  assert.equal(context.discovery.stopped,undefined);
+  const library = new StudyImages(context);
+  assert.ok(library.targets.some(t => t.id === "sentinel-2"));
+  await library.load("sentinel-2",context.signal,{start:"2024-06-01", end:"2024-06-02"});
+  assert.equal(calls.filter(path => path === "/api/remote/earth").length,1);
+  assert.match(library.reports.at(-1),/2024-06-01 to 2024-06-02 UTC.*0 of 0.*No usable/i);
 });

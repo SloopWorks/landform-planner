@@ -24,8 +24,8 @@ import { bounds } from "./model.ts";
 import { atlasSections } from "./legend-study-atlas.ts";
 import { envelope } from "./atlas-crops-raster.ts";
 import { importIds, importGuide } from "./atlas-import.ts";
-import { compareMaps, hlsProbe, verifiedHls } from "./atlas-comparison.ts";
-import { cropHistory } from "./atlas-crops.ts";
+import { compareMaps, hlsNdvi, hlsProbe, verifiedHls } from "./atlas-comparison.ts";
+import { cropHistory, radarDay } from "./atlas-crops.ts";
 import { landCoverYears } from "./atlas-annual.ts";
 import { plantPanel } from "./atlas-life-plants.ts";
 import type { AtlasLayer } from "../shared/providers/atlas-contract.ts";
@@ -51,7 +51,9 @@ const badge = (a: AtlasState, id: string) =>
     : a.errors[id]
       ? "Retry"
       : a.layers[id]?.empty
-        ? "No matches"
+        ? id === "hls" && a.layers[id].frames?.some(verifiedHls)
+          ? "No usable center samples"
+          : "No matches"
         : ({ sample: "Saved", local: "Local", live: "Loaded" }[a.origin[id]] ??
           (provider(id)
             ? id === "plants"
@@ -189,9 +191,11 @@ function access(v: ViewState) {
     s = sources[id],
     l = a.layers[id];
   const pending = a.pending.includes(id);
+  const period = id === "opera" && l?.frames?.length ? radarDay(l.date, l.frames.length > 1) : l?.date;
+  const credit = l ? e(l.credit) + " · " + e(period) : "";
   if (v.demo)
     return `<div class="pa-access"><p>${e(s.use)} ${e(s.caveat)}</p><p>${e(s.scale)} · ${url(id)}</p>
-      <p>${l ? e(l.credit) + " · " + e(l.date) : "No saved data for this source."} Sign in with an invitation to load new data.</p></div>`;
+      <p>${credit || "No saved data for this source."} Sign in with an invitation to load new data.</p></div>`;
   const file = importIds.includes(id) || id === "alphaearth";
   const online = !a.offline && /^https?:$/.test(location.protocol);
   const guide = id === "alphaearth" ? preparePack(v) : e(importGuide(id));
@@ -199,7 +203,7 @@ function access(v: ViewState) {
   const canRead = id === "plants" || (online && !region);
   const reports = `${pick("report", "Review", ["", "Follow-up required", "Report requested", "Reviewed with specialist"], a.report)}${action("report", "Save review", a.report ? "" : "disabled")}<p>Record the review stage only. Keep sensitive locations in the official service.</p>`;
   return `<div class="pa-access"><p>${e(s.use)} ${e(s.caveat)}</p><p>${e(s.scale)} · ${e(s.access)} ${url(id)}</p>
- ${l ? `<p>${e(l.credit)} · ${e(l.date)}</p>` : ""}
+ ${credit ? `<p>${credit}</p>` : ""}
  ${provenance(a, id)
    .map((line) => "<p>" + e(line) + "</p>")
    .join("")}
@@ -219,29 +223,40 @@ function areaControls(v: ViewState) {
   </section>`;
 }
 
-function dateControls(controls: AtlasState | ImageryReview, dates: string[]) {
+function dateControls(controls: AtlasState | ImageryReview, dates: string[], radar = false) {
   const { pin, index, split, playing } = controls;
   const compare = pin >= 0;
-  if (dates.length === 1) return "<strong>" + e(dates[0]) + "</strong>";
-  return `<div class="pa-controls">${action("prev", "‹", 'aria-label="Previous date"')}<strong>${e(dates[index])}</strong>${action("next", "›", 'aria-label="Next date"')}${action("play", playing ? "Pause" : "Play")}${action("compare", compare ? "Single" : "Compare", `aria-pressed="${compare}"`)}</div>
-    ${slider("index", compare ? "Right side" : "Date", index, dates.length - 1, dates[index])}
-    ${compare ? pick("pin", "Left side", opts(dates), pin) + slider("split", "Divider", split) : ""}`;
+  if (dates.length === 1) return "<strong>" + e(radar ? radarDay(dates[0]) : dates[0]) + "</strong>";
+  const step = radar ? "requested day" : "date";
+  const label = radar ? "Requested catalog day" : "Date";
+  const side = radar ? " · requested day" : " side";
+  return `<div class="pa-controls">${action("prev", "‹", `aria-label="Previous ${step}"`)}<strong>${e(dates[index])}</strong>${action("next", "›", `aria-label="Next ${step}"`)}${action("play", playing ? "Pause" : "Play")}${action("compare", compare ? "Single" : "Compare", `aria-pressed="${compare}"`)}</div>
+    ${slider("index", compare ? "Right" + side : label, index, dates.length - 1, dates[index])}
+    ${compare ? pick("pin", "Left" + side, opts(dates), pin) + slider("split", "Divider", split) : ""}`;
 }
 function timeline(v: ViewState) {
   const a = v.atlas,
     list = frames(a),
+    radar = a.id === "opera",
     f = current(a);
-  if (list.length <= 1 || !f) return "";
+  if (!f || (!radar && list.length <= 1)) return "";
   const comparison = list[a.pin] && compareMaps(a.id, list[a.pin], f, areaBox(a));
   const area = !!comparison && (a.id === "hls" || a.id === "nlcd") && f.grid && list[a.pin]?.grid;
-  return `<section class="pa-time">
+  const preview = radar
+    ? sources.opera.caveat +
+      (a.pin >= 0 ? " Visual comparison only. Both requests may show the same observation." : "")
+    : "";
+  const side = a.pin >= 0 ? (radar ? "Right preview" : e(f.date)) + " · " : "";
+  return `<section class="pa-time${radar ? " pa-radar" : ""}">
  ${dateControls(
    a,
    list.map((f) => f.date),
+   radar,
  )}
+ ${preview ? `<p>${e(preview)}</p>` : ""}
  ${area ? areaControls(v) : ""}
  ${comparison ? `<p class="pa-comparison">${e(comparison)}</p>` : ""}
- ${a.id === "alphaearth" ? "" : `<p>${a.pin >= 0 ? e(f.date) + " · " : ""}${e(f.summary)}</p>`}</section>`;
+ ${a.id === "alphaearth" ? "" : `<p>${side}${e(f.summary)}</p>`}</section>`;
 }
 function imageryTimeline(v: ViewState, review: ImageryReview) {
   return `<section class="pa-imagery">
@@ -379,6 +394,7 @@ export function atlasCaption(v: ViewState) {
   const primary = active.includes(a.id) ? a.id : active[0];
   const panes = atlasPasses(a).passes.filter(({ id, frame }) => id === primary && frame);
   const dates = panes.map(({ frame }) => frame?.date).join("  /  ");
+  const radar = primary === "opera" && !!dates;
   const label =
     a.lens === "plant" && a.line.length
       ? ["Baseline canopy", "Proposed saplings", "Proposed canopy"][a.stage]
@@ -387,15 +403,20 @@ export function atlasCaption(v: ViewState) {
         : !dates && active.includes("usgs3dhp") && active.includes("nwi")
           ? "Channels & wetlands"
           : name(primary);
+  const location = primary === "hls" && a.origin.hls === "sample" ? "Study cell center" : "Probe";
   const probe = panes
-    .map(({ id, frame }) =>
-      id === "hls" && a.origin.hls !== "sample" && frame && !verifiedHls(frame)
-        ? "Visual only"
-        : readAt(frame, v.probe),
-    )
+    .map(({ id, frame }) => {
+      if (id !== "hls" || a.origin.hls === "sample" || !frame) return readAt(frame, v.probe);
+      const value = hlsNdvi(frame, v.probe);
+      if (value === undefined) return "Visual only";
+      return value === null ? "No NDVI" : Number(value.toFixed(3)) + " NDVI";
+    })
     .filter(Boolean)
     .join(" / ");
-  return `<div><strong>${e(label)}</strong>${dates ? "<b>" + e(dates) + "</b>" : ""}</div>${probe ? `<small>Probe · ${e(probe)}</small>` : ""}${legend(a, true)}`;
+  const days = radar
+    ? `<b class="pa-radar">${e(radarDay(dates, panes.length > 1))}</b>`
+    : dates && "<b>" + e(dates) + "</b>";
+  return `<div><strong>${e(label)}${radar ? " preview" : ""}</strong>${days}</div>${radar ? "Observation day unverified.<br>" : ""}${probe ? `<small>${location} · ${e(probe)}</small>` : ""}${legend(a, true)}`;
 }
 function layers(v: ViewState) {
   const a = v.atlas;
@@ -432,17 +453,20 @@ function focus(v: ViewState, l: AtlasLayer) {
   const liveHls = a.id === "hls" && a.origin.hls !== "sample";
   const at = liveHls ? "" : readAt(f, p);
   const left = liveHls ? "" : readAt(frames(a)[a.pin], p);
-  const samples = liveHls
-    ? [frames(a)[a.pin], f]
-        .map((frame, i) => {
-          if (!frame) return "";
-          const text = hlsProbe(frame, p) || "Visual only. Native grid unverified.";
-          return "<p>" + (a.pin < 0 ? "Probe · " : i ? "Right · " : "Left · ") + e(text) + "</p>";
-        })
-        .join("")
-    : "";
-  return `${at ? `<div class="pa-sample"><span>Probe</span> <b>${left ? e(left) + " → " : ""}${e(at)}</b></div>` : ""}
+  const sides = liveHls ? [frames(a)[a.pin], f] : [];
+  const samples = sides
+    .map((frame, i) => {
+      if (!frame) return "";
+      const text = hlsProbe(frame, p) || "Visual only. Native grid unverified.";
+      return "<p>" + (a.pin < 0 ? "Probe · " : i ? "Right · " : "Left · ") + e(text) + "</p>";
+    })
+    .join("");
+  const native = sides.some((frame) => frame && verifiedHls(frame));
+  const previewPair = a.id === "opera" && !!left;
+  const sampleLabel = previewPair ? "Probe · left / right" : a.id === "hls" ? "Study cell center" : "Probe";
+  return `${at ? `<div class="pa-sample"><span>${sampleLabel}</span> <b>${left ? e(left) + (previewPair ? " / " : " → ") : ""}${e(at)}</b></div>` : ""}
  ${samples}
+ ${native ? "<p>For verified images, the probe reads the 30 m pixel containing your point. The map, charts and area comparison use study cell centers.</p>" : ""}
  ${a.pin >= 0 && (a.id === "hls" || a.id === "nlcd") ? action("inspect-center", "Inspect map center") : ""}
  ${near ? `<p>${e(near.feature.label)} · ${near.distance < 1 ? "at probe" : e(v.u.format(near.distance, "ft", 0)) + " away"}<br>${e(near.feature.detail)}</p>${action("visit:" + a.id, "Go to " + near.feature.label)}` : ""}
  ${

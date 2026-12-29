@@ -6,8 +6,10 @@ import { writeArrayBuffer } from "geotiff";
 import { atlasControls } from "../landscape/atlas-controller.ts";
 import { defaultsAtlas, initialize } from "../landscape/atlas.ts";
 import { loadCrop } from "../landscape/atlas-crops.ts";
+import { landCover } from "../landscape/atlas-annual.ts";
 import { layout } from "../landscape/atlas-crops-raster.ts";
 import { inRing } from "../landscape/model.ts";
+import { providerError } from "../shared/evidence/transport.ts";
 import { study } from "../scripts/atlas-crops-frame.mjs";
 
 globalThis.cancelAnimationFrame = () => {};
@@ -155,6 +157,30 @@ test("history stops a repeated outage and discards late successes on access loss
   assert.deepEqual(published, []);
 });
 
+test("retirement rejects NLCD history after an earlier success even without a progress callback", async (t) => {
+  const scope = task();
+  t.mock.method(globalThis, "fetch", async (path) => {
+    const year = readYear(path);
+    return year < 2024 ? new Response(null, { status: 410 }) : image(year);
+  });
+  await assert.rejects(annual({ history: true }, scope), { reason: "retired" });
+});
+
+test("an NLCD map still decoding at retirement cannot publish", async () => {
+  const published = [];
+  const read = async (year) => {
+    if (year === 2025) throw providerError(new Response(null, { status: 410 }));
+    await turn();
+    return { annual: { verifiedYear: year }, grid: { legend: [{ value: 41 }] } };
+  };
+  const options = { history: true, publish: (layer) => published.push(layer) };
+  await assert.rejects(
+    landCover(options, task(), read, (frames) => ({ frames })),
+    { reason: "retired" },
+  );
+  assert.deepEqual(published, []);
+});
+
 test(
   "history publishes valid years before a slow supplement and retries only gaps",
   { timeout: 5000 },
@@ -244,6 +270,52 @@ async function settled(a) {
   for (let n = 0; n < 1000 && a.pending.length; n++) await turn();
   assert.deepEqual(a.pending, []);
 }
+
+test("retiring the live radar source leaves the packaged comparison available", async (t) => {
+  const { atlas: a, click, change } = controlsFor(study);
+  initialize(a, study);
+  change("id", "opera");
+  click("compare");
+  const sample = a.layers.opera;
+  t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 410 }));
+  click("load:opera");
+  await settled(a);
+  assert.match(a.errors.opera, /no longer available/);
+  assert.equal(a.origin.opera, "sample");
+  assert.equal(a.layers.opera, sample);
+  assert.ok(a.visible.includes("opera") && a.pin >= 0);
+});
+
+test("retirement after a throttle clears the previous live annual comparison", async (t) => {
+  const { atlas: a, click, change } = controlsFor();
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (path) => {
+    const year = readYear(path);
+    calls.push(year);
+    if (year === 2024) return limited();
+    if (year === 2022) {
+      await turn();
+      return new Response(null, { status: 410 });
+    }
+    return image(year);
+  });
+  for (const year of [2023, 2025]) {
+    change("nlcdYear", year);
+    click("load:nlcd");
+    await settled(a);
+  }
+  click("compare");
+  assert.equal(a.origin.nlcd, "live");
+  assert.equal(a.pin, 0);
+  click("history");
+  await settled(a);
+  assert.match(a.errors.nlcd, /no longer available/);
+  assert.equal(a.layers.nlcd, undefined);
+  assert.equal(a.origin.nlcd, undefined);
+  assert.equal(a.pin, -1);
+  assert.ok(!a.visible.includes("nlcd"));
+  assert.deepEqual(calls, [2023, 2025, 2024, 2022]);
+});
 
 test("history preserves both dates when earlier years arrive, even after cancellation", async (t) => {
   const { atlas: a, click, change } = controlsFor();

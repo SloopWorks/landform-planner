@@ -148,6 +148,7 @@ export class ImagerySession {
     this.selected.abort();
     this.library.clear();
     this.context.satellite=undefined;
+    this.context.satelliteNotice=undefined;
     this.analysis=undefined;
     this.choice=chooseImagery([],this.inside,this.preference);
     this.view=neutral("Access ended");
@@ -166,6 +167,7 @@ export class ImagerySession {
     context.signal.removeEventListener("abort",this.dispose);
     context.onDenied=context.onLimit=undefined;
     context.satellite=undefined;
+    context.satelliteNotice=undefined;
     context.reads?.abort();
     this.library.clear();
     this.analysis=undefined;

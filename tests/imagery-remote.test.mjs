@@ -38,6 +38,49 @@ test("Earth Search uses a fixed collection and one reviewed UTC period or the or
   }
 });
 
+test("Earth Search preserves safe match counts on complete and short pages", async (t) => {
+  let page;
+  t.mock.method(globalThis, "fetch", async () => Response.json(page));
+  for (const route of [catalog, catalog + dates]) {
+    for (const numberMatched of [0, 1, 47, Number.MAX_SAFE_INTEGER]) {
+      page = { features: numberMatched ? [scene] : [], numberMatched };
+      const response = await load(route);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+      assert.deepEqual(await response.json(), page);
+    }
+  }
+});
+
+test("Earth Search reports a next page without forwarding or following a pagination link", async (t) => {
+  const next = { rel: "next", href: "https://example.invalid/search?token=private", body: { token: "private" } };
+  let page;
+  const upstream = t.mock.method(globalThis, "fetch", async () => Response.json(page));
+  for (const numberMatched of [undefined, 47]) {
+    page = { features: [scene], numberMatched, links: [null, next], context: { token: "private" } };
+    const expected = { features: [scene], limited: true };
+    if (numberMatched !== undefined) expected.numberMatched = numberMatched;
+    assert.deepEqual(await (await load(catalog + dates)).json(), expected);
+  }
+  for (const route of ["remote/swiss?bbox=7.124,46.123,7.125,46.124", "remote/canada?lon=-110&lat=56.8"]) {
+    assert.deepEqual(await (await load(route)).json(), { features: [scene] });
+  }
+  assert.equal(upstream.mock.callCount(), 4);
+});
+
+test("missing or malformed pagination hints leave valid Earth Search features usable", async (t) => {
+  let hints;
+  t.mock.method(globalThis, "fetch", async () => Response.json({ features: [scene], ...hints }));
+  for (hints of [
+    {},
+    ...[-1, 0, 1.5, "47", null, {}, Number.MAX_SAFE_INTEGER + 1].map((numberMatched) => ({ numberMatched })),
+    { links: { rel: "next" }, limited: true },
+    { links: [null, { rel: "self", href: "?page=1" }, { rel: "next" }, { rel: "next", href: " " }] },
+  ]) {
+    assert.deepEqual(await (await load(catalog)).json(), { features: [scene] });
+  }
+});
+
 test("unpaired, impossible, reversed, future or overlong windows and invalid scenes stay local", async (t) => {
   const upstream = t.mock.method(globalThis, "fetch", async () => Response.json({ features: [] }));
   for (const suffix of [

@@ -4,6 +4,9 @@ import { writeArrayBuffer } from "geotiff";
 import proj4 from "proj4";
 import { loadCrop } from "../landscape/atlas-crops.ts";
 import * as comparison from "../landscape/atlas-comparison.ts";
+import { signals } from "../landscape/atlas-signals.ts";
+import { atlasCaption, atlasPanel } from "../landscape/atlas-view.ts";
+import { defaultsAtlas } from "../landscape/atlas.ts";
 import { hlsProof, hlsHeaders } from "../shared/evidence/hls-grid.ts";
 import { sceneDate } from "../shared/evidence/hls.ts";
 
@@ -116,6 +119,138 @@ test("Four 46 m square sample centers may share one native cell or occupy four",
     /4 of 4.*1 distinct native pixel.*too few distinct/i,
   );
   assert.match(compare(await load(study(46))), /4 of 4.*4 distinct native pixels.*\+0\.500 NDVI/);
+});
+
+function probeView(site, layer, probe) {
+  return {
+    atlas: {
+      ...defaultsAtlas(false),
+      lens: "field",
+      id: "hls",
+      layers: { hls: layer },
+      origin: { hls: "live" },
+      visible: ["hls"],
+      index: 1,
+      pin: 0,
+    },
+    site,
+    probe,
+    demo: true,
+    maps: {},
+    edits: { marks: [] },
+    u: { factor: () => 1, symbol: (unit) => unit, format: String },
+  };
+}
+
+test("A cloudy tap west of four clear study centers reads its native pixel on each date", async (t) => {
+  const site = study(46, 46, 590115, 3985515);
+  const calls = fixture(t, {
+    response: (id, bbox) =>
+      native(id, bbox, {
+        sample: (x) =>
+          id === scene(now - 1).id ? earlier : x < 590100 ? [1000, 3000, 2000, 4000, 2, 255] : clear,
+      }),
+  });
+  const layer = await load(site);
+  const [left, right] = layer.frames;
+  const v = probeView(site, layer, [2 / 0.3048, site.height / 4]);
+  assert.deepEqual(right.grid.values, [0.5, 0.5, 0.5, 0.5]);
+  assert.match(comparison.hlsProbe(right, v.probe), /Fmask 2 · cloud.*unavailable/);
+  assert.match(comparison.hlsProbe(left, v.probe), /NDVI 0\.000/);
+  assert.match(atlasCaption(v), /Probe · 0 NDVI \/ No NDVI/);
+  assert.match(atlasPanel(v, []), /Left · .*NDVI 0\.000.*Right · .*Fmask 2 · cloud/);
+  assert.match(signals(v)[0].title, /No clear probe sample/);
+  v.probe = [site.width / 4, site.height / 4];
+  assert.match(atlasCaption(v), /Probe · 0 NDVI \/ 0\.5 NDVI/);
+  assert.match(signals(v)[0].body, /Probe NDVI was 0\.50/);
+  assert.doesNotMatch(signals(v)[0].body, /0\.00 on/);
+  assert.match(compare(layer), /4 of 4.*1 distinct native pixel.*too few distinct/i);
+  assert.deepEqual(layer.series.find((s) => s.unit === "NDVI").values, [0, 0.5]);
+  assert.equal(calls.length, 4);
+});
+
+test("A supported pair reports the tapped values and withholds a masked prior observation", async (t) => {
+  const site = study(76, 46, 590128);
+  fixture(t, {
+    response: (id, bbox) =>
+      native(id, bbox, {
+        sample: (x, y) => {
+          if (id === scene(now).id) return x < 590100 ? [1000, 7000, 2000, 4000, 0, 255] : clear;
+          return x < 590100 && y < 3985500 ? [-9999, 1000, 2000, 4000, 0, 255] : earlier;
+        },
+      }),
+  });
+  const layer = await load(site);
+  const v = probeView(site, layer, [2 / 0.3048, site.height / 4]);
+  assert.match(compare(layer), /6 of 6.*4 distinct native pixels.*\+0\.500 NDVI/);
+  assert.match(signals(v)[0].body, /0\.00 on .* and 0\.75 on/);
+  v.probe[1] = (3 * site.height) / 4;
+  assert.match(atlasCaption(v), /Probe · No NDVI \/ 0\.75 NDVI/);
+  assert.match(atlasPanel(v, []), /Left · .*B04 fill.*NDVI unknown.*Right · .*NDVI 0\.750/);
+  assert.match(signals(v)[0].body, /Probe NDVI was 0\.75/);
+  assert.doesNotMatch(signals(v)[0].body, /0\.00 on/);
+});
+
+test("A clear native tap can be read when every study cell center is masked", async (t) => {
+  const site = study(46, 46, 590115, 3985515);
+  fixture(t, {
+    response: (id, bbox) =>
+      native(id, bbox, {
+        sample: (x) => (x < 590100 ? clear : [1000, 3000, 2000, 4000, 2, 255]),
+      }),
+  });
+  const layer = await load(site);
+  const v = probeView(site, layer, [2 / 0.3048, site.height / 4]);
+  assert.equal(layer.empty, true);
+  assert.match(layer.summary, /0 of 2 dates have clear vegetation samples at study cell centers/);
+  assert.match(layer.frames[0].summary, /0 of 4 clear vegetation samples at study cell centers/);
+  assert.deepEqual(
+    layer.metrics.find(([key]) => key === "Dates with clear centers"),
+    ["Dates with clear centers", "0"],
+  );
+  assert.match(atlasCaption(v), /Probe · 0\.5 NDVI \/ 0\.5 NDVI/);
+  const panel = atlasPanel(v, []);
+  assert.match(panel, /No usable center samples/);
+  assert.match(panel, /30 m pixel.*charts.*study cell centers/);
+  assert.match(panel, /Median greenness · no measurements/);
+  assert.match(panel, /0 of 4.*too few common samples/i);
+  assert.match(signals(v)[0].title, /Usable vegetation sample/);
+  assert.match(signals(v)[0].body, /Probe NDVI was 0\.50/);
+  assert.doesNotMatch(signals(v)[0].body, / and 0\.50 on/);
+});
+
+test("A probe outside the outline or without a valid projection never borrows a nearby cell", async (t) => {
+  fixture(t);
+  const site = study(46, 46, 590115, 3985515);
+  const { width, height, toGeo } = site;
+  site.boundary = [
+    [0, 0],
+    [width, 0],
+    [width, height],
+    [0, height],
+    [0, height / 2],
+    [10, height / 4],
+  ];
+  site.toGeo = (x, y) => {
+    if (x === 50) throw Error("Outside projection.");
+    if (x === 51) return [NaN, 0];
+    return toGeo(x === 52 ? width * 3 : x, y);
+  };
+  const layer = await load(site);
+  const v = probeView(site, layer, [0, 0]);
+  for (v.probe of [
+    [2, height / 4],
+    [50, 10],
+    [51, 10],
+    [52, 10],
+    [width, 10],
+    [10, height],
+    [NaN, 10],
+  ]) {
+    assert.match(comparison.hlsProbe(layer.frames[1], v.probe), /No sample here/);
+    assert.match(atlasCaption(v), /Probe · No NDVI \/ No NDVI/);
+    assert.doesNotMatch(atlasPanel(v, []), /Probe NDVI was/);
+  }
 });
 
 test("Same-grid lighting gain preserves the ratio, overlapping tile identities cannot be compared", async (t) => {

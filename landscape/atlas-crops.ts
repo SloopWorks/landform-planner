@@ -14,7 +14,7 @@ import { fields } from "./atlas-crops-fields.ts";
 import { sceneDate } from "../shared/evidence/hls.ts";
 import { ProviderError } from "../shared/evidence/transport.ts";
 import { atlasSources } from "../shared/sources/atlas.ts";
-import { landCover, landCoverPlan, type AnnualOptions } from "./atlas-annual.ts";
+import { cropStop, invalidatesLayer, landCover, landCoverPlan, type AnnualOptions } from "./atlas-annual.ts";
 import type { AtlasFeature, AtlasFrame, AtlasGrid, AtlasLayer } from "../shared/providers/atlas-contract.ts";
 import type { Frame, XY } from "./types.ts";
 import { contains, bounds } from "./model.ts";
@@ -100,7 +100,7 @@ async function batch<T, R>(
   const results: (R | undefined)[] = new Array(items.length);
   let next = 0,
     failed = 0;
-  let stopped: ProviderError | undefined;
+  let stopped: Error | undefined;
   async function run() {
     while (!stopped && next < items.length) {
       signal.throwIfAborted();
@@ -109,9 +109,7 @@ async function batch<T, R>(
         results[i] = await fn(items[i]);
       } catch (cause) {
         signal.throwIfAborted();
-        if (cause instanceof ProviderError && cause.reason === "denied") stopped = cause;
-        if (cause instanceof ProviderError && (cause.reason !== "unavailable" || cause.retryAt))
-          stopped ??= cause;
+        stopped = cropStop(stopped, cause);
         failed++;
       }
     }
@@ -119,7 +117,7 @@ async function batch<T, R>(
   await Promise.all(Array.from({ length: Math.min(2, items.length) }, run));
   signal.throwIfAborted();
   if (stopped) {
-    if (hlsPass || stopped.reason === "denied" || !results.some((item) => item !== undefined)) throw stopped;
+    if (hlsPass || invalidatesLayer(stopped) || !results.some((item) => item !== undefined)) throw stopped;
     failed += items.length - next;
   }
   if (hlsPass !== "maps" && failed === items.length && failed > 0)
@@ -312,7 +310,7 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
         count +
         " of " +
         plan.indices.length +
-        " clear vegetation samples (" +
+        " clear vegetation samples at study cell centers (" +
         valid +
         "%) · " +
         (native ? "30 m native grid" : "Visual only. Native grid unverified."),
@@ -380,7 +378,10 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
     evidence: "observed",
     empty: !items.some((x) => x.count > 0 || x.ndmi !== null || x.mndwi !== null),
     summary:
-      seen.length + " of " + items.length + " dates have clear vegetation samples. Compare similar seasons.",
+      seen.length +
+      " of " +
+      items.length +
+      " dates have clear vegetation samples at study cell centers. Compare similar seasons.",
     note:
       "One scene per month. Cloud, shadow, snow, high aerosol and uncertain pixels stay blank. Water flags exclude NDVI greenness and NDMI vegetation moisture. MNDWI suggests possible water. It cannot establish flooding." +
       (attempts === limit ? " Scene limit reached." : "") +
@@ -390,7 +391,7 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
       gap(catalogs.failed + failed),
     metrics: [
       ["Resolution", spacing(plan, 30)],
-      ["Clear dates", String(seen.length)],
+      ["Dates with clear centers", String(seen.length)],
       ["Scenes checked", attempts + " of " + limit + " allowed · " + alternates.length + " alternatives"],
     ],
     frames: items.map((x) => x.item),
@@ -434,6 +435,16 @@ async function surfaceWater(frame: Frame, signal: AbortSignal): Promise<AtlasLay
   };
 }
 
+// CMR supplies the GIBS request key. GIBS may return the nearest available
+// time, so keep the original sortable keys separate from the display labels.
+export function radarDay(date: string, multiple = false) {
+  return (multiple ? "Requested catalog days " : "Requested catalog day ") + date;
+}
+const radarSummary = (count: number) =>
+  "Mapped samples in " + count + (count === 1 ? " radar preview." : " radar previews.");
+const radarNote =
+  "Previews cannot measure water depth or changes in extent. Unrecognized colors, gaps and radar masks stay blank. A land classification can miss small ponds.";
+
 function radarCredit(frames: AtlasFrame[], retrieved: string) {
   const product = "NASA/JPL OPERA DSWx-S1 v1 · PO.DAAC DOI 10.5067/OPDSWS1-L3V1";
   if (!frames.length) return product + " · NASA CMR";
@@ -442,10 +453,10 @@ function radarCredit(frames: AtlasFrame[], retrieved: string) {
     product +
     " · Contains modified Copernicus Sentinel data " +
     years.join(", ") +
+    " (based on requested catalog days from NASA CMR)" +
     " · Preview imagery provided by NASA’s Global Imagery Browse Services (GIBS), part of NASA’s Earth Science Data and Information System (ESDIS)." +
     " Retrieved " +
-    retrieved +
-    " · Preview dates from NASA CMR"
+    retrieved
   );
 }
 
@@ -479,15 +490,11 @@ async function radarWater(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
     credit: radarCredit(frames, [...receipts].sort().join(", ") + " UTC"),
     frames,
     empty: !frames.length,
-    summary:
-      frames.length +
-      " dated radar previews have mapped samples. Best for open water over 3 hectares and 200 m wide.",
-    note:
-      "Daily GIBS preview. Unrecognized pixels, gaps and radar masks are excluded. A dry class can miss small ponds." +
-      gap(failed),
+    summary: radarSummary(frames.length),
+    note: radarNote + gap(failed),
     metrics: [
       ["Preview", spacing(plan, 30) + " · " + target + " m target"],
-      ["Dates checked", String(days.length)],
+      ["Catalog days checked", String(days.length)],
     ],
   };
 }
@@ -598,6 +605,10 @@ export function sampleCrops(frame: Frame): AtlasLayer[] {
   const opera = layers.find((layer) => layer.id === "opera");
   if (opera?.credit === "NASA/JPL OPERA DSWx-S1 · CMR and GIBS" && opera.frames) {
     opera.credit = radarCredit(opera.frames, "2026-12-19");
+    opera.summary = radarSummary(opera.frames.length);
+    opera.note = radarNote;
+    const checked = opera.metrics?.find(([name]) => name === "Dates checked");
+    if (checked) checked[0] = "Catalog days checked";
     const preview = opera.metrics?.find(([name]) => name === "Preview");
     if (preview?.[1] === "31.25 m source") preview[1] = "30 m source · 31.25 m target";
   }

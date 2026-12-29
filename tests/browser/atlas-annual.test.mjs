@@ -12,22 +12,26 @@ import { hlsHeaders, hlsProof } from "../../shared/evidence/hls-grid.ts";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const origin = "https://planner.test";
 
-function annualMap(url, year) {
+function geographicImage(url, size, bands, values) {
   const [west, south, east, north] = url.searchParams.get("bbox").split(",").map(Number);
-  const classes = new Uint8Array(16).map((_, i) => ((i + year) % 4 === 0 ? 41 : 81));
-  const data = writeArrayBuffer(classes, {
-    width: 4,
-    height: 4,
-    BitsPerSample: [8],
-    SampleFormat: [1],
-    SamplesPerPixel: 1,
-    PhotometricInterpretation: 1,
-    ModelPixelScale: [(east - west) / 4, (north - south) / 4, 0],
+  return writeArrayBuffer(values, {
+    width: size,
+    height: size,
+    BitsPerSample: Array(bands).fill(8),
+    SampleFormat: Array(bands).fill(1),
+    SamplesPerPixel: bands,
+    PhotometricInterpretation: bands === 3 ? 2 : 1,
+    ModelPixelScale: [(east - west) / size, (north - south) / size, 0],
     ModelTiepoint: [0, 0, 0, west, north, 0],
     GTRasterTypeGeoKey: 1,
     GTModelTypeGeoKey: 2,
     GeographicTypeGeoKey: 4326,
   });
+}
+
+function annualMap(url, year) {
+  const classes = new Uint8Array(16).map((_, i) => ((i + year) % 4 === 0 ? 41 : 81));
+  const data = geographicImage(url, 4, 1, classes);
   return {
     body: Buffer.from(data),
     contentType: "image/tiff",
@@ -112,6 +116,8 @@ test("invited Atlas · independent years, late history, interruption and targete
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const pending = Promise.withResolvers(),
     requests = [],
+    radarReads = [],
+    radarDays = ["2025-01-01", "2025-01-02"],
     parts = [],
     errors = [];
   let throttle = false,
@@ -141,6 +147,17 @@ test("invited Atlas · independent years, late history, interruption and targete
       const part = url.searchParams.get("part");
       parts.push(part);
       return route.fulfill({ json: watershed(part) });
+    }
+    if (file === "api/atlas/crops/radar") {
+      radarReads.push("radar");
+      return route.fulfill({ json: radarDays });
+    }
+    if (file.startsWith("api/atlas/crops/opera/")) {
+      const date = file.split("/").at(-1);
+      radarReads.push(date);
+      if (date === radarDays[2]) return route.fulfill({ status: 410 });
+      const data = geographicImage(url, 1, 3, Uint8Array.of(0, 0, 255));
+      return route.fulfill({ body: Buffer.from(data), contentType: "image/tiff" });
     }
     const scenes = /^api\/atlas\/crops\/scenes\/(\d{4})$/.exec(file);
     if (scenes) {
@@ -320,6 +337,7 @@ test("invited Atlas · independent years, late history, interruption and targete
     "NASA HLS S30 v2.0 · DOI 10.5067/HLS/HLSS30.002 · Microsoft Planetary Computer" +
     ` · Contains modified Copernicus Sentinel data ${year - 1}, ${year}`;
   assert.ok((await panel.locator('[data-section="pa-credit-hls"]').textContent()).includes(hlsCredit));
+  assert.match(await panel.innerText(), /2 of 2 dates have clear vegetation samples at study cell centers/);
   await act("compare");
   assert.match(
     await panel.locator(".pa-comparison").innerText(),
@@ -401,14 +419,89 @@ test("invited Atlas · independent years, late history, interruption and targete
   assert.equal(snapshot.weather.months[1].sum, null);
   assert.equal(snapshot.hlsCredit, undefined);
 
+  // The third radar read starts after a successful preview. Retirement must
+  // invalidate both the new batch and the prior live comparison.
+  await act("lens:water");
+  await choose("id", "opera");
+  const radarAccess = panel.locator('[data-section="pa-credit-opera"]');
+  const radarTimeline = panel.locator(".pa-time");
+  assert.match(await radarAccess.textContent(), /Retrieved 2026-12-19.*Requested catalog days 2026-11-12 – 2026-12-06/s);
+  assert.match(await radarTimeline.innerText(), /Requested catalog day.*observation day unverified/is);
+  assert.deepEqual(radarReads, []);
+  await refresh("opera");
+  assert.equal(await control("index").getAttribute("aria-label"), "Requested catalog day");
+  await control("index").press("Home");
+  assert.match(await caption.innerText(), /Requested catalog day 2025-01-01.*observation day unverified/is);
+  await control("index").press("End");
+  assert.match(await caption.innerText(), /Requested catalog day 2025-01-02.*observation day unverified/is);
+  await act("compare");
+  assert.match(await control("pin").getAttribute("aria-label"), /Left.*requested day/i);
+  assert.match(await control("index").getAttribute("aria-label"), /Right.*requested day/i);
+  assert.match(await radarTimeline.innerText(), /Visual comparison only.*same observation/is);
+  assert.match(await radarAccess.textContent(), /nearest available.*Retrieved \d{4}-\d\d-\d\d UTC.*Requested catalog days 2025-01-01 – 2025-01-02/s);
+  for (const width of [360, 1440]) {
+    await page.setViewportSize({ width, height: width === 360 ? 800 : 900 });
+    await radarTimeline.scrollIntoViewIfNeeded();
+    assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+    assert.ok(await caption.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+    assert.match(await caption.innerText(), /Requested catalog days 2025-01-01\s*\/\s*2025-01-02.*observation day unverified/is);
+    if (process.env.LANDFORM_ARTIFACTS)
+      await page.screenshot({ path: join(process.env.LANDFORM_ARTIFACTS, "radar-" + width + ".png") });
+    const dateLines = await page.locator("#atlas-caption b, .pa-time .pa-range output").evaluateAll((nodes) =>
+      nodes.flatMap((node) => {
+        const lines = [];
+        const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+        for (let text = walker.nextNode(); text; text = walker.nextNode())
+          for (const match of text.data.matchAll(/\d{4}-\d\d-\d\d/g)) {
+            const range = document.createRange();
+            range.setStart(text, match.index);
+            range.setEnd(text, match.index + match[0].length);
+            lines.push(range.getClientRects().length);
+          }
+        return lines;
+      }),
+    );
+    assert.deepEqual(dateLines, [1, 1, 1], "Keep each caption and slider date on one line at " + width);
+  }
+  assert.equal(radarReads.length, 3);
+  radarDays.push("2025-01-03");
+  await refresh("opera");
+  assert.match(await panel.getByRole("alert").innerText(), /no longer available/);
+  assert.doesNotMatch(
+    await panel.textContent(),
+    /Keeping the previous result|\d+ radar previews|2025-01-0/,
+  );
+  assert.doesNotMatch(await caption.innerText(), /Radar water|2025-01-0/);
+  assert.equal(await control("layer:opera").count(), 0);
+  assert.equal(await control("compare").count(), 0);
+  assert.equal(radarReads.length, 7);
+  await act("load:opera");
+  await settled();
+  assert.equal(radarReads.length, 7, "a retired catalog must not be contacted again");
+  assert.equal(await page.locator("body[data-demo]").count(), 0);
+
   // A refusal from the imagery provider removes the live view, while the
   // existing planner account and other providers remain usable.
   await act("lens:field");
   await choose("id", "hls");
+  await act("compare");
+  assert.match(await panel.locator(".pa-comparison").innerText(), /\+0\.500 NDVI/);
+  assert.equal(hlsReads, 4, "OPERA retirement preserves the unaffected HLS layer");
+  await act("inspect-center");
+  await act("around");
+  await act("apply-area");
+  await page.click(".atlas-legend > summary");
+  const legend = page.locator("#map-legend");
+  await legend
+    .getByText(/Comparison area/)
+    .first()
+    .waitFor();
   refused = true;
   await refresh("hls");
   assert.match(await panel.innerText(), /declined access/i);
   assert.doesNotMatch(await panel.innerText(), /Fmask 0|\+0\.500 NDVI/);
+  assert.doesNotMatch(await legend.textContent(), /Comparison area|Greenness/);
+  await page.click(".atlas-legend > summary");
   assert.equal(await control("compare").count(), 0);
   assert.ok(hlsReads > 4 && hlsReads <= 6);
   assert.equal(await page.locator("body[data-demo]").count(), 0);

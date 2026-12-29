@@ -1,0 +1,245 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import { writeArrayBuffer } from "geotiff";
+import { makeArea, makeFrame } from "../../live-terrain.mjs";
+
+const origin = "https://sentinel.test";
+const newer = "2026-06-02", older = "2025-12-31";
+let browser;
+before(async () => {
+  browser = await chromium.launch({ args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader", "--disable-accelerated-2d-canvas"] });
+});
+after(() => browser?.close());
+
+// A broad, shallow synthetic outline puts the two central overview samples
+// at +/-10.6 m. Both miss the 20 m cloud stripe centered on the probe.
+const { toGeographic } = makeArea({ lat: 8.4, lon: -80.35 });
+const centerX = 571200, centerY = 928200;
+const point = (x, y) => toGeographic(centerX + x, centerY + y);
+const [lon, lat] = point(0, 0);
+const input = { name: "Strip field", lat, lon, boundary: [[
+  point(-7000, -450), point(7000, -450), point(7000, 450), point(-7000, 450),
+]] };
+const frame = makeFrame(makeArea(input), 15);
+
+function raster(width, height, west, north, step, bands, data) {
+  return Buffer.from(writeArrayBuffer(data, {
+    width, height, BitsPerSample: Array(bands).fill(8), SampleFormat: Array(bands).fill(1),
+    SamplesPerPixel: bands, PhotometricInterpretation: bands === 1 ? 1 : 2,
+    GTRasterTypeGeoKey: 1, GTModelTypeGeoKey: 1, ProjectedCSTypeGeoKey: frame.epsg,
+    ModelTiepoint: [0, 0, 0, west, north, 0], ModelPixelScale: [step, step, 0],
+  }));
+}
+
+function scene(date, scenario) {
+  const id = "S2A_17PNK_" + date.replaceAll("-", "") + "_0_L2A";
+  const path = "17/P/NK/" + date.slice(0, 4) + "/" + Number(date.slice(5, 7)) + "/" + id;
+  const base = "s3://sentinel-cogs/sentinel-s2-l2a-cogs/" + path;
+  const feature = {
+    id, collection: "sentinel-2-l2a", properties: { datetime: date + "T16:00:00Z", "proj:epsg": frame.epsg },
+    assets: { visual: { href: base + "/TCI.tif" }, scl: { href: base + "/SCL.tif" } },
+  };
+  const mask = Uint8Array.from({ length: 221 * 12 }, (_, i) => {
+    const x = (i % 221 - 110) * 20;
+    if (scenario === "capped" || (scenario === "cloudy" && Math.abs(x) < 1600)) return 9;
+    // The west edge pins the older day, beyond the eventual zoom window.
+    // Its only clear sample near the probe is the stripe the overview missed.
+    const water = x === 0 || x < -1700;
+    if (date === older) return water ? 6 : 9;
+    return water ? 9 : 5;
+  });
+  const color = date === older ? [10, 20, 250] : [250, 20, 10];
+  return { feature, path,
+    scl: raster(221, 12, centerX - 2210, centerY + 120, 20, 1, mask),
+    tci: raster(442, 24, centerX - 2210, centerY + 120, 10, 3,
+      Uint8Array.from({ length: 442 * 24 * 3 }, (_, i) => color[i % 3])),
+  };
+}
+
+function range(route, bytes) {
+  const [, start, end] = /^bytes=(\d+)-(\d+)$/.exec(route.request().headers().range);
+  const last = Math.min(+end, bytes.length - 1);
+  return route.fulfill({ status: 206, contentType: "image/tiff", body: bytes.subarray(+start, last + 1),
+    headers: { "Content-Range": "bytes " + start + "-" + last + "/" + bytes.length } });
+}
+
+async function openStudy(t, scenario, width = 1280) {
+  const page = await browser.newPage({ viewport: { width, height: 820 }, offline: true, serviceWorkers: "block" });
+  const errors = [], reads = [];
+  page.on("pageerror", error => errors.push(error.message));
+  t.after(async () => {
+    await page.close();
+    assert.deepEqual(errors, []);
+  });
+  const dates = scenario === "capped"
+    ? Array.from({ length: 12 }, (_, i) => "2026-05-" + (10 + i)) : [newer, older];
+  const scenes = dates.map(date => scene(date, scenario));
+  const dem = raster(frame.columns, frame.rows, frame.west, frame.north, frame.spacing, 1,
+    new Uint8Array(frame.columns * frame.rows).fill(105));
+  await page.addInitScript(input => {
+    localStorage.setItem("landform-last-atlas-view:river", JSON.stringify({ kind: "live", input }));
+    localStorage.setItem("landform-atlas-layers", JSON.stringify({
+      aerial: true, terrainSurface: "aerial", transects: false, keylines: false,
+      guides: false, graded: false, contours: false, boundary: false,
+    }));
+  }, input);
+  await page.context().route(/^https?:/, route => {
+    const url = new URL(route.request().url());
+    const file = url.pathname.slice(1) || "index.html";
+    if (url.origin === origin) {
+      if (file === "api/v1/me") return route.fulfill({
+        json: { access: "full", user: { id: "river", name: "River", handle: "river", units: "imperial" } },
+      });
+      if (file === "feedback/releases") return route.fulfill({ status: 503, json: {} });
+      if (file === "api/remote/gem") return range(route, dem);
+      if (file === "api/remote/earth") {
+        reads.push("catalog");
+        return route.fulfill({ json: { features: scenes.map(s => s.feature), numberMatched: scenario === "capped" ? 47 : 2 } });
+      }
+      for (const s of scenes) {
+        for (const kind of ["SCL", "TCI"]) {
+          if (file === "api/global/sentinel/" + s.path + "/" + kind + ".tif") {
+            reads.push(s.feature.properties.datetime.slice(0, 10) + " " + kind);
+            return range(route, kind === "SCL" ? s.scl : s.tci);
+          }
+        }
+      }
+      if (/^api\/(?:remote\/(?:planet|soilgrids|hihydro)|soils\/|geology\/|cover\/)/.test(file))
+        return route.fulfill({ status: 404 });
+      if (/^(?:assets\/(?:vendor-field\/)?)?[a-zA-Z0-9_.-]+$/.test(file))
+        return route.fulfill({ path: fileURLToPath(new URL("../../dist/" + file, import.meta.url)) });
+    }
+    errors.push(url.pathname);
+    return route.abort();
+  });
+  await page.goto(origin);
+  await page.waitForFunction(() => document.querySelector("#site-title").textContent === "Strip field" &&
+    !document.querySelector("#map-mode-label").textContent.includes("Imagery loading"));
+  await page.click("#atlas-info-tab");
+  return { page, reads };
+}
+
+async function zoom(page, mode, count) {
+  await page.locator("#zoom-in").evaluate((button, n) => {
+    for (let i = 0; i < n; i++) button.click();
+  }, count);
+  if (mode === "Map")
+    await page.locator('#map [data-aerial-detail][aria-busy="false"]').waitFor({ state: "attached" });
+  else
+    await page.waitForFunction(() => {
+      const data = document.querySelector("#terrain-3d").dataset;
+      return data.lodImageWidth > 0 && data.lodStatus === "ready";
+    });
+}
+
+// Read the composited screen, including any overview leaking through a gap.
+async function centerColor(page, mode) {
+  const surface = page.locator(mode === "Map" ? "#map" : "#terrain-3d");
+  if (mode === "Map")
+    await surface.locator('[data-layer="aerial"] image').evaluateAll(images => Promise.all(images.map(image => image.decode())));
+  else
+    await page.locator('#terrain-3d[data-aerial-status="ready"]').waitFor();
+  const { x, y, width, height } = await surface.boundingBox();
+  const png = await page.screenshot({ clip: { x: Math.floor(x + width / 2), y: Math.floor(y + height / 2), width: 1, height: 1 } });
+  return page.evaluate(async data => {
+    const image = new Image();
+    image.src = "data:image/png;base64," + data;
+    await image.decode();
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.drawImage(image, 0, 0);
+    const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+    if (r > 2 * Math.max(b, g)) return "newer";
+    if (b > 2 * Math.max(r, g)) return "older";
+    if (g > r && g > b && g > 130) return "terrain";
+    return [r, g, b];
+  }, png.toString("base64"));
+}
+
+for (const mode of ["Map", "3D"]) {
+  test(mode + " shows a finer Sentinel cloud on one UTC day and older clear water in the original", async t => {
+    const { page, reads } = await openStudy(t, "mixed");
+    const start = reads.length;
+    await page.selectOption("#satellite-date", newer);
+    if (mode === "3D") {
+      await page.click("#view-terrain");
+      await page.locator('#terrain-3d[data-aerial-status="ready"]').waitFor();
+    }
+    await page.click("#imagery-center");
+    const probe = page.locator("#satellite-probe");
+    assert.match(await probe.textContent(), /2026-06-02.*Non-vegetated/);
+    assert.equal(reads.length, start);
+    await zoom(page, mode, mode === "Map" ? 7 : 11);
+    const gap = await centerColor(page, mode);
+    assert.deepEqual(reads.slice(start), [newer + " SCL", newer + " TCI"]);
+    assert.match(await probe.textContent(), /No clear sample.*2026-06-02.*Cloud.*S2A_17PNK_20260602/);
+    assert.equal(gap, "terrain");
+    assert.match(await page.textContent("#map-credit"), /Copernicus Sentinel data 2026/);
+    assert.doesNotMatch(await page.textContent("#map-credit"), /2025/);
+
+    await page.click("#imagery-original");
+    assert.match(await probe.textContent(), /Overview pixel.*2026-06-02.*Non-vegetated/);
+    assert.equal(await centerColor(page, mode), "newer");
+    const restored = reads.length;
+    const step = mode === "Map" ? 1 : 2;
+    await zoom(page, mode, step);
+    assert.equal(await centerColor(page, mode), "older");
+    assert.match(await probe.textContent(), /2025-12-31.*Water.*S2A_17PNK_20251231.*Fallback.*10 m at source.*m delivered/);
+    const pins = [newer + " SCL", newer + " TCI", older + " SCL", older + " TCI"];
+    assert.deepEqual(reads.slice(restored), pins);
+    const surface = page.locator(mode === "Map" ? "#map" : "#terrain-3d");
+    assert.match(await surface.evaluate(el => el.imageCredits.join(" ")), /Copernicus Sentinel data 2025, 2026/);
+
+    // The priority preview re-reads the competing pins independently.
+    await page.selectOption("#imagery-priority", "recent");
+    assert.equal(await centerColor(page, mode), "newer");
+    await zoom(page, mode, step);
+    assert.equal(await centerColor(page, mode), "older");
+    assert.match(await probe.textContent(), /2025-12-31.*S2A_17PNK_20251231.*Water.*Fallback.*10 m at source.*m delivered/);
+    assert.deepEqual(reads.slice(restored + pins.length).sort(), pins.toSorted());
+  });
+}
+
+async function assertEmptyCrop(page) {
+  assert.equal(await page.locator('#map [data-layer="aerial"] image[clip-path]').count(), 1);
+  assert.equal(await page.locator("#map").evaluate(el => el.imageCredits), undefined);
+  const painted = await page.locator("#map [data-aerial-detail]").evaluate(async element => {
+    const image = new Image();
+    image.src = element.getAttribute("href");
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(image, 0, 0);
+    return ctx.getImageData(0, 0, image.width, image.height).data.some(Boolean);
+  });
+  assert.equal(painted, false);
+}
+
+test("a fully masked Sentinel window on a phone needs only the pinned classifications", async t => {
+  const { page, reads } = await openStudy(t, "cloudy", 375);
+  const start = reads.length;
+  await page.selectOption("#satellite-date", newer);
+  await page.click("#imagery-center");
+  await zoom(page, "Map", 8);
+  assert.deepEqual(reads.slice(start), [newer + " SCL"]);
+  assert.match(await page.textContent("#satellite-probe"), /No clear sample.*2026-06-02.*Cloud/);
+  await assertEmptyCrop(page);
+  await page.click("#imagery-original");
+  await zoom(page, "Map", 1);
+  assert.deepEqual(reads.slice(start + 1), [newer + " SCL", older + " SCL"]);
+  assert.match(await page.textContent("#satellite-probe"), /2026-06-02.*Cloud.*No clear sample/);
+  assert.doesNotMatch(await page.textContent("#satellite-probe"), /Overview/);
+  await assertEmptyCrop(page);
+});
+
+test("Why this image reports an all-cloud catalog cap without requesting any colour", async t => {
+  const { page, reads } = await openStudy(t, "capped", 375);
+  await page.click("#imagery-why summary");
+  assert.match(await page.innerText("#imagery-evidence"), /370 days.*12 of 12.*limit.*More may exist.*No usable imagery/i);
+  assert.equal(reads.length, 13);
+  assert.ok(reads.slice(1).every(row => row.endsWith(" SCL")));
+  assert.ok(await page.isDisabled("#layer-aerial"));
+});

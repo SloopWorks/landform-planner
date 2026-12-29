@@ -12,8 +12,19 @@ const ring = z
   .max(1024)
   .refine((r) => r[0][0] === r.at(-1)![0] && r[0][1] === r.at(-1)![1]);
 const polygon = z.array(ring).min(1).max(16);
-const names = { B04: "red", B8A: "nir08", B11: "swir16", B03: "green", Fmask: undefined };
-const grid = z.object({
+// STAC EO common names and approximate band ranges in micrometres.
+const spectra = {
+  B04: ["red", 0.62, 0.69],
+  B8A: ["nir08", 0.8, 0.9],
+  B11: ["swir16", 1.55, 1.75],
+  B03: ["green", 0.51, 0.6],
+  Fmask: undefined,
+} as const;
+const band = z.record(z.string(), z.unknown()).refine((b) => Object.keys(b).length > 0);
+// Preserve extension fields until checkBand has checked each declaration.
+const grid = z.looseObject({
+  bands: z.tuple([band]).optional(),
+  "raster:bands": z.tuple([band]).optional(),
   gsd: z.literal(30).optional(),
   "proj:shape": z.tuple([z.literal(hlsSide), z.literal(hlsSide)]).optional(),
   "proj:epsg": z.int().optional(),
@@ -40,6 +51,7 @@ const metadata = z.object({
   ]),
   bbox: z.tuple([z.number(), z.number(), z.number(), z.number()]),
   properties: grid.extend({
+    "eo:bands": z.array(band).min(1).max(32).optional(),
     datetime: hlsUtc,
     start_datetime: hlsUtc.optional(),
     end_datetime: hlsUtc.optional(),
@@ -54,15 +66,6 @@ const metadata = z.object({
   }),
   assets: z.record(z.string(), z.unknown()),
 });
-const band = z.object({
-  name: z.string().optional(),
-  common_name: z.string().optional(),
-  data_type: z.string().optional(),
-  scale: z.number().optional(),
-  offset: z.literal(0).optional(),
-  spatial_resolution: z.literal(30).optional(),
-  nodata: z.number().optional(),
-});
 const asset = grid.extend({
   href: z.string().max(2048),
   roles: z
@@ -73,12 +76,54 @@ const asset = grid.extend({
     .string()
     .regex(/^image\/tiff(;|$)/i)
     .optional(),
-  "raster:bands": z.tuple([band]).optional(),
   "eo:bands": z.tuple([band]).optional(),
-  bands: z.tuple([band]).optional(),
 });
 function requireMatch(matches: boolean) {
   if (!matches) throw Error("Conflicting S30 metadata.");
+}
+
+function checkBand(name: keyof typeof spectra, ...sources: (Record<string, unknown> | undefined)[]) {
+  const spectrum = spectra[name];
+  // A preferred alias or a more specific declaration cannot hide a conflict.
+  function read(key: string, prefix: string) {
+    let declared: unknown;
+    for (const fields of sources) {
+      if (!fields) continue;
+      for (const value of [fields[key], fields[prefix + ":" + key]]) {
+        if (value === undefined) continue;
+        requireMatch(declared === undefined || declared === value);
+        declared = value;
+      }
+    }
+    return declared;
+  }
+  function check(key: string, expected: unknown, prefix = "raster") {
+    const value = read(key, prefix);
+    requireMatch(value === undefined || value === expected);
+  }
+  check("name", name, "eo");
+  check("common_name", spectrum?.[0], "eo");
+  check("gsd", 30);
+  check("sampling", "area");
+  check("spatial_resolution", 30);
+  check("data_type", spectrum ? "int16" : "uint8");
+  check("bits_per_sample", spectrum ? 16 : 8);
+  check("nodata", spectrum ? -9999 : 255);
+  check("scale", spectrum ? 0.0001 : 1);
+  check("offset", 0);
+  const unit = read("unit", "raster");
+  requireMatch(unit === undefined || unit === "1" || unit === "unitless" || unit === "dimensionless");
+  for (const key of ["center_wavelength", "full_width_half_max", "solar_illumination"]) {
+    const value = read(key, "eo");
+    if (value === undefined) continue;
+    requireMatch(
+      !!spectrum &&
+        typeof value === "number" &&
+        Number.isFinite(value) &&
+        value > 0 &&
+        (key !== "center_wavelength" || (value >= spectrum[1] && value <= spectrum[2])),
+    );
+  }
 }
 
 // Fields on the Item are defaults for every asset. Each requested asset needs
@@ -120,22 +165,26 @@ export function nativeHlsItem(data: unknown, scene: string, bbox: string): HlsPr
     ]).length > 0,
   );
 
+  // Legacy Item eo:bands is a named summary, unlike the inherited bands array.
+  const summaries = p["eo:bands"] ?? [];
+  for (const { name } of summaries)
+    requireMatch(typeof name === "string" && Object.hasOwn(item.assets, name));
   const grids = hlsBands.map((name) => {
     const value = asset.parse(item.assets[name]);
     // A basename is evidence about band identity, never a fetch destination.
     const url = new URL(value.href);
     requireMatch(url.protocol === "https:" && url.pathname.endsWith("/" + scene + "." + name + ".tif"));
-    const mask = name === "Fmask";
-    for (const b of [value["raster:bands"]?.[0], value["eo:bands"]?.[0], value.bands?.[0]]) {
-      if (!b) continue;
-      requireMatch(
-        (b.name === undefined || b.name === name) &&
-          (b.common_name === undefined || b.common_name === names[name]) &&
-          (b.data_type === undefined || b.data_type === (mask ? "uint8" : "int16")) &&
-          (b.nodata === undefined || b.nodata === (mask ? 255 : -9999)) &&
-          (b.scale === undefined || b.scale === (mask ? 1 : 0.0001)),
-      );
-    }
+    checkBand(
+      name,
+      p,
+      p.bands?.[0],
+      p["raster:bands"]?.[0],
+      ...summaries.filter((b) => b.name === name),
+      value,
+      value.bands?.[0],
+      value["raster:bands"]?.[0],
+      value["eo:bands"]?.[0],
+    );
     return value;
   });
 

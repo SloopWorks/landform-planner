@@ -108,16 +108,17 @@ async function serveProvider(request, env, url) {
   if (path === "/api/search" && request.method === "POST") return searchLocation(request, env);
   if (/^\/api\/(groundwater|atlas|geology|cover|soils|us|global|reference|regional|remote|imagery)\//.test(path)) {
     if (request.method !== "GET") return json("Use GET for raster data.", 405, { Allow: "GET" });
+    // A throttle must not hide retirement from a tab displaying an old live layer.
+    // Resolve the registration here and defer all provider work until after quota.
+    const atlas = path.startsWith("/api/atlas/") ? registeredAtlas.prepare(request) : undefined;
+    if (atlas instanceof Response && atlas.status === 410) return atlas;
     const ip = request.headers.get("CF-Connecting-IP") || "local";
     if (env.RASTER_RATE && !(await env.RASTER_RATE.limit({ key: ip })).success) {
       return json("Terrain requests are temporarily limited. Try again in a minute.", 429, { "Retry-After": "60" });
     }
     if (path.startsWith("/api/imagery/")) return handleImagery(request);
     if (path.startsWith("/api/remote/")) return handleRemote(request);
-    if (path.startsWith("/api/atlas/")) {
-      const result = registeredAtlas(request);
-      if (result) return result;
-    }
+    if (atlas) return typeof atlas === "function" ? atlas() : atlas;
     if (path === "/api/groundwater/wells") return handleGroundWells(request);
     if (path === "/api/groundwater/aquifers") return handleGroundAquifers(request);
     if (path.startsWith("/api/atlas/vectors/")) return handleAtlasVectors(request);

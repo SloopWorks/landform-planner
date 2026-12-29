@@ -259,6 +259,7 @@ export function siteModel(options: Options) {
       live?.enable(false);
       cancel();
       viewer?.destroy();
+      viewer = undefined;
       water.destroy();
       reduce.removeEventListener("change", motion);
       root.close();
@@ -424,6 +425,7 @@ export function siteModel(options: Options) {
           const layer = layers.find((l) => l.id === selected);
           try {
             const img = layer ? layer.draw() : aerial ? await readImage(aerial) : undefined;
+            if (ticket !== paint) return;
             if (img) {
               if (selected === orthoKey) ctx.imageSmoothingEnabled = false;
               ctx.scale(canvas.width / box.width, canvas.height / box.height);
@@ -1390,6 +1392,7 @@ export function siteModel(options: Options) {
   }
   return {
     open,
+    close: () => release?.(),
     reset,
     isOpen: () => !!dialog,
     refresh: (marks?: boolean) => refresh(marks),

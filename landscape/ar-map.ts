@@ -27,6 +27,15 @@ type Pen = CanvasRenderingContext2D;
 // bearing indicator, with no elevation lookups or re-tessellation of the lines.
 const maps = new WeakMap<HTMLCanvasElement, { key: unknown[]; sheet: HTMLCanvasElement }>();
 
+export function clearLocator(canvas: HTMLCanvasElement) {
+  const cached = maps.get(canvas);
+  if (cached) {
+    cached.sheet.width = cached.sheet.height = 0;
+    maps.delete(canvas);
+  }
+  canvas.width = canvas.height = 0;
+}
+
 function terrain(g: Pen, p: Locator, w: number, h: number, x: number, y: number, k: number) {
   const left = Math.max(x, 0),
     top = Math.max(y, 0);

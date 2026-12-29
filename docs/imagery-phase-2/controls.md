@@ -12,9 +12,11 @@ Open **Layers → Imagery choices**. The planner opens **Info → Terrain & data
 
 ## Review a lookup
 
-The property explorer names the initial imagery recipients before loading. Additional services appear in **Review lookup**. Check the recipient, bounds, purpose, period, remaining allowance and potential zoom reads. A Sentinel-2 search accepts up to 370 inclusive UTC days. Use the named **Search** button to send the request. Opening the disclosure, choosing a recipient or cancelling before Search sends nothing.
+The property explorer names the initial imagery recipients before loading. Additional aerial and Sentinel-2 services appear in **Review lookup**. Check the recipient, bounds, purpose, period, remaining allowance and potential zoom reads. A Sentinel-2 search accepts up to 370 inclusive UTC days. Use the named **Search** button to send the request. Opening the disclosure, choosing a recipient or cancelling before Search sends nothing.
 
 **Cancel** stops a pending search. Changing the outline closes the review and refreshes eligible services. Changing a date, panning or opening the disclosure does not renew the study budgets. Search and acquisition share 32 reads and 40 MiB. Zoom has a separate 32 reads and 64 MiB. The NC four-band window uses up to two search reads totaling at most 5.25 MiB and has no zoom requests.
+
+In **Property atlas**, open **Fields → NASA HLS vegetation indices** or **Water → NASA OPERA DSWx-S1**. Read **Source & access** before loading or refreshing. HLS sends the study bounds to Microsoft Planetary Computer for evaluation with a non-sensitive area. OPERA sends bounds to NASA CMR for dates and NASA GIBS for previews. Both live results stay in the current study. A requested radar date can return the nearest preview. See [delivery decisions](sources.md#satellites-and-archives).
 
 ## Browser checks
 

@@ -20,7 +20,7 @@ import { embeddingLayer, type Embeddings } from "./atlas-embeddings.ts";
 import { importAtlas } from "./atlas-import.ts";
 import { signals } from "./atlas-signals.ts";
 import { cropHistory, loadCrop } from "./atlas-crops.ts";
-import { landCoverYears } from "./atlas-annual.ts";
+import { invalidatesLayer, landCoverYears } from "./atlas-annual.ts";
 import {
   atlasImagery,
   clearAtlasImagery,
@@ -258,17 +258,14 @@ export function atlasControls(api: {
         }
         // A provider can decline access while the planner account remains
         // valid. The shared queue has already stopped its sibling requests.
-        if (
-          e instanceof ProviderError &&
-          (e.reason === "denied" || e.reason === "retired") &&
-          a.origin[id] === "live"
-        ) {
+        if (invalidatesLayer(e) && a.origin[id] === "live") {
           delete a.layers[id];
           delete a.origin[id];
           a.visible = a.visible.filter((name) => name !== id);
           if (id === "alphaearth") a.pack = a.anchor = undefined;
           if (a.id === id && !atlasImagery(a)) {
             pause(a);
+            resetArea(a);
             a.pin = -1;
             a.index = 0;
           }

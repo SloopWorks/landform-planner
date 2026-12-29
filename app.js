@@ -1928,7 +1928,7 @@
     imageryPoint = null;
     window.LandformLandscape?.previewImagery?.(dataset);
     landscape?.clearStudyImagery();
-    landscape?.revokeImagery();
+    landscape?.revokeImagery(true);
     clearPrintImages();
   }
 
@@ -1937,7 +1937,7 @@
       if (discard) {
         // The previous account can have a review of a packaged or project
         // image even when no live provider task is active.
-        landscape?.revokeImagery();
+        landscape?.revokeImagery(true);
         clearPrintImages();
         exitPreview();
       }
@@ -2323,7 +2323,7 @@
           delete dataset.satelliteOverview;
           delete dataset.aerialAlternative;
           landscape.clearStudyImagery();
-          stopImagery(!keepOriginal);
+          stopImagery(!keepOriginal && !!dataset.aerial);
           renderTerrainInfo(dataset);
           landscape.imageryChanged();
         }

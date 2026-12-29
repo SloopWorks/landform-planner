@@ -1,11 +1,12 @@
 import { fromArrayBuffer, type GeoTIFFImage } from "geotiff";
 import proj4 from "proj4";
 import { readHlsProof } from "../shared/evidence/hls-grid.ts";
-import { validateImageryGrid } from "../shared/evidence/imagery-grid.ts";
+import { validateImageryGrid, type ImageryFrame } from "../shared/evidence/imagery-grid.ts";
 import { checkDirectory } from "./private-ortho-input.ts";
 import { inflateTiff } from "./imagery-tiff.ts";
 import { channels, nativeIndices, noPixel } from "./atlas-hls.ts";
 import type { Layout, Values } from "./atlas-crops-raster.ts";
+import type { XY } from "./types.ts";
 
 const invalid = () => Error("Cannot verify native HLS bands and registration.");
 
@@ -80,33 +81,40 @@ async function bands(
   return samples;
 }
 
-// Index a study center by the containing source cell. Identical requested
-// windows on the same tile share this mapping across all loaded dates.
-const mappings = new WeakMap<Layout, Map<string, Uint16Array>>();
-function sourcePixels(
-  plan: Layout,
-  epsg: number,
-  west: number,
-  north: number,
-  columns: number,
-  rows: number,
-) {
+// Study centers and exact taps use the same containing-pixel rule. Identical
+// requested windows on the same tile share one projection across all dates.
+type Mapping = { pixels: Uint16Array; locate: (point: XY) => number };
+const mappings = new WeakMap<Layout, Map<string, Mapping>>();
+function sourceMapping(plan: Layout, { epsg, west, north, columns, rows }: ImageryFrame) {
   const key = [epsg, west, north, columns, rows].join("/");
-  const cache = mappings.get(plan) ?? new Map<string, Uint16Array>();
+  const cache = mappings.get(plan) ?? new Map<string, Mapping>();
   const existing = cache.get(key);
   if (existing) return existing;
   const { positions, indices } = plan;
   const crs = proj4("EPSG:4326", "EPSG:" + epsg);
-  const pixels = new Uint16Array(positions.length / 2).fill(noPixel);
-  for (const i of indices) {
-    const [x, y] = crs.forward([positions[i * 2], positions[i * 2 + 1]]);
+  function locate([lon, lat]: XY) {
+    if (!(lon >= -180 && lon <= 180 && lat >= -80 && lat <= 84)) return noPixel;
+    const [x, y] = crs.forward([lon, lat]);
     const col = Math.floor((x - west) / 30),
       row = Math.floor((north - y) / 30);
-    if (col >= 0 && col < columns && row >= 0 && row < rows) pixels[i] = row * columns + col;
+    return col >= 0 && col < columns && row >= 0 && row < rows ? row * columns + col : noPixel;
   }
-  cache.set(key, pixels);
+  const pixels = new Uint16Array(positions.length / 2).fill(noPixel);
+  for (const i of indices) pixels[i] = locate([positions[i * 2], positions[i * 2 + 1]]);
+  const mapping = { pixels, locate };
+  cache.set(key, mapping);
   mappings.set(plan, cache);
-  return pixels;
+  return mapping;
+}
+
+export function nativePixelAt(plan: Layout, frame: ImageryFrame, point: XY) {
+  try {
+    const geo = plan.probeGeo(point);
+    return geo ? sourceMapping(plan, frame).locate(geo) : noPixel;
+  } catch {
+    // A transform that works at study centers can still fail at the probe.
+    return noPixel;
+  }
 }
 
 export async function nativeRaster(response: Response, scene: string, plan: Layout, signal: AbortSignal) {
@@ -128,8 +136,8 @@ export async function nativeRaster(response: Response, scene: string, plan: Layo
   if (!grid || (grid.noData !== null && grid.noData !== -9999)) throw invalid();
   const samples = await bands(image, data, ranges, signal);
   signal.throwIfAborted();
-  const { columns, rows, west, north, epsg } = proof.frame;
-  const pixels = sourcePixels(plan, epsg, west, north, columns, rows);
+  const { columns, rows } = proof.frame;
+  const { pixels } = sourceMapping(plan, proof.frame);
   const values: Values = Array(pixels.length).fill(null);
   const moisture = values.slice(),
     water = values.slice();

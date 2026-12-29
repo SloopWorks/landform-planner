@@ -1,4 +1,4 @@
-import { loadGlobalImagery } from "../global-terrain.mjs";
+import { classificationLabel, loadGlobalImagery } from "../global-terrain.mjs";
 import { intersectsImagery } from "../shared/evidence/imagery-grid.ts";
 import { imagerySource } from "../shared/sources/imagery.ts";
 import { validImageryFrame, type ImageryFrame } from "../shared/providers/imagery-contract.ts";
@@ -65,7 +65,7 @@ async function refine(library:StudyImages, index:number, grid:ImageryFrame, pixe
   if (scene) {
     const [lon,lat] = context.frame.toGeographic((grid.west+grid.east)/2,(grid.south+grid.north)/2);
     const image = await loadGlobalImagery({
-      frame:{...context.frame,...grid,lon,lat}, pixels, scenes:[scene], signal, budget:context.zoom,
+      frame:{...context.frame,...grid,lon,lat}, pixels, scenes:[scene], nativeZoom:true, signal, budget:context.zoom,
     });
     const data = image?.inspection;
     if (data?.observations[0]?.id === item.id)
@@ -137,9 +137,11 @@ async function windowInputs(library: StudyImages, choice: ImageryChoice, prefere
     }
     // Do not reread all older, equal-pitch editions at every camera change.
     // Retain their reviewed samples as fallbacks even when no reread is due.
+    // The native SCL or colour can change between two clear overview centers.
+    // Recheck competing dated scenes before using one to fill a finer hole.
     const target = item.native && item.native < .99*item.delivered && (
-      shown.has(index) && (pin || library.scenes.has(item.id)) ||
-      pin && (item.native < coarse || item.native === coarse && !represented(item))
+      library.scenes.has(item.id) ||
+      pin && (shown.has(index) || item.native < coarse || item.native === coarse && !represented(item))
     );
     inputs.push({index,item,target:!!target});
   }
@@ -198,6 +200,16 @@ export function zoomRead(library: StudyImages, choice: ImageryChoice, preference
       const source = plane ?? await cachedWindow(library,item,window,pause);
       await pause();
       const samples = new Uint32Array(source.rgba.buffer,source.rgba.byteOffset,size);
+      if (plane?.classes) {
+        const gaps = new Uint16Array(256);
+        for (let i=0; i<size; i++) {
+          const code = plane.classes[i];
+          if (provenance[i] || code === 255 || plane.rgba[4*i+3]) continue;
+          gaps[code] ||= labels.push("No clear sample · " + plane.date + " UTC · " +
+            classificationLabel(code) + " · " + plane.id) - 1;
+          provenance[i] = gaps[code];
+        }
+      }
       const codes = new Uint16Array(256);
       select.add(source,i => {
         const code = source.classes?.[i] ?? source.days?.index[i] ?? 0;
@@ -219,7 +231,7 @@ export function zoomRead(library: StudyImages, choice: ImageryChoice, preference
     const used = new Uint8Array(labels.length);
     for (let i=0; i<size; i++) {
       const key = provenance[i];
-      if (!key) continue;
+      if (!key || !packed[i]) continue;
       used[key]=1;
       if (fallback[i]) provenance[i] = alternatives[key];
     }

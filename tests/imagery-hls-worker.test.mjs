@@ -176,6 +176,78 @@ test("a conflicting scene, footprint, grid or band prevents both crop and fallba
   }
 });
 
+test("S30 checks STAC 1.1 band fields and inherited defaults before crop or visual fallback", async (t) => {
+  const { hlsVisualFallback } = await import("../shared/evidence/hls-grid.ts");
+  const feature = item();
+  feature.stac_version = "1.1.0";
+  feature.properties["raster:sampling"] = "area";
+  feature.properties["raster:spatial_resolution"] = 30;
+  feature.properties.bands = [{ "raster:offset": 0 }];
+  const common = { B04: "red", B8A: "nir08", B11: "swir16", B03: "green" };
+  for (const [name, asset] of Object.entries(feature.assets)) {
+    const mask = name === "Fmask";
+    asset.data_type = mask ? "uint8" : "int16";
+    asset.nodata = mask ? 255 : -9999;
+    asset["raster:scale"] = mask ? 1 : 0.0001;
+    asset.bands = [{ name, "eo:common_name": common[name], "raster:bits_per_sample": mask ? 8 : 16 }];
+  }
+  const red = feature.assets.B04;
+  red["eo:bands"] = [{ name: "B04", common_name: "red" }];
+  red["raster:bands"] = [{ scale: 0.0001, offset: 0, sampling: "area", spatial_resolution: 30 }];
+  red.bands[0]["raster:scale"] = 0.0001;
+  red.bands[0]["eo:center_wavelength"] = 0.665;
+  let candidate = feature;
+  const upstream = t.mock.method(globalThis, "fetch", async (url) =>
+    String(url).includes("/stac/") ? Response.json(candidate) : tiff(),
+  );
+  assert.equal((await execute()).status, 200);
+  assert.equal(upstream.mock.callCount(), 2);
+  for (const change of [
+    (f) => (f.assets.B04.bands[0]["raster:scale"] = 1),
+    (f) => (f.assets.B04.bands[0]["raster:offset"] = 0.1),
+    (f) => (f.assets.B04.bands[0]["eo:common_name"] = "green"),
+    (f) => (f.assets.B04.bands[0]["eo:center_wavelength"] = 1.61),
+    (f) => (f.assets.B04["eo:bands"][0].center_wavelength = 0.63),
+    (f) => (f.assets.B04.bands[0]["eo:full_width_half_max"] = -1),
+    (f) => (f.assets.B04.bands[0].common_name = "green"),
+    (f) => (f.assets.B04["raster:bands"][0].sampling = "point"),
+    (f) => (f.assets.B04["eo:bands"][0]["eo:common_name"] = "blue"),
+    (f) => (f.assets.B8A.bands[0]["raster:spatial_resolution"] = 10),
+    (f) => (f.assets.B8A.bands[0]["raster:sampling"] = "point"),
+    (f) => (f.assets.B11.bands[0]["raster:bits_per_sample"] = 8),
+    (f) => (f.assets.B11["raster:scale"] = "0.0001"),
+    (f) => (f.assets.B03.nodata = 0),
+    (f) => (f.assets.B03.bands[0]["raster:offset"] = null),
+    (f) => (f.assets.B03.bands[0].unit = "K"),
+    (f) => (f.assets.Fmask.bands[0]["eo:common_name"] = "red"),
+    (f) => (f.assets.Fmask.bands[0]["eo:solar_illumination"] = 1),
+    (f) => (f.assets.Fmask.bands[0]["raster:scale"] = 0.0001),
+    (f) => (f.assets.Fmask.data_type = "int16"),
+    (f) => (f.assets.Fmask.nodata = -9999),
+    (f) => (f.properties["raster:sampling"] = "nearest"),
+    (f) => (f.properties["raster:scale"] = 0.0001), // conflicts with Fmask
+    (f) => (f.properties.nodata = -9999),
+    (f) => (f.properties.bands[0]["eo:common_name"] = "red"),
+    (f) => (f.properties.bands[0]["raster:offset"] = -0.2),
+    (f) => (f.properties.bands = [{}]),
+    (f) => (f.properties["eo:bands"] = [{ name: "B04", common_name: "blue" }]),
+    (f) => (f.properties["raster:bands"] = [{ sampling: "point" }]),
+    (f) => {
+      delete f.properties["proj:shape"];
+      f.properties.bands[0]["raster:scale"] = 0;
+    },
+  ]) {
+    candidate = structuredClone(feature);
+    change(candidate);
+    const before = upstream.mock.callCount();
+    const result = await execute();
+    assert.equal(upstream.mock.callCount(), before + 1, String(change));
+    assert.equal(result.status, 502, String(change));
+    assert.equal(result.headers.has("X-Landform-HLS-Reference"), false);
+    assert.equal(hlsVisualFallback(result), false);
+  }
+});
+
 test("unavailable projection or >192 cells permits just a visual reference", async (t) => {
   const { hlsVisualFallback } = await import("../shared/evidence/hls-grid.ts");
   let feature = item();
@@ -261,6 +333,12 @@ test("NASA-shaped MultiPolygon, UTC range, DOI and EO band names must agree with
     asset.roles = ["data"];
     asset["eo:bands"] = [{ name }];
   }
+  p["eo:bands"] = [
+    { name: "B04", common_name: "red" },
+    { name: "B8A", common_name: "nir08" },
+    { name: "B11", common_name: "swir16" },
+    { name: "B03", common_name: "green" },
+  ];
   let candidate = feature;
   const upstream = t.mock.method(globalThis, "fetch", async (url) =>
     String(url).includes("/stac/") ? Response.json(candidate) : tiff(),
@@ -270,6 +348,7 @@ test("NASA-shaped MultiPolygon, UTC range, DOI and EO band names must agree with
     (f) => (f.properties.start_datetime = "2024-02-28T15:40:22.000Z"),
     (f) => (f.properties.end_datetime = "2024-02-29T15:40:10.000Z"),
     (f) => (f.properties["sci:doi"] = "10.5067/HLS/HLSL30.002"),
+    (f) => (f.properties["eo:bands"][1].common_name = "red"),
     (f) => (f.assets.B04["eo:bands"][0].common_name = "green"),
     (f) => (f.assets.B11.roles = ["thumbnail"]),
     (f) => (f.assets.B8A["proj:bbox"] = [499980, 3890220, 609810, 4000020]),

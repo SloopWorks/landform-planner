@@ -1,4 +1,4 @@
-import { checkRegionalReserve, loadGlobalImagery, stopFallback } from "../global-terrain.mjs";
+import { checkRegionalReserve, loadGlobalImagery, satelliteReport, stopFallback } from "../global-terrain.mjs";
 import { intersectsImagery } from "../shared/evidence/imagery-grid.ts";
 import { imageryDeliveries, imagerySource } from "../shared/sources/imagery.ts";
 import { validImageryFrame, type ImageryFrame } from "../shared/providers/imagery-contract.ts";
@@ -34,12 +34,6 @@ function sourceFrame(id: string, frame: ImageryFrame) {
 
 export function hasRegionalImagery(frame: ImageryFrame) {
   return imageryDeliveries.some((d) => d.product !== "usda-naip" && !!sourceFrame(d.id, frame));
-}
-
-function satelliteReport(s: SatelliteInspection) {
-  const period = s.start && s.end ? s.start + " to " + s.end + " UTC · " : "";
-  return "Sentinel-2 · " + period + "Checked " + s.checked + " of " + s.available +
-    " returned scenes. " + s.stop;
 }
 
 // The optical overview may be only a few dozen pixels wide. Preserve the
@@ -84,6 +78,7 @@ export class StudyImages {
     this.targets = context.denied ? [] : [...local, sentinel];
     this.grid = comparisonGrid(context, local.length > 0);
     if (satellite && !context.denied) this.addSatellite(satellite);
+    else if (!context.denied && context.satelliteNotice) this.reports.push(context.satelliteNotice);
   }
 
   clear() {
@@ -175,13 +170,14 @@ export class StudyImages {
       return;
     }
     if (id === sentinel.id) {
+      let notice = "";
       const image = await loadGlobalImagery({
         ...period, frame, signal, budget, pixels:workingWidth,
-        planeBytes:this.remainingBytes,
+        planeBytes:this.remainingBytes, onEmpty:text => { notice=text; },
       });
       checkAccess();
       if (image?.inspection) this.addSatellite(image.inspection);
-      else this.reports.push("Sentinel-2 · No usable imagery in this search.");
+      else if (notice) this.reports.push(notice);
       return;
     }
     const d = imagerySource(id), requested = sourceFrame(id, frame);

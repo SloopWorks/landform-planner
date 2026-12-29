@@ -50,9 +50,10 @@ test("saving requests the complete registered window only on opt-in and closes r
   assert.deepEqual(await projectImage(dataset), {image:base,refined:false});
   assert.equal(calls,0);
   assert.deepEqual(await projectImage(dataset,true), {image:fine,refined:true});
-  assert.deepEqual(await projectImage(dataset), {image:fine,refined:true});
+  // The user cancels or the first write fails. No JPEG was accepted.
+  assert.deepEqual(await projectImage(dataset), {image:base,refined:false});
   assert.equal(calls,1);
-  assert(!canRefine(dataset));
+  assert.ok(canRefine(dataset));
   for (mode of ["shifted","oversample","wrongRatio","gap","mixed","overflow","failure"]) {
     assert.deepEqual(await projectImage(live(),true),{image:base,refined:false});
   }
@@ -144,7 +145,7 @@ test("a detail bitmap is released and the source is checked before caching its J
   assert.ok(canRefine(study));
 });
 
-test("a cached refinement belongs only to its original live imagery session", async t => {
+test("a prepared refinement cannot outlive its original live imagery session", async t => {
   const calls = images(t);
   const study = live();
   const start = () => beginImagery({

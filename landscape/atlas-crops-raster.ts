@@ -6,8 +6,9 @@ import { hlsVisualFallback } from "../shared/evidence/hls-grid.ts";
 import { readAnnualProof } from "../shared/evidence/annual.ts";
 import { hlsIndices } from "./atlas-hls.ts";
 import { nativeRaster } from "./atlas-hls-raster.ts";
+import { inRing } from "./model.ts";
 import { scanline } from "./terrain-model.ts";
-import type { Frame } from "./types.ts";
+import type { Frame, XY } from "./types.ts";
 import type { AtlasGrid } from "../shared/providers/atlas-contract.ts";
 
 export const cropRoot = "/api/atlas/crops/";
@@ -58,7 +59,22 @@ export function layout(frame: Frame, metres: number) {
     }
   }
   if (!indices.length) throw Error("No cell centres inside this outline.");
-  return { positions, indices, bbox: envelope(frame), grid: { left, top, width, height, columns, rows } };
+  // A tap can fall in a different native pixel than its display cell center.
+  // Keep the original outline and projection local to the sampling layout.
+  const outline = boundary.map(([x, y]): XY => [x, y]);
+  const project = frame.toGeo.bind(frame);
+  function probeGeo(point: XY) {
+    const [x, y] = point;
+    if (!(x >= left && x < left + width && y >= top && y < top + height) || !inRing(point, outline)) return;
+    return project(x, y);
+  }
+  return {
+    positions,
+    indices,
+    probeGeo,
+    bbox: envelope(frame),
+    grid: { left, top, width, height, columns, rows },
+  };
 }
 export type Layout = ReturnType<typeof layout>;
 

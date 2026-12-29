@@ -18,7 +18,7 @@ export function registerProviders(adapters: readonly Adapter[], lookup = sourceF
     if (routes.has(adapter.id)) throw Error("Duplicate server adapter.");
     routes.set(adapter.id, adapter);
   }
-  return (request: Request) => {
+  function prepare(request: Request) {
     const { pathname, searchParams: q } = new URL(request.url);
     const match = /^\/api\/atlas\/([a-z]+)\/([a-z0-9-]+)(?:\/|$)/.exec(pathname);
     if (!match) return;
@@ -33,8 +33,11 @@ export function registerProviders(adapters: readonly Adapter[], lookup = sourceF
       source.family !== family ||
       adapter.family !== family ||
       adapter.route !== source.route
-    )
-      return reject(404);
+    ) {
+      // A 404 on hls-native invites an older Worker's visual fallback.
+      // Retirement must close every alias of the same live imagery source.
+      return reject(family === "crops" && (id === "hls" || id === "opera") ? 410 : 404);
+    }
     const coords = source.support === "cell" ? [q.get("lon"), q.get("lat")] : q.get("bbox")?.split(",");
     if (
       !coords ||
@@ -47,8 +50,14 @@ export function registerProviders(adapters: readonly Adapter[], lookup = sourceF
     if (west < w || south < s || east > e || north > n || west > east || south > north) return reject(400);
     if (id === "hydrobasins" && q.get("part") === "wbd" && !allowsWbd([west, south, east, north], lookup))
       return reject(404);
-    return adapter.load(request);
-  };
+    return () => adapter.load(request);
+  }
+  function dispatch(request: Request) {
+    const route = prepare(request);
+    return typeof route === "function" ? route() : route;
+  }
+  dispatch.prepare = prepare;
+  return dispatch;
 }
 
 // The US supplement is an independent recipient even on the combined route.
@@ -351,6 +360,17 @@ export async function handleRemote(
           const day = time.data.slice(0, 10);
           if (day < start || day > end) return reject(502);
         }
+        // A short page can still be incomplete. Never follow or forward
+        // pagination links, which can include the study bounds or a token.
+        const { features, numberMatched, links } = data;
+        const count = Number.isSafeInteger(numberMatched) && numberMatched >= features.length;
+        const next = Array.isArray(links) && links.some(
+          (link) => link?.rel === "next" && typeof link.href === "string" && /^\S+$/.test(link.href),
+        );
+        return Response.json(
+          { features, numberMatched: count ? numberMatched : undefined, limited: next || undefined },
+          { headers },
+        );
       }
       return Response.json({ features: data.features }, { headers });
     }

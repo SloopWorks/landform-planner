@@ -176,6 +176,10 @@
 .pa-range output {
   color: var(--tone);
 }
+.pa-radar .pa-range output {
+  flex: none;
+  white-space: nowrap;
+}
 .pa-sample,
 .pa-pair > div,
 .pa-check,
@@ -353,6 +357,9 @@
 }
 #atlas-caption b {
   margin-left: 6px;
+}
+#atlas-caption b.pa-radar {
+  text-wrap: balance;
 }
 #atlas-caption strong {
   font-size: 15px;
@@ -554,7 +561,7 @@
 }
 #landscape-tools .pa .pa-image-probes p {
   padding-inline-start: 8px;
-  border-inline-start: 3px solid #87500e;
+  border-inline-start: 3px solid var(--tone);
 }
 #atlas-caption:has(.pa-image-caption) {
   background: #fffff7;
@@ -566,6 +573,43 @@
 }
 #landscape-tools .pa .pa-imagery .pa-controls strong {
   text-wrap: balance;
+}
+@media screen and (prefers-color-scheme: dark) {
+  #landscape-tools .pa {
+    --fir: var(--ink);
+    --paper: inherit;
+  }
+  #landscape-tools .pa :is(button, select),
+  #landscape-tools .pa input:not([type="range"], [type="checkbox"]) {
+    background: var(--surface);
+    border-color: var(--muted);
+  }
+  #landscape-tools .pa .pa-head button:last-child {
+    background: var(--green-soft);
+  }
+  #landscape-tools .pa :is(.pa-head, .pa-title, .pa-nav, .pa-kicker, .pa-check, .pa-sample, .pa-access, .pa-water),
+  #landscape-tools .pa > .pa-time {
+    --tone: var(--green);
+  }
+  #landscape-tools .pa :is(.pa-imagery, .pa-area) {
+    --tone: var(--amber);
+  }
+  #landscape-tools .pa :is(.pa-nav, .pa-time, .pa-area, .pa-access) button:is([aria-pressed="true"], .pa-main) {
+    color: var(--paper);
+  }
+  #landscape-tools .pa :is(.pa-pick label, .ls-status, dt, .pa-book small, .pa-book b, .pa-pair > div),
+  #landscape-tools .pa :is(.pa-imagery, .pa-area) :is(p, dl div) {
+    color: var(--muted);
+  }
+  #landscape-tools .pa a {
+    color: var(--blue-deep);
+  }
+  #landscape-tools .pa :is(.pa-imagery, .pa-area) :focus-visible {
+    outline-color: var(--focus);
+  }
+  #landscape-tools .pa input[type="checkbox"] {
+    accent-color: var(--green);
+  }
 }
 @media (max-width: 800px) {
   #atlas-caption:has(.pa-image-caption):not([hidden]) {

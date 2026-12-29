@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { writeArrayBuffer } from "geotiff";
 import { loadGlobalImagery, rasterRequest } from "../global-terrain.mjs";
+import { StudyImages } from "../landscape/imagery-discovery.ts";
+import { fieldMask } from "../landscape/imagery-window.ts";
+import { zoomRead } from "../landscape/imagery-zoom.ts";
 import { chooseImagery } from "../landscape/imagery-choice.ts";
 import { describeObservation } from "../landscape/imagery-inspect.ts";
 
@@ -58,7 +61,7 @@ function install(t, features, raster = (_scene, mask) => tiff(mask, mask ? 4 : 1
     assert.equal(url.origin, "https://planner.test");
     if (url.pathname === "/api/remote/earth") {
       const list = typeof features === "function" ? features(url) : features;
-      const catalog = JSON.stringify({ features: list });
+      const catalog = JSON.stringify(Array.isArray(list) ? { features: list } : list);
       logs.bytes += catalog.length;
       return new Response(catalog, { headers: { "Content-Type": "application/json" } });
     }
@@ -411,4 +414,151 @@ test("a simultaneous access refusal outranks a raster limit and a late expiratio
   }
   await assert.rejects(read(), { status:401 });
   assert.equal(count, 3);
+});
+
+function studyImages(grid, satellite) {
+  const width = (grid.east-grid.west)/.3048, height = (grid.north-grid.south)/.3048;
+  const dataset = { width, height, live: true };
+  const site = { dataset, boundary:[[0,0],[width,0],[width,height],[0,height]] };
+  return new StudyImages({
+    frame:grid, signal:new AbortController().signal, dataset, site, satellite, domestic:false,
+    zoom:{requests:32,remaining:64*MiB}, discovery:{requests:32,remaining:40*MiB},
+  });
+}
+
+test("a cloudy capped search still reports its interval, checks and incomplete coverage", async t => {
+  const features = Array.from({length:12}, (_,i) => feature(i+1));
+  const logs = install(t,{features,numberMatched:47},(_,mask) => tiff(mask,9));
+  const library = studyImages(frame);
+  await library.load("sentinel-2", library.context.signal, {start:"2024-06-01", end:"2024-06-30"});
+  assert.equal(library.items.length,0);
+  assert.equal(logs.requests.length,13);
+  assert.equal(logs.requests.some(url => url.pathname.endsWith("TCI.tif")),false);
+  assert.match(library.reports.at(-1),/2024-06-01 to 2024-06-30 UTC.*12 of 12.*limit.*[Mm]ore.*No usable/i);
+});
+
+test("a fine Sentinel window can be entirely cloudy or lack TCI between two clear overview centers", async t => {
+  const grid = {...frame,east:120,north:120,columns:4,rows:4};
+  const scene = feature(1);
+  let outage = false;
+  // Overview centers x=15,45,75,105 miss the entire cloud and the RGB hole.
+  const logs = install(t,[scene],(_,mask) => outage ? new Response(null,{status:503}) : mask
+    ? tiff(true, i => i % 6 === 1 ? 9 : 4, 12)
+    : tiff(false, i => [8,9].includes(Math.floor(i/3)%12) ? 0 : 122, 12));
+  const original = await loadGlobalImagery({frame:grid,pixels:4});
+  assert.equal(original.coverage,1);
+  const library = studyImages(grid,original.inspection);
+  const {site,signal} = library.context;
+  const pref = {priority:"recent",date:"2024-06-01"};
+  const choice = chooseImagery(library.items,fieldMask(site,library.grid),pref);
+  const read = zoomRead(library,choice,pref,signal);
+  async function crop(left) {
+    const bounds = [left,20,left+20,40].map(m => m/.3048);
+    const result = await read(bounds,32,signal);
+    assert.equal(result.replace,true);
+    return {result,probe:result.sample((left+5)/.3048,25/.3048)};
+  }
+  for (const [left,label,requests] of [[20,/Cloud/,4],[80,/Vegetation/,6]]) {
+    const {result,probe} = await crop(left);
+    assert.equal(result.degraded,false);
+    assert.deepEqual([...logs.displays.at(-1)], Array(16).fill(0));
+    assert.equal(logs.requests.length,requests);
+    assert.deepEqual(result.credits,[]);
+    assert.match(probe,/No clear sample/);
+    assert.match(probe,/2024-06-01/);
+    assert.match(probe,label);
+    result.close();
+  }
+  outage = true;
+  const {result,probe} = await crop(20);
+  assert.equal(result.degraded,true);
+  assert.match(probe,/Overview fallback/i);
+  assert.equal(logs.displays.at(-1)[3],255);
+  result.close();
+});
+
+test("the original zoom identifies the actual finer winner and preserves classified gaps without a color read", async t => {
+  const old = feature(1), recent = feature(2);
+  const logs = install(t,[old,recent],(id,mask) => mask
+    ? tiff(true,i => i%4 === 1 ? 9 : id === old.id ? 6 : 5)
+    : tiff(false,i => id === old.id ? 50 : [0,4,5,6,7].includes(Math.floor(i/3)%8) ? 0 : 100));
+  const before = await loadGlobalImagery({frame,pixels:4});
+  const pins = before.scenes;
+  assert.equal(pins.length,2);
+  assert.match(before.inspection.sample(.05,.05),/2024-06-02/);
+  const result = await loadGlobalImagery({frame,pixels:8,scenes:pins,textureOnly:true});
+  assert.deepEqual([...logs.displays.at(-1).slice(0,12)],[50,50,50,255,100,100,100,255,0,0,0,0]);
+  assert.match(result.sample(.05,.05),/2024-06-01.*Water.*S2A_56HKH_20240601/);
+  assert.match(result.sample(.05,.05),/fallback.*10 m at source.*10 m delivered/i);
+  assert.doesNotMatch(result.sample(.15,.05),/fallback/i);
+  assert.match(result.sample(.15,.05),/2024-06-02.*Non-vegetated.*S2A_56HKH_20240602/);
+  assert.match(result.sample(.30,.05),/Cloud.*No clear sample/);
+  const count = logs.requests.length;
+  const gap = await loadGlobalImagery({
+    frame:{...frame,west:20,east:40,south:20,north:40},scenes:pins,textureOnly:true,
+  });
+  assert.equal(gap.coverage,0);
+  assert.match(gap.sample(0,0),/Cloud.*No clear sample/);
+  assert.deepEqual(gap.contributions,[]);
+  assert.deepEqual([...logs.displays.at(-1)], Array(16).fill(0));
+  assert.equal(logs.requests.length-count,2);
+  assert.equal(logs.requests.slice(count).every(url => url.pathname.endsWith("SCL.tif")),true);
+});
+
+test("pinned native zoom samples the centers of the actual output texels with unequal axes", async t => {
+  const logs = install(t,[feature(1)],(_,mask) => mask ? tiff(true,4) :
+    tiff(false,i => 10 + Math.floor(i/3) % 8 + Math.floor(i/24)*10));
+  const {scenes} = await loadGlobalImagery({frame,pixels:4});
+  // Three output centers at +7.5,+19.5,+31.5, two at +6.25,+18.75.
+  const window = {...frame,west:1.5,east:37.5,south:55};
+  const zoom = await loadGlobalImagery({frame:window,scenes,textureOnly:true,nativeZoom:true});
+  assert.deepEqual([zoom.image.width,zoom.image.height],[3,2]);
+  assert.deepEqual([...logs.displays.at(-1).filter((_,i) => i%4===0)],[10,11,13,20,21,23]);
+});
+
+test("a reviewed footprint ends between overview centers and zoom cannot extend its last good pixel", async t => {
+  const grid = {...frame,east:120,north:120,columns:4,rows:4};
+  const logs = install(t,[feature(1)]);
+  const first = await loadGlobalImagery({frame:grid,pixels:4});
+  assert.match(first.inspection.sample(85/120,75/120),/Vegetation/);
+  const count = logs.requests.length;
+  const library = studyImages(grid,first.inspection);
+  const {site,signal} = library.context;
+  const pref = {priority:"recent",date:"2024-06-01"};
+  const choice = chooseImagery(library.items,fieldMask(site,library.grid),pref);
+  const bounds = [80,60,100,80].map(m => m/.3048);
+  const result = await zoomRead(library,choice,pref,signal)(bounds,32,signal);
+  assert.equal(result.replace,true);
+  assert.deepEqual([...logs.displays.at(-1)],Array(16).fill(0));
+  assert.match(result.sample(85/.3048,75/.3048),/No eligible/);
+  assert.equal(result.degraded,false);
+  const empty = await loadGlobalImagery({frame:{...grid, west:80,south:40,north:60,east:100},
+    scenes:first.scenes,textureOnly:true,nativeZoom:true});
+  assert.equal(empty.coverage,0);
+  assert.equal(logs.requests.length,count,"validated pinned extent alone excludes the crop");
+  result.close();
+});
+
+test("a short Earth Search page can still be incomplete without reaching the 12-scene cap", async t => {
+  const page = {features:[feature(1)],limited:true};
+  install(t,page);
+  for (const clue of [{limited:true},{numberMatched:3}]) {
+    delete page.limited;
+    Object.assign(page,clue);
+    const {inspection} = await loadGlobalImagery({frame});
+    assert.equal(inspection.checked,1);
+    assert.equal(inspection.available,1);
+    assert.match(inspection.stop,/incomplete.*more/i);
+    assert.doesNotMatch(inspection.stop,/limit of 12/i);
+  }
+});
+
+test("a mask-only search stopped by the study allowance reports how far it got", async t => {
+  const logs = install(t,[feature(1),feature(2),feature(3)],(_,mask) => tiff(mask,9));
+  const library = studyImages(frame);
+  library.context.discovery.requests = 2;
+  await library.load("sentinel-2",library.context.signal,{start:"2024-06-01",end:"2024-06-03"});
+  assert.equal(logs.requests.length,2);
+  assert.equal(library.items.length,0);
+  assert.match(library.reports.at(-1),/2024-06-01.*2024-06-03.*1 of 3.*request limit.*No usable/i);
 });

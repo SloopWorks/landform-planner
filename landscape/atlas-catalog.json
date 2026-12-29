@@ -48,8 +48,8 @@
     "group": "Water",
     "name": "NASA OPERA DSWx-S1",
     "scale": "Near-global · 30 m radar",
-    "use": "Compare recent radar previews for larger inundated areas.",
-    "caveat": "Designed for open water larger than 3 ha and wider than 200 m. Poor fit for small ponds.",
+    "use": "Check radar previews for open water larger than 3 ha and wider than 200 m. Small ponds can be missed.",
+    "caveat": "GIBS may return the nearest available time for a requested catalog day. Observation day unverified.",
     "access": "Loading sends study bounds to NASA CMR and GIBS. Only recognizable classes in the preview are used. Other samples remain blank.",
     "url": "https://podaac.jpl.nasa.gov/dataset/OPERA_L3_DSWX-S1_V1"
   },

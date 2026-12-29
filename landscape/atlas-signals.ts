@@ -1,6 +1,6 @@
 import { convert } from "../shared/evidence/units.ts";
 import { cell, classify, current, frameFor, nearestFeature } from "./atlas.ts";
-import { comparableHls, verifiedHls } from "./atlas-comparison.ts";
+import { comparableHls, hlsNdvi } from "./atlas-comparison.ts";
 import { areaBox } from "./atlas-imagery-area.ts";
 import { center, contains, groundValue, inRing } from "./model.ts";
 import type { AtlasFrame } from "../shared/providers/atlas-contract.ts";
@@ -50,7 +50,13 @@ function water(v: ViewState): Signal[] {
       if (history && wet != null)
         evidence.push("JRC detected water in " + wet + "% of valid observations (" + layers.jrc.date + ")");
       if (radar && radarClass)
-        evidence.push("OPERA classified " + radarClass.toLowerCase() + " on " + radar.date);
+        evidence.push(
+          "the OPERA preview shows " +
+            radarClass.toLowerCase() +
+            " (requested catalog day " +
+            radar.date +
+            ", observation day unverified)",
+        );
       if (evidence.length) {
         signals.push({
           inputs: [
@@ -66,7 +72,7 @@ function water(v: ViewState): Signal[] {
           body:
             (inside ? "At the probe, " : "At an interior pond sample, ") +
             evidence.join(" and ") +
-            ". Both can miss small ponds.",
+            ". Small ponds can be missed.",
         });
       }
     }
@@ -199,20 +205,22 @@ function vegetation(v: ViewState, year?: string): Signal | undefined {
   const { atlas: a, probe: p } = v;
   const selected = a.id === "hls" ? current(a) : undefined;
   const saved = a.origin.hls === "sample";
-  const readable = (f: AtlasFrame) => saved || verifiedHls(f);
+  const at = (f: AtlasFrame) => (saved ? sample(f, p) : hlsNdvi(f, p));
+  const indexLabel = saved ? "Study cell center NDVI was " : "Probe NDVI was ";
   const all = a.layers.hls?.frames?.filter((f) => f.grid?.unit === "NDVI") ?? [];
   const frames = all.filter((f) => !year || f.date.slice(0, 4) === year);
-  if (!frames.length || (selected && !readable(selected))) return;
-  if (selected && sample(selected, p) == null)
+  const selectedValue = selected && at(selected);
+  if (!frames.length || (selected && selectedValue === undefined)) return;
+  if (selected && selectedValue === null)
     return {
       source: "hls",
-      title: "No clear probe sample",
+      title: saved ? "No clear sample at the study cell center" : "No clear probe sample",
       body:
         "The " +
         selected.date +
         " vegetation index is unavailable here. Compare another date before judging crop condition.",
     };
-  const clear = frames.filter((f) => readable(f) && sample(f, p) != null);
+  const clear = frames.filter((f) => at(f) != null);
   const target = selected ?? clear.at(-1);
   if (!target) return;
   const yy = Number(target.date.slice(0, 4));
@@ -220,15 +228,15 @@ function vegetation(v: ViewState, year?: string): Signal | undefined {
     !saved && selected && a.pin >= 0
       ? a.layers.hls.frames?.[a.pin]
       : all.find((f) => f.date.slice(0, 7) === String(yy - 1) + target.date.slice(4, 7));
-  const prior = previous && readable(previous) ? sample(previous, p) : null;
-  const value = sample(target, p);
+  const prior = previous && at(previous);
+  const value = selected ? selectedValue : at(target);
   if (value == null) return;
-  if (previous && prior !== null && (saved || comparableHls(previous, target, areaBox(a))))
+  if (previous && prior != null && (saved || comparableHls(previous, target, areaBox(a))))
     return {
       source: "hls",
       title: "Compare the same month",
       body:
-        "Probe NDVI was " +
+        indexLabel +
         prior.toFixed(2) +
         " on " +
         previous.date +
@@ -240,19 +248,19 @@ function vegetation(v: ViewState, year?: string): Signal | undefined {
     };
   return {
     source: "hls",
-    title: "Clear satellite coverage",
+    title: "Usable vegetation sample",
     body:
-      "Probe NDVI was " +
+      indexLabel +
       value.toFixed(2) +
       " on " +
       target.date +
-      ". " +
+      (saved ? ". Usable samples at this center on " : ". Usable probe samples on ") +
       clear.length +
       " of " +
       frames.length +
       " loaded dates" +
       (year ? " in " + year : "") +
-      " have usable probe samples. Verify crop stage.",
+      ". Verify crop stage.",
   };
 }
 

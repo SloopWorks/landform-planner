@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import proj4 from "proj4";
 import { signals } from "../landscape/atlas-signals.ts";
 import { registerMap } from "../landscape/atlas-comparison.ts";
+import { layout } from "../landscape/atlas-crops-raster.ts";
 import { previewArea, resetArea, useArea } from "../landscape/atlas-imagery-area.ts";
 import { atlasCaption, atlasPanel } from "../landscape/atlas-view.ts";
 import { defaultsAtlas, initialize, menus } from "../landscape/atlas.ts";
@@ -38,7 +40,7 @@ const grid = (value, label, unit) => ({
   unit,
 });
 const layer = (...frames) => ({ frames: frames.map(([date, ...rest]) => ({ date, grid: grid(...rest) })) });
-test("pond comparisons keep valid zero separate from gaps and follow the selected radar date", () => {
+test("pond comparisons preserve zero, gaps and the requested radar day without claiming an observation date", () => {
   const v = view("water", "opera", {
     nwi: { features: [{ kind: "polygon", paths: [boundary], label: "Freshwater Pond" }] },
     jrc: { date: "1984–2024", ...layer(["2024", 0]) },
@@ -47,11 +49,16 @@ test("pond comparisons keep valid zero separate from gaps and follow the selecte
   const first = signals(v)[0];
   assert.equal(first.source, "jrc");
   assert.match(first.body, /0%/);
-  assert.match(first.body, /land on 2025-03-04/);
+  assert.match(first.body, /OPERA preview.*land.*requested catalog day 2025-03-04.*observation day unverified/i);
+  assert.doesNotMatch(first.body, /classified|land on /i);
+  assert.deepEqual(first.inputs.at(-1), { id: "opera", date: "2025-03-04" });
   v.atlas.index = 1;
-  assert.match(signals(v)[0].body, /open water on 2025-07-17/);
+  const next = signals(v)[0];
+  assert.match(next.body, /OPERA preview.*open water.*requested catalog day 2025-07-17.*observation day unverified/i);
+  assert.doesNotMatch(next.body, /classified|water on |2025-03-04/i);
+  assert.deepEqual(next.inputs.at(-1), { id: "opera", date: "2025-07-17" });
   v.atlas.layers.jrc.frames[0].grid.values[0] = null;
-  assert.doesNotMatch(signals(v)[0].body, /JRC|0%/);
+  assert.doesNotMatch(signals(v)[0].body, /JRC|0%|Both/);
   v.atlas.layers.opera.frames[1].grid.values[0] = null;
   assert.deepEqual(signals(v), []);
 });
@@ -132,15 +139,19 @@ test("annual map and clear vegetation signals honor current year and masked cell
   v.atlas.id = "cdl";
   assert.deepEqual(signals(v), []);
 });
-test("the packaged HLS reference keeps its saved probe reading", () => {
+test("the packaged HLS reference labels its saved study cell center reading", () => {
   const v = view("field", "hls");
   v.site = study;
   v.probe = [2056, 1291];
   initialize(v.atlas, study);
   v.atlas.visible = ["hls"];
   v.atlas.index = v.atlas.layers.hls.frames.length - 1;
-  assert.match(atlasCaption(v), /Probe · 0\.461 NDVI/);
-  assert.match(atlasPanel({ ...v, demo: true, maps: {}, edits: { marks: [] } }, []), /<b>0\.461 NDVI/);
+  assert.match(atlasCaption(v), /Study cell center · 0\.461 NDVI/);
+  assert.match(
+    atlasPanel({ ...v, demo: true, maps: {}, edits: { marks: [] } }, []),
+    /Study cell center<\/span> <b>0\.461 NDVI/,
+  );
+  assert.match(signals(v).find((s) => s.source === "hls").body, /study cell center/i);
 });
 test("resized live HLS references never supply a probe signal in Fields or satellite evidence", () => {
   const v = view("field", "hls", {
@@ -157,12 +168,20 @@ test("resized live HLS references never supply a probe signal in Fields or satel
   assert.deepEqual(signals(v), []);
 });
 test("live HLS probe comparisons require the same native support, grid and season as the map", () => {
-  const plan = { grid: { ...grid(null), columns: 2, rows: 2 }, indices: [0, 1, 2, 3] };
+  const plan = layout(
+    {
+      ...grid(null),
+      boundary,
+      toGeo: (x, y) =>
+        proj4("EPSG:32617", "EPSG:4326", [590130 + (x - 75) * 0.3048, 3985500 - (y - 100) * 0.3048]),
+    },
+    30,
+  );
   function native(date, pixels = plan.indices, tile = "T17SNV") {
     const recent = date.startsWith("2026");
     const frame = {
       date,
-      grid: { ...plan.grid, unit: "NDVI", values: Array(4).fill(recent ? 0.5 : 0) },
+      grid: { ...plan.grid, legend: [], unit: "NDVI", values: Array(4).fill(recent ? 0.5 : 0) },
     };
     const pixel = [1000, recent ? 3000 : 1000, 2000, 4000, 0, 255];
     return registerMap(frame, plan, "2x2", Uint16Array.from(pixels), {
@@ -173,7 +192,15 @@ test("live HLS probe comparisons require the same native support, grid and seaso
         epsg: 32617,
         originX: 499980,
         originY: 4000020,
-        frame: { west: 590100, north: 3985530 },
+        frame: {
+          epsg: 32617,
+          west: 590100,
+          north: 3985530,
+          east: 590160,
+          south: 3985470,
+          columns: 2,
+          rows: 2,
+        },
       },
       samples: Int16Array.from(Array(4).fill(pixel).flat()),
       epoch: null,

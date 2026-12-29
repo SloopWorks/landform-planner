@@ -7,6 +7,7 @@ constraints:
   version: 2
   required:
     - Use the bundled example and synthetic fixtures. Demonstrate the reported behavior with a focused test before changing code.
+    - For an automatic feedback task, follow docs/prompts/wi-policy.md and add one active browser regression named tests/browser/feedback-<area>-<slug>.test.mjs. Keep all changes in a single commit directly on main's starting revision.
     - Commit the source and rebuilt vendor bundle together. Run shipyard verify --suite full on the clean submitted commit in the assigned session.
     - Request human review if the problem cannot be reproduced or extends beyond the approved view.
   prohibited:
@@ -36,6 +37,6 @@ verify:
   suites:
     full:
       kind: integration
-      command: "unset LANDFORM_URL LANDFORM_LIVE_GEOLOGY LANDFORM_LIVE_WELLS LANDFORM_LIVE_SOILS LANDFORM_ARTIFACTS LANDFORM_GRADE_PDF LANDFORM_PROBE_CLASSPATH LANDFORM_JAVA && npm ci && npm run typecheck && LANDFORM_OFFLINE_BROWSER=1 npm test && npm run check:cloudflare && npm run test:browser && git diff --check"
+      command: "unset LANDFORM_URL LANDFORM_LIVE_GEOLOGY LANDFORM_LIVE_WELLS LANDFORM_LIVE_SOILS LANDFORM_ARTIFACTS LANDFORM_GRADE_PDF LANDFORM_PROBE_CLASSPATH LANDFORM_JAVA && npm ci && npm run typecheck && LANDFORM_OFFLINE_BROWSER=1 npm test && npm run check:cloudflare && node scripts/verify-feedback.mjs && npm run test:browser && git diff --check"
       timeout_seconds: 2400
       tags: [browser, typescript, playwright, merge-gate]

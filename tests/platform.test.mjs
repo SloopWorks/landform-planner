@@ -32,7 +32,11 @@ function localD1(t) {
       const bind = (...args) => ({
         bind,
         first: async () => statement.get(...args) ?? null,
-        all: async () => ({ results: statement.all(...args) }),
+        all: async () => {
+          const results = statement.all(...args);
+          this.afterRead?.(sql, results);
+          return { results };
+        },
         run: async () => {
           this.beforeRun?.();
           return { meta: statement.run(...args), results: [] };
@@ -667,6 +671,110 @@ test("explicit local drawings join a new property atomically and stay out of the
   assert.equal(db.prepare("SELECT COUNT(*) n FROM annotations").get().n, 0);
 });
 
+const citation = {
+  version: 1,
+  gridmet: {
+    route: "thredds-precipitation",
+    period: "2025",
+    retrieved: "2026-03-01",
+    unit: "mm",
+    total: 120,
+    complete: 12,
+  },
+};
+
+test("the browser opts into evidence on the full project GET alone", async (t) => {
+  const { request, projectPath } = await import("../landscape/workspace-client.ts");
+  const path = projectPath(crypto.randomUUID());
+  const profile = crypto.randomUUID();
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  for (const [resource, method] of [
+    [path, "GET"],
+    [path, "PUT"],
+    [path + "/room", "GET"],
+    [path + "/scene", "GET"],
+    ["/projects", "GET"],
+    ["/me", "GET"],
+  ]) {
+    await request(resource, method, undefined, undefined, profile);
+    const headers = new Headers(fetch.mock.calls.at(-1).arguments[1].headers);
+    assert.equal(headers.get("X-Landform-Evidence"), resource === path && method === "GET" ? "1" : null);
+    assert.equal(headers.get("X-Landform-Profile"), profile);
+  }
+});
+
+test("retiring a summary blocks new citations, keeps existing reads and permits a current uncited save", async (t) => {
+  const { atlasSources } = await import("../shared/sources/atlas.ts");
+  const { api, owner, path, guest } = await project(t);
+  const current = { ...owner, "X-Landform-Evidence": "1" };
+  const cited = study();
+  cited.snapshot.evidence = citation;
+  await api("PUT " + path, owner, { ...cited, revision: 1 });
+  t.mock.method(atlasSources, "choose", () => undefined);
+  await api("GET " + path, { ...guest, "X-Landform-Evidence": "1" }, undefined, 404);
+  await api("POST projects", owner, cited, 409);
+  await api("PUT " + path, owner, { ...cited, revision: 2 }, 409);
+  await api("PUT " + path, owner, { name: "Renamed", notes: "", revision: 2 });
+  assert.deepEqual((await api("GET " + path, current)).snapshot.evidence, citation);
+  await api("PUT " + path, owner, { ...study(), revision: 3 });
+  assert.equal((await api("GET " + path, current)).snapshot.evidence, undefined);
+});
+
+async function verifySnapshotReaders(api, owner) {
+  const legacy = study();
+  legacy.snapshot.kind = "grid";
+  legacy.snapshot.grid = {
+    columns: 10,
+    rows: 6,
+    width: 1200,
+    height: 720,
+    spacing: 120,
+    samples: Buffer.alloc(60 * 4).toString("base64"),
+    crs: "Synthetic",
+    source: { name: "Synthetic" },
+    localImport: true,
+    planningAllowed: false,
+    minimumInterval: 5,
+    dataPercent: 100,
+  };
+  const modern = structuredClone(legacy);
+  modern.snapshot.evidence = citation;
+  const grid = modern.snapshot.grid;
+  grid.source.accuracy = 0;
+  grid.source.fallbackNote = "An elevation service was unavailable. Coverage from that source is unknown.";
+  grid.imageryCoverage = "60%";
+  grid.imageryContributions = [{ date: "2025-04-12", percent: 60 }];
+  const path = "projects/" + (await api("POST projects", owner, modern, 201)).project.id;
+  const headers = { ...owner, "X-Landform-Evidence": "1" };
+  for (const reader of [owner, { ...owner, "X-Landform-Evidence": "9" }])
+    assert.deepEqual((await api("GET " + path, reader)).snapshot, legacy.snapshot);
+  assert.deepEqual((await api("GET " + path, headers)).snapshot, modern.snapshot);
+  assert.deepEqual(await api("GET " + path + "/scene", headers), legacy.scene);
+  await api("PUT " + path, owner, { revision: 1, name: "Update", notes: "" });
+  for (const remove of [
+    (s) => delete s.evidence,
+    (s) => delete s.grid.imageryCoverage,
+    (s) => delete s.grid.source.accuracy,
+    (s) => delete s.grid.source.fallbackNote,
+    (s) => {
+      s.grid.imageryContributions = [];
+    },
+  ]) {
+    const proposed = structuredClone(modern);
+    remove(proposed.snapshot);
+    const denial = await api("PUT " + path, owner, { ...proposed, revision: 2 }, 409);
+    assert.match(denial.message, /reload|refresh/i);
+  }
+  await api("PUT " + path, owner, { ...legacy, revision: 2 }, 409);
+  const unchanged = await api("GET " + path, headers);
+  assert.equal(unchanged.project.revision, 2);
+  assert.deepEqual(unchanged.snapshot, modern.snapshot);
+  modern.snapshot.evidence = { ...citation, gridmet: { ...citation.gridmet, total: 123 } };
+  await api("PUT " + path, owner, { ...modern, revision: 2 });
+  assert.deepEqual((await api("GET " + path, headers)).snapshot, modern.snapshot);
+  await api("DELETE " + path, owner, { revision: 3 });
+}
+
 test("isolated D1 migrates existing marks and saves a full set of local layers", async (t) => {
   const { Miniflare, convertV4MiniflareOptions } = await import("miniflare");
   const { unstable_splitSqlQuery } = await import("wrangler");
@@ -688,7 +796,23 @@ test("isolated D1 migrates existing marks and saves a full set of local layers",
     if (file === "0004_project_layers.sql") {
       owner = await login(11, "field-owner");
       const { user } = await api("GET me", owner);
-      legacy = (await api("POST projects", owner, study(), 201)).project;
+      // Reproduce a save from the original writer before the new schema exists.
+      legacy = { id: crypto.randomUUID() };
+      const frame = createHash("sha256")
+        .update(JSON.stringify(["sample", 1200, 720, null, null, null, null]))
+        .digest("base64url");
+      await db
+        .prepare(
+          "INSERT INTO projects(id,owner,name,notes,updated,nonce,width,height,frame) VALUES(?,?,'Old','',0,'a',1200,720,?)",
+        )
+        .bind(legacy.id, user.id, frame)
+        .run();
+      for (const kind of ["snapshot", "scene"]) {
+        await db
+          .prepare("INSERT INTO payloads VALUES(?,?,0,?)")
+          .bind(legacy.id, kind, JSON.stringify(study()[kind]))
+          .run();
+      }
       old = annotation();
       await db
         .prepare("INSERT INTO annotations VALUES(?,?,?,?,?,?,?)")
@@ -698,7 +822,58 @@ test("isolated D1 migrates existing marks and saves a full set of local layers",
     const sql = unstable_splitSqlQuery(readFileSync(new URL(file, directory), "utf8"));
     await db.batch(sql.map((statement) => db.prepare(statement)));
   }
-  const existing = await api("GET projects/" + legacy.id + "/room", owner);
+  await t.test("legacy snapshot reads cannot erase newer evidence on replacement", () =>
+    verifySnapshotReaders(api, owner),
+  );
+  const legacyPath = "projects/" + legacy.id;
+  const marker = () =>
+    db.prepare("SELECT payload_revision FROM projects WHERE id=?").bind(legacy.id).first("payload_revision");
+  assert.equal(await marker(), 0);
+  assert.deepEqual((await api("GET " + legacyPath, owner)).snapshot, study().snapshot);
+  const updateLegacy = (value) =>
+    db
+      .prepare("UPDATE payloads SET body=? WHERE project=? AND kind='snapshot'")
+      .bind(JSON.stringify(value), legacy.id)
+      .run();
+  await updateLegacy({ ...study().snapshot, schemaVersion: 8 });
+  await api("GET " + legacyPath, owner, undefined, 503);
+  await updateLegacy(study().snapshot);
+  await api("PUT " + legacyPath, owner, { revision: 1, name: "Updated", notes: "" });
+  assert.equal(await marker(), 0);
+  assert.deepEqual(await api("GET " + legacyPath + "/scene", owner), study().scene);
+  await api("PUT " + legacyPath, owner, { ...study(), revision: 2 });
+  assert.equal(await marker(), 3);
+  assert.deepEqual((await api("GET " + legacyPath, owner)).snapshot, study().snapshot);
+  // Use the maximum survey size and a real D1 batch. A small JSON-only fixture
+  // never exercises reads that extend beyond one D1 result row.
+  const large = study();
+  large.snapshot.kind = "grid";
+  large.snapshot.site.boundary = large.scene.boundary = [
+    [0, 0],
+    [1300, 0],
+    [1300, 1000],
+    [0, 1000],
+  ];
+  large.snapshot.grid = {
+    columns: 1300,
+    rows: 1000,
+    width: 1300,
+    height: 1000,
+    spacing: 1,
+    samples: Buffer.alloc(1_300_000 * 4).toString("base64"),
+    crs: "Synthetic",
+    localImport: true,
+    planningAllowed: false,
+    minimumInterval: 5,
+    dataPercent: 100,
+  };
+  Object.assign(large.scene, { width: 1300, height: 1000 });
+  const largePath = "projects/" + (await api("POST projects", owner, large, 201)).project.id;
+  const reopened = await api("GET " + largePath, owner);
+  assert.equal(reopened.snapshot.grid.samples.length, large.snapshot.grid.samples.length);
+  assert.ok(reopened.snapshot.grid.samples === large.snapshot.grid.samples);
+  await api("DELETE " + largePath, owner, { revision: 1 });
+  const existing = await api("GET " + legacyPath + "/room", owner);
   assert.equal(existing.annotations[0].id, old.id);
   assert.equal(existing.annotations[0].layerId, undefined);
   assert.equal(existing.annotations[0].version, 1);
@@ -830,6 +1005,111 @@ test("concurrent saves leave one complete revision, including split payloads and
   await api("PUT " + path, owner, { name: "Metadata", notes: "Preserve terrain", revision: 2 });
   assert.equal((await api("GET " + path, owner)).project.revision, 3);
   assert.deepEqual(await api("GET " + path + "/scene", owner), save(winner).scene);
+});
+
+test("payload integrity binds both representations to this project and survives metadata-only saves", async (t) => {
+  const { api, owner, path, db } = await project(t);
+  const saved = study("Meadow 🐝");
+  const projectId = path.split("/")[1];
+  const select = db.prepare("SELECT payload_revision,payload_manifest FROM projects WHERE id=?");
+  await api("PUT " + path, owner, { ...saved, revision: 1 });
+  const row = select.get(projectId);
+  assert.equal(row.payload_revision, 2);
+  const manifest = JSON.parse(row.payload_manifest);
+  assert.equal(manifest.revision, 2);
+  for (const kind of ["snapshot", "scene"]) {
+    const json = db.prepare("SELECT body FROM payloads WHERE project=? AND kind=?").get(projectId, kind).body;
+    assert.deepEqual(manifest[kind], {
+      parts: 1,
+      bytes: Buffer.byteLength(json),
+      digest: createHash("sha256")
+        .update(projectId + ":2:" + kind + "\n" + json)
+        .digest("base64url"),
+    });
+  }
+  await api("PUT " + path, owner, { revision: 2, name: "Metadata", notes: "" });
+  assert.deepEqual(select.get(projectId), row);
+  const opened = await api("GET " + path, owner);
+  assert.equal(opened.project.revision, 3);
+  assert.deepEqual(opened.snapshot, saved.snapshot);
+  assert.deepEqual(await api("GET " + path + "/scene", owner), saved.scene);
+  assert.ok(!JSON.stringify(opened).includes(manifest.snapshot.digest));
+  const other = (await api("POST projects", owner, saved, 201)).project.id;
+  await api("PUT projects/" + other, owner, { ...saved, revision: 1 });
+  assert.notEqual(JSON.parse(select.get(other).payload_manifest).snapshot.digest, manifest.snapshot.digest);
+  db.prepare("UPDATE projects SET payload_manifest=? WHERE id=?").run(row.payload_manifest, other);
+  await api("GET projects/" + other, owner, undefined, 503);
+});
+
+test("payload integrity rolls back interrupted saves and requires a manifest on new rows", async (t) => {
+  const { api, owner, path, db } = await project(t);
+  db.exec(`CREATE TRIGGER fail_scene BEFORE INSERT ON payloads WHEN NEW.kind='scene' BEGIN
+    SELECT RAISE(ABORT, 'Synthetic interruption');
+  END;`);
+  await api("PUT " + path, owner, { ...study("Replacement"), revision: 1 }, 503);
+  const intact = await api("GET " + path, owner);
+  assert.equal(intact.project.revision, 1);
+  assert.deepEqual(intact.snapshot, study().snapshot);
+  assert.deepEqual(await api("GET " + path + "/scene", owner), study().scene);
+  db.exec("DROP TRIGGER fail_scene");
+  const id = crypto.randomUUID();
+  db.prepare(
+    `INSERT INTO projects(id,owner,name,notes,updated,nonce,frame,width,height)
+    SELECT ?,owner,name,notes,updated,nonce,frame,width,height FROM projects`,
+  ).run(id);
+  db.prepare("INSERT INTO payloads SELECT ?,kind,part,body FROM payloads").run(id);
+  await api("GET projects/" + id, owner, undefined, 503);
+});
+
+test("payload integrity rejects missing manifests, reordered parts and valid but changed JSON", async (t) => {
+  const { api, owner, guest, path, db } = await project(t);
+  for (const sql of [
+    "UPDATE projects SET payload_manifest=NULL",
+    "UPDATE projects SET payload_manifest='{}'",
+    "UPDATE projects SET payload_manifest=json_set(payload_manifest,'$.revision',99)",
+    "UPDATE projects SET payload_manifest=json_set(payload_manifest,'$.snapshot.parts',2)",
+    "UPDATE projects SET payload_manifest=json_set(payload_manifest,'$.snapshot.bytes',1)",
+    "DELETE FROM payloads WHERE kind='snapshot'",
+    "UPDATE payloads SET part=1 WHERE kind='snapshot'",
+    "UPDATE payloads SET body=replace(body,'North','South') WHERE kind='snapshot'",
+    "UPDATE payloads SET body=substr(body,1,length(body)-1) WHERE kind='snapshot'",
+  ]) {
+    db.exec("SAVEPOINT damage");
+    db.exec(sql);
+    await api("GET " + path, guest, undefined, 404);
+    const result = await api("GET " + path, owner, undefined, 503);
+    assert.match(result.message, /reimport/i);
+    assert.doesNotMatch(result.message, /North|South|Fictional/);
+    await api("PUT " + path, owner, { ...study(), revision: 1 }, 503);
+    assert.equal(db.prepare("SELECT revision FROM projects").get().revision, 1);
+    db.exec("ROLLBACK TO damage; RELEASE damage");
+  }
+  assert.throws(() => db.exec("UPDATE projects SET payload_revision=NULL"));
+  assert.throws(() => db.exec("UPDATE projects SET payload_revision=0"));
+  assert.deepEqual((await api("GET " + path, owner)).snapshot, study().snapshot);
+});
+
+test("payload integrity retries once with fresh authorization and never exposes a partial scene", async (t) => {
+  const { api, owner, guest, share, path, env, db } = await project(t);
+  const save = study();
+  save.scene.image = "data:image/jpeg;base64,/9j/" + "A".repeat(1_100_000);
+  await api("PUT " + path, owner, { ...save, revision: 1 });
+  let reads = 0;
+  env.DB.afterRead = (sql, results) => {
+    if (/\bpayloads\b/.test(sql) && ++reads === 1) results.splice(1, 1);
+  };
+  assert.deepEqual(await api("GET " + path + "/scene", owner), save.scene);
+  assert.equal(reads, 2);
+  db.exec("DELETE FROM payloads WHERE kind='scene' AND part=1");
+  await api("GET " + path + "/scene", owner, undefined, 503);
+  assert.equal(reads, 4);
+  await api("PUT " + path, owner, { ...study(), revision: 2 }, 503);
+  await share("viewer");
+  env.DB.afterRead = (sql) => {
+    if (/\bpayloads\b/.test(sql)) db.exec("DELETE FROM members");
+  };
+  await api("GET " + path + "/scene", guest, undefined, 409);
+  await api("GET " + path + "/scene", guest, undefined, 404);
 });
 
 test("revocation between access check and write fences updates and leaves payloads intact", async (t) => {

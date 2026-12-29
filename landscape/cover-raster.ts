@@ -1,9 +1,9 @@
 import { boundedRasterWindow, openCrop, pixelIndex } from "../global-terrain.mjs";
+import { ProviderError } from "../shared/evidence/transport.ts";
 import { workSlice } from "./cover-work.ts";
 import type { Frame, Grid, XY } from "./types.ts";
 
-const soilURL =
-  "https://data.naturalcapitalalliance.stanford.edu/download/global/HiHydroSoilv2/HiHydroSoilV2_Soil_Groups_250m_reclassified.tif";
+const soilURL = "/api/remote/hihydro";
 const feetPerMetre = 1 / 0.3048;
 const earthHalfWidth = Math.PI * 6378137;
 const classCodes = new Set([10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 100]);
@@ -120,26 +120,48 @@ function validValue(layer: Layer, value: number) {
   return value >= 0 && value < 150;
 }
 
+interface PartialRaster {
+  frame: Frame;
+  layer: Layer;
+  grid: Grid;
+  completed: Set<string>;
+  good: number;
+  retryAt?: number;
+}
+
 /** Project into the same local feet as the ground mesh. Nearest samples keep
  * categorical classes intact. The fraction is for the rectangular frame. */
 export async function readCoverRaster(
   layer: Layer,
   frame: Frame,
   signal: AbortSignal,
-): Promise<{ grid: Grid; coverage: number }> {
-  const grid = outputGrid(frame, layer);
+  previous?: PartialRaster,
+): Promise<{ grid: Grid; coverage: number; retry?: PartialRaster }> {
+  signal.throwIfAborted();
+  if (previous && (previous.frame !== frame || previous.layer !== layer)) throw Error("Cover study changed.");
+  // Write retries into a new grid. Existing views and derived coverage still
+  // reference the previous array until the entire attempt is committed.
+  const grid = previous
+    ? { ...previous.grid, values: previous.grid.values.slice() }
+    : outputGrid(frame, layer);
+  const completed = new Set(previous?.completed);
   const { positions, tiles } = await groupByTile(layer, frame, grid, signal);
-  const budget = { remaining: 12 * 1024 * 1024, requests: layers[layer].requests };
-  let good = 0;
+  const budget: { remaining: number; requests: number; stopped?: Error } = {
+    remaining: 12 * 1024 * 1024,
+    requests: layers[layer].requests,
+  };
+  let good = previous?.good ?? 0;
   for (const [path, indices] of tiles) {
-    if (budget.requests <= 0) break;
-    signal.throwIfAborted();
+    if (completed.has(path)) continue;
+    if (budget.requests <= 0 || budget.stopped || signal.aborted) break;
     try {
       const match = await openCrop(path, positions, indices, budget, signal);
-      if (!match) continue;
-      const { grid: source, crop } = match;
-      if (layer === "canopy" ? source.epsg !== 3857 : source.geographic !== 4326 || source.epsg > 0)
+      if (!match) {
+        completed.add(path);
         continue;
+      }
+      const { grid: source, crop } = match;
+      if (layer === "canopy" ? source.epsg !== 3857 : source.geographic !== 4326 || source.epsg > 0) continue;
       if (
         source.image.getSamplesPerPixel() !== 1 ||
         source.image.getBitsPerSample() !== 8 ||
@@ -153,6 +175,7 @@ export async function readCoverRaster(
         interleave: true,
         signal,
       });
+      signal.throwIfAborted();
       for (const i of indices) {
         const k = pixelIndex(source, crop, positions, i);
         if (k < 0 || (mask && !mask[k])) continue;
@@ -161,12 +184,17 @@ export async function readCoverRaster(
         grid.values[i] = layer === "canopy" ? value * feetPerMetre : value;
         good++;
       }
-    } catch {
-      // An absent coastal tile or provider error must not erase adjacent data.
-      signal.throwIfAborted();
+      completed.add(path);
+    } catch (error) {
+      // Coastal tiles absent from the catalog and masked pixels are genuine
+      // coverage gaps. A failed transfer remains eligible for manual retry.
+      if (error instanceof Error && "code" in error && error.code === "raster-missing") completed.add(path);
     }
   }
-  signal.throwIfAborted();
-  if (good === 0) throw new Error("No valid " + layer + " samples.");
-  return { grid, coverage: good / grid.values.length };
+  if (signal.aborted && signal.reason?.name !== "TimeoutError") signal.throwIfAborted();
+  if (!good && !previous && !completed.size && budget.stopped) throw budget.stopped;
+  if (!good && layer === "soil") throw new Error("No valid soil samples.");
+  const retryAt = budget.stopped instanceof ProviderError ? budget.stopped.retryAt : undefined;
+  const retry = completed.size < tiles.size ? { frame, layer, grid, completed, good, retryAt } : undefined;
+  return { grid, coverage: good / grid.values.length, retry };
 }

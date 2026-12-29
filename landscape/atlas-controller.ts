@@ -1,3 +1,5 @@
+import { retryWatershed } from "./atlas-vectors.ts";
+import { atlasFor, regionalAvailability } from "./evidence.ts";
 import {
   initialize,
   provider,
@@ -17,7 +19,9 @@ import {
 import { embeddingLayer, type Embeddings } from "./atlas-embeddings.ts";
 import { importAtlas } from "./atlas-import.ts";
 import { signals } from "./atlas-signals.ts";
-import { cropHistory } from "./atlas-crops.ts";
+import { cropHistory, loadCrop } from "./atlas-crops.ts";
+import { landCoverYears } from "./atlas-annual.ts";
+import { ProviderError, requestScope } from "../shared/evidence/transport.ts";
 import type { ViewState } from "./view.ts";
 import type { Ring, XY } from "./types.ts";
 import { center, inRing } from "./model.ts";
@@ -28,6 +32,7 @@ export function atlasControls(api: {
   state: () => ViewState;
   render: (rebuild?: boolean) => void;
   active: () => boolean;
+  denied: () => void;
   storm: (rain: number, hours: number) => void;
   visit: (p: XY) => void;
   pick: (x: number, y: number) => void;
@@ -39,9 +44,11 @@ export function atlasControls(api: {
     onDone: (p: Ring) => void;
   }) => void;
 }) {
-  let task = new AbortController(),
+  let study = new AbortController(),
+    task = requestScope(study.signal),
     timer: number | undefined,
-    preview = 0;
+    preview = 0,
+    nextHistoryPaint = 0;
   const state = () => api.state().atlas;
   const top = () => {
     api.root.parentElement!.scrollTop = 0;
@@ -54,8 +61,11 @@ export function atlasControls(api: {
   }
   const reset = () => {
     pause();
-    task.abort();
-    task = new AbortController();
+    cancelAnimationFrame(nextHistoryPaint);
+    nextHistoryPaint = 0;
+    study.abort();
+    study = new AbortController();
+    task = requestScope(study.signal);
   };
   function activate(a: AtlasState, id: string) {
     a.id = id;
@@ -107,58 +117,155 @@ export function atlasControls(api: {
     api.render();
     top();
   }
-  async function request(id: string, file?: File) {
+  async function request(id: string, { file, mode }: { file?: File; mode?: "history" | "watershed" } = {}) {
+    const history = mode === "history";
     const v = api.state(),
-      a = v.atlas,
+      { atlas: a, site, transform } = v,
       f = siteFrame(v),
       { signal } = task;
     if (v.demo || !f || a.pending.includes(id)) return;
+    const year = a.nlcdYear ?? landCoverYears[0];
+    const previous = a.origin.nlcd === "live" ? a.layers.nlcd : undefined;
+    if (history && !previous?.frames?.some((f) => f.annual?.verifiedYear)) return;
+    const current = () => {
+      if (signal.aborted) return false;
+      const now = api.state();
+      return (
+        now.atlas === a &&
+        now.site === site &&
+        now.site.boundary === f.boundary &&
+        now.transform === transform &&
+        !now.demo
+      );
+    };
     a.pending.push(id);
     delete a.errors[id];
     api.render();
-    try {
-      let layer: AtlasLayer;
-      if (file && id === "alphaearth") {
-        if (file.size > 7500000) throw Error("Use a pack smaller than 7.5 MB.");
-        const pack = JSON.parse(await file.text()) as Embeddings;
-        layer = embeddingLayer(pack, f);
+    // The selected and pinned objects belong to the old order. Resolve their
+    // positions in the new order without activating a layer on every arrival.
+    function commit(layer: AtlasLayer, pack?: Embeddings) {
+      if (!current()) return;
+      const old = frames(a),
+        selected = old[a.index],
+        pinned = old[a.pin];
+      a.layers[id] = layer;
+      a.origin[id] = file ? "local" : "live";
+      if (pack) {
         a.anchor = undefined;
         a.pack = pack;
+      }
+      if (a.id === id) {
+        const items = frames(a);
+        if (history) {
+          a.index = Math.max(0, items.indexOf(selected));
+          a.pin = items.indexOf(pinned);
+        } else {
+          pause(a);
+          activate(a, id);
+          if (id === "nlcd") {
+            a.index = Math.max(
+              0,
+              items.findIndex((f) => f.annual?.requestedYear === year),
+            );
+            a.pin = items.indexOf(pinned);
+            if (pinned && a.pin < 0) a.notice = "The pinned map changed. Choose a new comparison.";
+          }
+        }
+      }
+      if (!isSpatial(layer)) a.visible = a.visible.filter((x) => x !== id);
+    }
+    try {
+      let layer: AtlasLayer, pack: Embeddings | undefined;
+      if (file && id === "alphaearth") {
+        if (file.size > 7500000) throw Error("Use a pack smaller than 7.5 MB.");
+        const json = await file.text();
+        if (!current()) return;
+        pack = JSON.parse(json) as Embeddings;
+        layer = embeddingLayer(pack, f);
       } else if (file) layer = await importAtlas(id, file, f, signal);
       else {
         const load = provider(id);
         if (!load || (a.offline && id !== "plants")) return;
-        layer = await load(id, f, signal);
+        const unavailable = regionalAvailability(id, f.toGeo(f.left + f.width / 2, f.top + f.height / 2));
+        if (unavailable) throw Error(unavailable);
+        layer =
+          mode === "watershed"
+            ? await retryWatershed(a.layers.hydrobasins, f, signal)
+            : id === "nlcd"
+              ? await loadCrop(id, f, signal, {
+                  year,
+                  history,
+                  previous,
+                  publish(layer, progress) {
+                    if (!current()) return;
+                    commit(layer);
+                    a.nlcdProgress = progress;
+                    if (!nextHistoryPaint)
+                      nextHistoryPaint = requestAnimationFrame(() => {
+                        nextHistoryPaint = 0;
+                        if (current() && api.active()) api.render();
+                      });
+                  },
+                })
+              : await load(id, f, signal);
       }
-      if (signal.aborted) return;
-      a.layers[id] = layer;
-      a.origin[id] = file ? "local" : "live";
-      if (a.id === id) {
-        pause(a);
-        activate(a, id);
-      }
-      if (!isSpatial(layer)) a.visible = a.visible.filter((x) => x !== id);
+      commit(layer, pack);
     } catch (e) {
-      if (!signal.aborted)
-        a.errors[id] = e instanceof Error ? e.message.slice(0, 200) : "Unavailable. Check coverage.";
+      if (current()) {
+        if (e instanceof ProviderError && e.reason === "denied") {
+          reset();
+          Object.assign(a, {
+            layers: {},
+            origin: {},
+            pending: [],
+            errors: {},
+            visible: [],
+            pack: undefined,
+            anchor: undefined,
+            offline: true,
+            nlcdProgress: undefined,
+          });
+          api.denied();
+          return;
+        }
+        const retry =
+          e instanceof ProviderError && e.retryAt !== undefined
+            ? " Retry after " + new Date(e.retryAt).toLocaleTimeString() + "."
+            : "";
+        a.errors[id] =
+          (e instanceof Error ? e.message.slice(0, 200) : "Unavailable. Check coverage.") + retry;
+      }
     } finally {
-      if (!signal.aborted) a.pending = a.pending.filter((x) => x !== id);
-      if (!signal.aborted && api.active()) api.render();
+      if (!signal.aborted) {
+        a.pending = a.pending.filter((x) => x !== id);
+        if (id === "nlcd") {
+          delete a.nlcdProgress;
+          cancelAnimationFrame(nextHistoryPaint);
+          nextHistoryPaint = 0;
+        }
+        if (current() && api.active()) api.render();
+      }
     }
   }
   function exportAtlas(v: ViewState) {
-    const a = v.atlas,
-      plan = proposed(v, true);
+    const a = atlasFor(v.atlas, "export");
+    v = { ...v, atlas: a };
+    const plan = proposed(v, true);
+    const exportDate = (index: number) => {
+      const frame = frames(a)[index];
+      return frame?.annual?.verifiedYear === null ? undefined : frame?.date;
+    };
     const extract = {
       schema: "landform.atlas/1",
       coordinates: "Local feet east and south from dataset NW origin",
       boundary: v.site.boundary,
       geographicBoundary: v.transform ? v.site.boundary.map((p) => v.transform!.toGeo(...p)) : null,
       probe: v.probe,
+      exclusions: a.notice || undefined,
       visible: a.visible,
       selected: a.id,
-      displayDate: frames(a)[a.index]?.date,
-      compareDate: frames(a)[a.pin]?.date,
+      displayDate: exportDate(a.index),
+      compareDate: exportDate(a.pin),
       sources: Object.values(a.layers).map((l) => ({ ...l, origin: a.origin[l.id], url: sources[l.id].url })),
       proposal: plan,
       reference: a.anchor,
@@ -189,7 +296,7 @@ export function atlasControls(api: {
           if (api.active()) api.render();
           return;
         }
-        a.index = (a.index + 1) % items.length;
+        a.index = (a.index + 1) % frames(a).length;
         api.render();
       }, 1300);
       api.render();
@@ -218,15 +325,25 @@ export function atlasControls(api: {
       case "load":
         void request(n || a.id);
         return true;
+      case "watershed":
+        if (a.id === "hydrobasins" && a.layers.hydrobasins?.basin?.wbd.state === "failed")
+          void request(a.id, { mode: "watershed" });
+        break;
+      case "history":
+        if (a.id === "nlcd") void request(a.id, { mode: "history" });
+        return true;
       case "export":
-        exportAtlas(v);
+        if (!a.pending.length) exportAtlas(v);
         break;
       case "cancel":
-        reset();
+        task.abort();
+        task = requestScope(study.signal);
+        delete a.nlcdProgress;
         a.pending = [];
+        a.notice = "Loading cancelled. Completed maps remain available.";
         break;
       case "next":
-        a.index = (a.index + 1) % items.length;
+        a.index = (a.index + 1) % frames(a).length;
         break;
       case "prev":
         a.index = (a.index - 1 + items.length) % items.length;
@@ -235,6 +352,7 @@ export function atlasControls(api: {
         a.stage = Number(n);
         break;
       case "compare":
+        if (items.length < 2 || items.some((f) => f.annual?.verifiedYear === null)) return true;
         a.pin = a.pin >= 0 ? -1 : a.index ? 0 : items.length - 1;
         a.split = 50;
         if (!a.visible.includes(a.id)) a.visible.unshift(a.id);
@@ -366,7 +484,7 @@ export function atlasControls(api: {
     a.notice = "";
     switch (name) {
       case "file":
-        if (el.files?.[0]) void request(a.id, el.files[0]);
+        if (el.files?.[0]) void request(a.id, { file: el.files[0] });
         return true;
       case "layer":
         a.visible = a.visible.filter((k) => k !== id);
@@ -375,6 +493,9 @@ export function atlasControls(api: {
         break;
       case "id":
         activate(a, el.value);
+        break;
+      case "nlcdYear":
+        if (landCoverYears.includes(+el.value)) a.nlcdYear = +el.value;
         break;
       case "month":
       case "pin":

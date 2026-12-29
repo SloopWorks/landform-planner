@@ -127,6 +127,7 @@ test("live viewport loads are independently bounded and pinned, and old cached o
   assert.equal(dataset.detailSource.elevationSpacing, ft);
   assert.equal(dataset.detailSource.imagerySpacing, .3 * ft);
   assert.equal(dataset.detailSource.overviewImagerySpacing, 2 * ft);
+  assert.equal(disposed, 1, "the validated overview releases its temporary bitmap");
   const bounds = [30 * ft, 60 * ft, 60 * ft, 90 * ft];
   const result = await requestPropertyDetail(dataset, { bounds, pixels: 512, elevation: true, imagery: true });
   assert.deepEqual(result.bounds, bounds);
@@ -139,7 +140,7 @@ test("live viewport loads are independently bounded and pinned, and old cached o
     [["/api/us/elevation", "41"], ["/api/us/imagery", "42"]]);
   assert(details.every(url => Number(url.searchParams.get("columns")) < 512));
   result.close();
-  assert.equal(disposed, 1);
+  assert.equal(disposed, 2);
 
   wrongElevation = true;
   const independent = await requestPropertyDetail(dataset, { bounds, pixels: 1024, elevation: true, imagery: true });
@@ -157,7 +158,7 @@ test("live viewport loads are independently bounded and pinned, and old cached o
   await decoded;
   midflight.abort();
   await assert.rejects(pending, { name: "AbortError" });
-  assert.equal(disposed, 3);
+  assert.equal(disposed, 4);
   holdElevation = false;
   const priorInvalid = requested.length;
   assert.equal(await requestPropertyDetail(dataset, { bounds, pixels: 1025, imagery: true }), null);
@@ -205,7 +206,7 @@ test("Canadian border candidates use the field outline on either side of the 49t
   }
 });
 
-test("a fallback elevation grid retries only successful aerial crops with changed bounds", async t => {
+test("a fallback grid requests imagery once on the final terrain frame", async t => {
   const point = { lat: 36.16849, lon: -80.36104 };
   const frame = makeFrame(makeArea(point), 15);
   const width = frame.columns, height = frame.rows;
@@ -217,7 +218,7 @@ test("a fallback elevation grid retries only successful aerial crops with change
   let available = false, satelliteQueries = 0;
   t.mock.method(globalThis, "fetch", async address => {
     const url = new URL(address, "https://test.invalid");
-    if (url.pathname === "/api/us/elevation") return new Response(null, { status: 404 });
+    if (url.pathname === "/api/us/elevation") return new Response(null, { status: available ? 404 : 502 });
     if (url.pathname === "/api/us/imagery") {
       const p = url.searchParams;
       photos.push(["west", "south", "east", "north"].map(key => Number(p.get(key))));
@@ -225,22 +226,156 @@ test("a fallback elevation grid retries only successful aerial crops with change
         headers: { "Content-Type": "image/png" }
       }) : new Response(null, { status: 503 });
     }
-    if (url.hostname === "storage.googleapis.com") return new Response(tile, { status: 206, headers: {
+    if (url.pathname === "/api/remote/gem") {
+      assert.equal(url.search, "?lat=36&lon=-81");
+      return new Response(tile, { status: 206, headers: {
       "Content-Range": `bytes 0-${tile.byteLength-1}/${tile.byteLength}`, "Content-Length": tile.byteLength
     } });
+    }
+    assert.equal(url.pathname, "/api/remote/earth");
     satelliteQueries++;
     return Response.json({ features: [] });
   });
   const fallback = await loadLiveProperty(point);
   assert.equal(fallback.dataset.aerial, undefined);
+  assert.match(fallback.dataset.source.fallbackNote, /Coverage from that source is unknown/);
   assert.equal(photos.length, 1);
   assert.equal(satelliteQueries, 1);
   available = true;
   photos.length = 0;
   const aligned = await loadLiveProperty(point);
-  assert.equal(photos.length, 2);
-  assert.notDeepEqual(photos[0], photos[1]);
-  assert.deepEqual(photos[1], aligned.dataset.referenceFrame);
+  assert.equal(aligned.dataset.source.fallbackNote, undefined);
+  assert.deepEqual(photos, [aligned.dataset.referenceFrame]);
   assert.equal(aligned.dataset.aerialType, "Aerial imagery");
   URL.revokeObjectURL(aligned.dataset.aerial);
+});
+
+const study = { lat: 36.16849, lon: -80.36104 };
+function surveyResponse(url, wrongCrs = false) {
+  const p = url.searchParams;
+  const west = +p.get("west"), north = +p.get("north"), width = +p.get("columns"), height = +p.get("rows");
+  const step = (+p.get("east") - west) / width;
+  const values = new Uint8Array(width * height).fill(95);
+  values[1] = 255;
+  return new Response(writeArrayBuffer(values, {
+    width, height, ProjectedCSTypeGeoKey: wrongCrs ? 32616 : 32617, ModelTiepoint: [0, 0, 0, west, north, 0],
+    ModelPixelScale: [step, step, 0], GDAL_NODATA: "255",
+  }), { headers: { "Content-Type": "image/tiff", "X-Terrain-Quality": "bare-earth",
+    "X-Terrain-Native-Meters": "1", "X-Raster-Source-Ids": "41" } });
+}
+
+test("validated terrain is usable before imagery and only current, registered imagery can commit", async t => {
+  const { loadLiveTerrain } = await import("../live-terrain.mjs");
+  const requests = [];
+  let release;
+  t.mock.method(globalThis, "fetch", async raw => {
+    const url = new URL(raw, "https://test.invalid");
+    requests.push(url.pathname);
+    if (url.pathname === "/api/us/elevation") return surveyResponse(url);
+    if (url.pathname === "/api/remote/earth") return Response.json({ features: [] });
+    const { promise, resolve } = Promise.withResolvers();
+    release = (offset = 0) => resolve(new Response(imageryHeader(+url.searchParams.get("columns") + offset, +url.searchParams.get("rows")), {
+      headers: { "Content-Type": "image/png", "X-Imagery-Credit": "Test imagery", "X-Imagery-Coverage": "partial",
+        "X-Acquisition-Date": "2025-07-04", "X-Imagery-Native-Meters": "0.6", "X-Raster-Source-Ids": "22" }
+    }));
+    return promise;
+  });
+  for (const mode of ["ok", "cancelled", "superseded", "resized", "misregistered"]) {
+    const controller = new AbortController();
+    requests.length = 0;
+    const { site, loadImagery } = await loadLiveTerrain({ ...study, signal: controller.signal });
+    const { dataset } = site;
+    assert.deepEqual(requests, ["/api/us/elevation"]);
+    assert.equal(dataset.planningAllowed, true);
+    assert.equal(dataset.elevations[1], dataset.noData);
+    const detail = dataset.detailSource;
+    assert.ok(detail.elevationSpacing);
+    let current = true;
+    const pending = loadImagery(() => current);
+    assert.equal(requests[1], "/api/us/imagery");
+    assert.equal(dataset.aerial, undefined);
+    if (mode === "cancelled") controller.abort();
+    if (mode === "superseded") current = false;
+    if (mode === "resized") dataset.referenceFrame[0]++;
+    release(mode === "misregistered" ? 1 : 0);
+    if (mode === "cancelled") await assert.rejects(pending, { name: "AbortError" });
+    else await pending;
+    if (mode === "ok") {
+      assert.match(dataset.aerial, /^blob:/);
+      assert.equal(dataset.aerialCredit, "Test imagery");
+      assert.equal(dataset.aerialDate, "2025-07-04");
+      assert.equal(dataset.imageryCoverage, "partial");
+      assert.ok(dataset.detailSource.imagerySpacing);
+      assert.equal(dataset.detailSource.elevationSpacing, detail.elevationSpacing);
+      URL.revokeObjectURL(dataset.aerial);
+    } else {
+      assert.equal(dataset.aerial, undefined);
+      assert.equal(dataset.detailSource, detail);
+      assert.equal(dataset.aerialCredit, undefined);
+    }
+  }
+});
+
+test("denial, cooldown and invalid elevation stop the selection without another provider or imagery", async t => {
+  let status;
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async raw => {
+    const url = new URL(raw, "https://test.invalid");
+    calls.push(url.pathname);
+    if (status === "crs") return surveyResponse(url, true);
+    return new Response(null, { status, headers: { "Retry-After": "35" } });
+  });
+  for (status of [401, 403, 429, 413, 400, 503, "crs"]) {
+    calls.length = 0;
+    await assert.rejects(loadLiveProperty(study));
+    assert.deepEqual(calls, ["/api/us/elevation"], String(status));
+  }
+});
+
+test("a provider outage followed by empty alternatives is distinct from a confirmed gap", async t => {
+  let outage;
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async raw => {
+    const url = new URL(raw, "https://test.invalid");
+    requests.push(url.pathname);
+    return new Response(null, { status: outage && url.pathname === "/api/us/elevation" ? 502 : 404 });
+  });
+  for (outage of [false, true]) {
+    requests.length = 0;
+    await assert.rejects(loadLiveProperty(study), outage ? /temporarily unavailable/ : /No public|No usable/);
+    assert.equal(requests.filter(path => path === "/api/us/elevation").length, 1);
+    assert.equal(requests.filter(path => path === "/api/remote/gem").length, 1);
+    assert.equal(requests.length, 4);
+  }
+});
+
+test("a failed point survey reports an outage independently of a valid no-data response", async t => {
+  const { surveyAtPoint } = await import("../live-terrain.mjs");
+  let status = 404;
+  t.mock.method(globalThis, "fetch", async () => new Response(null, { status }));
+  assert.equal(await surveyAtPoint(study), null);
+  status = 502;
+  await assert.rejects(surveyAtPoint(study), /unavailable/);
+  status = 403;
+  await assert.rejects(surveyAtPoint(study), { reason: "denied" });
+});
+
+test("the imagery deadline covers all optional work and rules out a late alternate request", async t => {
+  const { loadLiveTerrain } = await import("../live-terrain.mjs");
+  const timer = new AbortController();
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, "timeout", ms => ms === 35_000 ? timer.signal : timeout(ms));
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (raw, init) => {
+    const url = new URL(raw, "https://test.invalid");
+    calls.push(url.pathname);
+    if (url.pathname === "/api/us/elevation") return surveyResponse(url);
+    timer.abort(new DOMException("Deadline reached", "TimeoutError"));
+    init.signal.throwIfAborted();
+  });
+  const { site, loadImagery } = await loadLiveTerrain(study);
+  assert.match(await loadImagery(), /temporarily unavailable/);
+  assert.deepEqual(calls, ["/api/us/elevation", "/api/us/imagery"]);
+  assert.equal(site.dataset.planningAllowed, true);
+  assert.equal(site.dataset.aerial, undefined);
 });

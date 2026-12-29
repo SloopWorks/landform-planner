@@ -79,7 +79,10 @@ function horizon(row: Row): Horizon | undefined {
     const pair = range(row, source, max);
     if (pair) ranges[field] = pair;
   }
-  if (Object.keys(ranges).length) result.ranges = ranges;
+  if (Object.keys(ranges).length) {
+    result.ranges = ranges;
+    result.rangeKind = "survey-low-high";
+  }
   return result;
 }
 

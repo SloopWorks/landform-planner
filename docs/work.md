@@ -4,6 +4,10 @@ For new briefs include the decision, evidence and missing data, affected surface
 
 ## Now
 
+### Reliable geographic evidence
+
+Implement the [data foundation plan](data-foundation-plan.md) with annual land cover, gridMET and HydroBASINS. A grower must be able to inspect a path crossing while optional layers load, identify the support and origin of every pilot result, retry a missing source and distinguish saved evidence from a fresh request. Preserve the [platform boundaries](platform-plan.md) and [immersive panel decision](decisions/002-immersive-panel-layouts.md). Acceptance covers the [test matrix](../explorations/data-sources/architecture/evidence.md#acceptance-matrix), including cancellation, storage and regional gaps. No new paid service or retention policy.
+
 ### Invited browser feedback
 
 Use the shared SWIP panel from Info and Profile. Preserve the map and return focus on close. Let guests review locally. Invitees can choose a bug or change, review a formatted note and optional PNG, and retry a lost reply without duplicating a report. Deliver only safe categories to automation. Provide general updates for the installed build and keep private evidence separate. See [the flow](feedback.md) and [checks](prompts/wi-policy.md).

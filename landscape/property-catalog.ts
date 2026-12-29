@@ -32,6 +32,14 @@ const kind: Record<string, Evidence> = {
   cloud: "Observed",
 };
 
+export function overviewCoverage(value?: string | number | null) {
+  if (typeof value !== "number") return value ?? "Unknown";
+  if (!Number.isFinite(value) || value < 0 || value > 1) return "Unknown";
+  if (value > 0.999 && value < 1) return ">99.9%";
+  if (value > 0 && value < 0.001) return "<0.1%";
+  return (value * 100).toFixed(1) + "%";
+}
+
 // A read-only projection of the current study. No downloads or storage.
 // Surface records are lazy: retain their draw functions until a renderer needs pixels.
 export function propertyCatalog(v: ViewState, aerial: boolean, layers: Surface[], lines: ARLayer[]) {
@@ -46,7 +54,10 @@ export function propertyCatalog(v: ViewState, aerial: boolean, layers: Surface[]
   }
   const ground = add(
     "ground",
-    d?.proposedGrade ? "Proposed grade" : d?.source?.name || (d?.localImport ? "Imported elevation" : d ? "Elevation grid" : "Simulated terrain"),
+    d?.proposedGrade
+      ? "Proposed grade"
+      : d?.source?.name ||
+          (d?.localImport ? "Imported elevation" : d ? "Elevation grid" : "Simulated terrain"),
     d?.proposedGrade ? "Proposed" : d ? "Mapped" : "Simulated",
   );
   if (d?.source?.date) ground.dates.push({ role: "Source date", value: d.source.date });
@@ -55,6 +66,10 @@ export function propertyCatalog(v: ViewState, aerial: boolean, layers: Surface[]
     const image = add("aerial", "Aerial imagery", "Mapped");
     if (d?.aerialDate) image.dates.push({ role: "Image date", value: d.aerialDate });
     if (d?.aerialCredit) image.credits.push(d.aerialCredit);
+    if (d?.imageryCoverage != null || d?.imageryContributions?.length)
+      image.credits.push("Overview coverage · " + overviewCoverage(d.imageryCoverage));
+    for (const input of d?.imageryContributions ?? [])
+      image.credits.push(input.date + " · " + input.percent.toFixed(1) + "% of overview pixels");
   }
   for (const s of layers) {
     const a = v.atlas.layers[s.id];

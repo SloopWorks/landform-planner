@@ -1,3 +1,6 @@
+import { parseBasin } from "../shared/evidence/basin.ts";
+import { controlledFetch, providerError, watershedCooldown } from "../shared/evidence/transport.ts";
+import { atlasSources } from "../shared/sources/atlas.ts";
 import clipping from "polygon-clipping";
 import type { AtlasFeature, AtlasLayer, AtlasProvider } from "../shared/providers/atlas-contract.ts";
 import {
@@ -79,7 +82,7 @@ function coverageText(rows: Attributes[], label: (row: Attributes) => string) {
 function regional(layer: AtlasLayer, result: VectorResult) {
   layer.scope = "regional";
   const rows = result.records.map((record) => record.fields);
-  if (!rows.length) return;
+  if (!rows.length && !result.subwatersheds?.length) return;
   const metrics: [string, string][] = [];
   if (layer.id === "ecoregions") {
     if (rows.some((r) => !r.us_l4code || !r.us_l4name)) throw new Error("Incomplete ecoregion labels.");
@@ -89,11 +92,11 @@ function regional(layer: AtlasLayer, result: VectorResult) {
       ["Level IV", coverageText(rows, (r) => String(r.us_l4name))],
     );
   } else {
-    if (rows.some((r) => !r.hybas_id || !r.pfaf_id)) throw new Error("Incomplete basin identifiers.");
-    layer.summary = "Level 3 · " + coverageText(rows, (r) => "Basin " + r.hybas_id);
+    if (rows.some((r) => !r.hybas_id)) throw new Error("Incomplete basin identifiers.");
+    if (rows.length) layer.summary = "Level 3 · " + coverageText(rows, (r) => "Basin " + r.hybas_id);
     for (const row of rows.slice(0, 3)) {
       metrics.push([
-        "Pfafstetter " + row.pfaf_id,
+        "Pfafstetter " + (row.pfaf_id ?? "unknown"),
         row.sub_area == null ? "Area unknown" : Number(row.sub_area).toLocaleString("en-US") + " km²",
       ]);
       metrics.push([
@@ -361,7 +364,23 @@ async function projectResult(
   return layer;
 }
 
-export const loadVector: AtlasProvider = async (id, frame, signal) => {
+// Never serialize a precise query or reuse it after changing the study.
+const scopes = new WeakMap<AtlasLayer, { boundary: Ring; params: string; transform: Frame["toGeo"] }>();
+export const loadVector: AtlasProvider = (id, frame, signal) => readVector(id, frame, signal);
+export async function retryWatershed(previous: AtlasLayer, frame: Frame, signal: AbortSignal) {
+  const status = previous.basin?.wbd;
+  if (previous.id !== "hydrobasins" || status?.state !== "failed" || !atlasSources.choose("wbd"))
+    throw Error("No watershed supplement to retry.");
+  if (status.retryAt && status.retryAt > Date.now())
+    throw Error("Watershed requests are temporarily limited.");
+  return readVector("hydrobasins", frame, signal, previous);
+}
+async function readVector(
+  id: string,
+  frame: Frame,
+  signal: AbortSignal,
+  previous?: AtlasLayer,
+): Promise<AtlasLayer> {
   if (!vectorIds.includes(id)) throw new Error("Unknown atlas layer.");
   signal.throwIfAborted();
   const box = requestArea(frame);
@@ -376,21 +395,38 @@ export const loadVector: AtlasProvider = async (id, frame, signal) => {
         .map((n) => n.toFixed(8))
         .join(","),
     );
-  const response = await fetch("/api/atlas/vectors/" + id + "?" + params, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(16500)]),
-    redirect: "error",
-    credentials: "same-origin",
-    referrerPolicy: "no-referrer",
-  });
-  if (!response.ok)
-    throw new Error(
-      response.status === 413 ? "Too many features. Choose a smaller study." : "Map service unavailable.",
-    );
-  const result: VectorResult = await response.json();
+  const scope = { boundary: frame.boundary, params: String(params), transform: frame.toGeo };
+  if (previous) {
+    const prior = scopes.get(previous);
+    if (
+      !prior ||
+      prior.boundary !== scope.boundary ||
+      prior.params !== scope.params ||
+      prior.transform !== scope.transform
+    )
+      throw Error("The active study changed.");
+    params.set("part", "wbd");
+  }
+  const response = await controlledFetch("/api/atlas/vectors/" + id + "?" + params, { signal }, 16500);
+  if (!response.ok) {
+    if (response.status === 413) throw Error("Too many features. Choose a smaller study.");
+    throw providerError(response);
+  }
+  const raw = await response.json();
   signal.throwIfAborted();
-  if (!result.retrieved || !Array.isArray(result.records)) throw new Error("Incomplete map data.");
+  if (id === "hydrobasins") {
+    const basin = parseBasin(raw, previous?.basin);
+    if (basin.wbd.state === "failed" && (basin.wbd.reason === "throttled" || basin.wbd.retryAt))
+      watershedCooldown(signal, Math.max(Date.now() + 1000, basin.wbd.retryAt ?? Date.now() + 60000));
+    const layer = await projectResult(id, frame, basin, signal);
+    layer.basin = basin;
+    scopes.set(layer, scope);
+    return layer;
+  }
+  const result: VectorResult = raw;
+  if (!result.retrieved || !Array.isArray(result.records)) throw Error("Incomplete map data.");
   return projectResult(id, frame, result, signal);
-};
+}
 
 // Local coordinates in this saved layer set are meaningful only on the exact
 // registered study. A similarly sized import must never inherit its geometry.

@@ -44,6 +44,7 @@ export interface Horizon {
   wiltingPointPct?: number | null; // volumetric water at 15 bar
   saturationPct?: number | null; // volumetric water at near-zero tension
   // SSURGO low/high or SoilGrids 5th/95th quantiles, never imputed.
+  rangeKind?: "survey-low-high" | "quantiles-05-95";
   ranges?: Partial<Record<SoilProperty, SoilRange>>;
 }
 export interface SoilRestriction {

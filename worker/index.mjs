@@ -22,6 +22,13 @@ import {handleAtlasLife} from "./atlas-life.ts";
 import { handleCover } from "./cover.ts";
 import { handleGeology } from "./geology.ts";
 import { handleSoils } from "./soils.ts";
+import { handleRemote, registerProviders } from "./providers/remote.ts";
+
+const registeredAtlas = registerProviders([
+  { id: "nlcd", family: "crops", route: "esri-nlcd", load: handleAtlasCrops },
+  { id: "gridmet", family: "climate", route: "thredds-precipitation", load: handleAtlasClimate },
+  { id: "hydrobasins", family: "vectors", route: "usgs-hydrobasins", load: handleAtlasVectors },
+]);
 
 /** @import { Env, Context } from "./runtime" */
 
@@ -75,9 +82,8 @@ async function serve(request, env, ctx) {
     }
     // Authenticate before every cache read, provider call and rate-limit charge.
     if (!full) return reply({ message: "Sign in with an invited account to use live data." }, 401);
-    const response = await serveProvider(request, env, ctx, url);
-    // Keep the Worker's internal public-source cache, never a shared browser
-    // or intermediary copy that would skip the invitation check on a later hit.
+    const response = await serveProvider(request, env, url);
+    // Require fresh access on every request, including public tile hits.
     const headers = new Headers(response.headers);
     headers.set("Cache-Control", "private, no-store");
     headers.set("Cross-Origin-Resource-Policy", "same-origin");
@@ -87,15 +93,20 @@ async function serve(request, env, ctx) {
   return env.ASSETS.fetch(request);
 }
 
-/** @param {Request} request @param {Env} env @param {Context} ctx @param {URL} url @returns {Promise<Response>} */
-async function serveProvider(request, env, ctx, url) {
+/** @param {Request} request @param {Env} env @param {URL} url @returns {Promise<Response>} */
+async function serveProvider(request, env, url) {
   const path = url.pathname;
-  if (path === "/api/search" && request.method === "POST") return searchLocation(request, env, ctx);
-  if (path.startsWith("/api/groundwater/") || path.startsWith("/api/atlas/") || path.startsWith("/api/geology/") || path.startsWith("/api/cover/") || path.startsWith("/api/soils/") || path.startsWith("/api/us/") || path.startsWith("/api/global/") || path.startsWith("/api/reference/") || path.startsWith("/api/regional/")) {
+  if (path === "/api/search" && request.method === "POST") return searchLocation(request, env);
+  if (/^\/api\/(groundwater|atlas|geology|cover|soils|us|global|reference|regional|remote)\//.test(path)) {
     if (request.method !== "GET") return json("Use GET for raster data.", 405, { Allow: "GET" });
     const ip = request.headers.get("CF-Connecting-IP") || "local";
     if (env.RASTER_RATE && !(await env.RASTER_RATE.limit({ key: ip })).success) {
       return json("Terrain requests are temporarily limited. Try again in a minute.", 429, { "Retry-After": "60" });
+    }
+    if (path.startsWith("/api/remote/")) return handleRemote(request);
+    if (path.startsWith("/api/atlas/")) {
+      const result = registeredAtlas(request);
+      if (result) return result;
     }
     if (path === "/api/groundwater/wells") return handleGroundWells(request);
     if (path === "/api/groundwater/aquifers") return handleGroundAquifers(request);
@@ -112,18 +123,8 @@ async function serveProvider(request, env, ctx, url) {
     if (!provider) return json("This API path is unavailable.", 404);
     const frame = frameFrom(url.searchParams, provider === usgsImagery ? .15 : .75);
     if (!frame) return json("The requested terrain grid or source is outside the supported bounds.", 400);
-    // Cache only the normalized public-source crop, including its sampled resolution.
-    const cacheKey = new URL(url);
-    cacheKey.search = new URLSearchParams(rasterFields
-      .map(key => [key, String(frame[key])])).toString();
-    cacheKey.searchParams.set("rasterContract", "2");
-    if (frame.sourceIds) cacheKey.searchParams.set("sourceIds", frame.sourceIds.join(","));
-    const cache = caches.default;
-    const cached = await cache.match(cacheKey);
-    if (cached) return cached;
-    const raster = await provider(frame, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(25_000)]) });
-    if (raster.ok) ctx.waitUntil(cache.put(cacheKey, raster.clone()).catch(() => {}));
-    return raster;
+    // A normalized crop still identifies the property. Never share the query or result.
+    return provider(frame, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(25_000)]) });
   }
   return json("This API path is unavailable.", 404);
 }

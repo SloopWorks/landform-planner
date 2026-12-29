@@ -153,6 +153,14 @@ test("partial climate series identify comparable months without claiming an annu
     gridmet: series("2025", "Monthly rain", rain),
   });
   assert.match(signals(v)[0].body, /1 in below/);
+  assert.deepEqual(signals(v)[0].inputs, [
+    { id: "prism", date: "1991–2020" },
+    { id: "gridmet", date: "2025" },
+  ]);
+  v.atlas.layers.gridmet.weather = { months: rain.map((_, i) => ({ sum: i === 3 ? null : 25.4 })) };
+  assert.equal(signals(v).length, 1);
+  assert.match(signals(v)[0].body, /11 months/);
+  delete v.atlas.layers.gridmet.weather;
   rain[10] = null;
   const list = signals(v);
   assert.equal(list.length, 1);

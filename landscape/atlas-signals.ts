@@ -1,10 +1,17 @@
+import { convert } from "../shared/evidence/units.ts";
 import { cell, classify, current, frameFor, nearestFeature } from "./atlas.ts";
 import { center, contains, groundValue, inRing } from "./model.ts";
 import type { AtlasFrame } from "../shared/providers/atlas-contract.ts";
 import type { ViewState } from "./view.ts";
 import type { XY } from "./types.ts";
 
-type Signal = { title: string; body: string; source: string };
+type Signal = {
+  title: string;
+  body: string;
+  source: string;
+  inputs?: { id: string; date: string }[];
+  operation?: string;
+};
 const months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
 const sample = (f: AtlasFrame | undefined, p: XY) => (f?.grid ? cell(f.grid, p) : null);
 function category(f: AtlasFrame | undefined, p: XY) {
@@ -44,6 +51,12 @@ function water(v: ViewState): Signal[] {
         evidence.push("OPERA classified " + radarClass.toLowerCase() + " on " + radar.date);
       if (evidence.length) {
         signals.push({
+          inputs: [
+            { id: "nwi", date: layers.nwi.date },
+            ...(history && wet != null ? [{ id: "jrc", date: history.date }] : []),
+            ...(radar && radarClass ? [{ id: "opera", date: radar.date }] : []),
+          ],
+          operation: inside ? "pond-probe-v1" : "pond-interior-v1",
           source: a.id === "jrc" && radarClass ? "opera" : wet != null ? "jrc" : "opera",
           title: inside
             ? "Inside a mapped pond"
@@ -306,6 +319,13 @@ function model(v: ViewState): Signal[] {
           )
         : null;
     signals.push({
+      operation: analog ? "reference-similarity-v1" : "period-change-v1",
+      inputs: [
+        { id: "alphaearth", date: frame.date },
+        ...(reference ? [{ id: "alphaearth", date: reference }] : []),
+        { id: key, date: frame.date },
+        ...(before && reference ? [{ id: key, date: reference }] : []),
+      ],
       title: frame.date + " · compare satellite evidence",
       source: key,
       body:
@@ -342,12 +362,22 @@ function climate(v: ViewState): Signal[] {
     u,
   } = v;
   const normals = l.prism?.series?.find((s) => s.label === "Normal rainfall" && s.unit === "in");
-  const recent = l.gridmet?.series?.find((s) => s.label === "Monthly rain" && s.unit === "in");
+  const recent = l.gridmet?.series?.find(
+    (s) => ["Monthly rain", "Monthly precipitation"].includes(s.label) && s.unit === "in",
+  );
   if (!normals || !recent) return [];
+  const inputs = [
+    { id: "prism", date: l.prism.date },
+    { id: "gridmet", date: l.gridmet.date },
+  ];
+  const weather = l.gridmet.weather;
   const source = id === "prism" ? "gridmet" : "prism";
   const monthly = months.flatMap((month, i) => {
-    const normal = normals.values[i],
-      rain = recent.values[i];
+    const normal = normals.values[i];
+    // Use the numeric observation, including its missing flag. The inches
+    // rounded for a chart are only the legacy study's compatibility path.
+    const depth = weather?.months[i]?.sum;
+    const rain = weather ? (depth == null ? null : convert(depth, "mm", "in")) : recent.values[i];
     return normals.dates[i] === month && recent.dates[i] === month && normal != null && rain != null
       ? [{ month, rain, normal }]
       : [];
@@ -355,13 +385,17 @@ function climate(v: ViewState): Signal[] {
   if (!monthly.length) return [];
   const amount = (v: number) => u.format(v, "in", 2);
   const year = l.gridmet.date;
-  const largest = monthly.reduce((x, y) => (Math.abs(x.rain - x.normal) > Math.abs(y.rain - y.normal) ? x : y));
+  const largest = monthly.reduce((x, y) =>
+    Math.abs(x.rain - x.normal) > Math.abs(y.rain - y.normal) ? x : y,
+  );
   const signals: Signal[] = [];
   if (monthly.length === 12) {
     const difference = monthly.reduce((sum, s) => sum + s.rain - s.normal, 0);
     signals.push({
       source,
-      title: year + " · regional rainfall",
+      inputs,
+      operation: "annual-precipitation-anomaly-v1",
+      title: year + " · regional precipitation",
       body:
         "Summing the gridMET months gives " +
         (Math.abs(difference) < 0.005
@@ -374,6 +408,8 @@ function climate(v: ViewState): Signal[] {
   }
   signals.push({
     source: "gridmet",
+    inputs,
+    operation: "largest-comparable-month-v1",
     title: largest.month + " · largest difference",
     body:
       "The " +

@@ -98,6 +98,7 @@ test("every component retains independent water, restrictions, texture, hydrauli
       wiltingPointPct: 5,
       saturationPct: 39,
       bulkDensity: 1.2,
+      rangeKind: "survey-low-high",
       ranges: { bottomCm: [18, 22], ksat: [4, 14] },
     },
   ]);
@@ -113,6 +114,7 @@ test("every component retains independent water, restrictions, texture, hydrauli
   assert.equal(layer.awc, null);
   assert.equal(layer.ksat, 0.4);
   assert.deepEqual(layer.ranges.ksat, [0, null]);
+  assert.equal(layer.rangeKind, "survey-low-high");
   assert.equal(layer.texture, "Unknown");
 });
 
@@ -224,7 +226,9 @@ test("SoilGrids center samples have six standard depth intervals, bounded concur
   let running = 0,
     max = 0;
   t.mock.method(globalThis, "fetch", async (url) => {
-    const id = new URL(url).searchParams.get("COVERAGEID");
+    const u=new URL(url,"https://planner.example");
+    assert.equal(u.pathname,"/api/remote/soilgrids");
+    const id = ["property","depth","statistic"].map(k=>u.searchParams.get(k)).join("_");
     urls.add(id);
     running++;
     max = Math.max(max, running);
@@ -252,6 +256,7 @@ test("SoilGrids center samples have six standard depth intervals, bounded concur
   assert.equal(centerProfile[1].sandPct, null);
   assert.equal(centerProfile[4].ranges.clayPct, undefined);
   assert.deepEqual(centerProfile[5].ranges.clayPct, [1, 68]);
+  assert.equal(centerProfile[5].rangeKind, "quantiles-05-95");
   assert.equal(centerProfile[5].clayPct, 24.5);
   assert.equal(centerProfile[5].ksat, null);
 });

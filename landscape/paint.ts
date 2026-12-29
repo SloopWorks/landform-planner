@@ -340,6 +340,7 @@ export function surfaceLayer(
   assessment: Assessment,
   point: XY,
   slice?: SlicePainter,
+  preview = false,
 ) {
   // Animated water is a separate screen-space pass. Keep a static copy on the print sheet.
   let terrain: HTMLCanvasElement | undefined;
@@ -361,15 +362,21 @@ export function surfaceLayer(
       crossings.push({ marker: true, points, width: 9, color: marks.imageHit });
     }
   }
+  let previewCanvas: HTMLCanvasElement | undefined;
   let print: string | undefined;
   let png: string | undefined, prev: HTMLCanvasElement | undefined, combined: HTMLCanvasElement;
   return {
     crossings,
     imageHits,
     map(svg: SVGElement, printFlow: boolean) {
-      let image = svg.querySelector<SVGImageElement>("image[data-landscape]");
-      if (!image) {
-        image = document.createElementNS("http://www.w3.org/2000/svg", "image");
+      // During a drag keep the pixels in a canvas. The final image and the
+      // independent print surface still work in an exported, script-free SVG.
+      const live = preview && svg.id === "map" && !printFlow;
+      const tag = live ? "foreignObject" : "image";
+      let image = svg.querySelector<SVGElement>("[data-landscape]");
+      if (image?.localName !== tag) {
+        image?.remove();
+        image = document.createElementNS("http://www.w3.org/2000/svg", tag);
         image.setAttribute("data-landscape", "");
         image.setAttribute("preserveAspectRatio", "none");
         image.setAttribute("pointer-events", "none");
@@ -382,6 +389,13 @@ export function surfaceLayer(
       }
       image.setAttribute("width", String(site.dataset?.width ?? 1200));
       image.setAttribute("height", String(site.dataset?.height ?? 720));
+      if (live) {
+        const canvas = (previewCanvas ??= flat(false));
+        canvas.style.width = canvas.style.height = "100%";
+        canvas.style.display = "block";
+        if (image.firstChild !== canvas) image.replaceChildren(canvas);
+        return;
+      }
       const src =
         l.flow && printFlow ? (print ??= flat(true).toDataURL()) : (png ??= flat(false).toDataURL());
       if (image.getAttribute("href") !== src) image.setAttribute("href", src);

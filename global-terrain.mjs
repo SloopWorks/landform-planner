@@ -1,8 +1,8 @@
 import { BaseClient, BaseResponse, fromCustomClient } from "geotiff";
 import proj4 from "proj4";
+import { providerError } from "./shared/evidence/transport.ts";
 
 const noData = -32768;
-const earthSearch = "https://earth-search.aws.element84.com/v1/search";
 const sentinelBucket = "sentinel-cogs.s3.us-west-2.amazonaws.com";
 const maxCropPixels = 1_100_000;
 const maxTiles = 12;
@@ -17,48 +17,94 @@ function fetchSignal(signal, duration) {
   return signal ? AbortSignal.any([signal, deadline]) : deadline;
 }
 
+export function catalogBounds(bounds) {
+  const bbox = bounds.map((v, i) => ((i < 2 ? Math.floor : Math.ceil)(v * 1e6) / 1e6).toFixed(6));
+  return new URLSearchParams({ bbox: bbox.join(",") });
+}
+
+export function stopFallback(error) {
+  return error.code === "raster-limit" || error.code === "raster-grid" || error.retryAt != null ||
+    (error.reason && error.reason !== "unavailable");
+}
+
+// All fallback attempts for one study draw from the same budget. Count bytes
+// while reading, including responses without a trustworthy Content-Length.
+export async function rasterRequest(path, signal, budget, limit, headers) {
+  signal?.throwIfAborted();
+  if (budget?.stopped) throw budget.stopped;
+  if (budget?.requests != null && budget.requests-- <= 0) {
+    throw sourceError("This area requires too many raster requests. Try a smaller area.", "raster-limit");
+  }
+  const response = await fetch(path, {
+    headers, signal, redirect: "error", cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer",
+  });
+  const tooLarge = () => sourceError("The raster transfer limit was reached. Choose a smaller area.", "raster-limit");
+  const size = Number(response.headers.get("Content-Length"));
+  if (!response.ok || !response.body || size > limit || size > budget?.remaining || (headers && response.status !== 206)) {
+    void response.body?.cancel().catch(() => {});
+    if (response.status === 404) return null;
+    const error = size > limit || size > budget?.remaining ? tooLarge() : providerError(response);
+    error.status = response.status;
+    if (budget && stopFallback(error)) budget.stopped = error;
+    throw error;
+  }
+  let bytes = 0;
+  const body = response.body.pipeThrough(new TransformStream({
+    transform(chunk, controller) {
+      signal?.throwIfAborted();
+      bytes += chunk.byteLength;
+      if (budget) budget.remaining -= chunk.byteLength;
+      if (bytes > limit || budget?.remaining < 0) throw tooLarge();
+      controller.enqueue(chunk);
+    },
+  }));
+  return new Response(body, { status: response.status, headers: response.headers });
+}
+
 class RasterResponse extends BaseResponse {
-  constructor(response) {
+  constructor(response, data) {
     super();
     this.response = response;
+    this.data = data;
   }
 
   get status() { return this.response.status; }
 
   getHeader(name) { return this.response.headers.get(name) ?? undefined; }
 
-  getData() { return this.response.arrayBuffer(); }
+  async getData() { return this.data; }
 }
 
 class RasterClient extends BaseClient {
-  constructor(url, budget) {
+  constructor(url, budget, signal) {
     super(url);
     this.budget = budget;
+    this.signal = signal;
   }
 
-  async request({ headers, signal } = {}) {
-    if (this.budget.requests != null && this.budget.requests-- <= 0) {
-      throw sourceError("This area requires too many raster requests. Try a smaller area.", "raster-limit");
+  // GeoTIFF may reissue failed block reads without their signal and replaces
+  // status errors with an aggregate error. Preserve the first failure per tile.
+  async request({ headers } = {}) {
+    if (this.failure) throw this.failure;
+    try {
+      const response = await rasterRequest(this.url, fetchSignal(this.signal, 20_000), this.budget, 24 * 1024 * 1024, headers);
+      if (!response) throw sourceError("A public raster tile is missing.", "raster-missing");
+      const bytes = Number(response.headers.get("Content-Length"));
+      const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get("Content-Range"));
+      const requested = /^bytes=(\d+)-(\d+)$/.exec(headers.Range);
+      if (!range || !requested || +range[1] !== +requested[1] || +range[2] !== Math.min(+requested[2], +range[3] - 1)
+          || bytes <= 0 || bytes !== +range[2] - +range[1] + 1) {
+        void response.body.cancel().catch(() => {});
+        throw sourceError("The raster response has the wrong byte range.", "raster-grid");
+      }
+      const data = await response.arrayBuffer();
+      if (data.byteLength !== bytes) throw sourceError("The raster range was incomplete.", "raster-grid");
+      return new RasterResponse(response, data);
+    } catch (error) {
+      this.failure = error;
+      throw error;
     }
-    const response = await fetch(this.url, { headers, signal: fetchSignal(signal, 20_000) });
-    if (response.status !== 206) {
-      await response.body?.cancel().catch(() => {});
-      if (response.status === 404) throw sourceError("A public raster tile is missing.", "raster-missing");
-      throw sourceError("The public raster service did not provide a partial response.", "raster-upstream");
-    }
-    const bytes = Number(response.headers.get("Content-Length"));
-    if (!Number.isSafeInteger(bytes) || bytes <= 0 || this.budget.remaining < bytes) {
-      await response.body?.cancel().catch(() => {});
-      throw sourceError("This area's raster exceeded the free transfer limit. Try a smaller area.", "raster-limit");
-    }
-    this.budget.remaining -= bytes;
-    return new RasterResponse(response);
   }
-}
-
-function openRaster(path, budget, signal) {
-  // Fetch coherent ranges and keep only a small block cache between TIFF header and crop reads.
-  return fromCustomClient(new RasterClient(path, budget), { blockSize: 65536, cacheSize: 32 }, signal);
 }
 
 function wrapLongitude(lon) {
@@ -147,7 +193,18 @@ function windowFor(grid, positions, indices) {
 }
 
 export async function openCrop(path, positions, indices, budget, signal) {
-  const tiff = await openRaster(path, budget, signal);
+  const client = new RasterClient(path, budget, signal);
+  try {
+    const tiff = await fromCustomClient(client, { blockSize: 65536, cacheSize: 32 }, signal);
+    const result = await cropFor(tiff, positions, indices, signal);
+    return result && { ...result, client };
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw client.failure ?? error;
+  }
+}
+
+async function cropFor(tiff, positions, indices, signal) {
   const base = rasterLayout(await tiff.getImage());
   const baseCrop = windowFor(base, positions, indices);
   if (!baseCrop) return null;
@@ -214,9 +271,11 @@ export async function readDemTile(path, positions, indices, elevations, budget, 
   const matched = await openCrop(path, positions, indices, budget, signal);
   if (!matched) return 0;
   const { grid, crop } = matched;
-  if (expectedCrs && (grid.epsg !== expectedCrs || grid.image.getSamplesPerPixel() !== 1)) return 0;
+  if ((expectedCrs ? grid.epsg !== expectedCrs : grid.geographic !== 4326) || grid.image.getSamplesPerPixel() !== 1)
+    throw sourceError("The elevation tile does not match its published grid.", "raster-grid");
   if (!boundedRasterWindow(grid.image,crop.window)) throw sourceError("The source exceeds the raster decoding limit.", "raster-limit");
-  const data = await grid.image.readRasters({ window: crop.window, samples: [0], interleave: true, signal });
+  const data = await grid.image.readRasters({ window: crop.window, samples: [0], interleave: true, signal })
+    .catch(error => { throw matched.client.failure ?? error; });
   let added = 0;
   for (const index of indices) {
     const value = interpolateElevation(data, grid, crop, positions, index);
@@ -229,7 +288,7 @@ export async function readDemTile(path, positions, indices, elevations, budget, 
 }
 
 /** Reproject bounded Copernicus surface slices onto the study frame. Heights are meters. */
-export async function loadGlobalTerrain({ frame, signal, onProgress, tiles: sourceTiles }) {
+export async function loadGlobalTerrain({ frame, signal, onProgress, tiles: sourceTiles, budget = { remaining: 40 * 1024 * 1024, requests: 48 } }) {
   validateFrame(frame);
   onProgress?.("Loading Copernicus elevation…");
   const positions = new Float64Array(frame.columns * frame.rows * 2);
@@ -246,7 +305,6 @@ export async function loadGlobalTerrain({ frame, signal, onProgress, tiles: sour
   if (tiles.size > maxTiles) throw sourceError("This area spans too many terrain tiles. Try a smaller outline.", "frame-limit");
 
   const elevations = new Float32Array(frame.columns * frame.rows).fill(noData);
-  const budget = { remaining: 40 * 1024 * 1024 };
   const products = new Set();
   const contributing = new Map();
   let coverage = 0;
@@ -267,7 +325,7 @@ export async function loadGlobalTerrain({ frame, signal, onProgress, tiles: sour
         if (!remaining.length) break;
       } catch (error) {
         signal?.throwIfAborted();
-        if (error.code === "raster-limit") throw error;
+        if (stopFallback(error)) throw error;
         if (error.code !== "raster-missing") difficult = error;
       }
     }
@@ -341,19 +399,18 @@ function frameToUtm(frame, epsg) {
   return (x, y) => project.forward(frame.toGeographic(x, y));
 }
 
-async function chooseScenes(frame, signal) {
-  const start = new Date(Date.now() - 370 * 86400 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+async function chooseScenes(frame, signal, budget) {
   const requests = geographicBoxes(frame).map(async bbox => {
-    const url = new URL(earthSearch);
-    url.search = new URLSearchParams({
-      bbox: bbox.join(","), collections: "sentinel-2-l2a", datetime: `${start}/..`, limit: "12",
-    });
-    const result = await fetch(url, { signal: fetchSignal(signal, 12_000) });
-    if (!result.ok) throw sourceError("The Sentinel-2 catalog is temporarily unavailable.", "aerial-upstream");
-    return (await result.json()).features ?? [];
+    const result = await rasterRequest("/api/remote/earth?" + catalogBounds(bbox), fetchSignal(signal, 12_000), budget, 2 * 1024 * 1024);
+    if (!result) return [];
+    const { features } = await result.json();
+    if (!Array.isArray(features) || features.length > 12)
+      throw sourceError("The Sentinel-2 catalog response is invalid.", "raster-grid");
+    return features;
   });
   const result = await Promise.allSettled(requests);
   signal?.throwIfAborted();
+  for (const entry of result) if (entry.status === "rejected" && stopFallback(entry.reason)) throw entry.reason;
   if (result.length && result.every(entry => entry.status === "rejected")) throw result[0].reason;
   const scenes = new Map();
   for (const entry of result) {
@@ -366,6 +423,7 @@ async function chooseScenes(frame, signal) {
       if (!date || !rgb || !mask || !Number.isFinite(epsg)) continue;
       const cloud = feature.properties["eo:cloud_cover"];
       const age = (Date.now() - Date.parse(date)) / 86400 / 1000;
+      if (!Number.isFinite(age) || age < 0) continue;
       const score = (Number.isFinite(cloud) ? cloud : 55) + .045 * age;
       scenes.set(feature.id, { date, rgb, mask, epsg, score });
     }
@@ -396,14 +454,22 @@ async function fillScene(scene, frame, columns, rows, rgba, budget, signal) {
   const masked = await openCrop(scene.mask, positions, indices, budget, signal);
   if (!masked) return 0;
   const { grid: mask, crop: maskCrop } = masked;
-  const maskSamples = await mask.image.readRasters({ window: maskCrop.window, samples: [0], interleave: true, signal });
+  if (mask.epsg !== scene.epsg || mask.image.getSamplesPerPixel() !== 1 || mask.image.getBitsPerSample() !== 8)
+    throw sourceError("The image mask does not match the scene grid.", "raster-grid");
+  if (!boundedRasterWindow(mask.image, maskCrop.window)) throw sourceError("The image mask is too large.", "raster-limit");
+  const maskSamples = await mask.image.readRasters({ window: maskCrop.window, samples: [0], interleave: true, signal })
+    .catch(error => { throw masked.client.failure ?? error; });
   const clear = indices.filter(index => clearClasses.has(maskSamples[pixelIndex(mask, maskCrop, positions, index)]));
   if (!clear.length) return 0;
 
   const photographed = await openCrop(scene.rgb, positions, clear, budget, signal);
   if (!photographed) return 0;
   const { grid: rgb, crop: rgbCrop } = photographed;
-  const pixels = await rgb.image.readRGB({ window: rgbCrop.window, interleave: true, signal });
+  if (rgb.epsg !== scene.epsg || rgb.image.getSamplesPerPixel() !== 3 || rgb.image.getBitsPerSample() !== 8)
+    throw sourceError("The image does not match the scene grid.", "raster-grid");
+  if (!boundedRasterWindow(rgb.image, rgbCrop.window)) throw sourceError("The image is too large.", "raster-limit");
+  const pixels = await rgb.image.readRGB({ window: rgbCrop.window, interleave: true, signal })
+    .catch(error => { throw photographed.client.failure ?? error; });
   if (pixels.length !== rgbCrop.width * rgbCrop.height * 3) return 0;
   let count = 0;
   for (const index of clear) {
@@ -420,10 +486,11 @@ async function fillScene(scene, frame, columns, rows, rgba, budget, signal) {
 }
 
 /** Create a texture for the exact study frame. Cloud and missing pixels are transparent. */
-export async function loadGlobalImagery({ frame, signal, onProgress, scenes: sourceScenes, pixels = 768, textureOnly = false }) {
+export async function loadGlobalImagery({ frame, signal, onProgress, scenes: sourceScenes, pixels = 768, textureOnly = false,
+  budget = { remaining: 40 * 1024 * 1024, requests: 36 } }) {
   validateFrame(frame);
   onProgress?.("Looking for clear Sentinel-2 imagery…");
-  const scenes = sourceScenes ?? await chooseScenes(frame, signal);
+  const scenes = sourceScenes ?? await chooseScenes(frame, signal, budget);
   if (!scenes.length) return null;
   const width = frame.east - frame.west;
   const height = frame.north - frame.south;
@@ -434,7 +501,6 @@ export async function loadGlobalImagery({ frame, signal, onProgress, scenes: sou
   const dates = new Set();
   const contributing = [];
   const contributions = [];
-  const budget = { remaining: 40 * 1024 * 1024 };
   let covered = 0;
   let firstError;
   for (const scene of scenes) {
@@ -451,6 +517,7 @@ export async function loadGlobalImagery({ frame, signal, onProgress, scenes: sou
     } catch (error) {
       signal?.throwIfAborted();
       if (error.code === "raster-limit" && covered) break;
+      if (stopFallback(error)) throw error;
       if (error.code !== "raster-missing" && !firstError) firstError = error;
     }
   }
@@ -474,6 +541,6 @@ export async function loadGlobalImagery({ frame, signal, onProgress, scenes: sou
     credit: `Contains modified Copernicus Sentinel data ${years}`, scenes: contributing,
     contributions, totalPixels: columns * rows,
     date, nativeSpacing: 10, sampleSpacing: Math.max(width / columns, height / rows),
-    coveragePercent, coverage: `${Math.round(coveragePercent)}%`, class: "satellite",
+    coveragePercent, coverage: covered / (columns * rows), class: "satellite",
   };
 }

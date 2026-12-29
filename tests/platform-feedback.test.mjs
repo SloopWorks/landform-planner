@@ -59,7 +59,7 @@ test("general release history reflects the installed web build without an accoun
   assert.equal(feed.product, "landform");
   assert.equal(feed.channel, "production");
   assert.equal(feed.build, feedbackBuild);
-  assert.ok(feed.releases[0].build <= feedbackBuild);
+  assert.equal(feed.releases[0].build, feedbackBuild);
   assert.ok(feed.releases[0].notes);
 });
 test("only invited web sessions get a grant and a rotation clears the old grant", async () => {

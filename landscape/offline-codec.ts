@@ -121,7 +121,7 @@ export async function encodeDrawingFiles(drawings?: ProjectDraft, files?: Record
   return encoded;
 }
 
-function drawingChars(state: OfflineState): number {
+function drawingChars(state: Pick<OfflineState, "drawings" | "drawingFiles">): number {
   let count = 0;
   for (const { ref, value } of drawingEntries(state.drawings, state.drawingFiles)) {
     if (typeof value !== "string" || value.length !== 4 * Math.ceil(ref.bytes / 3)) throw invalid();
@@ -146,20 +146,38 @@ function drawingChars(state: OfflineState): number {
  * Keep validated base64 separate so packing a large video into HTML avoids
  * copying its entire contents into the DOM and through outerHTML. */
 export function studyParts(state: OfflineState): string[] {
-  if (state.site.dataset?.aerial) validateImage(state.site.dataset.aerial);
-  const mediaChars = drawingChars(state);
-  const { drawingFiles, ...rest } = state;
-  const json = JSON.stringify(rest, encodeValue).replaceAll("<", "\\u003c");
-  const parts = [json];
-  if (drawingFiles) {
-    parts[0] = json.slice(0, -1) + ',"drawingFiles":{';
-    for (const [id, value] of Object.entries(drawingFiles))
-      parts.push((parts.length > 1 ? "," : "") + '"' + id + '":"', value, '"');
-    parts.push("}}");
-  }
-  if (parts.reduce((n, part) => n + part.length, 0) - mediaChars > maxChars)
-    throw new Error("The study is too large for one offline file. Try a smaller outline.");
-  return parts;
+  return prepareStudy(state)(state.site.dataset?.aerial, state.drawingFiles);
+}
+
+/** Freeze the selected generation before reading assets or attachments.
+ * Only the checked image and the exact selected file bodies may arrive later. */
+export function prepareStudy(state: OfflineState) {
+  // Project comparison receipts are private to the saved property. The
+  // offline Atlas independently selects and credits permitted local layers.
+  const { drawingFiles: _, site: { savedEvidence: _receipt, ...site }, ...rest } = state;
+  const drawings = structuredClone(state.drawings);
+  const token = site.dataset?.aerial ? crypto.randomUUID() : undefined;
+  const frozen = token ? { ...site, dataset: { ...site.dataset, aerial: token } } : site;
+  const json = JSON.stringify({ site: frozen, ...rest }, encodeValue).replaceAll("<", "\\u003c");
+  const sections = token ? json.split(token) : [json];
+  if (token && sections.length !== 2) throw invalid();
+  return (aerial?: string, drawingFiles?: OfflineState["drawingFiles"]) => {
+    if (!!aerial !== !!token) throw invalid();
+    const mediaChars = drawingChars({ drawings, drawingFiles });
+    const parts = aerial ? [sections[0], validateImage(aerial), sections[1]] : [json];
+    if (drawingFiles) {
+      parts[parts.length - 1] = parts[parts.length - 1].slice(0, -1) + ',"drawingFiles":{';
+      let prefix = "";
+      for (const [id, value] of Object.entries(drawingFiles)) {
+        parts.push(prefix + '"' + id + '":"', value, '"');
+        prefix = ",";
+      }
+      parts.push("}}");
+    }
+    if (parts.reduce((n, part) => n + part.length, 0) - mediaChars > maxChars)
+      throw new Error("The study is too large for one offline file. Try a smaller outline.");
+    return parts;
+  };
 }
 
 export function encodeStudy(state: OfflineState): string {
@@ -170,6 +188,7 @@ export function decodeStudy(json: string): OfflineState {
   if (!json || json.length > maxPayloadChars) throw invalid();
   try {
     const state: OfflineState = JSON.parse(json, decodeValue);
+    delete state.site.savedEvidence;
     const d = state.site.dataset;
     if (
       state.version !== 1 ||

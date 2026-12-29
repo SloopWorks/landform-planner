@@ -13,6 +13,14 @@ const origin = "https://landform-planner-explorer.patjackson52.workers.dev";
 const releases = [
   ...feedbackHistory,
   {
+    id: "2026122902",
+    version: "2026.12.29.2",
+    build: 2026122902,
+    date: "2026-12-29",
+    notes:
+      "**Map sources and saved projects**\n- Compare annual land cover while other years load.\n- Retry a missing layer without reloading the map.\n- Review rainfall sources and imagery coverage when saving a project.",
+  },
+  {
     id: "2026122901",
     version: "2026.12.29",
     build: 2026122901,

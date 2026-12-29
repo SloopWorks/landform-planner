@@ -17,14 +17,15 @@ function rangeResponse(bytes, range) {
     "Content-Range": `bytes ${start}-${end}/${bytes.byteLength}`, "Content-Length": body.byteLength } });
 }
 
-function tiff(values, west, north, spacing, bands = 1) {
+function tiff(values, west, north, spacing, bands = 1, epsg) {
   const float = values instanceof Float32Array;
   return writeArrayBuffer(values, {
     width: 4, height: 4, BitsPerSample: Array(bands).fill(float ? 32 : 8),
     SampleFormat: Array(bands).fill(float ? 3 : 1), SamplesPerPixel: bands,
     PhotometricInterpretation: bands === 3 ? 2 : 1,
     ModelPixelScale: [spacing, spacing, 0], ModelTiepoint: [0, 0, 0, west, north, 0],
-    GTRasterTypeGeoKey: 1, GTModelTypeGeoKey: 2, GeographicTypeGeoKey: 4326,
+    GTRasterTypeGeoKey: 1,
+    ...(epsg ? { GTModelTypeGeoKey: 1, ProjectedCSTypeGeoKey: epsg } : { GTModelTypeGeoKey: 2, GeographicTypeGeoKey: 4326 }),
   });
 }
 
@@ -87,13 +88,17 @@ test("elevation combines Copernicus products across the antimeridian", async t =
 
 test("Sentinel texture keeps clear RGB pixels aligned and masks cloud and NoData cells", async t => {
   const classes = [4, 9, 4, 0];
-  const secondMask = tiff(Uint8Array.from(Array(4).fill([4, 5, 9, 0]).flat()), 0, 40, 10);
-  const secondColor = tiff(Uint8Array.from(Array(16).fill([160, 148, 132]).flat()), 0, 40, 10, 3);
-  const mask = tiff(Uint8Array.from(Array(4).fill(classes).flat()), 0, 40, 10);
-  const rgb = tiff(Uint8Array.from(Array.from({ length: 16 }, (_, index) => [20 + index, 100, 140]).flat()), 0, 40, 10, 3);
-  let catalogQueries = 0;
+  const secondMask = tiff(Uint8Array.from(Array(4).fill([4, 5, 9, 0]).flat()), 0, 40, 10, 1, 32756);
+  const secondColor = tiff(Uint8Array.from(Array(16).fill([160, 148, 132]).flat()), 0, 40, 10, 3, 32756);
+  const mask = tiff(Uint8Array.from(Array(4).fill(classes).flat()), 0, 40, 10, 1, 32756);
+  const rgb = tiff(Uint8Array.from(Array.from({ length: 16 }, (_, index) => [20 + index, 100, 140]).flat()), 0, 40, 10, 3, 32756);
+  const wrongProjection = tiff(new Uint8Array(16).fill(4), 0, 40, 10, 1, 32755);
+  let catalogQueries = 0, shifted = false;
   t.mock.method(globalThis, "fetch", async (source, options) => {
-    if (String(source).startsWith("https://earth-search.")) {
+    if (String(source).startsWith("/api/remote/earth?")) {
+      const params = new URL(source, origin).searchParams;
+      assert.deepEqual([...params.keys()], ["bbox"]);
+      assert.deepEqual(params.get("bbox").split(",").map(Number), [150, -33, 150.0004, -32.9996]);
       catalogQueries++;
       return Response.json({ features: [{
       id: "S2A_56HKH_20240627_0_L2A",
@@ -103,7 +108,7 @@ test("Sentinel texture keeps clear RGB pixels aligned and masks cloud and NoData
     }
     const second = String(source).includes("20240617");
     return handleGlobalMedia(new Request(origin + source, options), (url, request) =>
-      rangeResponse(url.endsWith("TCI.tif") ? (second ? secondColor : rgb) : (second ? secondMask : mask), request.headers.Range));
+      rangeResponse(url.endsWith("TCI.tif") ? (second ? secondColor : rgb) : (shifted ? wrongProjection : second ? secondMask : mask), request.headers.Range));
   });
 
   // Node has no Canvas. Verify exact RGBA and intercept only the browser's final PNG encoding.
@@ -128,6 +133,7 @@ test("Sentinel texture keeps clear RGB pixels aligned and masks cloud and NoData
   };
   const image = await loadGlobalImagery({ frame });
   assert.equal(image.coveragePercent, 50);
+  assert.equal(image.coverage, 0.5);
   assert.match(image.credit, /2024/);
   assert.equal(output.width, 4);
   assert.equal(output.height, 4);
@@ -153,4 +159,43 @@ test("Sentinel texture keeps clear RGB pixels aligned and masks cloud and NoData
   ]);
   assert.deepEqual(Array.from(output.data.slice(0, 16)),
     [20, 100, 140, 255, 160, 148, 132, 255, 22, 100, 140, 255, 0, 0, 0, 0]);
+  shifted = true;
+  await assert.rejects(loadGlobalImagery({ frame, scenes: image.scenes }), { code: "raster-grid" });
+});
+
+test("a denied or throttled raster stops GeoTIFF retries and resolution fallback", async t => {
+  const frame = {
+    lat: .5, lon: .5, epsg: 32631, west: 0, south: 0, east: 40, north: 40, columns: 2, rows: 2,
+    toGeographic: (x, y) => [.5 + x / 100000, .5 + y / 100000],
+  };
+  let status, calls;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    return new Response(null, { status, headers: { "Retry-After": "12" } });
+  });
+  for (status of [401, 403, 429, 503]) {
+    calls = 0;
+    const signal = new AbortController().signal;
+    await assert.rejects(loadGlobalTerrain({ frame, signal }), error => {
+      if (status >= 429) assert.ok(error.retryAt > Date.now());
+      return true;
+    });
+    assert.equal(calls, 1);
+  }
+});
+
+test("an incomplete range cannot restart the failed block or fall through to another grid", async t => {
+  const frame = {
+    lat: .5, lon: .5, epsg: 32631, west: 0, south: 0, east: 40, north: 40, columns: 2, rows: 2,
+    toGeographic: (x, y) => [.5 + x / 100000, .5 + y / 100000],
+  };
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    return new Response(Uint8Array.of(73, 73), {
+      status: 206, headers: { "Content-Length": "4", "Content-Range": "bytes 0-3/4" },
+    });
+  });
+  await assert.rejects(loadGlobalTerrain({ frame, signal: new AbortController().signal }), { code: "raster-grid" });
+  assert.equal(calls, 1);
 });

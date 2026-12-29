@@ -1,3 +1,6 @@
+import { climateIds } from "../shared/evidence/climate.ts";
+import { loadClimate } from "./atlas-climate.ts";
+import { bindProviders } from "./atlas-providers.ts";
 import type { AtlasFeature, AtlasFrame, AtlasGrid, AtlasLayer, AtlasProvider } from "../shared/providers/atlas-contract.ts";
 import type { Frame, Ring, XY } from "./types.ts";
 import type { ViewState } from "./view.ts";
@@ -11,7 +14,7 @@ import { embeddingLayer, type Embeddings } from "./atlas-embeddings.ts";
 import { canopyPlan } from "./atlas-canopy.ts";
 
 export const sources: Record<string, typeof catalog.cdl> = catalog;
-export const climateIds = ["atlas14", "prism", "gridmet", "econet", "wqp", "mtbs"];
+export { climateIds, loadClimate };
 export const lensNames = {
   water: "Water",
   field: "Fields",
@@ -83,6 +86,8 @@ export const short: Record<string, string> = {
   alphaearth: "Satellite patterns",
 };
 export type AtlasState = {
+  nlcdYear?: number;
+  nlcdProgress?: string;
   lens: Lens;
   id: string;
   layers: Record<string, AtlasLayer>;
@@ -146,28 +151,26 @@ export function siteFrame(v: ViewState): Frame | undefined {
   const { boundary } = v.site;
   return v.transform ? { ...bounds(boundary), boundary, ...v.transform } : undefined;
 }
-export const loadClimate: AtlasProvider = async (id, f, signal) => {
-  const [lon, lat] = f.toGeo(f.left + f.width / 2, f.top + f.height / 2);
-  if (lat < 24 || lat > 50 || lon < -125 || lon > -66) throw Error("Choose a study in the contiguous US.");
-  const response = await fetch(`/api/atlas/climate/${id}?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`, {
-    signal,
-    redirect: "error",
-  });
-  if (!response.ok) throw Error("No verified response for this center. Retry later.");
-  const layer = await response.json();
-  if (layer.id !== id || !layer.credit) throw Error("Unexpected climate result.");
-  return layer;
-};
+// One selector for registered domains and the remaining legacy capabilities.
+const legacy = new Map<string, AtlasProvider>();
+for (const [ids, load] of [
+  [vectorIds, loadVector],
+  [cropIds, loadCrop],
+  [lifeIds, loadLife],
+  [climateIds, loadClimate],
+] as const)
+  for (const id of ids) legacy.set(id, load);
+const adapterFor = bindProviders(
+  [
+    { id: "nlcd", route: "esri-nlcd", family: "crops", load: loadCrop },
+    { id: "hydrobasins", route: "usgs-hydrobasins", family: "vectors", load: loadVector },
+    { id: "gridmet", route: "thredds-precipitation", family: "climate", load: loadClimate },
+  ],
+  legacy,
+);
 export function provider(id: string) {
-  return vectorIds.includes(id)
-    ? loadVector
-    : cropIds.includes(id)
-      ? loadCrop
-      : lifeIds.includes(id)
-        ? loadLife
-        : climateIds.includes(id)
-          ? loadClimate
-          : undefined;
+  if (!Object.hasOwn(sources, id)) return;
+  return adapterFor(id);
 }
 export function initialize(a: AtlasState, f?: Frame) {
   if (a.initialized || !f) return;
@@ -207,7 +210,9 @@ export function readAt(f: AtlasFrame | undefined, point: XY) {
   if (!g) return "";
   const n = cell(g, point);
   if (n === null) return "No sample";
-  return g.ramp || g.unit ? Number(n.toFixed(3)) + " " + (g.unit ?? "") : (classify(g, n)?.label ?? String(n));
+  return g.ramp || g.unit
+    ? Number(n.toFixed(3)) + " " + (g.unit ?? "")
+    : (classify(g, n)?.label ?? String(n));
 }
 export function nearestFeature(point: XY, features: AtlasFeature[]) {
   let best = Infinity,

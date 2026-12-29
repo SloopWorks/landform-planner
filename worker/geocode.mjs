@@ -1,5 +1,5 @@
 // @ts-check
-/** @import { Env, Context } from "./runtime" */
+/** @import { Env } from "./runtime" */
 import { readText } from "../shared/providers/response.ts";
 import { photonEndpoint, photonResults } from "../address-results.mjs";
 const maxResponseBytes = 128 * 1024;
@@ -15,8 +15,8 @@ async function limitedJson(body, maxBytes) {
   return JSON.parse(await readText(body, maxBytes));
 }
 
-/** @param {Request} request @param {Env} env @param {Context} ctx */
-export async function searchLocation(request, env, ctx) {
+/** @param {Request} request @param {Env} env */
+export async function searchLocation(request, env) {
   if (env.ADDRESS_SEARCH === "off") return response("Address search is paused. Enter GPS coordinates or select a point on the map.", 503);
   const origin = request.headers.get("Origin");
   if (origin && origin !== new URL(request.url).origin) return response("Search requests must come from the planner.", 403);
@@ -31,16 +31,6 @@ export async function searchLocation(request, env, ctx) {
   if (query.length < 3 || query.length > 180) return response("Enter an address or place name between 3 and 180 characters.", 400);
 
   const browserTransport = env.ADDRESS_SEARCH === "photon-browser";
-  let cacheKey;
-  if (!browserTransport && !census) {
-    cacheKey = new URL(request.url);
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(query.toLowerCase()));
-    cacheKey.pathname = "/__cached-address/" + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
-    cacheKey.search = "";
-    const cached = await caches.default.match(cacheKey);
-    if (cached) return new Response(cached.body, { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
-  }
-
   if (env.GEOCODER_RATE && !(await env.GEOCODER_RATE.limit({ key: "property-atlas" })).success) {
     return response("Address search is busy. Try again in a moment or enter coordinates.", 429, { "Retry-After": "10" });
   }
@@ -49,7 +39,7 @@ export async function searchLocation(request, env, ctx) {
     url.search = new URLSearchParams({ address: query, benchmark: "Public_AR_Current", format: "json" }).toString();
     try {
       const upstream = await fetch(url, {
-        headers: { Accept: "application/json" }, redirect: "manual",
+        headers: { Accept: "application/json" }, cache: "no-store", redirect: "manual",
         signal: AbortSignal.any([request.signal, AbortSignal.timeout(8500)])
       });
       if (!upstream.ok) {
@@ -76,6 +66,7 @@ export async function searchLocation(request, env, ctx) {
   endpoint.searchParams.set("q", query);
   endpoint.searchParams.set("limit", "6");
   const upstream = await fetch(endpoint, {
+    cache: "no-store", redirect: "manual",
     headers: { Accept: "application/json", "User-Agent": "LandformPlanner-PropertyAtlas/1.0" },
     signal: AbortSignal.any([request.signal, AbortSignal.timeout(8500)])
   });
@@ -85,7 +76,5 @@ export async function searchLocation(request, env, ctx) {
   }
   const results = photonResults(await limitedJson(upstream.body, maxResponseBytes));
   if (!results) return response("The address provider returned an unreadable result. Try GPS coordinates.", 502);
-  const cachedResponse = Response.json({ results }, { headers: { "Cache-Control": "public, max-age=" + (results.length ? "86400" : "120") } });
-  if (cacheKey) ctx.waitUntil(caches.default.put(cacheKey, cachedResponse).catch(() => {}));
   return Response.json({ results }, { headers: { "Cache-Control": "no-store" } });
 }

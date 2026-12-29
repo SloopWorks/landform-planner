@@ -465,3 +465,23 @@
   user-select: all;
   background: var(--paper);
 }
+
+#landscape-tools .pa .pa-annual :is(button, select),
+#landscape-tools .pa button[data-atlas="cancel"] {
+  min-height: 48px;
+}
+#landscape-tools .pa-annual select {
+  width: 64%;
+}
+#landscape-tools .pa-annual button[aria-disabled="true"] {
+  background: #ebf1ea;
+  border-color: #bacab9;
+  color: #475c4e;
+  cursor: wait;
+}
+@media (max-width: 440px) {
+  /* Reserve the left edge for the collapsed legend. Keep provider credit clear. */
+  #map-stage:has(#atlas-caption:not([hidden])) #map-credit {
+    max-width: calc(100% - 230px);
+  }
+}

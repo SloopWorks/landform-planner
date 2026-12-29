@@ -1,5 +1,6 @@
 // @ts-check
 import { readBytes, SourceTooLarge } from "../shared/providers/response.ts";
+import { UpstreamStatus } from "./providers/atlas-response.ts";
 import proj4 from "proj4";
 import { wmsMapUrl, referenceLayers, regionalSources } from "../field-data.mjs";
 
@@ -162,8 +163,8 @@ function urlFor(source, frame) {
 
 /** @param {number} status @param {string} message */
 const fail = (status, message) => Response.json({ message }, { status, headers: { "Cache-Control": "no-store" } });
-/** @param {Request} request @param {typeof fetch} fetcher @param {Cache} cache */
-export async function handleFieldData(request, fetcher = globalThis.fetch, cache = globalThis.caches?.default) {
+/** @param {Request} request @param {typeof fetch} fetcher */
+export async function handleFieldData(request, fetcher = globalThis.fetch) {
   const url = new URL(request.url);
   const path = /^\/api\/(reference|regional)\/([a-z0-9-]+)$/.exec(url.pathname);
   if (request.method !== "GET") return fail(405, "Use GET for map layers.");
@@ -183,19 +184,10 @@ export async function handleFieldData(request, fetcher = globalThis.fetch, cache
   } catch {
     return fail(400, "Unsupported map projection or footprint.");
   }
-  const key = new URL(url.pathname, url.origin);
-  key.search = new URLSearchParams({
-    version: "2",
-    bbox: frame.bbox.join(","),
-    width: String(frame.width),
-    height: String(frame.height),
-    epsg: String(frame.epsg),
-  }).toString();
   try {
-    const hit = cache && (await cache.match(key.href).catch(() => null));
-    if (hit) return hit;
     const timeout = source.id === "satellite" ? 48000 : 17000;
-    const response = await fetcher(upstream, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(timeout)]) });
+    const response = await fetcher(upstream, { cache: "no-store", redirect: "manual", signal: AbortSignal.any([request.signal, AbortSignal.timeout(timeout)]) });
+    if (response.status === 429 || response.status === 503) return new UpstreamStatus(response).reply();
     if (!response.ok) {
       await response.body?.cancel();
       return fail(response.status === 404 ? 404 : 502, "Raster provider unavailable.");
@@ -239,11 +231,9 @@ export async function handleFieldData(request, fetcher = globalThis.fetch, cache
     if (source.protocol ? !(isBil || isTiff) : !isPng) return fail(502, "Provider returned no recognizable raster.");
     const contentType = isBil ? "application/octet-stream" : isTiff ? "image/tiff" : "image/png";
     /** @type {Record<string, string>} */
-    const headers = { "Content-Type": contentType, "Cache-Control": "public, max-age=3600", "X-Content-Type-Options": "nosniff" };
+    const headers = { "Content-Type": contentType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
     if (warp) headers["X-Landform-Warp"] = JSON.stringify(warp);
-    const result = new Response(body, { headers });
-    if (cache) await cache.put(key.href, result.clone()).catch(() => {});
-    return result;
+    return new Response(body, { headers });
   } catch (error) {
     if (error instanceof SourceTooLarge) return fail(502, "Raster exceeds the supported transfer size.");
     return fail(502, "The raster provider could not be reached.");

@@ -127,7 +127,7 @@ test("missing coverage, invalid frames and upstream errors are distinguishable",
   assert.equal(missing.status, 404);
   assert.equal(provider.calls.length, 2);
   const limited = await usgsElevation(frame, { fetch: async () => Response.json({}, { status: 429 }) });
-  assert.equal(limited.status, 503);
+  assert.equal(limited.status, 429);
   const catalogError = await usgsElevation(frame, { fetch: async () => Response.json({ error: { code: 400 } }) });
   assert.equal(catalogError.status, 502);
   const exportError = await usgsElevation(frame, { fetch: async url =>

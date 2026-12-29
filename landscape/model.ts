@@ -20,12 +20,21 @@ export interface Dataset {
   crs?: string;
   units?: string;
   verticalDatum?: string | null;
+  imageryCoverage?: string | number | null;
+  imageryContributions?: { date: string; percent: number }[];
   aerialDate?: string | null;
   aerialCredit?: string | null;
   live?: boolean;
   planningAllowed?: boolean;
   aerial?: string;
-  source?: { date?: string | null; verticalDatum?: string | null; name?: string; class?: string; nativeSpacing?:number|null; effectiveSpacing?:number|null };
+  source?: {
+    date?: string | null;
+    verticalDatum?: string | null;
+    name?: string;
+    class?: string;
+    nativeSpacing?: number | null;
+    effectiveSpacing?: number | null;
+  };
   referenceFrame?: number[];
   extent?: number[];
   address?: XY;
@@ -33,6 +42,7 @@ export interface Dataset {
   localImport?: boolean;
 }
 export interface Site {
+  savedEvidence?: import("../shared/evidence/receipt.ts").SavedEvidence;
   privateProject?: boolean;
   projectEdits?: Edits;
   name: string;
@@ -230,9 +240,7 @@ export function validPolygon(r: Ring, boundary: Ring) {
     return false;
   try {
     const clipped = clipping.intersection([boundary], [r]);
-    return (
-      clipped.length === 1 && clipped[0].length === 1 && Math.abs(area(clipped[0][0]) - area(r)) < 0.01
-    );
+    return clipped.length === 1 && clipped[0].length === 1 && Math.abs(area(clipped[0][0]) - area(r)) < 0.01;
   } catch {
     return false;
   }
@@ -269,12 +277,7 @@ export function readEdits(key: string, boundary: Ring): Edits {
     const raw = localStorage.getItem(key);
     if (!raw || raw.length > 400000) return blank;
     const e: Edits = JSON.parse(raw);
-    if (
-      !Array.isArray(e.patches) ||
-      e.patches.length > 60 ||
-      !Array.isArray(e.marks) ||
-      e.marks.length > 150
-    )
+    if (!Array.isArray(e.patches) || e.patches.length > 60 || !Array.isArray(e.marks) || e.marks.length > 150)
       return blank;
     if (e.field && !validPolygon(e.field, boundary)) return blank;
     if (

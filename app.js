@@ -125,6 +125,8 @@
   };
 
   let displayedDataset = state.site.dataset;
+  let pendingTerrain, pendingImagery;
+  const imageryStatus = new WeakMap();
   graphics.mountMap(map, displayedDataset);
   graphics.mapLayers(map, layers);
   graphics.keylineIllustration(byId("keyline-map"));
@@ -662,6 +664,7 @@
         ["Usable grid cells", dataset.dataPercent.toFixed(1) + "%"]
       ];
       if (source.seamNote) rows.push(["Border coverage",source.seamNote]);
+      if (source.fallbackNote) rows.push(["Survey availability",source.fallbackNote]);
       if (source.credit && !print) rows.push(["Elevation credit", source.credit]);
       if (source.date) rows.push(["Elevation acquisition", source.date]);
       if (dataset.aerial) rows.push([dataset.aerialType, (dataset.aerialCredit || "Provider imagery") +
@@ -669,8 +672,8 @@
         (dataset.aerialNativeSpacing ? " · " + dataset.aerialNativeSpacing + " m at source" : "")]);
       if (dataset.aerial && dataset.imageryContributions?.length) {
         const shares = dataset.imageryContributions.map(({date, percent}) => date + " · " + percent.toFixed(1) + "%");
-        rows.push(["Clear satellite coverage", dataset.imageryCoverage + " of the image frame"],
-          ["Pixels by acquisition", shares.join(" / ")]);
+        rows.push(["Clear overview coverage", window.LandformLandscape.overviewCoverage(dataset.imageryCoverage)],
+          ["Overview pixels by acquisition", shares.join(" / ")]);
       }
       return rows;
     }
@@ -721,6 +724,8 @@
     const dataset = state.site.dataset;
     const overviewOnly = dataset?.planningAllowed === false;
     if (dataset !== displayedDataset) {
+      pendingTerrain?.abort();
+      if (pendingImagery && pendingImagery.dataset !== dataset) stopImagery();
       if (displayedDataset?.live && displayedDataset.aerial?.startsWith("blob:") &&
           displayedDataset.aerial !== dataset?.aerial) URL.revokeObjectURL(displayedDataset.aerial);
       displayedDataset = dataset;
@@ -768,10 +773,15 @@
     sourceLink.href = dataset?.live && dataset.source.link ? dataset.source.link : "https://www.fisheries.noaa.gov/inport/item/66487";
     sourceLink.textContent = dataset?.live ? "Elevation provider" : "NOAA elevation metadata";
     byId("address-parcel").hidden = !bundledLidar;
+    renderTerrainInfo(dataset);
+  }
+
+  function renderTerrainInfo(dataset) {
+    const bundledLidar = isBundled(dataset);
     byId("terrain-context").textContent = bundledLidar
       ? "The initial planning area covers " + U.format(74.8,"acres",1) + " and surrounds an address parcel of " + U.format(.49,"acres",2) + ". Change study area to switch to the county tax outline."
-      : dataset?.live ? "The imagery and terrain share this local property grid. " + (dataset.aerial ? "Elevation gaps stay visible." :
-        "No usable overhead imagery was available. The map uses hillshade.")
+      : dataset?.live ? dataset.aerial ? "The imagery and terrain share this local property grid. Elevation gaps stay visible."
+        : (imageryStatus.get(dataset) ?? "No usable overhead imagery was available.") + " Hillshade is available."
       : dataset ? "The map uses the imported grid in a local coordinate frame."
       : "The sample uses simulated terrain and includes a data gap.";
     const quality = qualityRows(dataset);
@@ -1039,6 +1049,7 @@
     }
     const mode = byId("map-mode-label");
     if (dataset?.proposedGrade) label = "Proposed grade" + (aerial ? " · Aerial imagery" : "");
+    if (pendingImagery && pendingImagery.dataset === dataset) label += " · Imagery loading";
     if (mode.textContent !== label) mode.textContent = label;
     const credit = dataset?.aerialCredit ?? terrain.aerialCredit;
     if (byId("map-credit").textContent !== credit) byId("map-credit").textContent = credit;
@@ -1289,7 +1300,7 @@
       dataset
     }, true);
     fieldWorkspace?.field.applyMap(sheetMap);
-    landscape?.map(sheetMap, studyDrainage);
+    const sheetNotice = landscape?.map(sheetMap, studyDrainage);
     fieldWorkspace?.renderMap(sheetMap);
     const report = fieldWorkspace?.getReport();
     const sheetEngineering = byId("sheet-engineering");
@@ -1303,7 +1314,7 @@
     byId("sheet-profile-title").textContent = label + (trace?.distance ? " elevation profile" : "");
     byId("sheet-title").textContent = state.site.name;
     byId("sheet-location").textContent = state.site.location + " · " + U.format(terrain.acreage(state.site.boundary),"acres",1);
-    byId("sheet-status").textContent = byId("site-type").textContent;
+    byId("sheet-status").textContent = byId("site-type").textContent + (sheetNotice ? " · " + sheetNotice : "");
     drawLegend(true);
     renderDefinitionList(byId("sheet-quality"), qualityRows(dataset, true).slice(0, 5));
     renderDefinitionList(byId("sheet-metrics"), [
@@ -1797,21 +1808,78 @@
     } catch {}
   }
   window.addEventListener("pagehide",saveViewport);
+  window.addEventListener("pagehide", () => {
+    pendingTerrain?.abort();
+    stopImagery();
+  });
   let interacted = false;
   function cancelRestore() { interacted = true; restoreController?.abort(); }
   for (const type of ["pointerdown","keydown","wheel"]) document.addEventListener(type,cancelRestore,{capture:true,passive:true});
   const explorerButton = byId("explorer-button");
   if (!window.LandformExplorer) explorerButton.disabled = true;
+  function stopImagery() {
+    if (!pendingImagery) return;
+    pendingImagery.controller.abort();
+    imageryStatus.delete(pendingImagery.dataset);
+    pendingImagery = undefined;
+  }
+
+  function expiredSession(error) {
+    if (error.status !== 401) return false;
+    // Recheck the account before reusing a private viewport or study.
+    demo = true;
+    stopImagery();
+    location.reload();
+    return true;
+  }
+
+  async function finishImagery(task, loadImagery) {
+    const { dataset, signal } = task;
+    const current = () => pendingImagery === task && !signal.aborted && state.site.dataset === dataset && !demo;
+    let notice;
+    try {
+      notice = await loadImagery(current);
+    } catch (error) {
+      if (!current() || expiredSession(error)) return;
+      notice = "Imagery access is unavailable.";
+    }
+    if (!current()) return;
+    pendingImagery = undefined;
+    if (notice) imageryStatus.set(dataset, notice);
+    else imageryStatus.delete(dataset);
+    if (dataset.aerial) {
+      graphics.addAerial(map, dataset);
+      landscape?.imageryChanged();
+      aerialDetail?.update(dataset, layers.aerial && state.view === "map", state.zoom);
+    }
+    renderTerrainInfo(dataset);
+    refreshLayerControls();
+    drawLegend();
+    if (notice) announce(notice);
+  }
+
   async function loadExplorerField(input, restoring = false) {
       if (window.location.protocol === "file:") {
         throw new Error("Live property terrain needs the hosted or local Worker preview. Bundled terrain and file imports work offline.");
       }
-      const { loadLiveProperty } = await import("./live-terrain.mjs");
-      const site = await loadLiveProperty(input);
-      if (input.signal?.aborted) {
-        if (site.dataset.aerial?.startsWith("blob:")) URL.revokeObjectURL(site.dataset.aerial);
-        input.signal.throwIfAborted();
+      pendingTerrain?.abort();
+      const controller = pendingTerrain = new AbortController();
+      const signal = input.signal ? AbortSignal.any([input.signal, controller.signal]) : controller.signal;
+      let result;
+      try {
+        const { loadLiveTerrain } = await import("./live-terrain.mjs");
+        result = await loadLiveTerrain({ ...input, signal });
+        signal.throwIfAborted();
+      } catch (error) {
+        if (!signal.aborted) expiredSession(error);
+        throw error;
+      } finally {
+        if (pendingTerrain === controller) pendingTerrain = undefined;
       }
+      const { site, loadImagery } = result;
+      stopImagery();
+      const task = pendingImagery = { dataset: site.dataset, signal, controller };
+      imageryStatus.set(site.dataset, "Imagery loading.");
       if (isBundled(state.site.dataset) && !state.site.privateProject) {
         const { site: originalSite, start, grade, gradePreference, lineType, direction, bearing, destination } = state;
         farmSession = { site: originalSite, start, grade, gradePreference, lineType, direction, bearing, destination };
@@ -1834,6 +1902,7 @@
       announce("Study area loaded for " + site.name + ".");
       if (!restoring && input.landscape) landscape?.open(input.groundwater ? "groundwater" : "land");
       else if (!restoring) window.setTimeout(() => byId("plan-title").focus(), 0);
+      void finishImagery(task, loadImagery);
     }
   let explorer;
   function enablePlanner(userId = "") {
@@ -1971,7 +2040,7 @@
     showMap:()=>setView("map"),show3D:()=>setView("terrain"),update3D:updateTerrainView,
     onPickMode:active=>setTool(active?"field":"")});
   landscape = window.LandformLandscape?.mount({
-    demo, localKey,
+    demo, localKey, expireSession: () => expiredSession({ status: 401 }),
     root: byId("landscape-tools"), units: U, ground: terrain.ground, core: window.LandformFieldCore,
     transform: window.LandformIO.transform, bundled: imported, redraw: updateMap,
     regenerate: () => recomputePlan(true), draw: fieldWorkspace.draw,
@@ -2074,6 +2143,7 @@
       saved(){
         state.site.privateProject = true;
         farmSession = null;
+        landscape.projectSaved();
       },
       apply(site,saved){
         cancelRestore();
@@ -2109,6 +2179,8 @@
       },
       units(value){ U.setMetric(value === "metric"); },
       reset(){
+        pendingTerrain?.abort();
+        stopImagery();
         if (!state.site.privateProject) return;
         farmSession = null;
         fieldWorkspace.cancelDraw();

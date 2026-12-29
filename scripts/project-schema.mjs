@@ -8,7 +8,7 @@ export function schemaFiles() {
     [
       "scene",
       sceneSchema,
-      "Row-major survey feet from the NW corner. East, south, then absolute elevation. Null samples mean unknown. Runtime also checks geometry, total layers and segment budgets, and matching grid dimensions.",
+      "Row-major planner feet from the NW corner. The packaged survey uses US survey feet. Live and imported grids use international feet. East, south, then absolute elevation. Null samples mean unknown. Runtime also checks geometry, total layers and segment budgets, and matching grid dimensions.",
     ],
     [
       "annotation",

@@ -1,7 +1,7 @@
 import { fromArrayBuffer } from "geotiff";
 import proj4 from "proj4";
 import { regionalCandidates } from "./field-data.mjs";
-import { boundedRasterWindow, readDemTile } from "./global-terrain.mjs";
+import { boundedRasterWindow, catalogBounds, rasterRequest, readDemTile, stopFallback } from "./global-terrain.mjs";
 
 const missing = -32768;
 const projections = {
@@ -57,7 +57,7 @@ function eachPosition(frame, project, visit) {
   }
 }
 
-async function gridFromService(source, frame, signal) {
+async function gridFromService(source, frame, signal, budget) {
   const projector = (epsg) => proj4("EPSG:4326", projection(epsg)).forward;
   const bounds = frameBounds(frame, projector(source.epsg));
   const scale = source.epsg === 3857 ? 1 / Math.cos((frame.lat * Math.PI) / 180) : 1;
@@ -67,11 +67,8 @@ async function gridFromService(source, frame, signal) {
   const width = Math.ceil((bbox[2] - bbox[0]) / pixel),
     height = Math.ceil((bbox[3] - bbox[1]) / pixel);
   const params = new URLSearchParams({ bbox: bbox.join(","), width, height, epsg: source.epsg });
-  const response = await fetch("/api/regional/" + source.id + "?" + params, { signal });
-  if (!response.ok) {
-    await response.body?.cancel();
-    return null;
-  }
+  const response = await rasterRequest("/api/regional/" + source.id + "?" + params, signal, budget, 14 * 1024 * 1024);
+  if (!response) return null;
   const buffer = await response.arrayBuffer();
   let epsg = source.epsg,
     cols = width,
@@ -143,34 +140,10 @@ async function gridFromService(source, frame, signal) {
   };
 }
 
-async function catalogJson(response, limit) {
-  if (!response.ok || !response.body || Number(response.headers.get("Content-Length")) > limit) {
-    await response.body?.cancel();
-    return null;
-  }
-  const reader = response.body.getReader(),
-    decoder = new TextDecoder();
-  let text = "",
-    total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > limit) {
-      await reader.cancel();
-      return null;
-    }
-    text += decoder.decode(value, { stream: true });
-  }
-  return JSON.parse(text + decoder.decode());
-}
-
-async function swissFiles(source, frame, signal) {
+async function swissFiles(frame, signal, budget) {
   const bbox = frameBounds(frame, (p) => p);
-  const url = new URL(source.link);
-  url.search = new URLSearchParams({ collections: source.coverage, bbox: bbox.join(","), limit: 100 });
-  const response = await fetch(url, { signal });
-  const items = await catalogJson(response, 2 * 1024 * 1024);
+  const response = await rasterRequest("/api/remote/swiss?" + catalogBounds(bbox), signal, budget, 2 * 1024 * 1024);
+  const items = await response?.json();
   const files = new Map();
   if (!Array.isArray(items?.features) || items.features.length > 100) return files;
   for (const feature of items.features) {
@@ -179,13 +152,16 @@ async function swissFiles(source, frame, signal) {
     const asset = feature.assets?.[feature.id + "_2_2056_5728.tif"];
     if (!asset || files.get(match[2])?.year >= match[1]) continue;
     const expected = "https://data.geo.admin.ch/ch.swisstopo.swissalti3d/" + feature.id + "/" + feature.id + "_2_2056_5728.tif";
-    if (asset.href === expected) files.set(match[2], { url: expected, year: match[1] });
+    if (asset.href === expected) {
+      const url = "/api/remote/swiss-tile?" + new URLSearchParams({ id: feature.id });
+      files.set(match[2], { url, year: match[1] });
+    }
   }
   return files;
 }
 
-async function swissGrid(source, frame, signal, files) {
-  files ??= await swissFiles(source, frame, signal);
+async function swissGrid(source, frame, signal, budget, files) {
+  files ??= await swissFiles(frame, signal, budget);
   if (!files.size || files.size > 36) return null;
   const count = frame.rows * frame.columns,
     groups = new Map(),
@@ -198,13 +174,15 @@ async function swissGrid(source, frame, signal, files) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(i);
   });
-  const elevations = new Float32Array(count).fill(missing),
-    budget = { remaining: 32 * 1024 * 1024 };
+  const elevations = new Float32Array(count).fill(missing);
   const dates = new Set();
   const contributing = new Map();
   for (const [key, indices] of groups) {
     const file = files.get(key);
-    const matched = await readDemTile(file.url, positions, indices, elevations, budget, signal, 2056);
+    const matched = await readDemTile(file.url, positions, indices, elevations, budget, signal, 2056).catch(error => {
+      if (error.code === "raster-missing") return 0;
+      throw error;
+    });
     if (matched) {
       dates.add(file.year);
       contributing.set(key, file);
@@ -235,16 +213,12 @@ export function inSourceRegion(coverage, id, lon, lat) {
   );
 }
 
-async function canadianSurveyProjects(frame, signal) {
-  const url = new URL("https://datacube.services.geo.ca/stac/api/search");
-  const center = frame.toGeographic((frame.west + frame.east) / 2, (frame.north + frame.south) / 2);
-  url.search = new URLSearchParams({
-    collections: "hrdem-lidar",
-    limit: 8,
-    intersects: JSON.stringify({ type: "Point", coordinates: center }),
-  });
-  const response = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(3500)]) });
-  const catalog = await catalogJson(response, 512 * 1024);
+export async function canadianSurveyProjects(frame, signal, budget) {
+  const [lon, lat] = frame.toGeographic((frame.west + frame.east) / 2, (frame.north + frame.south) / 2);
+  const query = new URLSearchParams({ lon: lon.toFixed(6), lat: lat.toFixed(6) });
+  const active = AbortSignal.any([signal, AbortSignal.timeout(3500)]);
+  const response = await rasterRequest("/api/remote/canada?" + query, active, budget, 512 * 1024);
+  const catalog = await response?.json();
   if (!Array.isArray(catalog?.features)) return [];
   return (catalog.features ?? [])
     .slice(0, 8)
@@ -282,7 +256,9 @@ export async function sourcesForArea(area) {
   });
 }
 
-export async function loadRegionalTerrain(frame, signal, onProgress, candidates) {
+export async function loadRegionalTerrain(frame, signal, onProgress, candidates,
+  { budget = { remaining: 32 * 1024 * 1024, requests: 48 }, deferSurveys = false } = {}) {
+  let failed;
   candidates ??= await sourcesForArea(frame);
   // Each service clips to published coverage. Border areas can match several
   // envelopes; prefer the first usable source and keep its unobserved cells empty.
@@ -290,34 +266,41 @@ export async function loadRegionalTerrain(frame, signal, onProgress, candidates)
     signal?.throwIfAborted();
     onProgress?.("Checking " + source.name + " coverage…");
     try {
-      const deadline = AbortSignal.timeout(16_000);
+      const deadline = AbortSignal.timeout(20_000);
       const active = signal ? AbortSignal.any([signal, deadline]) : deadline;
-      const result = await (source.protocol === "stac" ? swissGrid : gridFromService)(source, frame, active);
+      const result = await (source.protocol === "stac" ? swissGrid : gridFromService)(source, frame, active, budget);
       if (result) {
-        if (source.id === "ca") result.source.surveys = await canadianSurveyProjects(frame, active).catch(() => []);
+        if (source.id === "ca" && !deferSurveys) {
+          result.source.surveys = await canadianSurveyProjects(frame, active, budget).catch(error => {
+            if (stopFallback(error)) throw error;
+            return [];
+          });
+        }
         signal?.throwIfAborted();
         return result;
       }
-    } catch {
+    } catch (error) {
       signal?.throwIfAborted();
+      if (stopFallback(error)) throw error;
+      failed = error;
     }
   }
+  if (failed) throw failed;
   return null;
 }
 
 export function loadRegionalDetail(frame, signal, { source, files }) {
-  return source.protocol === "stac" ? swissGrid(source, frame, signal, files) : gridFromService(source, frame, signal);
+  const budget = { remaining: 32 * 1024 * 1024, requests: 48 };
+  return source.protocol === "stac" ? swissGrid(source, frame, signal, budget, files) : gridFromService(source, frame, signal, budget);
 }
 
 const gemCatalog =
   "https://developers.google.com/earth-engine/datasets/catalog/projects_climate-and-sustainability_assets_gem-15_v1_1";
 export function gemAsset(lat, lon) {
-  const b = (x) => (x < 0 ? "m" : "p") + Math.abs(10 * Math.floor(x / 10));
-  const c = (x) => (x < 0 ? "m" + Math.abs(x) : String(x));
-  const asset = "gem-15_v1.1.0/" + b(lat) + "_" + b(lon) + "/w" + c(lon) + "s" + c(lat) + "/dtm/zall/mosaic.tif";
-  return "https://storage.googleapis.com/storage/v1/b/climate-and-sustainability/o/" + encodeURIComponent(asset) + "?alt=media";
+  return "/api/remote/gem?" + new URLSearchParams({ lat, lon });
 }
-export async function loadGemTerrain(frame, signal) {
+
+export async function loadGemTerrain(frame, signal, budget = { remaining: 40 * 1024 * 1024, requests: 48 }) {
   if (frame.lat < -60 || frame.lat > 84) return null;
   const size = frame.rows * frame.columns,
     positions = new Float64Array(size * 2),
@@ -331,6 +314,7 @@ export async function loadGemTerrain(frame, signal) {
       const lat = Math.floor(ll[1]),
         lon = Math.floor(ll[0]),
         key = lat + "," + lon;
+      if (lat < -60 || lat > 84) continue;
       let tile = tiles.get(key);
       if (!tile) {
         const epsg = (lat < 0 ? 32700 : 32600) + Math.floor((lon + 180) / 6) + 1;
@@ -343,14 +327,14 @@ export async function loadGemTerrain(frame, signal) {
       positions[2 * i + 1] = y;
       tile.indices.push(i);
     }
-  const elevations = new Float32Array(size).fill(missing),
-    budget = { remaining: 40 * 1024 * 1024 };
+  const elevations = new Float32Array(size).fill(missing);
   let valid = 0;
   for (const tile of tiles.values()) {
     try {
       valid += await readDemTile(tile.url, positions, tile.indices, elevations, budget, signal, tile.epsg);
-    } catch {
+    } catch (error) {
       signal?.throwIfAborted();
+      if (error.code !== "raster-missing") throw error;
     }
   }
   // A missing GEM tile leaves the complete area to the existing Copernicus

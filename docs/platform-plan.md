@@ -14,6 +14,8 @@ The browser is the authoring surface for surveys, detailed designs, layer select
 
 Avoid reimplementing hydrology in C++ or putting WebViews in the stereo loop. Only move a measured, performance-critical algorithm into a portable C++/Wasm library if both platforms need local recomputation. Keep fixtures crossing the actual language boundary. Future schema versions need explicit readers and migrations. Preserve the original survey when reducing display resolution.
 
+[ADR-003](decisions/003-live-evidence.md) explains how a live source reaches the study and which evidence can travel with a copy. [ADR-004](decisions/004-project-payload-integrity.md) explains how the Worker verifies the saved snapshot and scene across project revisions.
+
 ## Rendering and model review
 
 The [property foundation](property-foundation.md) describes the study frame, per-sample columns, registration gates and cost limits. [Private Gaussian scenes](gaussian.md) use an independent bounded appearance format. A browser-only placement file binds an exact scene digest to a survey transform and fit hull. Camera stops and survey data never enter a project through this path.

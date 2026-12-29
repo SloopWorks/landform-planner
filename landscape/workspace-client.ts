@@ -26,8 +26,12 @@ export interface WorkspaceBridge {
     subscribe(change: () => void): void;
   };
   finerImage?(): boolean;
-  capture(finer?: boolean): Promise<{ snapshot: unknown; scene: unknown; imageNote?: string }>;
-  saved?(): void;
+  capture(finer?: boolean): Promise<{
+    snapshot: unknown;
+    scene: unknown;
+    imageNote?: string;
+    onSaved(): void;
+  }>;
   restore(snapshot: unknown): Promise<void>;
   units(value: Profile["units"]): void;
   reset(): void;
@@ -83,6 +87,7 @@ export async function request<T>(
     headers: {
       ...(body === undefined ? {} : { "content-type": "application/json" }),
       ...(profile ? { "X-Landform-Profile": profile } : {}),
+      ...(method === "GET" && /^\/projects\/[a-f0-9-]{36}$/.test(path) ? { "X-Landform-Evidence": "1" } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });

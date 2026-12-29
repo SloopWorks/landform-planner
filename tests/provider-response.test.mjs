@@ -40,11 +40,10 @@ test("binary results preserve every byte through growth and accept exactly the c
 test("climate cancels failed upstreams without exposing provider details", async () => {
   const upstream = source([], { status: 429, headers: { "Retry-After": "5" } });
   const result = await handleAtlasClimate(request("atlas/climate/mtbs?lat=36&lon=-80"), upstream.fetcher);
-  assert.equal(result.status, 502);
+  assert.equal(result.status, 429);
+  assert.equal(result.headers.get("Retry-After"), "5");
   assert.equal(upstream.cancelled(), true);
-  assert.deepEqual(await result.json(), {
-    error: "No verified provider response for this center. Try later.",
-  });
+  assert.deepEqual(await result.json(), { reason: "throttled" });
 });
 
 test("provider transfer caps count actual bytes across chunks and preserve route error policies", async () => {
@@ -74,8 +73,21 @@ test("climate decodes multi-byte UTF-8 split across provider chunks", async () =
   assert.match((await result.json()).metrics[0][0], /Estuário/);
 });
 
-test("Worker validates a requested grid before consulting a source-specific cache entry", async (t) => {
+test("Worker validates the grid and locks the requested sources without consulting a shared cache", async (t) => {
   const { default: worker } = await import("../worker/index.mjs");
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    calls.push(url);
+    assert.equal(options.cache, "no-store");
+    if (url.pathname.endsWith("/query")) {
+      const features = [9, 4].map((OBJECTID) => ({
+        attributes: { OBJECTID, title: "USGS 1/3 Arc Second n37w081" },
+      }));
+      return Response.json({ features });
+    }
+    assert.ok(url.pathname.endsWith("/exportImage"));
+    return new Response("raster", { headers: { "Content-Type": "image/tiff" } });
+  });
   const hits = [];
   const previous = Object.getOwnPropertyDescriptor(globalThis, "caches");
   t.after(() => {
@@ -116,11 +128,16 @@ test("Worker validates a requested grid before consulting a source-specific cach
     assert.equal((await load(invalid)).status, 400);
   }
   assert.equal(hits.length, 0);
+  assert.equal(calls.length, 0);
   const response = await load(fields);
   assert.equal(await response.text(), "raster");
-  assert.equal(hits.length, 1);
-  assert.equal(hits[0].searchParams.get("sourceIds"), "4,9");
-  assert.equal(hits[0].searchParams.has("lat"), false);
-  assert.equal(hits[0].searchParams.has("lon"), false);
+  assert.equal(hits.length, 0);
+  assert.equal(calls.length, 2);
+  assert.match(calls[0].searchParams.get("where"), /OBJECTID IN \(4,9\)/);
+  assert.deepEqual(JSON.parse(calls[1].searchParams.get("mosaicRule")).lockRasterIds, [4, 9]);
+  for (const url of calls) {
+    assert.equal(url.searchParams.has("lat"), false);
+    assert.equal(url.searchParams.has("lon"), false);
+  }
   assert.equal(response.headers.get("Cache-Control"), "private, no-store");
 });

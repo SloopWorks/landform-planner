@@ -260,29 +260,16 @@ export async function handleSoils(request: Request, fetcher = globalThis.fetch):
   if (!isSoil && url.pathname !== "/api/soils/fema") return error("Unknown survey.", 404);
   const box = parseBox(url.searchParams);
   if (!box) return error("Select a smaller U.S. study area.", 400);
-  const cache = globalThis.caches?.default;
-  url.search = new URLSearchParams({ bbox: box.join(","), version: isSoil ? "2" : "1" }).toString();
-  const cacheKey = new Request(url);
-  const hit = await cache?.match(cacheKey).catch(() => undefined);
-  if (hit) return hit;
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(13500)]);
   // workerd accepts "manual" and "follow". Reject 3xx in boundedJson without following them.
   const fetchJson: GetJson = async (path, init) =>
-    boundedJson(await fetcher(path, { ...init, redirect: "manual", signal }));
+    boundedJson(await fetcher(path, { ...init, cache: "no-store", redirect: "manual", signal }));
   try {
     const data = isSoil ? await survey(box, fetchJson) : await floodHazards(box, fetchJson);
     signal.throwIfAborted();
-    const cacheable = Array.isArray(data)
-      ? data.length > 0
-      : data.units.length > 0 && !data.profilesUnavailable && !data.detailsUnavailable;
-    const response = Response.json(data, {
-      headers: {
-        "Cache-Control": cacheable ? "public, max-age=1800" : "no-store",
-        "X-Content-Type-Options": "nosniff",
-      },
+    return Response.json(data, {
+      headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
     });
-    if (cache && cacheable) await cache.put(cacheKey, response.clone()).catch(() => {});
-    return response;
   } catch (err) {
     return err instanceof Oversize
       ? error("The survey is too dense. Try a smaller study area.", 413)

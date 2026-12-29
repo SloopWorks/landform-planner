@@ -8,6 +8,7 @@ import {
   decodeStudy,
   encodeDrawingFiles,
   encodeStudy,
+  prepareStudy,
   restoreProjection,
   validateImage,
 } from "../landscape/offline-codec.ts";
@@ -78,6 +79,17 @@ function sample(dataset) {
     interval: "10",
   };
 }
+
+test("the offline codec excludes project citations even without an active weather layer", () => {
+  const state = sample();
+  const gridmet = { route: "thredds-precipitation", period: "2025", retrieved: "2026-02-01", unit: "mm", total: 120, complete: 12 };
+  state.site = { ...state.site, savedEvidence: { version: 1, gridmet } };
+  const output = encodeStudy(state);
+  assert.doesNotMatch(output, /savedEvidence|thredds-precipitation/);
+  assert.equal(state.site.savedEvidence.gridmet, gridmet);
+  const older = JSON.stringify({ ...JSON.parse(output), site: state.site });
+  assert.equal(decodeStudy(older).site.savedEvidence, undefined);
+});
 
 test("interactive offline snapshot keeps typed DEM, class subarray, unknown cells, points, controls and HTML-like notes", () => {
   for (const dataset of [
@@ -246,4 +258,19 @@ test("reject unsafe image sources, unsupported schema versions, broken grid payl
   assert.throws(() =>
     restoreProjection({ dataset: { live: true, crs: "EPSG:4326", referenceFrame: [1, 2, 3, 4] } }, transform),
   );
+});
+
+test("offline export freezes edits, view, numbers and grid before asynchronous media packaging", () => {
+  const state = sample({ ...grid, elevations: Float32Array.of(1, 2, 3, 4), aerial: "blob:pending" });
+  const finish = prepareStudy(state);
+  state.site.dataset.elevations.fill(20);
+  state.probe[0] = 25;
+  state.edits.marks.length = 0;
+  assert.throws(() => finish());
+  assert.throws(() => finish("https://example.invalid"));
+  const reopened = decodeStudy(finish("data:image/jpeg;base64,AAAA").join(""));
+  assert.equal(reopened.edits.marks.length, 1);
+  assert.equal(reopened.probe[0], 0);
+  assert.equal(reopened.site.dataset.elevations[0], 1);
+  assert.equal(reopened.site.dataset.aerial, "data:image/jpeg;base64,AAAA");
 });

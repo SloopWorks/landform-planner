@@ -14,7 +14,9 @@ after(() => browser?.close());
 
 function mockSensors() {
   const counters = (window.counters = { camera: 0, gps: 0, clear: 0 });
-  Object.defineProperty(DeviceOrientationEvent, "requestPermission", { value: async () => "granted" });
+  Object.defineProperty(DeviceOrientationEvent, "requestPermission", {
+    value: async () => "granted",
+  });
   const devices = {
     async getUserMedia(options) {
       counters.camera++;
@@ -41,7 +43,10 @@ function mockSensors() {
       watchPosition(next) {
         counters.gps++;
         window.fix = (accuracy = 3, latitude = 36.16658, longitude = -80.36053) =>
-          next({ timestamp: Date.now(), coords: { accuracy, latitude, longitude } });
+          next({
+            timestamp: Date.now(),
+            coords: { accuracy, latitude, longitude },
+          });
         return 73;
       },
       clearWatch(id) {
@@ -51,7 +56,12 @@ function mockSensors() {
   });
   window.orient = (alpha = 0, beta = 64) =>
     window.dispatchEvent(
-      new DeviceOrientationEvent("deviceorientationabsolute", { absolute: true, alpha, beta, gamma: 0 }),
+      new DeviceOrientationEvent("deviceorientationabsolute", {
+        absolute: true,
+        alpha,
+        beta,
+        gamma: 0,
+      }),
     );
 }
 async function start(t) {
@@ -80,7 +90,11 @@ async function start(t) {
 test("mobile AR preview, surface and vector controls, flag guards and coordinate printout", async (t) => {
   const { page, tap, act } = await start(t);
   const sheet = page.locator(".far-sheet");
-  assert.deepEqual(await page.evaluate(() => window.counters), { camera: 0, gps: 0, clear: 0 });
+  assert.deepEqual(await page.evaluate(() => window.counters), {
+    camera: 0,
+    gps: 0,
+    clear: 0,
+  });
   assert.equal(await page.locator("#far-route").inputValue(), "K01");
   await tap("next");
   assert.equal(await page.locator("#far-route").inputValue(), "K02");
@@ -211,9 +225,11 @@ test("permission denial leaves an interactive preview and a local import never l
     ...Array(50).fill(row),
   ].join("\n");
   await page.fill("#dem-crs", "EPSG:32617");
-  await page
-    .locator("#dem-file")
-    .setInputFiles({ name: "Local.asc", mimeType: "text/plain", buffer: Buffer.from(asc) });
+  await page.locator("#dem-file").setInputFiles({
+    name: "Local.asc",
+    mimeType: "text/plain",
+    buffer: Buffer.from(asc),
+  });
   await page.locator("#submit-import").click();
   await page.waitForFunction(() => document.querySelector("#site-title").textContent === "Local");
   await page.locator("#view-ar").tap();
@@ -254,7 +270,10 @@ function mockOverlay() {
     }
     step() {
       this.frame(performance.now(), {
-        getViewerPose: () => ({ transform: { matrix: identity }, views: [view] }),
+        getViewerPose: () => ({
+          transform: { matrix: identity },
+          views: [view],
+        }),
         detectedPlanes: new Set(),
       });
     }
@@ -454,4 +473,55 @@ test("spatial touch can turn, zoom and pull the tabletop, then pin and recall th
   await panel.locator("[data-command=pin]").tap();
   assert.ok(await panel.isHidden());
   await tap("end");
+});
+
+test("water preview inspects a directed reach at eye height, pauses and returns without starting sensors", async (t) => {
+  const { page, tap, act, status } = await start(t);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await tap("guide");
+  await page.getByRole("button", { name: "Follow runoff" }).tap();
+  assert.match(await page.locator("#far-lesson").innerText(), /visible segments/);
+  await tap("visit-layers");
+  await tap("water");
+  assert.match(await page.locator("#far-water").innerText(), /Depth and speed are unknown/);
+  await tap("inspect-flow");
+  const route = page.locator("#far-route");
+  assert.match(await route.inputValue(), /^flow-/);
+  assert.equal(await act("play-flow").innerText(), "Play flow");
+  await tap("play-flow");
+  await tap("speed-flow");
+  await page.getByRole("button", { name: "Flow animation speed 2×" }).waitFor();
+  assert.equal(await act("play-flow").innerText(), "Pause flow");
+  await tap("walk-flow");
+  await status("Looking downstream");
+  assert.equal(await act("walk-flow").innerText(), "Next stop");
+  await tap("walk-flow");
+  await status("2 /");
+  await tap("details");
+  const summary = page.locator("#far-summary");
+  assert.match(await summary.innerText(), /Net ground fall/);
+  assert.match(await summary.innerText(), /Max upstream on reach/);
+  assert.match(await summary.getByRole("img").getAttribute("aria-label"), /Ground profile from/);
+  assert.ok(await page.locator(".far-sheet").evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+  const connected = await act("downstream").getAttribute("data-path");
+  assert.match(connected, /^flow-/);
+  await tap("downstream");
+  assert.equal(await route.inputValue(), connected);
+  await tap("play-flow");
+  await tap("center");
+  const preview = await route.inputValue();
+  await tap("next");
+  assert.match(await route.inputValue(), /^flow-/);
+  assert.notEqual(await route.inputValue(), preview);
+  await tap("layers");
+  await tap("clear");
+  await tap("done");
+  await page.locator("#far-flow").waitFor({ state: "hidden" });
+  assert.equal(await page.locator(".far-gl").evaluate((el) => el.getContext("webgl").getError()), 0);
+  assert.deepEqual(await page.evaluate(() => window.counters), {
+    camera: 0,
+    gps: 0,
+    clear: 0,
+  });
+  await tap("close");
 });

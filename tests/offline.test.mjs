@@ -19,7 +19,9 @@ import { encodeGrid } from "../landscape/project-grid.ts";
 test("offline application assets and aerial blobs have separate inclusive byte limits", () => {
   const mib = 1024 * 1024;
   for (const [path, limit] of [
-    ["assets/vendor-field/landscape.js", 2 * mib],
+    ["assets/vendor-field/landscape.js", 3 * mib],
+    ["assets/vendor-field/field-io.js", 2 * mib],
+    ["other/landscape.js", 2 * mib],
     ["blob:https://planner.test/image", 18 * mib],
   ]) {
     assert.equal(exceedsOfflineLimit(path, limit), false);

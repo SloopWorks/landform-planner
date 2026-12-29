@@ -1,9 +1,11 @@
+import { sharedMarkId } from "./ar-layers.ts";
+import { liveTable } from "./live-table.ts";
 import type { ARLayer, ARPath, ARPin } from "../shared/ar-contract.ts";
 import { clamp, lineMeasurements } from "./ar-math.ts";
 import { finite } from "./ar-xr-fit.ts";
 
 // Each stroke is two triangles. The first vertex holds both local XYZ endpoints.
-export const strokeStride = 11;
+export const strokeStride = 13;
 export const verticesPerStroke = 6;
 const step = strokeStride * verticesPerStroke;
 const near = 0.05;
@@ -26,8 +28,19 @@ export interface PickResult extends PickFeature {
 function describe(feature: PickFeature, format: (ft: number) => string): PickResult {
   const { layer, path, pin } = feature;
   const name = pin?.label || path?.label || path?.id;
-  const title = name && name !== layer.title ? layer.title + " · " + name : layer.title;
+  const longMark = layer.id === "shared-marks" && name && name.length > 40;
+  const title = name && !longMark && name !== layer.title ? layer.title + " · " + name : layer.title;
   const details: string[] = [];
+  if (longMark) details.push(name);
+  if(layer.id==="shared-marks" && (pin||path)){
+    const id=sharedMarkId((pin||path)!);
+    const mark=id&&liveTable.detail(id);
+    if(mark){
+      details.push(mark.layer+" · "+mark.author);
+      if(mark.note)details.push(mark.note.replace(/https?:\/\/\S+/gi,"[link]").replace(/[*_]/g,"").slice(0,160));
+      if(mark.resources)details.push(mark.resources+" · Open this mark in Edit on the web.");
+    }
+  }
   let summary = "";
   if (pin && finite(pin.point)) {
     const [east, south, elevation] = pin.point;

@@ -36,6 +36,36 @@ static void geometry() {
     assert(buttonAt({.8f, .36f}) == 21);
 }
 
+static void terrainPatches() {
+    // Non-square spacing, edge strips, a hole on a patch boundary and a final partial patch.
+    constexpr int cols = 39, rows = 27;
+    std::vector<float> heights;
+    for (int r = 0; r < rows; ++r)
+        for (int c = 0; c < cols; ++c)
+            heights.push_back(float(40 + c - r));
+    heights[12 * cols + 12] = NAN;
+    Terrain mesh;
+    mesh.build(heights, cols, rows, 76, 104);
+    assert(mesh.patches.size() == 12 && mesh.indices.size() == 6 * ((cols - 1) * (rows - 1) - 4));
+    V expected = V{-.5f, 1, .25f}.unit();
+    for (auto i : mesh.indices)
+        assert((mesh.vertices[i].normal - expected).length() < .00001f);
+    assert(!mesh.intersect({{24, 200, 48}, {0, -1, 0}}));
+    assert(mesh.intersect({{48, 200, 48}, {0, -1, 0}}));
+    assert(mesh.intersect({{76, 200, 104}, {0, -1, 0}}));
+    auto brute = mesh;
+    brute.patches = {{0, mesh.indices.size(), {-1000, -1000, -1000}, {1000, 1000, 1000}}};
+    for (int i = 0; i < 300; i++) {
+        V origin = {float(i % 91), 90, float(i % 113)};
+        V target = {float(i * 13 % 79), 40, float(i * 23 % 109)};
+        Ray oblique{origin, (target - origin).unit()};
+        auto hit = mesh.intersect(oblique), reference = brute.intersect(oblique);
+        assert(hit.has_value() == reference.has_value());
+        if (hit)
+            assert((*hit - *reference).length() < .0001f);
+    }
+}
+
 static Json sample() {
     return Json::parse(R"({
         "sceneVersion":1,"fieldEligible":true,"title":"Fixture","width":20,"height":20,"cols":2,"rows":2,
@@ -74,6 +104,143 @@ static void button(World& w, int key) {
     V p = q.center + q.right * (float(x) / panelPixels.w - .5f) + q.top * (.5f - float(y) / panelPixels.h);
     aim(w, p);
 }
+static void liveTable() {
+    World w(true, true);
+    w.load(sample());
+    auto next = session();
+    next["projectSession"] = 1;
+    next["live"] = Json::parse(R"({"self":"watch","presenter":"lead","epoch":"one","name":"You · Web",
+        "view":{"x":4,"y":7,"yaw":90,"zoom":2,"relief":1,"hidden":[""]}})");
+    w.snapshot(next);
+    w.step(home(), .01f);
+    auto local = w.placement;
+    menu(w);
+    button(w, 13);
+    assert(w.hud["cells"][0]["text"] == "Follow");
+    button(w, 20);
+    button(w, 21);
+    for (int i = 0; i < 50; ++i) w.step(home(), .02f);
+    assert((w.placement.anchor - local.anchor).length() < .0001f);
+    assert((w.placement.origin - V{4,101,7}).length() < .001f);
+    assert(std::abs(w.placement.yaw + pi / 2) < .001f);
+    assert(std::abs(w.placement.scale / local.scale - 2) < .001f);
+    assert(std::abs(w.placement.exaggeration - 1) < .001f);
+    assert(w.layerChoices().hidden.empty()); // matching never persists
+    assert(w.hud["cells"][0]["text"] == "Explore freely");
+    menu(w);
+    auto manual = home();
+    manual.turn = 1.f;
+    w.step(manual, .02f);
+    auto yaw = w.placement.yaw;
+    w.step(home(), .1f);
+    assert(w.placement.yaw == yaw && yaw > -pi / 2);
+    menu(w);
+    button(w, 13);
+    assert(w.hud["cells"][0]["text"] == "Follow");
+    button(w, 20);
+    next["live"]["epoch"] = "two";
+    w.snapshot(next);
+    w.step(home(), .02f);
+    assert(w.hud["cells"][0]["text"] == "Follow");
+    next["live"]["presenter"] = "watch";
+    next["live"].erase("view");
+    w.snapshot(next);
+    w.step(home(), .1f);
+    assert(w.outbox.back()["type"] == "motion");
+    assert(w.outbox.back()["view"].size() == 6);
+    assert(!w.outbox.back()["view"].contains("anchor"));
+    auto n = w.outbox.size();
+    w.step(home(), .2f);
+    assert(w.outbox.size() == n);
+    button(w, 20);
+    assert(w.outbox.back()["type"] == "stop");
+    next.erase("live");
+    w.snapshot(next);
+    w.step(home(), .1f);
+    assert(!w.hud["cells"][0]["enabled"].get<bool>());
+}
+static void liveDrawings() {
+    World w(true, true);
+    auto next = session();
+    next["projectSession"] = 1;
+    next["live"] = Json::parse(R"({"self":"mine","presenter":"","epoch":"","name":""})");
+    w.load(sample());
+    w.snapshot(next);
+    w.step(home(), .02f);
+    auto point = [&](V target, bool click) {
+        auto in = home();
+        in.pointers[RightTouch] = {Ray{in.head, (w.placement.world(target) - in.head).unit()}, click};
+        w.step(in, .06f);
+    };
+    point({6,101,7}, true);
+    assert(w.hud["tab"] == Details);
+    button(w, 13);
+    auto anchor = w.placement.anchor;
+    button(w, 22);
+    assert(std::abs(w.placement.origin.x - 6) < .001f && std::abs(w.placement.origin.z - 7) < .001f);
+    assert((w.placement.anchor - anchor).length() < .001f);
+    assert(w.outbox.empty());
+    menu(w);
+    button(w, 13);
+    button(w, 23); // Explicitly start pointing.
+    point({9,101,9}, false);
+    assert(w.outbox.size() == 1 && w.outbox.back()["op"] == "cursor");
+    assert(w.outbox.back()["self"] == "mine");
+    assert(w.outbox.back()["point"].size() == 3);
+    w.step(home(), .06f);
+    assert(w.outbox.back()["point"].is_null());
+    auto back = home();
+    back.back = true;
+    w.step(back, .05f);
+    w.outbox.clear();
+
+    menu(w);
+    button(w, 12);
+    button(w, 21); // No preview without explicit opt-in.
+    point({6,101,7}, true);
+    point({8,101,9}, false);
+    assert(w.outbox.empty());
+    menu(w);
+    button(w, 13);
+    button(w, 24);
+    menu(w);
+    point({8,101,9}, false);
+    assert(w.outbox.back()["sketch"].size() == 2);
+    w.interrupt();
+    assert(w.outbox.back()["sketch"].is_null());
+    w.outbox.clear();
+    point({9,101,9}, false);
+    assert(w.outbox.empty()); // no automatic preview after lost tracking
+    point({9,101,9}, true);
+    auto save = home();
+    save.finish = true;
+    w.step(save, .06f);
+    assert(w.outbox.size() == 1 && w.outbox.back()["op"] == "line");
+
+    // The motion-only bridge must neither replace durable marks nor turn a preview into a pick target.
+    w.snapshot(Json::parse(R"({"version":2,"sceneVersion":1,"live":{"self":"mine"},
+        "people":[{"name":"You · Web","color":"#fab060","sketch":[[6,7,101],[8,7,101]]}]})"));
+    w.step(home(), .02f);
+    assert(w.labels()[0].text == "Preview · You · Web");
+    w.snapshot(Json::parse(R"({"version":3,"sceneVersion":1,"live":{"self":"mine"},
+        "people":[{"name":"You · Web","color":"#fab060","point":[8,7,101]},
+                  {"name":"Sam · Web","color":"#1accfa","point":[8,7,101]},
+                  {"name":"Jo · Quest","color":"#fa5caa","point":[8,7,101]}]})"));
+    auto labels = w.step(home(), .02f);
+    assert(labels.size() == 3);
+    for (int i = 1; i < 3; ++i) {
+        const auto& previous = labels[i - 1].surface;
+        const auto& current = labels[i].surface;
+        assert(current.center.y - previous.center.y >= previous.top.length());
+        assert(labels[i].color != labels[i - 1].color);
+    }
+    point({8,101,7}, true);
+    assert(w.hud["headline"] == "Terrain");
+    button(w, 30);
+    point({7,101,3}, true);
+    assert(w.hud["headline"] != "Terrain");
+}
+
 static void transitions() {
     World w(true, true);
     w.step(home(), .01f);
@@ -993,6 +1160,8 @@ static void activeKeys() {
     w.step(back, .01f);
     assert(w.hud["tab"] == Layers);
     button(w, 23); // Water only
+    assert(w.hud["page"] == flowPage);
+    button(w, 26); // Return to Layers for the filtered legend.
     button(w, 14);
     assert(visibleKey(w).size() == 3);
     button(w, 24);
@@ -1091,6 +1260,186 @@ static void legends() {
     assert(!w.hud.contains("legend"));
 }
 
+static void runoffGeometry() {
+    Terrain terrain;
+    terrain.build({10, 20, NAN, 30, 40, 50, 20, 31, 40, 50, 60, 70}, 6, 2, 50, 10);
+    // Both endpoints of the middle line are supported. The crossing is not.
+    Lines lines = {{{2, 90, 4}, {8, 94, 4}}, {{8, 94, 4}, {31, 87, 4}}, {{31, 87, 4}, {48, 80, 4}}};
+    FlowModel flow;
+    flow.add(lines, "Runoff", terrain);
+    assert(flow.clipped && flow.reaches.size() == 2);
+    assert(flow.reaches[0].length == 6 && flow.reaches[0].change == 4);
+    assert(flow.reaches[1].length == 17 && flow.reaches[1].change == -7);
+    assert(flow.reaches[0].profile.size() == 2 && flow.reaches[1].profile.front()[1] == 87);
+    assert(flow.strips.front().sourceA == 90 && flow.strips.back().sourceB == 80);
+    for (const auto& strip : flow.strips) {
+        auto mid = (strip.start + strip.end) * .5f;
+        auto ground = terrain.ground(mid.x, mid.z);
+        assert(ground && std::abs(ground->y - mid.y) < .0001f);
+        assert(strip.start.x >= 31 || strip.end.x <= 8);
+        assert(strip.to > strip.from);
+    }
+    assert(!flow.select({18, 101, 4}, 1));
+    InspectionCoverage coverage;
+    coverage.build(terrain, 6, 2);
+    // A wide aiming tolerance cannot snap from one side of a gap to the other.
+    assert(!flow.select({8, 15, 4}, 40, coverage, 1));
+    assert(flow.select({8, 15, 4}, 40, coverage, 0));
+    assert(flow.select({40, 15, 4.1f}, .2f) && flow.pick->reach == 1);
+    assert(std::abs(flow.pick->ground.y - terrain.ground(40, 4)->y) < .001f);
+    assert(flow.point(0, 10).x == 8 && flow.point(1, 0).x == 31);
+    assert(flow.face(true).x == 1 && flow.pick->ground.x == 31);
+    // No native display geometry can manufacture a water line over a void.
+    terrain.build({10, NAN, 10, 10}, 2, 2, 50, 10);
+    FlowModel missing;
+    missing.add(lines, "Runoff", terrain);
+    assert(missing.strips.empty() && missing.reaches.empty());
+    // Bound the number of display cuts even for arbitrarily long zigzags.
+    Terrain flat;
+    flat.build(std::vector<float>(506, 2), 253, 2, 252, 10);
+    FlowModel budget;
+    Lines zigzag(30000, {{0, 2, 5}, {252, 2, 5}});
+    budget.add(zigzag, "Long path", flat);
+    assert(budget.clipped && budget.strips.size() <= 90000);
+    FlowModel detailed;
+    Lines profile;
+    for (int x = 0; x < 252; ++x)
+        profile.push_back({{float(x), x == 91 ? 123.f : 2.f, 5}, {float(x + 1), x == 90 ? 123.f : 2.f, 5}});
+    detailed.add(profile, "Trace", flat);
+    detailed.finishProfiles();
+    auto& samples = detailed.reaches.front().profile;
+    assert(samples.size() <= 98 && samples.front()[0] == 0 && samples.back()[0] == 252);
+    assert(std::is_sorted(samples.begin(), samples.end()));
+    assert(std::find(samples.begin(), samples.end(), std::array<float, 2>{91, 123}) != samples.end());
+}
+
+static void runoff() {
+    auto scene = sample();
+    scene["layers"].push_back(Json::parse(R"({
+      "id":"flow","title":"Drainage","visible":false,"color":"#54d9ff",
+      "note":"Modeled runoff. Pale blue may miss inflow.","pins":[],
+      "paths":[{"label":"Runoff 2 · max 1.2 ac · edge","color":"#a6caff",
+      "points":[[1,10,110],[10,10,102],[19,10,104]]}]
+    })"));
+    World w(true, true);
+    w.load(scene);
+    auto viewer = session();
+    viewer["role"] = "viewer";
+    w.snapshot(viewer);
+    w.step(home(), .01f);
+    assert(!w.showFlow() && w.flow.phase == 0 && w.flow.reaches.size() == 1);
+    assert((w.flow.strips.front().tint - rgb(0xffa6caff)).length() < .001f);
+    menu(w);
+    button(w, 28);
+    int lesson = 0;
+    while (guideCards[lesson].destination != Layers || guideCards[lesson].page != flowPage)
+        ++lesson;
+    for (int i = 0; i < lesson; ++i)
+        button(w, 25);
+    button(w, 24);
+    assert(w.hud["tab"] == Layers && w.hud["page"] == flowPage);
+    assert(!w.hud["cells"][1]["enabled"] && w.hud["cells"][3]["enabled"]);
+    button(w, 11);
+    button(w, 23); // Water only opens the playback controls.
+    assert(w.showFlow() && !w.layers[0].visible && w.hud["page"] == flowPage);
+    assert(w.flow.phase > 0 && w.hud["cells"][0]["text"] == "Drainage");
+    button(w, 21);
+    float frozen = w.flow.phase;
+    button(w, 22);
+    assert(w.flow.rate == 2 && !w.flow.playing && w.flow.phase == frozen);
+    button(w, 21);
+    assert(w.flow.phase > frozen);
+    // Direct inspection follows the drawn reach even after another selection
+    // shifted the profile page. Original path heights differ from the mesh.
+    menu(w);
+    aim(w, w.placement.world({7, 101, 6}));
+    assert(w.hud["headline"] == "Terrain");
+    const auto panel = w.display();
+    aim(w, w.placement.world({6, 101, 10}));
+    assert(w.hud["profileFor"] == 0 && w.hud["headline"] == "Runoff 2 · max 1.2 ac · edge");
+    assert(w.hud["cells"][5]["text"] == "Close details");
+    aim(w, w.placement.world({7, 101, 6}));
+    assert(w.hud["headline"] == "Terrain" && !w.hud.contains("profileFor"));
+    aim(w, w.placement.world({12, 101, 10}));
+    assert(w.hud["profileFor"] == 0 && std::abs(w.hud["station"].get<float>() - 11.f) < .001f);
+    assert((w.display().center - panel.center).length() < .001f && w.outbox.empty());
+    button(w, 24);
+    button(w, 24);
+    assert(!w.flow.pick);
+    button(w, 14); // Details follows the flow layer on this special page.
+    assert(w.hud["headline"] == "Drainage");
+    button(w, 11);
+    button(w, 27);
+    button(w, 23);
+    aim(w, w.placement.world({7, 101, 6}));
+    assert(!w.flow.pick);
+    auto point = home();
+    V hand = point.head + V{-.19f, -.3f, -.45f};
+    point.pointers[LeftHand] = {Ray{hand, (w.placement.world({6, 101, 10}) - hand).unit()}, true};
+    w.step(point, .014f);
+    assert(w.flow.pick && w.flow.pick->reach == 0 && w.flow.pick->ground.y == 101);
+    assert(w.hud["help"].get<string>().find("18 ft shown · ground -6 ft") != string::npos);
+    auto before = w.placement.transform().m;
+    dock(w, 2);
+    assert(!w.passthrough() && w.flow.pick && w.placement.transform().m == before);
+    menu(w);
+    assert(w.hud["note"] == "Runoff 2 · max 1.2 ac · edge");
+    button(w, 14);
+    assert(w.hud["profileFor"] == 0 && std::abs(w.hud["station"].get<float>() - 5.f) < .001f);
+    assert(w.flow.reaches.front().profile[1][1] == 102);
+    button(w, 24);
+    assert(w.hud["tab"] == Layers && w.hud["page"] == flowPage);
+    button(w, 25);
+    assert(!w.tabletop() && !w.fieldFlow() && !w.passthrough() && w.placement.scale == metres);
+    assert((w.placement.offset({1, 0, 0}).unit() - home().forward).length() < .001f);
+    menu(w);
+    assert(w.hud["cells"][5]["text"] == "Start of reach");
+    button(w, 25);
+    assert(w.placement.origin.x == 1);
+    auto back = home();
+    back.back = true;
+    w.step(back, .01f);
+    assert(w.placement.transform().m == before && w.flow.pick);
+    menu(w);
+    button(w, 15);
+    w.receiveVoice("ready");
+    w.step(home(), .01f);
+    for (const char* intent : {"pauseFlow", "playFlow"}) {
+        button(w, 15);
+        button(w, 20);
+        w.receiveVoice(intent);
+        w.step(home(), .01f);
+        assert(w.hud["tab"] == Layers && w.hud["page"] == flowPage);
+        assert(w.flow.playing == (std::string(intent) == "playFlow"));
+    }
+    button(w, 20);
+    assert(!w.flow.pick && !w.showFlow());
+    button(w, 20);
+    button(w, 10);
+    button(w, 23);
+    aim(w, w.placement.world({5, 101, 4}));
+    assert(!w.showFlow() && !w.showTerrain());
+    aim(w, {0, 0, -2});
+    aim(w, {10 * metres, 0, -2});
+    assert(w.fieldFlow() && w.showFlow() && w.passthrough() && !w.showTerrain());
+    w.interrupt();
+    w.step(home(), .01f);
+    assert(w.tabletop() && w.showFlow());
+    viewer["sceneVersion"] = 2;
+    w.snapshot(viewer);
+    assert(!w.showFlow() && w.outbox.empty());
+    w.load(sample());
+    w.snapshot(session());
+    w.step(home(), .01f);
+    assert(w.flow.strips.empty() && w.flow.phase == 0 && w.flow.layer == -1);
+    menu(w);
+    button(w, 15);
+    assert(!w.hud["cells"][4]["enabled"]);
+    button(w, 28);
+    for (int i = 0; i < lesson; ++i)
+        button(w, 25);
+    assert(!w.hud["cells"][4]["enabled"]);
+}
 static void demo(const char* file) {
     std::ifstream input(file);
     assert(input);
@@ -1141,6 +1490,16 @@ static void demo(const char* file) {
     button(w, 21);
     button(w, 14);
     assert(!has(visibleKey(w), swatchColor(w.cover.blocks[0].color)));
+    assert(w.showFlow() && !w.flow.reaches.empty() && !w.flow.clipped);
+    assert(w.flow.reaches.size() == w.layers[w.flow.layer].paths.size());
+    auto longest = std::max_element(w.flow.reaches.begin(), w.flow.reaches.end(),
+                                    [](const auto& a, const auto& b) { return a.length < b.length; });
+    int id = int(longest - w.flow.reaches.begin());
+    assert(w.flow.select(w.flow.point(id, 10), 1) && w.flow.pick->reach == id);
+    assert(w.flow.nextStop() > 0);
+    assert(w.flow.face(true).planar() > .99f && w.flow.pick->station > 10);
+    std::cout << "Runoff: " << w.flow.reaches.size() << " reaches, " << w.flow.strips.size()
+              << " display segments\n";
     auto hit = w.terrain.intersect({w.terrain.center + up * 3000, up * (-1)});
     assert(hit);
     std::cout << "Demo: " << w.terrain.vertices.size() << " vertices, " << w.terrain.indices.size() / 3
@@ -1149,6 +1508,9 @@ static void demo(const char* file) {
 int main(int argc, char** argv) {
     assert(argc == 2);
     geometry();
+    terrainPatches();
+    liveTable();
+    liveDrawings();
     transitions();
     reach();
     panelLayout();
@@ -1162,6 +1524,8 @@ int main(int argc, char** argv) {
     pinnedLegend();
     activeKeys();
     legends();
+    runoffGeometry();
+    runoff();
     demo(argv[1]);
     std::cout << "Spatial checks passed\n";
 }

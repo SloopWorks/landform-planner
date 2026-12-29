@@ -1,7 +1,7 @@
 import type { ViewState } from "./view.ts";
 import { bounds } from "./model.ts";
 import type { ARPath, ARLayer } from "../shared/ar-contract.ts";
-import { arLayers, type ARExtras } from "./ar-layers.ts";
+import { arLayers, sharedLayer, type ARExtras } from "./ar-layers.ts";
 import { imageAsset, readImage, chooseLayers } from "./ar-surfaces.ts";
 import {
   routes,
@@ -32,6 +32,7 @@ import { compass, tags, direction } from "./ar-hud.ts";
 import { fieldDialog, icon } from "./ar-ui.ts";
 import { layerPanel } from "./ar-panel.ts";
 import { fieldGuide, lineSummary } from "./ar-guide.ts";
+import { downstreamView, featuredReach, flowClock, runoff, stopCount } from "./ar-flow.ts";
 import { stations } from "./ar-stations.ts";
 import { createPhone, type PhoneState } from "./ar-phone.ts";
 import { drawLocator } from "./ar-map.ts";
@@ -54,7 +55,13 @@ const panels = {
   spatial: "Spatial AR",
 };
 
-export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => void, layoutScope = "guest") {
+export function openAR(
+  state: () => ViewState,
+  inputs: ARInputs,
+  onClose: () => void,
+  layoutScope = "guest",
+  entry?: { openModel(): void; surface?: string; overlay?: string },
+) {
   let v = state();
   const { site, u } = v,
     { dataset } = site;
@@ -63,7 +70,15 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
     span = Math.max(box.width, box.height);
   const fmt = (n: number) => u.format(n, "ft", 0);
   let layers = arLayers(v, inputs);
-  const enabled = new Set(defaultLayers);
+  const waterPaths = () => layers.find((l) => l.id === "flow")?.paths ?? [];
+  const motion = matchMedia("(prefers-reduced-motion: reduce)");
+  const clock = flowClock(motion.matches);
+  let stop = -1;
+  let visibleWater = false;
+  let dirty = true;
+  const enabled = new Set(entry?.overlay === "flow" && waterPaths().length ? ["boundary"] : defaultLayers);
+  if (entry?.overlay) enabled.add(entry.overlay);
+  else if (inputs.sharedMarks) enabled.add("shared-marks");
   const initial = initialView(layers, inputs.selected, sample, span);
   if (!initial) {
     window.alert(
@@ -120,6 +135,8 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
     name: site.name,
     line: lineTitle(),
     count: layers.length,
+    reaches: waterPaths().length,
+    shared: layers.some((l) => l.id === "shared-marks"),
     field,
     proposedGrade: dataset?.proposedGrade,
     spatial: !get("spatial").hidden,
@@ -133,7 +150,7 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
       lineTitle(),
       layers.find((l) => l.paths.includes(selected)),
       !!focus,
-      fmt,
+      runoff(selected) ? (value) => u.format(value, "ft", 1) : fmt,
       get("credit").textContent || "",
     );
   }
@@ -167,7 +184,20 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
   const onExit = () => close();
   window.addEventListener("pagehide", onExit, { signal });
   video.addEventListener("resize", invalidate, { signal });
+  motion.addEventListener(
+    "change",
+    () => {
+      if (clock.playing === motion.matches) clock.toggle();
+      invalidate();
+    },
+    { signal },
+  );
+  document.addEventListener("visibilitychange", invalidate, { signal });
   function invalidate() {
+    dirty = true;
+    schedule();
+  }
+  function schedule() {
     if (!closed && !request) request = requestAnimationFrame(render);
   }
   function close() {
@@ -264,6 +294,14 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
   function configure() {
     active = chooseLayers(layers, enabled, selected.id);
     focus = active.some((l) => l.paths.includes(selected)) ? selected : undefined;
+    visibleWater = active.some((l) => l.id === "flow");
+    get("water").hidden = !visibleWater;
+    get("water-empty").hidden = visibleWater || !enabled.has("flow");
+    if (visibleWater) {
+      const paths = waterPaths();
+      const length = paths.reduce((sum, path) => sum + (runoff(path)?.length ?? 0), 0);
+      get("water-count").textContent = "Modeled runoff · " + fmt(length) + " visible";
+    }
     drawing?.layers(active, focus);
     panel.sync();
     invalidate();
@@ -285,27 +323,47 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
               : label === p.id
                 ? layer.title + " · " + p.id
                 : label;
-        group.append(new Option(name, p.id));
+        // The max area is already shown on the highlighted line. Leave room
+        // in the narrow selector for incomplete coverage and fragment IDs.
+        const meta = runoff(p);
+        group.append(new Option(meta ? name.replace(" · max " + meta.area, "") : name, p.id));
       }
       picker.append(group);
     }
     picker.value = selected.id;
     picker.disabled = button("prev").disabled = button("next").disabled = paths.length < 2;
   }
+  function refreshRoutes() {
+    paths = routePaths(layers);
+    const next = paths.find((p) => p.id === selected.id) ?? paths[0];
+    if (!next && selected.id.startsWith("shared-")) return close();
+    selected = next ?? selected;
+    rebuildRoutes();
+    configure();
+    if (pane === "guide") guide.update();
+    if (pane === "details") details();
+  }
   function refresh() {
     if (closed) return;
     v = state();
     layers = arLayers(v, inputs);
-    paths = routePaths(layers);
-    selected = paths.find((p) => p.id === selected.id) ?? paths[0] ?? selected;
-    rebuildRoutes();
-    configure();
-    panel.refresh(v, layers, !!drawing);
-    if (pane === "guide") guide.update();
-    if (pane === "details") details();
+    refreshRoutes();
+    if (!closed) panel.refresh(v, layers, !!drawing);
+  }
+  function updateSharedMarks(sharedMarks: ARInputs["sharedMarks"]) {
+    if (closed) return;
+    inputs = { ...inputs, sharedMarks };
+    const layer = sharedLayer(v, inputs);
+    layers = layers.filter((l) => l.id !== "shared-marks");
+    if (layer) layers.push(layer);
+    refreshRoutes();
+    if (closed) return;
+    panel.updateGroups(layers);
+    xr?.updateSharedLayer(layer, enabled.has("shared-marks"));
   }
   function choose(p: ARPath) {
     if (!p) return;
+    stop = -1;
     selected = p;
     picker.value = p.id;
     const layer = layers.find((l) => l.paths.includes(p));
@@ -329,7 +387,14 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
             : [];
     set.forEach((id) => enabled.add(id));
     panel.select(name === "water" ? "wetness" : "");
-    configure();
+    const best =
+      name === "water"
+        ? featuredReach(waterPaths())
+        : name === "plan" && runoff(selected)
+          ? paths.find((p) => p.id === first.id)
+          : undefined;
+    if (best) choose(best);
+    else configure();
   }
   function settings() {
     lensHeight.previousElementSibling!.textContent = u.format(+lensHeight.value, "ft", 2);
@@ -339,20 +404,33 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
   }
   for (const input of [lensHeight, range, fov, control("labels")])
     input.oninput = () => {
-      if (input === lensHeight && registration !== "gps") reset();
+      if (input === lensHeight && registration !== "gps") {
+        if (!capturing() && stop >= 0) {
+          preview = downstreamView(selected, sample, +lensHeight.value, stop) ?? preview;
+        } else reset();
+      }
       settings();
     };
   function cameraState(s: PhoneState) {
     if (!live())
-      return { origin: preview.origin, lift: preview.lift, pose: preview, message: notice || s.message };
+      return {
+        origin: preview.origin,
+        lift: preview.lift,
+        pose: preview,
+        message: notice || s.message,
+      };
     const lift = +lensHeight.value;
     if (registration === "gps") {
       const fix = locate(v.transform, sample, s.fix);
       if (s.location === "denied" || s.location === "unavailable" || s.location === "stale")
-        return { message: "GPS " + s.location + ". Check permissions or align with flags." };
+        return {
+          message: "GPS " + s.location + ". Check permissions or align with flags.",
+        };
       if (!fix.ground) return { message: fix.reason };
       if (!s.pose?.absolute)
-        return { message: "GPS needs an absolute compass. Use flags for relative or manual aim." };
+        return {
+          message: "GPS needs an absolute compass. Use flags for relative or manual aim.",
+        };
       return {
         origin: fix.ground,
         lift,
@@ -372,9 +450,26 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
       };
     return { message: notice };
   }
-  function render() {
+  function paintWater(time: number) {
+    const moving = !!cam && visibleWater && !document.hidden;
+    const phase = clock.tick(time, moving);
+    if (clock.playing && moving) schedule();
+    drawing?.draw(
+      cam,
+      live(),
+      panel.opacity(),
+      phase,
+      live() || stop >= 0 || preview.lift < 12 ? 23 : Math.max(1, span * 0.1),
+    );
+    if (cam && !drawing) fallback(ctx, cam, active, focus, phase);
+  }
+  function render(time: number) {
     request = 0;
     if (closed || !immersive.hidden) return;
+    // During playback only the phase changes. Leave labels, the locator, DOM,
+    // terrain sampling and projection setup alone while the camera is still.
+    if (!dirty && drawing) return paintWater(time);
+    dirty = false;
     const s = phone.state(),
       on = live(),
       busy = capturing();
@@ -400,9 +495,8 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
             range: on ? +range.value : Math.hypot(width, height) * 2,
           }
         : undefined;
-    drawing?.draw(cam, on, panel.opacity());
+    paintWater(time);
     if (cam) {
-      if (!drawing) fallback(ctx, cam, active, focus);
       tags(ctx, cam, sample, active, focus, fmt, control("labels").checked);
       if (h > 495) compass(ctx, cam, q(".far-title").offsetHeight + 18);
     }
@@ -420,7 +514,12 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
       metric: u.isMetric(),
     };
     if (!mini.parentElement!.hidden && mini.clientWidth > 0) drawLocator(mini, locator);
-    if (pane === "flags") placeAt = drawLocator(map, { ...locator, edit: marks.edit, zoom: marks.zoom });
+    if (pane === "flags")
+      placeAt = drawLocator(map, {
+        ...locator,
+        edit: marks.edit,
+        zoom: marks.zoom,
+      });
     const text = (el: HTMLElement, value: string) => {
       if (el.textContent !== value) el.textContent = value;
     };
@@ -461,6 +560,22 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
     const aim = on && (!cam || registration === "aim");
     q(".far-sight").hidden = !aim;
     q(".far-line").hidden = aim;
+    const reach = runoff(focus);
+    get("flow").hidden = aim || !visibleWater;
+    text(button("play-flow"), clock.playing ? "Pause flow" : "Play flow");
+    text(button("speed-flow"), clock.speed + "×");
+    button("speed-flow").setAttribute("aria-label", "Flow animation speed " + clock.speed + "×");
+    button("walk-flow").hidden = busy;
+    text(
+      button("walk-flow"),
+      !reach
+        ? "Inspect flow"
+        : stop < 0
+          ? "Eye level"
+          : stop + 1 === stopCount(reach)
+            ? "Overview"
+            : "Next stop",
+    );
     button("center").hidden = busy;
     button("gps").hidden = !v.transform;
     if (aim) {
@@ -481,6 +596,7 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
     } else text(station, "Waiting for alignment");
   }
   function stand() {
+    stop = -1;
     phone.stop();
     open();
     const lift = +lensHeight.value;
@@ -526,6 +642,7 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
     root.classList.add("far-in-xr");
     bindOverlayPanel(immersive, layoutScope, task.signal);
     try {
+      const initialLayers = layers;
       const session = await startXR({
         signal: task.signal,
         a: marks.a,
@@ -546,15 +663,36 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
         available: layers,
         legend: panel.legend(),
         designKey: inputs.designKey,
+        focusFlow: runoff(focus) ? focus?.id : undefined,
+        flowClock: clock,
+        formatDistance: (value) => u.format(value, "ft", 1),
+        onReach: (id) => {
+          const path = waterPaths().find((path) => path.id === id);
+          if (path) choose(path);
+        },
         onLayers: (shown) => {
           enabled.clear();
           shown.forEach((id) => enabled.add(id));
           configure();
         },
-        terrain: { width, height, sample, base, tint, opacity: panel.opacity() },
+        terrain: {
+          width,
+          height,
+          sample,
+          base,
+          tint,
+          opacity: panel.opacity(),
+        },
       });
       if (closed || task !== launch) session.stop();
-      else xr = session;
+      else {
+        xr = session;
+        if (initialLayers !== layers)
+          xr.updateSharedLayer(
+            layers.find((l) => l.id === "shared-marks"),
+            enabled.has("shared-marks"),
+          );
+      }
     } catch (e) {
       if (task !== launch) return;
       notice = (e as Error).message || "Spatial AR could not start.";
@@ -576,6 +714,10 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
     if (id === "manage") return open("layers");
     if (id.startsWith("visit-")) id = id.slice(6);
     if (!field && (id === "camera" || id === "align" || id === "field")) return;
+    if (id === "model" && entry) {
+      close();
+      return entry.openModel();
+    }
     if (id === "close") return close();
     if (Object.hasOwn(panels, id)) return open(id as keyof typeof panels);
     if (id === "done") return open();
@@ -587,6 +729,36 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
       invalidate();
       return;
     }
+    if (id === "downstream") {
+      const path = waterPaths().find((p) => p.id === button("downstream").dataset.path);
+      if (path) choose(path);
+      return open();
+    }
+    if (id === "play-flow" || id === "speed-flow") {
+      if (id === "play-flow") clock.toggle();
+      else clock.faster();
+      return invalidate();
+    }
+    if (id === "inspect-flow" || id === "walk-flow") {
+      const path = runoff(focus) ? focus : featuredReach(waterPaths());
+      if (!path) return;
+      if (id === "inspect-flow" || !runoff(focus)) {
+        choose(path);
+        return open();
+      }
+      if (capturing()) return;
+      const reach = runoff(path)!;
+      if (stop + 1 >= stopCount(reach)) return choose(path);
+      const next = downstreamView(path, sample, +lensHeight.value, stop + 1);
+      if (next) {
+        stop++;
+        preview = next;
+        notice = "Eye level · Looking downstream · " + (stop + 1) + " / " + stopCount(reach);
+      } else {
+        notice = "No view on covered ground at this stop.";
+      }
+      return invalidate();
+    }
     if (id === "confirm") return confirm();
     if (id === "gps" && live()) {
       reset();
@@ -595,12 +767,15 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
       return;
     }
     if (id === "prev" || id === "next") {
-      const n = paths.indexOf(selected) + (id === "prev" ? -1 : 1);
-      return choose(paths[(n + paths.length) % paths.length]);
+      const candidates = runoff(focus) ? waterPaths() : paths;
+      const n = candidates.indexOf(selected) + (id === "prev" ? -1 : 1);
+      return choose(candidates[(n + candidates.length) % candidates.length]);
     }
     if (id === "overview" || id === "center") {
       phone.stop();
       open();
+      stop = -1;
+      notice = "";
       preview = viewpoint(selected, sample, span);
       return;
     }
@@ -677,9 +852,12 @@ export function openAR(state: () => ViewState, inputs: ARInputs, onClose: () => 
   setupDrawing();
   settings();
   rebuildRoutes();
-  choose(first);
+  choose(entry?.overlay === "flow" ? (featuredReach(waterPaths()) ?? first) : first);
   panel.refresh(v, layers, !!drawing);
+  // Only study evidence crosses this boundary. Aerial is the preview base,
+  // so it must never become an opaque camera overlay.
+  if (entry?.surface && entry.surface !== "aerial" && entry.surface !== "relief") panel.select(entry.surface);
   void backdrop();
   invalidate();
-  return { refresh, close };
+  return { refresh, updateSharedMarks, close };
 }

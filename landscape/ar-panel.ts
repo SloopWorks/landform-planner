@@ -123,6 +123,13 @@ export function layerPanel(
     menu.disabled = !available;
     void paint();
     alpha.previousElementSibling!.textContent = alpha.value + "%";
+    status = v.pending ? "Reading site layers…" : available ? "" : "Ground surfaces need WebGL.";
+    updateGroups(layers);
+  }
+  function updateGroups(layers: ARLayer[]) {
+    const old = options.contains(document.activeElement)
+      ? (document.activeElement as HTMLInputElement).value
+      : undefined;
     options.replaceChildren(
       ...layers.map((l) => {
         const row = document.createElement("label");
@@ -159,11 +166,15 @@ export function layerPanel(
         return row;
       }),
     );
-    status = v.pending ? "Reading site layers…" : available ? "" : "Ground surfaces need WebGL.";
     filter();
+    if (old)
+      (Array.from(options.querySelectorAll("input")).find((el) => el.value === old) ?? search).focus({
+        preventScroll: true,
+      });
   }
   return {
     refresh,
+    updateGroups,
     sync,
     resetFilter() {
       search.value = "";

@@ -35,6 +35,7 @@ window.LandformFieldWorkspace = (() => {
     getSite,
     showMap,
     show3D,
+    openFlowScenario,
     update3D,
     onPickMode,
     designVisible = true,
@@ -48,6 +49,7 @@ window.LandformFieldWorkspace = (() => {
       grid,
       workflow = "drainage",
       drawing = null,
+      flowDialog = null,
       inspectionPoint = null,
       modelVisible = designVisible,
       drainageContext = true,
@@ -234,6 +236,7 @@ window.LandformFieldWorkspace = (() => {
     };
     function refreshDraw() {
       if (!drawing) return;
+      drawing.progress?.(drawing.points);
       if (drawing.review && drawing.freehand) {
         status.textContent = drawing.pen ? "Drawing…" : drawing.points.length >= 2 ?
           (drawing.points.length >= drawing.max ? "Point limit reached. " : "Drag to redraw. ") + "Finish to review." : drawing.label + " · Drag on the map.";
@@ -370,6 +373,23 @@ window.LandformFieldWorkspace = (() => {
     let storageIdentity = "";
     const api = {
       timeline,
+      inspectScenario: openFlowScenario && (options => {
+        if (workflow !== "drainage" || !scenarioAvailable()) return;
+        const frame = result();
+        if (frame.flowSource !== (options.storm ? "storm" : "field")) return;
+        // Use the exact field frame, even when a storm has no visible links.
+        // Landscape paths and saved studies are separate from this preview.
+        const dialog = flowDialog = openFlowScenario({
+          ...options, site, raw: api.getRawGrid().at, links: frame.flowLinks,
+          elevation: frame.elevation, raster: frame.raster, units: window.LandformFieldUnits,
+        });
+        dialog.addEventListener("close", () => {
+          if (flowDialog === dialog) flowDialog = null;
+          // Escape can remove the dialog before its toggle event reaches
+          // the document. Restore the paused timeline in either case.
+          syncTimeline();
+        }, { once: true });
+      }),
       showDesign: () => setDesignVisible(true),
       localKey,
       storageKey: (name) => site?.privateProject ? null : localKey("landform-field-v1:" + name + ":" + storageIdentity),
@@ -713,6 +733,7 @@ window.LandformFieldWorkspace = (() => {
     return {
       field,
       refreshStorage() {
+        flowDialog?.close();
         analysis.refresh();
         irrigation.refresh();
       },
@@ -727,6 +748,7 @@ window.LandformFieldWorkspace = (() => {
       renderMap,
       setSite(next, fieldDraft) {
         if (site === next) return;
+        flowDialog?.close();
         cancelDraw();
         scenarios.clear();
         clock.hide();

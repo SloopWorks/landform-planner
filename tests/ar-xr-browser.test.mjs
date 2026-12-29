@@ -95,7 +95,12 @@ test(
           this.framebuffer = null;
         }
         getViewport(view) {
-          return { x: views.indexOf(view) * 320, y: 0, width: 320, height: 320 };
+          return {
+            x: views.indexOf(view) * 320,
+            y: 0,
+            width: 320,
+            height: 320,
+          };
         }
       };
       const xr = {
@@ -215,12 +220,19 @@ test(
           ],
         };
         const f = {
-          getViewerPose: () => ({ ...pose(viewer), views, emulatedPosition: !tracked }),
+          getViewerPose: () => ({
+            ...pose(viewer),
+            views,
+            emulatedPosition: !tracked,
+          }),
           getPose: (obj) => pose(obj.matrix),
           getHitTestResults: () => [
             {
               getPose: () => pose(hit),
-              createAnchor: async () => ({ anchorSpace: { matrix: hit }, delete: () => deletes++ }),
+              createAnchor: async () => ({
+                anchorSpace: { matrix: hit },
+                delete: () => deletes++,
+              }),
             },
           ],
           detectedPlanes: new Set([plane]),
@@ -261,7 +273,27 @@ test(
       }
       setup(false);
       const active = new AbortController();
-      const control = await FieldXR.startXR({ ...cfg, signal: active.signal });
+      const water = {
+        id: "flow",
+        title: "Drainage",
+        color: "#54d9ff",
+        paths: [
+          {
+            id: "F",
+            label: "Runoff 1 · max 2 ha · edge",
+            points: [
+              [0, 3, 10],
+              [10, 3, 10],
+            ],
+          },
+        ],
+        pins: [],
+      };
+      const control = await FieldXR.startXR({
+        ...cfg,
+        available: [...cfg.layers, water],
+        signal: active.signal,
+      });
       const beforeSelect = (selector) =>
         document
           .querySelector(selector)
@@ -287,6 +319,53 @@ test(
       const secondKey = tools.innerText;
       const lines = tools.querySelectorAll(".far-key-row .lk-line").length;
       press("layers");
+      press("flow-inspect");
+      frame();
+      // The headset, anchor and all layers stay still. Only the flow shader
+      // can change these pixels, and the pause command must freeze both eyes.
+      function stereo() {
+        const pixels = new Uint8Array(640 * 320 * 4);
+        gl.readPixels(0, 0, 640, 320, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        const sums = [0, 0];
+        for (let i = 0; i < pixels.length; i += 4) {
+          const x = (i / 4) % 640,
+            eye = +(x >= 320);
+          sums[eye] += (x + 1) * (pixels[i] + pixels[i + 1] + pixels[i + 2]);
+        }
+        return sums;
+      }
+      const initialWater = stereo();
+      t0 += 110;
+      frame();
+      const movingWater = stereo();
+      press("menu");
+      press("flow-play");
+      press("flow-speed");
+      const speed = tools.querySelector('[data-command="flow-speed"]').textContent;
+      t0 += 110;
+      frame();
+      const stillWater = stereo();
+      press("layer-flow");
+      frame();
+      const beforeMarks = stereo();
+      control.updateSharedLayer(
+        {
+          ...water,
+          id: "shared-marks",
+          title: "Shared marks",
+          color: "#dddd22",
+          pins: [{ point: [7, 3, 10], label: "Outlet" }],
+        },
+        true,
+      );
+      const sharedButton = tools.querySelector('[data-command="layer-shared-marks"]');
+      const sharedActive = sharedButton?.getAttribute("aria-pressed");
+      frame();
+      const withMarks = stereo();
+      control.updateSharedLayer(undefined, false);
+      frame();
+      const marksCleared = !tools.querySelector('[data-command="layer-shared-marks"]');
+      const afterMarks = stereo();
       press("layer-keylines");
       press("legend");
       press("next-key");
@@ -336,15 +415,21 @@ test(
         tabletop: true,
         surfacePlacement: true,
         center: [25, 25, 10],
-        layers: cfg.layers.map((layer) => ({
+        layers: [...cfg.layers, water].map((layer) => ({
           ...layer,
           paths: [
             {
-              id: "K1",
-              points: [
-                [20, 25, 10],
-                [30, 25, 10],
-              ],
+              id: layer.id === "flow" ? "F" : "K1",
+              points:
+                layer.id === "flow"
+                  ? [
+                      [20, 21, 10],
+                      [30, 21, 10],
+                    ]
+                  : [
+                      [20, 25, 10],
+                      [30, 25, 10],
+                    ],
             },
           ],
         })),
@@ -358,6 +443,10 @@ test(
       const resetBeforePlacement = count();
       aim(0, true);
       const tabletop = count();
+      const firstTableWater = stereo();
+      t0 += 145;
+      frame(0, true, true);
+      const secondTableWater = stereo();
       // Headset without DOM controls. Select opens a menu in front of the viewer.
       // Look toward Black then back to the first layer and the Back button.
       function menuAction(v) {
@@ -366,12 +455,17 @@ test(
       menuAction(0.5);
       menuAction(0.305);
       const black = count();
-      menuAction(0.442);
-      menuAction(0.442);
+      menuAction(0.455); // Pause flow on the new third row
+      menuAction(0.577);
+      menuAction(0.577);
       frame(0, false, true);
       const interrupted = count();
       frame(0, true, true);
       const recovered = count();
+      const pausedTableWater = stereo();
+      t0 += 140;
+      frame(0, true, true);
+      const frozenTableWater = stereo();
       session.dispatchEvent(new Event("squeeze"));
       frame(0, true, true);
       const squeeze = count();
@@ -737,6 +831,19 @@ test(
         secondKey,
         lines,
         hiddenKey,
+        firstTableWater,
+        secondTableWater,
+        pausedTableWater,
+        frozenTableWater,
+        initialWater,
+        movingWater,
+        stillWater,
+        beforeMarks,
+        withMarks,
+        afterMarks,
+        sharedActive,
+        marksCleared,
+        speed,
         off,
         black,
         enabled,
@@ -790,6 +897,17 @@ test(
     assert.match(output.pinAfter, /Keylines/);
     assert.match(output.pinClamped, /Soil groups/);
     assert.doesNotMatch(output.pinClamped, /Keylines|Contours|More/);
+    assert.ok(output.messages.some((m) => m.includes("Runoff 1 · max 2 ha · edge")));
+    assert.equal(output.speed, "2× motion");
+    for (let eye = 0; eye < 2; eye++) assert.notEqual(output.initialWater[eye], output.movingWater[eye]);
+    assert.deepEqual(output.movingWater, output.stillWater);
+    assert.equal(output.sharedActive, "true");
+    assert.equal(output.marksCleared, true);
+    for (let eye = 0; eye < 2; eye++) assert.notEqual(output.withMarks[eye], output.beforeMarks[eye]);
+    assert.deepEqual(output.beforeMarks, output.afterMarks);
+    for (let eye = 0; eye < 2; eye++)
+      assert.notEqual(output.firstTableWater[eye], output.secondTableWater[eye]);
+    assert.deepEqual(output.pausedTableWater, output.frozenTableWater);
     assert.equal(output.off.left, 0);
     assert.equal(output.black.alpha, 640 * 320);
     const { initial, lowOptions, dark, saved, savedOnLoss, resetLayout, resetDark, resetLow } = output.panels;
@@ -797,8 +915,18 @@ test(
     assert.ok(initial.left > 100 && initial.right > 100 && initial.labels > 50);
     assert.equal(dark.alpha, 640 * 320);
     const rounded = (rect) => Object.fromEntries(Object.entries(rect).map(([k, v]) => [k, +v.toFixed(3)]));
-    assert.deepEqual(rounded(saved.status), { x: -0.15, y: 0.28, width: 1.08, height: 0.32 });
-    assert.deepEqual(rounded(saved.controls), { x: 0.16, y: 0.09, width: 1.34, height: 0.65 });
+    assert.deepEqual(rounded(saved.status), {
+      x: -0.15,
+      y: 0.28,
+      width: 1.08,
+      height: 0.32,
+    });
+    assert.deepEqual(rounded(saved.controls), {
+      x: 0.16,
+      y: 0.09,
+      width: 1.34,
+      height: 0.65,
+    });
     assert.equal(savedOnLoss, true);
     assert.equal(resetLayout, true);
     assert.equal(resetDark.alpha, 640 * 320);

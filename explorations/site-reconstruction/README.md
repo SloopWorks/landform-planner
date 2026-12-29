@@ -2,7 +2,9 @@
 
 **Run the local prototype** to check whether photos and clips can place a small scene against surveyed marks. Use the [implementation plan](design.md) for the full product and the [model comparison](models.md) for photographic rendering, model licenses, privacy and cost.
 
-This experiment is separate from the hosted planner, project API and native Quest app. It builds a **colored point cloud** and camera stops. The result is a visual estimate in the survey frame you supply. It cannot establish that the frame itself is correct, certify geographic accuracy, infer walkable terrain or locate a property by itself. An optional local GPU stage trains a Gaussian appearance model after those checks. The [Quest capture panel](quest-capture/README.md) is a separate Android experiment.
+The lab runs locally and builds a **colored point cloud** and camera stops for [Site model](../../docs/site-model.md). From the planner, open **Photos & video** to select files and send them to this computer's lab window. Choose **Prepare** there, check the marks, solve and choose **Open in planner**. You can also open **Save private 3D view** exports in a downloaded study or [native Quest](../../docs/quest.md#open-a-private-site-model). Only the centered model returns through the window. No project API is involved.
+
+The result is a visual estimate in the survey frame you supply. It cannot establish that the frame itself is correct, certify geographic accuracy, infer walkable terrain or locate a property by itself. An optional local GPU stage trains a Gaussian appearance model after those checks. The [Quest capture panel](quest-capture/README.md) is a separate Android experiment.
 
 For a second pass, follow [Registration across visits](registration.md). The local tools can recheck and combine measured visits or test new cameras against a frozen visual reference.
 
@@ -68,6 +70,8 @@ uv run --python 3.12 --with-requirements requirements.txt python train.py /priva
 
 The command writes `model.ply` and `view.html`. It checks the registered camera transforms, rectifies the images and sparse model into matching pinhole cameras, and runs a fixed preview with 2,400 steps at up to 768 pixels and 145,000 degree-zero Gaussians. No language or image model calls are needed. The output keeps the centered coordinate system. Do not apply another trainer's normalization without undoing it. The temporary workspace is removed on normal completion. The original archive, outputs and browser downloads remain.
 
+For [private Gaussian scenes in Site model](../../docs/gaussian.md), add `--catalog` to write a centered `.lfgauss` and a separate SQLite snapshot from this training run. The training ZIP retains available EXIF capture dates and source digests in its private registration record. A checked survey can support a separate browser comparison via `place.py`. Use `gaussian.py` to extract an unplaced scene from an existing lab viewer without training.
+
 For a matching, unnormalized binary little-endian degree-zero PLY from this export, `python splat.py model.ply private-training.zip new-view.html` in the same environment packages another viewer without training. It accepts at most 500,000 Gaussians with WXYZ rotations, log scales and opacity logits. The browser uses a pinhole view with the prepared camera's intrinsics. The viewer applies screen-space covariance projection and depth-sorted compositing. Highlight precision depends on float framebuffer support. Keep the training archive to recover the original frame. The viewer omits the registration offset and survey record.
 
 A custom study can attach held-out, rectified reference images to the corresponding virtual camera for **Compare**. The default trainer uses all registered images. It has no independent appearance test. For a quality evaluation, exclude test images from color initialization and training, render at a specified resolution, compare against a nearby training image, and separately disclose any use of those views for geometry or choosing a checkpoint. Hold back a new pass and independent survey points for an external check.
@@ -91,6 +95,7 @@ A perfectly consistent survey shifted three metres as a whole can pass. So can a
 Use trusted inputs. The single-user server binds to IPv4 loopback, checks host and POST origin, and uses a per-job key. The server holds temporary images, the feature database and sparse model in OS temporary storage. Force-quitting can leave files behind. Clear the job and remove any remaining files on a shared machine. Clearing a batch does not erase downloads, browser history or the originals.
 
 - **Target JSON** contains private surveyed coordinates. **3D view** contains centered geometry, colors, relative camera locations and check summaries. It omits source images and absolute coordinates, but a site may remain recognizable. A view file is editable and cannot prove a check was performed.
+- **Save private study view** additionally includes the reference, reported uncertainty and model center. Use [the exact study reference](../../docs/site-model.md#compare-a-surveyed-capture) before solving and verify it independently. Only the browser can compare this file with study terrain. Transfer it privately.
 - **Export photographic training data** exports a private ZIP with prepared images, the transformed COLMAP reconstruction in `sparse/0` and `registration.json`. It includes camera observations, frame timing, all survey marks and areas outside the display hull. Adding `addToTrainingCoordinates` to centered training coordinates recovers local east, up, south metres. Verify model compatibility, undistort using the matching camera model, mask sensitive pixels and test the inverse transform before training. See the [rendering choices](models.md).
 - Keep all captures, models and exports private and outside the checkout. The lab never contacts a project, geocoder or model service. Only the synthetic generator is intended for shared testing.
 
@@ -104,6 +109,12 @@ node browser.mjs
 node field-browser.mjs
 ```
 
+After `npm run build` at the repository root, run the following in the lab directory. It opens an isolated temporary server, prepares synthetic MP4 frames, stills and targets, checks the planner window exchange, then reopens the separate study file against an imported grid.
+
+```sh
+uv run --python 3.12 --with-requirements requirements.txt python verify_planner.py
+```
+
 For camera and Gaussian changes run the [panel host checks](quest-capture/README.md#build-and-host-checks), then run the following from this directory with JDK 17 and the Brush-enabled lab. The first command exercises the actual Java ZIP writer and the checked camera solve with synthetic inputs. The second performs a real GPU training run and checks the downloaded viewer with a phone-sized viewport.
 
 ```sh
@@ -112,3 +123,60 @@ TEST_BRUSH=1 node browser.mjs
 ```
 
 The Python tests generate camera views, encode video, mix video and stills, detect actual targets, exercise rejection cases, reopen a training export and verify a recovered camera. The browser journey checks a deliberately wrong height, successful correction, phone-sized layout, private export and reopening, two simulated WebXR viewports, tracking loss and selection. The field browser journey transfers 16 synthetic photos through the phone batch review, opens the ZIP with a separate target file, verifies the required registration step and checks the resulting Gaussian training archive. No site media is included. The [validation plan](design.md#validation-and-release) separates these tests from field and hardware work.
+
+## Check original photos
+
+Some older private viewers retain enough data to test a new survey without retraining. Use this local path only if you trust the complete original archive. A matching export, calibrated photos and survey observations are separate requirements. This path does not create training lineage or modify a catalog. Use the existing [catalog workflow](../../docs/gaussian.md#compare-a-registered-scene-with-surveyed-terrain) for new lab runs.
+
+From `lab/`, set `VIEWER`, `SCENE`, `SPARSE`, `IMAGES` to the paths for the saved viewer, its exact centered export, its original binary COLMAP model folder and its original JPEG directory. Set `INDEX` to the zero-based camera path in the viewer and `STUDY_FRAME` to the exact projected label from the matching study. Use new private output files outside the checkout.
+
+```sh
+uv run --offline --python 3.12 --with-requirements requirements.txt python -B original_survey.py prepare \
+  "$VIEWER" "$SCENE" "$SPARSE" "$IMAGES" /private/blank.json --index "$INDEX" --frame "$STUDY_FRAME"
+```
+
+Optionally prepare camera guidance for the same scene and path. The guide carries private camera geometry and original file identities. Its checksum helps detect mismatches and accidental edits. It cannot authenticate the archive or replace original pixels.
+
+```sh
+uv run --offline --python 3.12 --with-requirements requirements.txt python -B original_survey.py lenses \
+  "$VIEWER" "$SCENE" "$SPARSE" "$IMAGES" /private/views.lflenses --index "$INDEX"
+```
+
+Open [Original photos](lab/original-control.html) as a local file. Keep the checkout layout intact for the shared axis checks. Select the worksheet and optionally its matching `.lflenses` file, then choose the original JPEGs. You can also choose **Add camera guides** later. Check the physical feature in each view. A guide never creates an observation. **Add survey point** creates a fit or check with a fixed role. Use **Field sheet** for a private printable identification aid. It includes image details and the frame but leaves all measurement boxes blank. Each observation uses the full original image, with pixel centers indexed from zero. The editor verifies the selected JPEG’s SHA-256 before showing it. A camera number can skip over interpolated views. Enter independently measured positions and survey evidence using the [worksheet instructions](../../docs/gaussian.md#check-an-existing-scene-against-original-photos). Never substitute map clicks, display XYZ, rendered images or guessed uncertainty. Keep unknown values blank. Save the completed draft privately as `/private/observations.json`.
+
+For a projected worksheet, use [Survey CSV](../../docs/gaussian.md#exchange-a-survey-table) to export a blank list and review measurements before applying them. This stays in the local editor. The CSV matches the exact visit, study frame, roles and original observations. Generated point IDs F1–F32 denote fit points and C1–C32 denote reserved checks. A role swap invalidates the worksheet. Applying measurements clears the evidence fields and confirmations. Never use the table or its link as proof of a survey.
+
+Before surveying, save an image-only draft with unknown coordinates left blank. The following command reports each point’s view count, worst reprojection error or image failure. With `--omit-one` the lab removes each observation in turn and repeats triangulation. The optional `criticalCameras` list identifies one-based camera numbers whose absence caused a failure. An empty list means every individual omission passed. A null value means the initial mark failed. This produces no coordinates or location file. A good image match may still be a moving object or an ambiguous edge.
+
+```sh
+uv run --offline --python 3.12 --with-requirements requirements.txt python -B original_survey.py screen \
+  "$VIEWER" "$SCENE" "$SPARSE" "$IMAGES" /private/observations.json --index "$INDEX" --frame "$STUDY_FRAME" --omit-one
+```
+
+To inspect the calibrated points in the planner **before** a survey, run the following command on the image-only draft. Leave out `--frame` if the draft has no study frame.
+
+```sh
+uv run --offline --python 3.12 --with-requirements requirements.txt python -B original_survey.py anchors \
+  "$VIEWER" "$SCENE" "$SPARSE" "$IMAGES" /private/observations.json /private/points.lfanchors \
+  --index "$INDEX" --frame "$STUDY_FRAME"
+```
+
+The command rechecks the archive and original photo geometry. It reports omitted points, fails if none passed and writes only to a new private path. A point is expressed in the centered model’s arbitrary display units. The original survey coordinates are excluded. [Inspect photo points](../../docs/landmarks.md#inspect-photo-points-before-mapping) describes how to review the file with the matching `.lfgauss`. Retain the original worksheet. A photo anchor can never substitute for survey control.
+
+Set `CONTROL_UNCERTAINTY_M` to the documented reference uncertainty. Check the measurements first. Review both sets of errors, the datum and the control coverage before requesting a placement.
+
+```sh
+uv run --offline --python 3.12 --with-requirements requirements.txt python -B original_survey.py check \
+  "$VIEWER" "$SCENE" "$SPARSE" "$IMAGES" /private/observations.json \
+  --index "$INDEX" --frame "$STUDY_FRAME" --accuracy "$CONTROL_UNCERTAINTY_M"
+uv run --offline --python 3.12 --with-requirements requirements.txt python -B original_survey.py release \
+  "$VIEWER" "$SCENE" "$SPARSE" "$IMAGES" /private/observations.json /private/site.lfplace \
+  --index "$INDEX" --frame "$STUDY_FRAME" --accuracy "$CONTROL_UNCERTAINTY_M"
+```
+
+Both commands check the original conversion byte for byte and match the worksheet to the camera poses, lens parameters, sparse tables, image names and original photo hashes. They triangulate the observations anew. The measured and reconstructed fit points must both have meaningful depth. The same withheld point must be away from both planes. A reflected or ambiguous fit is rejected, even if its error falls within the distance limits. Check [supported projected units and height axes](../../shared/survey-axes.cjs) before collecting measurements. Only explicit release writes a location file. The browser still verifies the scene digest, study, controlled area and terrain and requires confirmation.
+
+- Supported archives use SIMPLE_RADIAL calibration, numeric JPEG names, upright original images and 5–128 matching registered views including the start. Use only the source files from that reconstruction. Files are bounded and checked locally. A viewer alone cannot supply the calibration.
+- Each mark needs at least three registered photos with over 5 degrees of ray separation and at most 3 pixels of reprojection error. The fit needs at least five noncoplanar marks spanning both axes, 3 m across and 0.5 m vertically. Keep two or more independent checks inside that footprint and apart from one another, including one away from the fit plane. See [the registration checks](lab/register.py) for shape, separation and uncertainty tests.
+- Reference uncertainty must be positive and at most 0.10 m. Every fit and check must be within 0.30 m horizontally and vertically. At least 100 stable sparse points must lie inside the control area. These are rejection limits for visualization. An operator must independently verify the source, heights and identity of each mark. A consistent datum error can pass.
+- Test offline with `python -B -m unittest test_original_cameras test_original_survey` in the prepared environment and `node original-browser.mjs` with Chromium. Exercise camera guidance and the field table with `node --test test-original-matching.mjs test-original-table.mjs`. After `npm run build`, run `python -B verify_original.py` in the same lab environment. It compares axis support and exercises manual and CSV measurements, photo clicks, projected grid entry, withheld checks, release, confirmation, ground comparison, tabletop and a camera view in Site model. All test coordinates and images are synthetic.

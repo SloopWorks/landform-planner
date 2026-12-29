@@ -35,7 +35,8 @@ def build_view(images, sizes, model, registration, demo):
     cameras, xyz, rgb = model
     rotation, scale, offset, _hull, stats = registration
     points, colors, dense = surface(images, cameras, sizes, xyz, rgb, registration)
-    # Center before float32 for display. Never include frame names, site coordinates or EXIF.
+    # Keep the double precision center separate for an opt-in private study file.
+    # The default display view omits the survey frame, site coordinates and EXIF.
     center = (points.max(0) + points.min(0)) / 2
     span = float(np.ptp(points, axis=0).max())
     stations = []
@@ -57,10 +58,10 @@ def build_view(images, sizes, model, registration, demo):
         "stations": stations,
         "maximum": stats["check"]["maximum"],
         "checks": stats["check"]["n"],
-    }
+    }, center.tolist()
 
 
-def training_bundle(work, images, registration, spec, manifest, demo):
+def training_bundle(work, images, registration, spec, manifest, demo, sources=None):
     rotation, scale, offset, hull, stats = registration
     model = pycolmap.Reconstruction(work / "sparse/0")
     # Trainer gets a centered transform. Keep the inverse offset in the private audit.
@@ -78,6 +79,8 @@ def training_bundle(work, images, registration, spec, manifest, demo):
                 "radialK1": float(image.camera.params[3]),
             }
         )
+    selected = {p["name"] for p in poses}
+    inputs = {f["source"] for f in manifest if f["name"] in selected}
     out = io.BytesIO()
     with ZipFile(out, "w") as archive, TemporaryDirectory() as scratch:
         model.write_binary(scratch)
@@ -96,6 +99,11 @@ def training_bundle(work, images, registration, spec, manifest, demo):
                     "fitHullEastSouth": hull.tolist(),
                     "observations": spec,
                     "frames": manifest,
+                    "provenance": {
+                        "format": "landform-sources-1",
+                        "sources": [source for i, source in (sources or {}).items() if i in inputs],
+                        "trainingFrames": sorted(selected),
+                    },
                     "cameraConvention": (
                         "Recovered from images after registration. Camera axes right, down, forward. "
                         "eyeEUS is in the supplied frame in metres. cameraToEUS is row-major. "
@@ -184,6 +192,7 @@ def create_app(brush=None):
         images.mkdir()
         try:
             demo = request.args.get("demo") == "1"
+            sources = {}
             if demo:
                 spec = generate(images)
                 manifest = []
@@ -197,12 +206,13 @@ def create_app(brush=None):
                 spec = None
                 files = request.files.getlist("media")
                 require(1 <= len(files) <= 48, "Choose one to 48 files.")
-                manifest, skipped = prepare(files, images)
+                manifest, skipped = prepare(files, images, sources=sources)
             detected = locate(images)
             if demo:
                 for mark in spec["marks"]:
                     mark["observations"] = detected[mark["id"]]
-            active.update(temp=temp, images=images, manifest=manifest, demo=demo, key=token_urlsafe())
+            active.update(temp=temp, images=images, manifest=manifest, demo=demo,
+                          sources=sources, key=token_urlsafe())
             return {
                 "key": active["key"],
                 "frames": manifest,
@@ -244,9 +254,11 @@ def create_app(brush=None):
                 Path(scratch).rename(j["images"].parent / "work")
         sizes = {f["name"]: f["size"] for f in j["manifest"]}
         registration = register(spec, j["model"][0], sizes)
-        view = build_view(j["images"], sizes, j["model"], registration, j["demo"])
+        view, center = build_view(j["images"], sizes, j["model"], registration, j["demo"])
         j["accepted"] = registration, spec
-        return {"view": view, "report": registration[4]}
+        # The offset is only for a separate, explicitly requested private study file.
+        # Never include it in the player, centered export or popup message.
+        return {"view": view, "report": registration[4], "centerEUSm": center}
 
     @app.post("/training")
     def training():
@@ -254,7 +266,7 @@ def create_app(brush=None):
         if "accepted" not in j:
             abort(409)
         return training_bundle(
-            j["images"].parent / "work", j["images"], *j["accepted"], j["manifest"], j["demo"]
+            j["images"].parent / "work", j["images"], *j["accepted"], j["manifest"], j["demo"], j["sources"]
         )
 
     @app.post("/splats")

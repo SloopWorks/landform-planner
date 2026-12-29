@@ -46,6 +46,7 @@ let batch,
   spec,
   picture,
   view,
+  centerEUSm,
   busy = false,
   generation = 0,
   selected = 0,
@@ -326,6 +327,9 @@ $("solve").onclick = () =>
     const response = await (await post("/solve", JSON.stringify(spec))).json();
     const { report } = response;
     view = response.view;
+    centerEUSm = response.centerEUSm;
+    $("located").hidden = view.demo || !spec.frame.includes(" EUS metres absolute up ");
+    $("located").open = false;
     $("verdict").textContent = view.demo ? "Synthetic checks passed" : "Local checks passed";
     $("summary").textContent =
       view.views +
@@ -359,6 +363,11 @@ function download(blob, name) {
 }
 $("save").onclick = () =>
   download(new Blob([JSON.stringify(view)], { type: "application/json" }), "private-view.json");
+$("save-study").onclick = () => {
+  if (!view || $("located").hidden) return;
+  const located = {format: "landform-study-view-1", frame: spec.frame, accuracy: spec.accuracy, centerEUSm, view};
+  download(new Blob([JSON.stringify(located)], { type: "application/json" }), "private-study-view.json");
+};
 $("train").onclick = () =>
   task("Packaging the private training set…", async () => {
     download(await (await post("/training")).blob(), "private-training.zip");
@@ -390,4 +399,56 @@ if (previous) {
     if (res.ok || res.status === 403) sessionStorage.removeItem("captureJob");
     batch = null;
   });
+}
+
+// Only a deliberate click in this tab can start a solve or return a centered
+// view. Never forward frames, marks, project details or a registration offset.
+const planner = [
+  "http://127.0.0.1:8789",
+  "http://localhost:8789",
+  "https://landform-planner-explorer.patjackson52.workers.dev",
+].find((origin) => location.hash === "#" + encodeURIComponent(origin));
+if (planner && window.opener && !previous) {
+  let pending, linked = false;
+  const send = (type, data = {}) => window.opener.postMessage({ type, ...data }, planner);
+  window.addEventListener("message", (e) => {
+    if (e.origin !== planner || e.source !== window.opener) return;
+    if (e.data?.type === "landform-detach") {
+      pending = null;
+      linked = false;
+      $("return").hidden = $("destination").hidden = $("receive").hidden = true;
+      $("connection").textContent = "Planner disconnected. Save a private view to open later.";
+    }
+    if (e.data?.type !== "landform-batch" || linked || batch) return;
+    const files = e.data.files;
+    if (!Array.isArray(files) || files.length > 49 || !files.every((f) => f instanceof File)) return;
+    linked = true;
+    $("return").hidden = $("destination").hidden = $("connection").hidden = false;
+    $("destination").textContent = "Open only the centered 3D view in " + planner + ". Site detail may be recognizable. No original media or survey coordinates are sent.";
+    $("connection").textContent = "Connected to " + planner;
+    if (files.length) {
+      pending = files;
+      $("receive").hidden = false;
+      $("receive").textContent = "Prepare " + files.length + " selected file" + (files.length === 1 ? "" : "s");
+      $("receive").onclick = () => {
+        if (!pending || batch || busy) return;
+        start(pending);
+        pending = null;
+        $("receive").hidden = true;
+      };
+    }
+  });
+  $("return").onclick = () => {
+    if (!linked || !view || !window.opener || window.opener.closed) {
+      $("destination").textContent = "Planner closed. Save a private view to open later.";
+      return;
+    }
+    send("landform-view", { view });
+    $("destination").textContent = "Return to Site model to inspect the view. Clear this batch when finished.";
+    window.opener.focus();
+  };
+  window.addEventListener("pagehide", () => {
+    if (linked && window.opener && !window.opener.closed) send("landform-lab-exit");
+  });
+  send("landform-capture-ready");
 }

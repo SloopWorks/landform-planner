@@ -124,12 +124,29 @@ test(
         };
         renderer.layers([{ id: "keylines", color: "#ffd15a", paths: [path] }], path);
         const read = (cam) => {
-          renderer.draw(cam, true, 0.5);
+          renderer.draw(cam, true, 0.5, 0, 23);
           const rgba = new Uint8Array(4);
           gl.readPixels(205, 400, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
           return [...rgba];
         };
         const value = [read(camera), read(undefined), gl.getError()];
+        // A single four-foot period advances across a stationary eastbound
+        // reach. Centroid of the white crest must shift to screen right.
+        renderer.layers([{ id: "flow", color: "#54d9ff", paths: [path] }]);
+        function crest(phase) {
+          renderer.draw(camera, true, 0.5, phase, 4);
+          const rgba = new Uint8Array(canvas.width * 4);
+          gl.readPixels(0, 400, canvas.width, 1, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+          let sum = 0,
+            count = 0;
+          for (let i = 0; i < rgba.length; i += 4)
+            if (rgba[i] > 190 && rgba[i + 2] > 180) {
+              sum += i / 4;
+              count++;
+            }
+          return sum / count;
+        }
+        if (!(crest(0.64) > crest(0.35) + 40)) throw Error("Runoff crest did not move downstream");
         renderer.destroy();
         return value;
       },

@@ -453,7 +453,8 @@ struct Runtime {
         pause(camera);
         cameraActive = false;
     }
-    void events(World& world, Bridge& bridge) {
+    void events(Renderer& renderer, Bridge& bridge) {
+        auto& world = renderer.world;
         XrEventDataBuffer data{XR_TYPE_EVENT_DATA_BUFFER};
         while (xrPollEvent(instance, &data) == XR_SUCCESS) {
             switch (data.type) {
@@ -463,7 +464,7 @@ struct Runtime {
                 if (focused && state != XR_SESSION_STATE_FOCUSED) {
                     bridge.cancelVoice();
                     controls.cancelGestures();
-                    world.interrupt();
+                    renderer.interrupt();
                 }
                 focused = state == XR_SESSION_STATE_FOCUSED;
                 if (state == XR_SESSION_STATE_READY && !running) {
@@ -475,7 +476,7 @@ struct Runtime {
                     pauseCamera();
                     CHECK(xrEndSession(session));
                     running = false;
-                    world.interrupt();
+                    renderer.interrupt();
                 } else if (state == XR_SESSION_STATE_EXITING || state == XR_SESSION_STATE_LOSS_PENDING)
                     exiting = true;
                 break;
@@ -502,6 +503,7 @@ struct Runtime {
             data = {XR_TYPE_EVENT_DATA_BUFFER};
         }
     }
+    XrTime lastDisplay{};
     void frame(Renderer& renderer, bool resumed) {
         XrFrameWaitInfo wait{XR_TYPE_FRAME_WAIT_INFO};
         XrFrameState state{XR_TYPE_FRAME_STATE};
@@ -538,7 +540,8 @@ struct Runtime {
                     controls.sample(input, origin, time, dt);
                 else
                     controls.cancelGestures();
-                renderer.step(input, dt);
+                renderer.step(input, dt, lastDisplay ? (time - lastDisplay) * 1e-9f : 0.f);
+                lastDisplay = time;
 #ifndef NDEBUG
                 // Local one-time diagnostics only. No poses, button IDs or study data.
                 if (!handSeen && (input.pointers[LeftHand].ray || input.pointers[RightHand].ray)) {
@@ -584,12 +587,12 @@ struct Runtime {
                 stack[count++] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&projection);
             } else {
                 controls.cancelGestures();
-                world.interrupt();
+                renderer.interrupt();
             }
         } else {
             controls.cancelGestures();
             pauseCamera();
-            world.interrupt();
+            renderer.interrupt();
         }
         XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
         end.displayTime = time;
@@ -610,7 +613,7 @@ struct Runtime {
         init(bridge);
         Renderer renderer(bridge, layer != nullptr, stage, srgb);
         while (!exiting) {
-            events(renderer.world, bridge);
+            events(renderer, bridge);
             int lifecycle = bridge.lifecycle();
             if (exiting || lifecycle < 0)
                 break;

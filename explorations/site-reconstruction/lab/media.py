@@ -1,8 +1,11 @@
 """Local intake. Preserve the actual frame time, never turn a file tag into a pose."""
 
+import hashlib
 import json
+import re
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -42,22 +45,54 @@ def movie(stream):
                 yield image, meta
 
 
+def original_time(exif):
+    """Only camera capture tags. Omit untrusted values and never assume a zone."""
+
+    def text(tag):
+        value = exif.get(tag)
+        return value.strip() if isinstance(value, str) else ""
+
+    raw = text(0x9003)
+    if not re.fullmatch(r"[0-9]{4}:[0-9]{2}:[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}", raw):
+        return None
+    try:
+        result = datetime.strptime(raw, "%Y:%m:%d %H:%M:%S").isoformat()
+    except ValueError:
+        return None
+    fraction, offset = text(0x9291), text(0x9011)
+    if re.fullmatch("[0-9]{1,9}", fraction):
+        result += "." + fraction
+    if offset != "-00:00" and re.fullmatch(r"[+-](?:(?:0[0-9]|1[0-3]):[0-5][0-9]|14:00)", offset):
+        result += offset
+    return result
+
+
 def still(stream):
     with Image.open(stream, formats=["JPEG", "PNG", "HEIF"]) as image:
         require(image.width * image.height <= 55_000_000, "Use stills of at most 55 megapixels.")
-        gps = image.getexif().get_ifd(34853)
-        yield (ImageOps.exif_transpose(image).convert("RGB"), {"tag": 2 in gps and 4 in gps})
+        exif = image.getexif()
+        gps = exif.get_ifd(34853)
+        capture = original_time(exif.get_ifd(0x8769)) or original_time(exif)
+        yield (
+            ImageOps.exif_transpose(image).convert("RGB"),
+            {"tag": 2 in gps and 4 in gps, "captured": capture},
+        )
 
 
-def prepare(files, directory: Path):
+def prepare(files, directory: Path, *, sources=None):
     manifest = []
     signatures = []
     skipped = 0
     for number, item in enumerate(files, start=1):
         suffix = Path(item.filename).suffix.lower()
         decode = movie if suffix in (".mov", ".m4v", ".mp4") else still
+        if sources is not None:
+            item.stream.seek(0)
+            digest = hashlib.file_digest(item.stream, "sha256").hexdigest()
+            item.stream.seek(0)
         frames = archive_frames(item.stream, MAX_VIEWS) if suffix == ".zip" else decode(item.stream)
         for image, meta in frames:
+            captured = meta.pop("captured", None)
             image.thumbnail((MAX_EDGE, MAX_EDGE), Image.Resampling.LANCZOS)
             require(min(image.size) >= 200, "Use frames with at least 200 px on the short side.")
             thumb = np.asarray(image.resize((48, 32)).convert("L"), dtype=np.int16)
@@ -69,6 +104,14 @@ def prepare(files, directory: Path):
             name = f"{len(manifest):03d}.jpg"
             image.info.clear()
             image.save(directory / name, quality=95)
+            # Never include these fields in the browser's prepared-frame list.
+            if sources is not None:
+                sources[number] = {
+                    "source": number,
+                    "kind": "quest" if "quest" in meta else "video" if "pts" in meta else "photo",
+                    "sha256": digest,
+                    "captured": captured,
+                }
             manifest.append(dict(name=name, source=number, size=image.size, **meta))
     require(len(manifest) >= 5, "Provide at least five distinct overlapping views. Move sideways.")
     return manifest, skipped

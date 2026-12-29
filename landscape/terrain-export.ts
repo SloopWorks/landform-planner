@@ -7,9 +7,7 @@ import type { Grid } from "./types.ts";
 type Survey = Dataset & {
   name?: string;
   elevationSource?: string;
-  units?: string;
-  verticalDatum?: string;
-  source?: { date?: string; link?: string; verticalDatum?: string; class?: string };
+  source?: { date?: string | null; link?: string };
 };
 
 function reference(d: Survey) {

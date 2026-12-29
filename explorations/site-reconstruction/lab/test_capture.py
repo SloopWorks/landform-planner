@@ -2,8 +2,6 @@
 
 import io
 import json
-import subprocess
-import sys
 import tempfile
 import unittest
 from copy import deepcopy
@@ -14,7 +12,7 @@ import numpy as np
 import pycolmap
 
 from app import create_app
-from fixture import HEIGHT, WIDTH, K, generate
+from fixture import HEIGHT, WIDTH, K, mixed_media
 from register import register
 from surface import inside
 
@@ -96,6 +94,65 @@ class Registration(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "single plane"):
             self.solve()
 
+    def inclined_survey(self, fit_relief=1.0, check_relief=1.0):
+        # Shallow but measurable relief around a 30% grade.
+        self.spec["accuracy"] = 0.01
+        marks = [
+            (-2, -2, 0.07),
+            (2, -2, -0.07),
+            (2, 2, 0.07),
+            (-2, 2, -0.07),
+            (0, 0, 0.01),
+            (-1.5, 0.6, 0.10),
+            (1.5, -0.6, -0.10),
+        ]
+        for m, (x, z, delta) in zip(self.spec["marks"], marks):
+            m["eus"] = [20 + x, 30 + 0.3 * x + delta, 40 + z]
+            relief = fit_relief if m["role"] == "fit" else check_relief
+            point = [x, 0.3 * x + relief * delta, z]
+            for name, c in self.cameras.items():
+                pixel = K @ (c["R"] @ point + c["t"])
+                m["observations"][name] = (pixel[:2] / pixel[2]).tolist()
+
+    def test_reflected_heights_on_shallow_nonplanar_slope(self):
+        self.inclined_survey()
+        rotation, scale, offset, _, _ = self.solve()
+        np.testing.assert_allclose(rotation, np.eye(3), atol=1e-8)
+        np.testing.assert_allclose(offset, [20, 30, 40], atol=1e-8)
+        self.assertAlmostEqual(scale, 1)
+        # Forcing a positive determinant would tilt the model by 33 degrees
+        # while every fit and withheld residual remained below 0.19 m.
+        for m in self.spec["marks"]:
+            m["eus"][1] = 60 - m["eus"][1]
+        with self.assertRaisesRegex(ValueError, "reflection"):
+            self.solve()
+
+    def test_image_geometry_also_needs_measurable_depth(self):
+        self.inclined_survey(fit_relief=0.1)
+        with self.assertRaisesRegex(ValueError, "single plane"):
+            self.solve()
+        self.inclined_survey(check_relief=0.1)
+        with self.assertRaisesRegex(ValueError, "away from the fit plane"):
+            self.solve()
+
+    def test_same_check_needs_depth_in_both_measurements(self):
+        self.inclined_survey()
+        first, last = self.spec["marks"][-2:]
+        first["eus"][1] -= 0.10
+        for name, c in self.cameras.items():
+            pixel = K @ (c["R"] @ [1.5, 0.45, -0.6] + c["t"])
+            last["observations"][name] = (pixel[:2] / pixel[2]).tolist()
+        with self.assertRaisesRegex(ValueError, "away from the fit plane"):
+            self.solve()
+
+    def test_depth_check_uses_metres_after_scaling(self):
+        self.inclined_survey()
+        # Same images and survey, reconstructed at one-tenth the original scale.
+        for c in self.cameras.values():
+            c["t"] *= 0.1
+        _, scale, _, _, _ = self.solve()
+        self.assertAlmostEqual(scale, 10)
+
     def test_independent_check_needs_depth(self):
         marks = self.spec["marks"]
         fit = np.array([m["eus"] for m in marks[:5]])
@@ -136,31 +193,7 @@ class Intake(unittest.TestCase):
     def test_mixed_movie_and_stills(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            spec = generate(root / "images")
-            # Use a separate interpreter so OpenCV and the PyAV wheel never share FFmpeg.
-            subprocess.run(
-                [
-                    sys.executable,
-                    "-c",
-                    """
-from pathlib import Path
-import av
-from PIL import Image
-with av.open('test.mp4','w') as target:
-    stream=target.add_stream('mpeg4',rate=2)
-    stream.cctx.width,stream.cctx.height,stream.cctx.pix_fmt=1200,800,'yuv420p'
-    stream.cctx.bit_rate=10_000_000
-    for path in sorted(Path('images').glob('*.jpg'))[:11]:
-        for packet in stream.encode(av.VideoFrame.from_image(Image.open(path))):
-            target.mux(packet)
-    for packet in stream.encode():
-        target.mux(packet)
-""",
-                ],
-                cwd=folder,
-                check=True,
-            )
-            files = [root / "test.mp4"] + sorted((root / "images").glob("*.jpg"))[11:]
+            spec, files = mixed_media(root)
             batch = self.post(
                 "/prepare", data={"media": [(io.BytesIO(f.read_bytes()), f.name) for f in files]}
             )
@@ -185,6 +218,10 @@ with av.open('test.mp4','w') as target:
             self.assertGreater(view["dense"], 20000)
             self.assertLess(max(view["maximum"]), 0.02)
             self.assertNotIn("frame", view)
+            self.assertNotIn("centerEUSm", view)
+            center = response.json["centerEUSm"]
+            self.assertEqual(len(center), 3)
+            self.assertTrue(all(abs(v) < 10 for v in center))
             self.assertNotIn("observations", view)
             archive = self.post("/training")
             self.assertEqual(archive.status_code, 200)

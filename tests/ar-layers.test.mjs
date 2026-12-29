@@ -231,6 +231,40 @@ test("subdivides long terrain spans including a grazing no-data cell and respect
   );
 });
 
+test("shared strokes retain color and notes, break at missing ground and remain session-only", () => {
+  const view = field();
+  const color = "#a856d1";
+  const label = "Walk the west side with the contractor and confirm the low point after rain.";
+  const sharedMarks = [
+    {
+      id: "stroke",
+      label: "Walk",
+      color,
+      points: [
+        [-1, 10],
+        [110, 10],
+      ],
+    },
+    { id: "pin", label, color, points: [[12, 17]] },
+    { id: "missing", label: "Hidden", color, points: [[52, 17]] },
+  ];
+  const layer = find(arLayers(view, { sharedMarks, inGap: (x) => x > 40 && x < 60 }), "shared-marks");
+  assert.match(layer.note, /Ground gaps omitted/);
+  assert.deepEqual(layer.pins, [{ color, label, point: [12, 17, view.ground(12, 17)] }]);
+  assert.deepEqual(
+    layer.paths.map((p) => [p.id, p.label, p.color]),
+    [
+      ["shared-stroke", "Walk", color],
+      ["shared-stroke.1", "Walk · part 2", color],
+    ],
+  );
+  assert.ok(layer.paths[0].points.every(([x]) => x >= 0 && x <= 40));
+  assert.ok(layer.paths[1].points.every(([x]) => x >= 60 && x <= 100));
+  assert.equal(find(arLayers(view), "shared-marks"), undefined);
+  assert.equal(find(arLayers(view, { sharedMarks: [] }), "shared-marks"), undefined);
+  assert.deepEqual(view.edits, emptyEdits());
+});
+
 test("temporary missing inputs, crops and unsupported positions never create fabricated geometry", () => {
   const state = field();
   assert.deepEqual(
@@ -361,7 +395,7 @@ test("caps dense layers with a visible note and thins overly fine contours by in
 
 test("drainage joins upstream runs but breaks at confluences and changes in catchment coverage", () => {
   const state = field();
-  const reach = (a, b, partial = false) => ({ a, b, partial });
+  const reach = (a, b, partial = false) => ({ a, b, partial, acres: 1 });
   state.water = {
     threshold: 0.5,
     links: [

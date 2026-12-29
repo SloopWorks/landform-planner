@@ -2,11 +2,9 @@ import proj4 from "proj4";
 import { parseShp, parseDbf } from "shpjs";
 import writeShape from "@mapbox/shp-write/src/write.js";
 import { unzipSync, zipSync, strToU8, strFromU8 } from "fflate";
+import { statePlane } from "./landscape/state-plane.ts";
 
-proj4.defs(
-  "EPSG:6543",
-  "+proj=lcc +lat_1=36.1666666667 +lat_2=34.3333333333 +lat_0=33.75 +lon_0=-79 +x_0=609601.2192024384 +y_0=0 +ellps=GRS80 +units=us-ft +no_defs",
-);
+for (const [epsg, definition] of statePlane) proj4.defs("EPSG:" + epsg, definition);
 export function transform(site) {
   const d = site.dataset;
   if (d?.toGeographic && d?.toLocal)

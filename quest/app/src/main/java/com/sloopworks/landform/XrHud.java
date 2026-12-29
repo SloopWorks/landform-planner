@@ -4,6 +4,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.text.TextPaint;
 import android.text.TextUtils;
@@ -141,7 +142,89 @@ final class XrHud {
         return "Hold and drag · Release to save";
     }
 
-    Bitmap paint(String json) {
+    // Horizontal distance and signed ground elevation come from the saved reach,
+    // independent of the display mesh or the tabletop exaggeration.
+    private void profile(JSONArray samples, double station) throws JSONException {
+        int last = samples.length() - 1;
+        double length = samples.getJSONArray(last).getDouble(0);
+        double low = Double.POSITIVE_INFINITY, high = Double.NEGATIVE_INFINITY;
+        for (int i = 0; i <= last; ++i) {
+            double height = samples.getJSONArray(i).getDouble(1);
+            low = Math.min(low, height);
+            high = Math.max(high, height);
+        }
+        long start = Math.round(samples.getJSONArray(0).getDouble(1));
+        long end = Math.round(samples.getJSONArray(last).getDouble(1));
+        text("Start  " + start + " ft", 40, 319, 280, 28, FG, false);
+        text("Ground elevation   →   downstream", 338, 319, 500, 28, MUTED, false);
+        text("End  " + end + " ft", 873, 319, 238, 28, FG, false);
+        fill(37, 331, 1078, 108, 10, DARK);
+        float at = (float)(47 + 1058 * station / length);
+        fill(at - 2, 333, 4, 104, 2, GOLD);
+        brush.setColor(0xff54d9ff);
+        brush.setStrokeWidth(5);
+        float px = 0, py = 0;
+        double middle = .5 * (low + high);
+        for (int i = 0; i <= last; ++i) {
+            JSONArray sample = samples.getJSONArray(i);
+            float x = (float)(47 + 1058 * sample.getDouble(0) / length);
+            float y = (float)(385 - 84 * (sample.getDouble(1) - middle) / Math.max(1, high - low));
+            if (i > 0) pen.drawLine(px, py, x, y, brush);
+            px = x;
+            py = y;
+        }
+        brush.setStrokeWidth(0);
+    }
+
+    private float run(JSONObject part, int size, float compression) {
+        String style = part.optString("style");
+        font(size, style.equals("bold") || style.equals("heading"));
+        boolean code = style.equals("code");
+        if (code) brush.setTypeface(Typeface.MONOSPACE);
+        brush.setTextScaleX(brush.getTextScaleX() * compression);
+        brush.setTextSkewX(style.equals("italic") ? -.2f : 0);
+        brush.setColor(code || style.equals("heading") ? GOLD : style.equals("bold") ? ACQUA : FG);
+        return brush.measureText(part.optString("text"));
+    }
+
+    // The native pager supplies at most four rows of plain glyph runs. Keep all of each
+    // line visible, including a long word, when previewing a photo beside the note.
+    private void markNote(JSONArray rows, boolean compact) throws JSONException {
+        int size = compact ? 28 : 31;
+        for (int i = 0; i < Math.min(4, rows.length()); ++i) {
+            JSONArray row = rows.getJSONArray(i);
+            float wide = 0;
+            for (int j = 0; j < row.length(); ++j) wide += run(row.getJSONObject(j), size, 1);
+            float fit = Math.min(1, (compact ? 526f : 1072f) / Math.max(1, wide));
+            float x = 38;
+            for (int j = 0; j < row.length(); ++j) {
+                JSONObject part = row.getJSONObject(j);
+                float advance = run(part, size, fit);
+                pen.drawText(part.getString("text"), x, 324 + i * 36, brush);
+                x += advance;
+            }
+        }
+        brush.setTextSkewX(0);
+    }
+
+    private void photo(Bitmap image, String status) {
+        fill(582, 240, 538, 310, 18, DARK);
+        if (image == null || !status.equals("ready")) {
+            text(status.equals("failed") ? "Photo unavailable" : "Loading photo…",
+                 613, 364, 470, 31, MUTED, false);
+            return;
+        }
+        // Counteract the panel's independent width/height adjustment. No crop or stretch.
+        float scale = Math.min(522f * aspect / image.getWidth(), 294f / image.getHeight());
+        float halfW = image.getWidth() * scale / (2 * aspect), halfH = image.getHeight() * scale / 2;
+        brush.setFilterBitmap(true);
+        pen.drawBitmap(image, null, new RectF(851 - halfW, 395 - halfH, 851 + halfW, 395 + halfH), brush);
+    }
+
+    Bitmap paint(String json) { return paint(json, null, ""); }
+
+    Bitmap paint(String json, Bitmap preview, String key) {
+        boolean privatePhoto = false;
         try {
             JSONObject data = new JSONObject(json);
             aspect = (float)data.optDouble("aspect", 1);
@@ -152,7 +235,20 @@ final class XrHud {
                 fill(7, 7, 74, 74, 37, data.optInt("color", ACQUA));
                 fill(32, 22, 24, 24, 12, INK);
                 fill(24, 48, 40, 17, 10, INK);
-                text(data.optString("avatar"), 100, 56, 275, 34, FG, true);
+                String label = data.optString("avatar");
+                int device = label.lastIndexOf(" · ");
+                font(34, true);
+                if (device > 0 && brush.measureText(label) > 275) {
+                    // Preserve the connection suffix, even for a long name mid-sketch.
+                    String name = label.substring(0, device);
+                    String source = label.substring(device + 3);
+                    if (name.startsWith("Preview · ")) {
+                        name = name.substring("Preview · ".length());
+                        source = "Preview · " + source;
+                    }
+                    text(name, 100, 38, 275, 32, FG, true);
+                    text(source, 100, 71, 275, 27, ACQUA, true);
+                } else text(label, 100, 56, 275, 34, FG, true);
                 return avatar;
             }
             layout = data.getJSONObject("layout");
@@ -169,7 +265,8 @@ final class XrHud {
                 button(1, "Home", false, true, 0);
                 String mode = data.optString("switch");
                 if (!mode.isEmpty()) button(2, mode, false, true, 0);
-                button(TOGGLE_LEGEND, "Legend", data.optBoolean("pinned"), !aligning, 0);
+                if (!data.optBoolean("site"))
+                    button(TOGGLE_LEGEND, "Legend", data.optBoolean("pinned"), !aligning, 0);
                 button(MOVE, "Move", false, true, 0);
                 button(SIZE, "Size", false, true, 0);
                 int width = mode.isEmpty() ? 844 : 718;
@@ -188,16 +285,24 @@ final class XrHud {
                     : "LANDFORM   /   " + data.optString("mode");
             text(aim, 34, 51, 606, 26, ACQUA, true);
             text(data.optString("title"), 32, 107, 606, 41, FG, true);
-            button(28, "Guide", data.optInt("tab") == 6, true, 0);
+            button(28, data.optBoolean("site") ? "Details" : "Guide", data.optInt("tab") == 6, true, 0);
             button(29, "Home", false, true, 0);
             button(30, "Close", false, true, 0);
             JSONArray tabs = data.getJSONArray("tabs");
             for (int i=0; i<tabs.length(); i++)
                 button(10+i, tabs.getString(i), data.optInt("tab") == i, true, 0);
-            if (!data.optString("headline").isEmpty()) {
+            privatePhoto = data.has("photoKey");
+            if (data.has("markSource")) {
+                text(data.getString("markSource"), 37, 277, privatePhoto ? 530 : 1072, 32, GOLD, true);
+                if (data.has("noteLines")) markNote(data.getJSONArray("noteLines"), privatePhoto);
+                else text("Uploaded photo", 38, 328, 520, 30, MUTED, false);
+                if (privatePhoto)
+                    photo(data.getString("photoKey").equals(key) ? preview : null, data.getString("photoStatus"));
+            } else if (!data.optString("headline").isEmpty()) {
                 text(data.optString("headline"), 37, 281, 1072, 41, GOLD, true);
                 JSONArray legend = data.optJSONArray("legend");
-                if (legend == null) paragraph(data.optString("story"));
+                if (data.has("profile")) profile(data.getJSONArray("profile"), data.getDouble("station"));
+                else if (legend == null) paragraph(data.optString("story"));
                 else drawLegend(legend, 320, 36, 1010);
             }
             JSONArray cells = data.getJSONArray("cells");
@@ -231,6 +336,8 @@ final class XrHud {
             throw new IllegalArgumentException("Malformed spatial controls", invalid);
         } finally {
             pen.setBitmap(null);
+            // No private photo pixels in the reusable panel backing store.
+            if (privatePhoto) large = null;
         }
     }
 }

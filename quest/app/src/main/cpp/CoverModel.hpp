@@ -60,23 +60,8 @@ struct CoverModel {
         if (!scene.contains("cover") || terrain.indices.empty())
             return;
         const auto& cover = scene.at("cover");
-        const int cols = scene.at("cols"), rows = scene.at("rows");
-        const V end = terrain.vertices.back().point;
-        // Use the same NW-SE diagonal as Terrain::build, including its four-corner hole rule.
-        auto ground = [&](float x, float z) -> optional<V> {
-            float q = std::clamp(x / end.x, 0.f, 1.f) * (cols - 1);
-            float r = std::clamp(z / end.z, 0.f, 1.f) * (rows - 1);
-            int col = std::min(int(q), cols - 2), row = std::min(int(r), rows - 2);
-            auto height = [&](int i) { return terrain.vertices[row * cols + col + i].point.y; };
-            float a = height(0), b = height(1), c = height(cols), d = height(cols + 1);
-            if (!std::isfinite(a + b + c + d))
-                return {};
-            float u = q - col, v = r - row;
-            float y = u > v ? a + u * (b - a) + v * (d - b) : a + v * (c - a) + u * (d - c);
-            return V{x, y, z};
-        };
         for (const auto& t : cover.at("crowns")) {
-            if (auto base = ground(t.at(0), t.at(1))) {
+            if (auto base = terrain.ground(t.at(0), t.at(1))) {
                 float angle = t.at(4);
                 crowns.push_back({*base, t.at(2), t.at(3), std::cos(angle), std::sin(angle), t.at(5)});
             }
@@ -90,7 +75,7 @@ struct CoverModel {
             std::vector<V> points;
             float bottom = INFINITY, top = -INFINITY;
             for (const auto& xy : part.at("points")) {
-                auto p = ground(xy.at(0), xy.at(1));
+                auto p = terrain.ground(xy.at(0), xy.at(1));
                 if (!p)
                     break;
                 points.push_back(*p);

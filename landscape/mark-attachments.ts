@@ -10,6 +10,7 @@ import {
   type FieldDetails,
 } from "../shared/mark-media.ts";
 import type { Annotation, MarkMedia, MediaLink } from "../shared/project.ts";
+import { mediaUrl } from "./workspace-client.ts";
 import { mediaUrlSchema } from "../shared/schema.ts";
 import { escape as e } from "./markup.ts";
 
@@ -85,7 +86,7 @@ export async function prepareFile(file: Blob) {
   return { item, blob: file.type === mime ? file : file.slice(0, file.size, mime) };
 }
 
-function player(kind: "image" | "video", title: string) {
+export function player(kind: "image" | "video", title: string) {
   const el = document.createElement(kind === "image" ? "img" : "video");
   if (el instanceof HTMLVideoElement) {
     el.controls = true;
@@ -98,7 +99,7 @@ function player(kind: "image" | "video", title: string) {
   }
   return el;
 }
-function dispose(el: HTMLImageElement | HTMLVideoElement) {
+export function dispose(el: HTMLImageElement | HTMLVideoElement) {
   el.onerror = null;
   if (el instanceof HTMLVideoElement) el.pause();
   if (el.src.startsWith("blob:")) URL.revokeObjectURL(el.src);
@@ -191,7 +192,7 @@ export function markAttachments(
       const url = blob
         ? URL.createObjectURL(blob)
         : project
-          ? "/api/v1/projects/" + encodeURIComponent(project) + "/media/" + encodeURIComponent(file.fileId)
+          ? mediaUrl(project, file.fileId)
           : undefined;
       if (!url) {
         slot.textContent = "File unavailable.";

@@ -1,8 +1,10 @@
+import { runoff, streamVertex, streamFragment } from "./ar-flow.ts";
+import { distance } from "./ar-math.ts";
 import type { ARLayer, ARPoint } from "../shared/ar-contract.ts";
 import type { Sample } from "./ar-math.ts";
 import { paintPanel, type Backdrop, type Menu } from "./ar-xr-menu.ts";
 import { panelDepth, type HeadsetPanel } from "./ar-xr-panels.ts";
-import { pickIndex, strokeStride as stride, verticesPerStroke, type PickFeature } from "./ar-xr-pick.ts";
+import { pickIndex, strokeStride, verticesPerStroke, type PickFeature } from "./ar-xr-pick.ts";
 import { gridMesh } from "./ar-render.ts";
 import { finite, metre, rotation, type XYZ } from "./ar-xr-fit.ts";
 
@@ -13,6 +15,7 @@ export interface SceneSpec {
   tabletop: boolean;
   layers: ARLayer[];
   format?: (ft: number) => string;
+  focusFlow?: string;
   terrain?: {
     width: number;
     height: number;
@@ -33,7 +36,7 @@ export interface Surface {
 
 export const depthFar = (tabletop: boolean) => (tabletop ? 30 : 350);
 const limit = 30_000;
-type Pen = (a: XYZ, b: XYZ, tint: string, size: number) => void;
+type Pen = (a: XYZ, b: XYZ, tint: string, size: number, station?: number, len?: number) => void;
 function ink(color: string) {
   const c = /^#[0-9a-f]{6}$/i.test(color) ? parseInt(color.slice(1), 16) : 0xffbf45;
   return [(c >> 16) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255];
@@ -41,10 +44,10 @@ function ink(color: string) {
 
 /** Screen-space stroke quads work on devices where gl.lineWidth only supports one pixel. */
 function pack(cap: number, draw: (pen: Pen, vertices: () => number) => void) {
-  const data = new Float32Array(cap * verticesPerStroke * stride);
+  const data = new Float32Array(cap * verticesPerStroke * strokeStride);
   let offset = 0;
   draw(
-    (a, b, tint, size) => {
+    (a, b, tint, size, station = 0, len = 0) => {
       if (!finite(a) || !finite(b) || offset >= data.length) return;
       const rgb = ink(tint);
       function v(x: XYZ, y: XYZ, side: number) {
@@ -53,7 +56,9 @@ function pack(cap: number, draw: (pen: Pen, vertices: () => number) => void) {
         data.set(rgb, offset + 6);
         data[offset + 9] = side;
         data[offset + 10] = x === a ? size : -size;
-        offset += stride;
+        data[offset + 11] = station;
+        data[offset + 12] = len;
+        offset += strokeStride;
       }
       v(a, b, -1);
       v(a, b, 1);
@@ -62,7 +67,7 @@ function pack(cap: number, draw: (pen: Pen, vertices: () => number) => void) {
       v(b, a, -1);
       v(b, a, 1);
     },
-    () => offset / stride,
+    () => offset / strokeStride,
   );
   return data.subarray(0, offset);
 }
@@ -80,9 +85,9 @@ export function overlayGeometry(spec: SceneSpec) {
     (p[2] - origin[2]) * scale,
     (p[1] - origin[1]) * scale,
   ];
-  const layers = spec.layers
-    .slice()
-    .sort((a, b) => Number(/keyline/i.test(b.id)) - Number(/keyline/i.test(a.id)));
+  const rank = (l: ARLayer) =>
+    /keyline/i.test(l.id) ? 3 : l.id === "shared-marks" ? 2 : l.id === "flow" ? 1 : 0;
+  const layers = spec.layers.slice().sort((a, b) => rank(b) - rank(a));
   let lines = 0,
     pins = 0;
   for (const layer of layers) {
@@ -102,16 +107,41 @@ export function overlayGeometry(spec: SceneSpec) {
     for (const layer of layers) {
       const visible: ARLayer = { ...layer, paths: [], pins: [] };
       const weight = Math.max(2, Math.min(8, layer.weight ?? 4));
-      for (const path of layer.paths) {
+      const flow = layer.id === "flow";
+      const paths =
+        flow && spec.focusFlow
+          ? layer.paths
+              .slice()
+              .sort((a, b) => Number(a.id === spec.focusFlow) - Number(b.id === spec.focusFlow))
+          : layer.paths;
+      for (const path of paths) {
         if (!remain) break;
         const start = vertices();
         const pts = path.points;
+        const info = flow ? runoff(path) : undefined;
+        const focus = flow && spec.focusFlow === path.id;
+        let station = info?.start ?? 0;
+        const size = flow ? (focus ? 11 : 4.5 + 4 * (info?.width ?? 0.5)) : weight;
         for (let i = 1; i < pts.length && remain; i++, remain--) {
-          pen(local(pts[i - 1]), local(pts[i]), path.color ?? layer.color, weight);
+          const len = flow ? distance(pts[i - 1], pts[i]) : 0;
+          pen(
+            local(pts[i - 1]),
+            local(pts[i]),
+            focus ? "#ffd15a" : (path.color ?? layer.color),
+            size,
+            station,
+            len,
+          );
+          station += len;
         }
         if (vertices() > start) {
           visible.paths.push(path);
-          features.push({ first: start, count: vertices() - start, layer, path });
+          features.push({
+            first: start,
+            count: vertices() - start,
+            layer,
+            path,
+          });
         }
       }
       for (const pin of layer.pins) {
@@ -126,11 +156,16 @@ export function overlayGeometry(spec: SceneSpec) {
         cross(pen, tip, h * 0.22, color);
         if (vertices() > start) {
           visible.pins.push(pin);
-          features.push({ first: start, count: vertices() - start, layer, pin });
+          features.push({
+            first: start,
+            count: vertices() - start,
+            layer,
+            pin,
+          });
         }
       }
       if (visible.paths.length || visible.pins.length) retained.push(visible);
-      if (/keyline/i.test(layer.id)) priority = vertices();
+      if (rank(layer)) priority = vertices();
     }
   });
   const format = spec.format ?? ((ft: number) => Math.round(ft) + " ft");
@@ -152,7 +187,9 @@ function target(tint: string, flag: boolean, table: boolean) {
   });
 }
 
-const lineVertex = `
+const lineVertex =
+  streamVertex +
+  `
 attribute vec3 a,b,rgb;
 attribute vec2 stroke;
 uniform vec2 screen;
@@ -165,21 +202,26 @@ void main(){
  paint=mix(rgb,vec3(1.,.86,.18),focus); side=stroke.x*sign(stroke.y);
  // Clip the segment in eye space before dividing by w. A segment that
  // crosses behind the eye must not flip the ribbon across the screen.
- if(v.z>-.05 && w.z>-.05){gl_Position=vec4(2.,2.,2.,1.);return;}
- if(v.z>-.05)v=mix(v,w,(-.05-v.z)/(w.z-v.z));
+ if(v.z>-.05 && w.z>-.05){gl_Position=vec4(2.,2.,2.,1.);pulse=vec2(-1.);return;}
+ float t=v.z>-.05?(-.05-v.z)/(w.z-v.z):0.;
+ current(stroke.y>0.?t:1.-t,side);
+ if(v.z>-.05)v=mix(v,w,t);
  if(w.z>-.05)w=mix(w,v,(-.05-w.z)/(v.z-w.z));
  vec4 p=projection*v,q=projection*w;
  vec2 d=(p.xy/p.w-q.xy/q.w)*screen;
  vec2 n=vec2(-d.y,d.x)/max(.001,length(d));
- p.xy+=n*stroke.x*(abs(stroke.y)+focus*6.)*clamp(min(screen.x,screen.y)/570.,.95,3.5)*p.w/screen;
+ // Overlap the ends of successive water quads to conceal cracks at bends.
+ vec2 cap=pulse.x>=0.?vec2(n.y,-n.x)*.31:vec2(0.);
+ p.xy+=(n*stroke.x+cap)*(abs(stroke.y)+focus*6.)*clamp(min(screen.x,screen.y)/570.,.95,3.5)*p.w/screen;
  gl_Position=p;
 }`;
 const lineFragment = `
 precision mediump float;
 varying vec3 paint;
 varying float side;
+${streamFragment}
 void main(){
- vec3 c=mix(paint,vec3(.03,.12,.16),smoothstep(.60,.83,abs(side)));
+ vec3 c=mix(currentColor(paint),vec3(.03,.12,.16),smoothstep(.60,.83,abs(side)));
  gl_FragColor=vec4(c,1.);
 }`;
 
@@ -366,12 +408,19 @@ export interface DrawState {
   legend?: Menu;
   feature?: PickFeature;
   hint?: string;
+  phase?: number;
 }
 export function xrRenderer(gl: WebGLRenderingContext, spec: SceneSpec, dom: boolean) {
   const lines = program(gl, lineVertex, lineFragment);
   const screen = gl.getUniformLocation(lines.p, "screen");
   const focus = gl.getUniformLocation(lines.p, "focus");
-  const inputs = ["a", "b", "rgb", "stroke"].map((k) => gl.getAttribLocation(lines.p, k));
+  const phase = gl.getUniformLocation(lines.p, "phase");
+  gl.useProgram(lines.p);
+  gl.uniform1f(
+    gl.getUniformLocation(lines.p, "spacing"),
+    spec.tabletop ? Math.max(1, spec.spanFt * 0.1) : 23,
+  );
+  const inputs = ["a", "b", "rgb", "stroke", "travel"].map((k) => gl.getAttribLocation(lines.p, k));
   const buffers: WebGLBuffer[] = [];
   function buffer(data: Float32Array) {
     const v = gl.createBuffer();
@@ -379,7 +428,7 @@ export function xrRenderer(gl: WebGLRenderingContext, spec: SceneSpec, dom: bool
     buffers.push(v);
     gl.bindBuffer(gl.ARRAY_BUFFER, v);
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-    return { v, n: data.length / stride };
+    return { v, n: data.length / strokeStride };
   }
   const initial = overlayGeometry(spec);
   let { priority, truncated, retained, pick } = initial;
@@ -461,7 +510,7 @@ export function xrRenderer(gl: WebGLRenderingContext, spec: SceneSpec, dom: bool
     gl.bindBuffer(gl.ARRAY_BUFFER, data.v);
     inputs.forEach((loc, i) => {
       gl.enableVertexAttribArray(loc);
-      gl.vertexAttribPointer(loc, i === 3 ? 2 : 3, gl.FLOAT, false, stride * 4, i * 12);
+      gl.vertexAttribPointer(loc, i >= 3 ? 2 : 3, gl.FLOAT, false, strokeStride * 4, i === 4 ? 44 : i * 12);
     });
     gl.uniformMatrix4fv(lines.model, false, model);
     // Allocate keylines first but paint them last so coincident contours stay behind them.
@@ -477,6 +526,7 @@ export function xrRenderer(gl: WebGLRenderingContext, spec: SceneSpec, dom: bool
       if (state.overlay) ground?.draw(state.overlay, view);
       gl.useProgram(lines.p);
       gl.uniform2f(screen, viewport.width, viewport.height);
+      gl.uniform1f(phase, state.phase ?? 0);
       gl.uniformMatrix4fv(lines.eye, false, view.transform.inverse.matrix);
       gl.uniformMatrix4fv(lines.projection, false, view.projectionMatrix);
       if (state.overlay) {
@@ -503,11 +553,11 @@ export function xrRenderer(gl: WebGLRenderingContext, spec: SceneSpec, dom: bool
     ground?.destroy();
     guide?.destroy();
   }
-  function setLayers(layers: ARLayer[]) {
-    const next = overlayGeometry({ ...spec, layers });
+  function setLayers(layers: ARLayer[], focusFlow?: string) {
+    const next = overlayGeometry({ ...spec, layers, focusFlow });
     gl.bindBuffer(gl.ARRAY_BUFFER, overlay.v);
     gl.bufferData(gl.ARRAY_BUFFER, next.geometry, gl.STATIC_DRAW);
-    overlay.n = next.geometry.length / stride;
+    overlay.n = next.geometry.length / strokeStride;
     priority = next.priority;
     truncated = next.truncated;
     retained = next.retained;

@@ -57,6 +57,6 @@ GeoJSON is limited to 1 MiB, 200 features, 8,000 vertices, 64 dates and 400 clip
 
 Include the data date in the filename, for example `dynamic_2025-04-18.tif` or `maize_2021.tiff`. Export one north-up, 8-, 16- or 32-bit band with a valid geotransform. Apply any scale factor, offset and quality masks before export and tag missing values with GDAL NoData. Keep valid zero values, especially water in Dynamic World.
 
-Supported coordinate systems are WGS84 (EPSG:4326), Web Mercator (3857), WGS84 UTM north or south, NAD83 Conus Albers (5070) and the North Carolina state plane in US survey feet (6543). Each file is limited to 8 MiB and four million pixels, with up to 8,192 pixels per side and 4,096 strips or tiles.
+Supported coordinate systems are WGS84 (EPSG:4326), Web Mercator (3857), WGS84 UTM north or south, NAD83 Conus Albers (5070) and two NAD83(2011) state plane systems in US survey feet, North Carolina (6543) and Washington North (6597). Each file is limited to 8 MiB and four million pixels, with up to 8,192 pixels per side and 4,096 strips or tiles.
 
 The atlas reads the overlapping window into a map of at most 160 × 160 samples using nearest-neighbor selection. Sample centers outside the study, beyond the raster or on NoData stay blank. The reported percentage refers to valid samples inside the outline. Use the original data for quantitative area analysis.

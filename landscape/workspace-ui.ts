@@ -187,7 +187,7 @@ export function editor(
     }
     <p>${role ? "Everyone with access gets your changes." : "Only you can access a new project."} Saves the outline, terrain, available imagery, layers, plan, field designs and landscape edits.</p>
     ${drawings ? '<label class="wp-finer"><input name="drafts" type="checkbox"><span>Include my project layers and marks<small>Uploads all local drawings, notes, links and original files with your name, including hidden layers. Files may contain location data. Unchecked drawings are discarded when the new project opens.</small></span></label>' : ""}
-    <p class="wp-fine">Private soil logs stay on this device. Shared marks are saved separately and stay with the original project.</p>
+    <p class="wp-fine">Soil logs and private Site model captures stay on this device. Shared marks are saved separately and stay with the original project.</p>
     <button class="wp-primary" type="submit">${role ? "Save changes" : "Save project"}</button>
     <div data-conflict hidden class="wp-stack"><p class="wp-warning">Your draft is still here. Keep your edits in a private copy or reopen the saved version.</p>
       ${action("copyDraft", "Save a private copy")}${action("reload", "Reopen saved version")}</div>
@@ -272,9 +272,10 @@ export function liveBar(room: Room | null, offline: boolean) {
 export function session(project: ProjectSummary, role: ProjectSummary["role"]) {
   return `<div class="wp-stack">
     <h3>${e(project.name)}</h3>
-    <p>Your name and map pointer are visible here while connected. Shared marks stay with the project. Save other map edits from Projects.</p>
+    <p>People here can see your name and map pointer. On the tabletop, choose Present or follow someone else. Drag to explore freely. Shared marks stay with the project.</p>
     <div class="wp-row">${action("close", "View map", "wp-primary")}${action("leave", "Leave session")}</div>
     <div data-room-status role="status"></div>
+    <div data-room-live></div>
   </div>
   ${section("Participants", action("share", "Share link", "wp-link", "link"))}
   <div data-room-people></div>
@@ -284,6 +285,7 @@ export function session(project: ProjectSummary, role: ProjectSummary["role"]) {
       ? `<p>Only editors and the owner can add marks.</p>`
       : `<form class="wp-stack" data-form="mark">
     <label>Label or note<input required name="label" maxlength="160" placeholder="e.g. Check drainage" autocomplete="off"></label>
+    <label class="lt-consent" hidden><input type="checkbox" name="preview"> Show sketch live to people here</label>
     <div class="wp-row"><button type="submit" value="pin">${icon("pin")}Place pin</button><button type="submit" value="line">${icon("draw")}Draw line</button></div>
     <button type="submit" value="paint">${icon("brush")}Paint ground</button>
     <p>Pins share on placement. Drag to paint one stroke, or use Draw line with arrow keys and Enter. Choose Finish to share a line or stroke.</p>
@@ -312,7 +314,7 @@ export function marks(room: Room, user: Profile) {
       .map(
         (a) => `<div class="wp-entry">
     <button type="button" class="wp-link" data-wp="mark" data-id="${e(a.id)}">
-      ${icon(a.points.length === 1 ? "pin" : "draw")}<span><b>${e(a.label)}</b><small>${e(a.author)}</small></span>
+      ${icon(a.points.length === 1 ? "pin" : "draw")}<span><b>${e(a.label)}</b><small>${e(a.author)} · ${e(room.layers?.find(l=>l.id===a.layerId)?.name??"General")}${a.note?" · Note":""}${a.media?.length?" · "+a.media.length+" attached":""}</small></span>
     </button>
     ${room.role === "owner" || (room.role === "editor" && a.authorId === user.id) ? `<button type="button" class="wp-icon wp-danger" data-wp="erase" data-id="${e(a.id)}" aria-label="Remove ${e(a.label)}">${icon("close")}</button>` : ""}
   </div>`,

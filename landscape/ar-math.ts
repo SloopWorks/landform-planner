@@ -207,7 +207,17 @@ export function surveyFrame(view: ViewState, extras: ARExtras) {
   };
   return { width, height, sample };
 }
-export const routes = ["keylines", "manual", "graded", "guides", "transects", "design", "boundary"];
+export const routes = [
+  "keylines",
+  "manual",
+  "graded",
+  "guides",
+  "transects",
+  "design",
+  "boundary",
+  "flow",
+  "shared-marks",
+];
 export const defaultLayers = ["keylines", "guides", "boundary", "manual"];
 export function routePaths(layers: ARLayer[]) {
   return routes.flatMap((id) => layers.find((l) => l.id === id)?.paths ?? []);
@@ -219,8 +229,11 @@ export function initialView(
   span: number,
 ) {
   const paths = routePaths(layers);
+  // Team markup is inspectable, but must never seed the suggested field flags.
+  const fixed = layers.filter((l) => l.id !== "shared-marks");
+  const candidates = routePaths(fixed);
   const first =
-    paths.find((p) => p.id === selected) ?? paths[0] ?? layers.find((l) => l.paths.length)?.paths[0];
+    candidates.find((p) => p.id === selected) ?? candidates[0] ?? fixed.find((l) => l.paths.length)?.paths[0];
   if (!first) return;
   const preview = viewpoint(first, sample, span);
   const aim = along(first, 0.5);

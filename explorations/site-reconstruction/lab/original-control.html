@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'self'; script-src 'self'; img-src blob:; base-uri 'none'; form-action 'none'"
+    />
+    <title>Original photos · Landform Planner</title>
+    <link rel="stylesheet" href="original-control.css" />
+    <script defer src="original-matching.js"></script>
+    <script defer src="../../../shared/survey-axes.cjs"></script>
+    <script defer src="original-guide.js"></script>
+    <script defer src="original-table.js"></script>
+    <script defer src="original-control.js"></script>
+  </head>
+  <body>
+    <header>
+      <section>
+        <small>LANDFORM &nbsp; / &nbsp; SITE CAPTURE</small>
+        <h1>Original photos</h1>
+      </section>
+      <div class="actions">
+        <label class="file"
+          >Open worksheet<input type="file" id="template" accept=".json,.lflenses" multiple
+        /></label>
+        <label class="file" id="upload" hidden
+          >Choose JPEGs<input type="file" id="images" multiple accept="image/jpeg,.jpg,.jpeg"
+        /></label>
+        <button id="field" hidden>Field sheet</button>
+        <button id="measurements" hidden>Survey CSV</button>
+        <button id="save" class="primary" disabled>Save draft</button>
+      </div>
+    </header>
+    <p id="notes" role="status">Private · Work stays in this tab. Save your draft before closing.</p>
+    <article id="intro">
+      <small>REGISTER AN EXISTING SCENE</small>
+      <h2>Match surveyed features to the original photos</h2>
+      <ol>
+        <li>
+          Open a private worksheet from the lab’s <code>original_survey.py prepare</code> command. Keep a copy
+          of the original. For camera guides select its optional <code>.lflenses</code> file at the same time.
+        </li>
+        <li>
+          Select the source JPEGs for the scene. Only registered images with matching file contents open. Each
+          point needs at least three views from different directions.
+        </li>
+        <li>
+          Enter measurements from an independent survey or use <b>Survey CSV</b> to exchange a point list.
+          Leave unknown coordinates blank. Save the draft, then use the lab to check the original files,
+          geometry and errors.
+        </li>
+      </ol>
+      <p>Rendered views, interpolated cameras and map estimates cannot serve as survey observations.</p>
+    </article>
+    <main hidden id="editor">
+      <section class="viewer">
+        <div class="bar">
+          <button id="prev" aria-label="Previous photo">‹</button>
+          <select id="station" aria-label="Original photo"></select>
+          <button id="next" aria-label="Next photo">›</button>
+          <div class="zoom">
+            <button id="less" aria-label="Zoom out">−</button>
+            <button id="fit">Fit</button>
+            <button id="more" aria-label="Zoom in">+</button>
+          </div>
+        </div>
+        <div id="well">
+          <p id="empty">Choose source JPEGs to see this view.</p>
+          <canvas
+            id="photo"
+            tabindex="0"
+            hidden
+            aria-label="Choose a feature with a click or tap. Arrows move the cross, Enter places it."
+          ></canvas>
+        </div>
+        <div class="caption">
+          <div>
+            <b id="shot"></b>
+            <p id="cue"></p>
+          </div>
+          <button id="remove" disabled>Remove pick</button>
+        </div>
+      </section>
+      <aside>
+        <small id="progress"></small>
+        <h2>Survey points</h2>
+        <label>Current point<select id="mark"></select></label>
+        <details id="new-point">
+          <summary>Add survey point</summary>
+          <p id="role-help">
+            A fit point helps align the photos. A reserved check tests the alignment independently. Choose a
+            distinct feature. Once added, the point and its role are permanent.
+          </p>
+          <div class="point-actions">
+            <select id="point-role" aria-label="Role for new point" aria-describedby="role-help">
+              <option value="">Choose a role</option>
+              <option value="fit">Fit point</option>
+              <option value="check">Reserved check</option>
+            </select>
+            <button type="button" class="primary" id="add-point" disabled>Add point</button>
+          </div>
+        </details>
+        <p id="point-limit" hidden>This worksheet has reached the limit of 32 survey points.</p>
+        <label
+          >Physical feature<input id="feature" maxlength="80" placeholder="Exact corner, edge or target"
+        /></label>
+        <p id="advice"></p>
+        <div id="frames"></div>
+        <section id="guidance">
+          <label class="file" id="attach"
+            >Add camera guides<input id="lenses" type="file" accept=".lflenses"
+          /></label>
+          <div id="active-guide" hidden>
+            <label class="tick"><input type="checkbox" id="enabled" checked />Show camera guides</label>
+            <p id="stats"></p>
+            <p id="tip" role="status"></p>
+            <button id="center" type="button" hidden>Zoom to guide</button>
+          </div>
+        </section>
+        <details open>
+          <summary>Survey position</summary>
+          <p id="reference"></p>
+          <label id="coordinates-mode" hidden
+            >Horizontal reference
+            <select id="units">
+              <option value="local">From northwest corner · m</option>
+              <option id="projected" value="projected">Projected grid</option>
+            </select>
+          </label>
+          <div class="coordinates">
+            <label><span id="x-label">East</span><input type="number" id="east" step="any" /></label>
+            <label><span id="y-label">South</span><input type="number" id="south" step="any" /></label>
+            <label>Up (m)<input type="number" id="up" step="any" /></label>
+          </div>
+          <p id="unit-help"></p>
+        </details>
+        <details id="evidence">
+          <summary>Survey evidence</summary>
+          <label>Survey record<input id="source" maxlength="120" /></label>
+          <label>Survey date<input id="date" type="date" /></label>
+          <label
+            >Reference uncertainty (m)<input id="accuracy" type="number" step="any" min="0" max="0.1"
+          /></label>
+          <p>
+            Known uncertainty must be at most 0.10 m. Verify all recorded features before making these
+            declarations.
+          </p>
+          <label class="tick"
+            ><input type="checkbox" id="real" />I used actual photos and independently measured
+            positions.</label
+          >
+          <label class="tick"
+            ><input type="checkbox" id="independent" />I withheld the check points from the fit and its
+            selection.</label
+          >
+          <label class="tick"
+            ><input type="checkbox" id="confirmed" />I verified the frame, units, height datum and
+            observations.</label
+          >
+        </details>
+        <p class="limit">
+          A saved worksheet is a private draft. Only the lab can check it against the original scene and
+          survey. Keep site details off shared devices.
+        </p>
+      </aside>
+    </main>
+    <dialog id="transfer" aria-labelledby="transfer-title">
+      <header>
+        <div>
+          <small>PRIVATE · FIELD MEASUREMENTS</small>
+          <h2 id="transfer-title">Survey CSV</h2>
+        </div>
+        <button id="cancel-transfer">Close</button>
+      </header>
+      <div class="transfer-body">
+        <p id="transfer-scene"></p>
+        <p id="transfer-grid"></p>
+        <div class="transfer-steps">
+          <section>
+            <h3>1 · Take into the field</h3>
+            <p>Use the printed field sheet to identify features. The CSV leaves all measurements blank.</p>
+            <button id="export-table">Download blank CSV</button>
+          </section>
+          <section>
+            <h3>2 · Review a return</h3>
+            <p>
+              Fill only easting, northing and elevation. Use decimal points. Keep every row. If a position is
+              unknown, leave all three cells blank.
+            </p>
+            <label class="file"
+              >Open completed CSV<input type="file" id="import-table" accept=".csv,text/csv"
+            /></label>
+          </section>
+        </div>
+        <p id="transfer-status" role="status"></p>
+        <ol id="transfer-rows"></ol>
+      </div>
+      <footer id="transfer-confirm" hidden>
+        <p>
+          Check the positions against the survey record. Apply only measurements covered by one record and
+          date. Re-enter the evidence and review all declarations afterwards.
+        </p>
+        <button id="apply-table" class="primary" disabled>Apply to draft</button>
+      </footer>
+    </dialog>
+    <dialog id="packet" aria-labelledby="packet-title">
+      <header>
+        <div>
+          <small>PRIVATE · PHOTO IDENTIFICATION</small>
+          <h2 id="packet-title">Field sheet</h2>
+        </div>
+        <div class="actions">
+          <button id="print" disabled>Print</button><button id="done" class="primary">Done</button>
+        </div>
+      </header>
+      <p id="packet-note" role="status"></p>
+      <section id="cards"></section>
+    </dialog>
+  </body>
+</html>

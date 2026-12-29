@@ -1,3 +1,5 @@
+import { tracePointOnStudy, type FlowChecks, type TraceStart } from "./flow-inspector.ts";
+import { siteModel } from "./site-model.ts";
 import { openAR, type ARInputs } from "./ar.ts";
 import { studyLegend, type StudyDisplay } from "./legend-study.ts";
 import { groundControls } from "./groundwater-controller.ts";
@@ -29,6 +31,7 @@ import { imageCrossings } from "./review.ts";
 import { canopy, displayCanopy, defaults, surfaceLayer } from "./paint.ts";
 import type { Mode } from "./paint.ts";
 import {
+  area,
   bounds,
   center,
   emptyEvidence,
@@ -51,6 +54,7 @@ import { readOffline, saveOffline } from "./offline.ts";
 export { renderLegend, mapLegend } from "./legend.ts";
 export { surveyDataset };
 export * as scene from "./scene.ts";
+export { openFlowScenario } from "./flow-scenario.ts";
 export { createFlowRenderer } from "./flow-gl.ts";
 export { mountFlow, flowTime } from "./flow.ts";
 export const offline = readOffline();
@@ -58,6 +62,7 @@ interface Bridge {
   demo?: boolean;
   localKey: (name: string) => string;
   arInputs: () => ARInputs;
+  flowChecks?: () => FlowChecks | undefined;
   localDrawings?: () => import("../shared/schema.ts").ProjectDraft | undefined;
   localDrawingFiles?: () => Record<string, Blob> | undefined;
   root: HTMLElement;
@@ -226,6 +231,7 @@ export function mount(api: Bridge) {
   }
   function setSite(next: Site) {
     if (next === site) return;
+    models.reset();
     fieldAR?.close();
     clearInference();
     api.restorePlan();
@@ -284,6 +290,7 @@ export function mount(api: Bridge) {
   // Same property and registration. Retain soil observations, mapped inputs
   // and edits without fetching sources again. Invalidate only dependent work.
   function regrade(next: Site) {
+    models.reset();
     fieldAR?.close();
     clearInference();
     controls.reset(next);
@@ -347,7 +354,10 @@ export function mount(api: Bridge) {
           pending--;
           if (!data.points && maps.mode === "cloud") maps.mode = "land";
           checks = surface = undefined;
-          if (!pending) fieldAR?.refresh();
+          if (!pending) {
+            fieldAR?.refresh();
+            models.refresh();
+          }
           if (enabled) refresh();
           if (!pending && replay) {
             replay = false;
@@ -356,8 +366,20 @@ export function mount(api: Bridge) {
           }
         });
   }
+  function setThreshold(n: number) {
+    if (!Number.isFinite(n) || n <= 0) return;
+    water = routeWater(site, api.core, n);
+    maps.flow = true;
+    checks = surface = undefined;
+    refresh();
+  }
   function state(): ViewState {
-    water ??= routeWater(site, api.core, offline?.threshold ?? 1);
+    if (!water) {
+      const acres = area(site.boundary) / 43560;
+      // Keep small survey windows useful with sub-acre tributaries.
+      const threshold = acres < 2 ? 0.01 : acres < 10 ? 0.1 : 1;
+      water = routeWater(site, api.core, offline?.threshold ?? threshold);
+    }
     checks ??= evaluate(plan, site, data, edits, water, canopy(data, maps));
     const pieces = [
       data.cover.classes ? "Cover" : "",
@@ -448,7 +470,14 @@ export function mount(api: Bridge) {
       if (open.has(d.dataset.section)) d.open = !!open.get(d.dataset.section);
     const material = input<HTMLSelectElement>('[data-choose="material"]');
     if (material) material.value = kind;
-    if (input("#ls-note")) input<HTMLInputElement>("#ls-note")!.value = draft;
+    const nextNote = input<HTMLInputElement>("#ls-note");
+    if (nextNote) {
+      nextNote.value = draft;
+      if (note && note === current) {
+        nextNote.focus({ preventScroll: true });
+        nextNote.setSelectionRange(note.selectionStart, note.selectionEnd);
+      }
+    }
     if (offline || demo) {
       for (const el of root.querySelectorAll<HTMLElement>('[data-do="address"],[data-do="retry"]'))
         el.hidden = true;
@@ -705,10 +734,7 @@ export function mount(api: Bridge) {
       refresh();
     } else if (choose === "material") kind = el.value as Kind;
     else if (choose === "threshold") {
-      water = routeWater(site, api.core, +el.value);
-      maps.flow = true;
-      checks = surface = undefined;
-      refresh();
+      setThreshold(+el.value);
     } else if (parameter) {
       const original = id("plan-" + parameter) as HTMLSelectElement;
       original.value = el.value;
@@ -749,6 +775,10 @@ export function mount(api: Bridge) {
     if (!button?.dataset.do) return;
     const [act, p, i] = button.dataset.do.split(":");
     switch (act) {
+      case "flow-model":
+        return showModel(p === "probe" ? "probe" : "longest");
+      case "model":
+        return openModel();
       case "mode":
         if (p === "subsurface" && i === "probe") {
           // The comparison link should expose the selected ground on the cut face.
@@ -910,6 +940,65 @@ export function mount(api: Bridge) {
   id("atlas-landscape-tab").addEventListener("click", () => {
     if (!enabled) config(true);
   });
+  const models = siteModel({
+    setThreshold,
+    state,
+    flowActions: {
+      checks: api.flowChecks,
+      showOnMap(point) {
+        if (!tracePointOnStudy(point, site.boundary)) return;
+        click("view-map");
+        click("atlas-landscape-tab");
+        probe = [...point];
+        chooseMode("water");
+        api.focus(probe);
+        id("map").focus({ preventScroll: true });
+      },
+    },
+    inputs: api.arInputs,
+    offline: !!offline,
+    visit(to, surface, overlay) {
+      if (to === "field") return openField(surface, overlay);
+      if (to === "dem") return click("import-button");
+      if (to === "outline") {
+        click("custom-button");
+        return click("import-field-outline");
+      }
+      if (to === "review") {
+        click("view-terrain");
+        click("atlas-landscape-tab");
+        chooseMode("online");
+        return;
+      }
+      if (to === "notes") {
+        click("atlas-landscape-tab");
+        if (!input("#ls-note")) chooseMode("land");
+        const marks = input<HTMLDetailsElement>('[data-section="marks"]');
+        if (marks) marks.open = true;
+        input<HTMLInputElement>("#ls-note")?.focus();
+        return;
+      }
+      click(to === "atlas" ? "open-atlas" : "open-landscape");
+    },
+  });
+  function openField(surface?: string, overlay?: string) {
+    if (!site || !plan || fieldAR || (id("view-ar") as HTMLButtonElement).disabled) return;
+    if (!site.dataset?.localImport) load();
+    initialize(atlas, siteFrame(state()));
+    fieldAR = openAR(state, api.arInputs(), () => { fieldAR = undefined; }, api.localKey("profile") || "guest", { openModel, surface, overlay });
+  }
+  function openModel() {
+    showModel();
+  }
+  function showModel(start?: TraceStart,forceStudy=false) {
+    if (!site || !plan || fieldAR) return;
+    // Only hydrate packaged evidence here. Live layers are loaded by their
+    // existing surfaces and never as a side effect of opening a capture.
+    if (site.dataset && surveyDataset(site.dataset) === api.bundled) load();
+    initialize(atlas, siteFrame(state()));
+    models.open(start,forceStudy);
+  }
+  id("open-site-model").onclick = openModel;
   id("open-atlas").onclick = () => {
     click("atlas-landscape-tab");
     chooseMode("atlas");
@@ -946,6 +1035,8 @@ export function mount(api: Bridge) {
     regrade,
     enableLive() {
       if (offline || !demo) return;
+      const resumeModel = models.isOpen();
+      models.reset();
       demo = gw.offline = atlas.offline = false;
       storage = api.localKey(locationKey(site, transform));
       edits = readEdits(storage, site.boundary);
@@ -954,18 +1045,23 @@ export function mount(api: Bridge) {
       checks = surface = undefined;
       api.regenerate();
       if (enabled) refresh();
+      if (resumeModel) openModel();
     },
     projectInput() {
       const view = state();
-      return { view, extras: api.arInputs() };
+      // Room annotations are authorized separately and must never enter a saved scene.
+      const extras = { ...api.arInputs() };
+      delete extras.sharedMarks;
+      return { view, extras };
     },
-    ar() {
-      if (!site || !plan || fieldAR) return;
-      if (!site.dataset?.localImport) load();
-      initialize(atlas, siteFrame(state()));
-      const layoutScope = api.localKey("profile") || "guest";
-      fieldAR = openAR(state, api.arInputs(), () => { fieldAR = undefined; }, layoutScope);
+    sessionMarks(active: boolean) {
+      if (!active) fieldAR?.close();
+      else fieldAR?.updateSharedMarks(api.arInputs().sharedMarks ?? []);
+      models.refresh(true);
     },
+    model: openModel,
+    tabletop: () => showModel(undefined,true),
+    ar: openField,
     config,
     pick,
     active,
@@ -1034,4 +1130,5 @@ export function mount(api: Bridge) {
 
 export {connectWorkspace,plotRoom} from "./project-bridge.ts";
 
+export { maxLiveSketch } from "../shared/live.ts";
 export { editTools, outline as editOutline, sampleDrawing } from "./edit-tools.ts";

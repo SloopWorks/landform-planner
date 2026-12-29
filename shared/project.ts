@@ -50,6 +50,8 @@ export interface Participant {
   name: string;
   color: string;
   point?: Point;
+  /** Local transient geometry supplied only by a live connection. */
+  sketch?: Point[];
 }
 export interface Room {
   revision: number;

@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,6 +14,8 @@ from zipfile import BadZipFile, ZipFile
 import numpy as np
 import pycolmap
 
+from gaussian import export_path
+from source_catalog import digest, write_catalog
 from splat import check, from_training, package
 
 MODEL_FILES = {
@@ -73,7 +76,7 @@ def read_checked(archive, src):
 
 
 def prepare(archive, src, dataset):
-    model, _ = read_checked(archive, src)
+    model, audit = read_checked(archive, src)
     sparse = src / "sparse/0"
 
     # Preserve the checked, centered frame. Rectify both images and feature observations.
@@ -105,9 +108,10 @@ def prepare(archive, src, dataset):
     (dataset / "sparse").mkdir(parents=True)
     (rect / "sparse").rename(dataset / "sparse/0")
     (rect / "images").rename(dataset / "images")
+    return audit
 
 
-def train(archive, output, brush, *, quiet=False):
+def train(archive, output, brush, *, quiet=False, catalog=False):
     """Run Brush 0.3.0 with a local archive and a startup-configured executable."""
     archive, output, brush = (Path(x).resolve() for x in (archive, output, brush))
     check(brush.is_file() and os.access(brush, os.X_OK), "Supply a local Brush executable.")
@@ -118,7 +122,10 @@ def train(archive, output, brush, *, quiet=False):
     with TemporaryDirectory(dir=output) as temp:
         work = Path(temp)
         dataset = work / "dataset"
-        prepare(archive, work / "source", dataset)
+        if catalog:
+            check(archive.stat().st_size <= 513 * 1024**2, "Training archive too large.")
+            archive_hash = digest(archive)
+        audit = prepare(archive, work / "source", dataset)
         cache = work / "cache"
         cache.mkdir()
         env = dict(os.environ, HOME=str(work), TMPDIR=str(cache), XDG_CACHE_HOME=str(cache))
@@ -166,6 +173,18 @@ def train(archive, output, brush, *, quiet=False):
         ply = work / "fit_2400.ply"
         model = from_training(ply, archive)
         package([model], work / "view.html")
+        if catalog:
+            # Associate only this run's own input and product. Never infer
+            # lineage by pairing an arbitrary viewer or model with a ZIP.
+            check(digest(archive) == archive_hash, "Training archive changed during training.")
+            appearance = work / "model.lfgauss"
+            index = work / "provenance.sqlite"
+            export_path(
+                appearance, model["count"], model["payload"], model["cameras"], model["start"]
+            )
+            write_catalog(index, audit, archive_hash, digest(appearance))
+            appearance.rename(output / appearance.name)
+            index.rename(output / index.name)
         ply.rename(output / "model.ply")
         (work / "view.html").rename(output / "view.html")
     return model["count"]
@@ -178,19 +197,28 @@ if __name__ == "__main__":
     parser.add_argument(
         "--brush", type=Path, required=True, help="Path to the trusted Brush v0.3.0 CLI"
     )
+    parser.add_argument(
+        "--catalog",
+        action="store_true",
+        help="Also create a local .lfgauss and private SQLite provenance snapshot",
+    )
     args = parser.parse_args()
     os.umask(0o077)
     pycolmap.logging.minloglevel = pycolmap.logging.ERROR
     try:
-        count = train(args.training, args.output, args.brush)
+        count = train(args.training, args.output, args.brush, catalog=args.catalog)
     except (
         BadZipFile,
         KeyError,
         ValueError,
         TypeError,
         OSError,
+        ArithmeticError,
+        sqlite3.Error,
         RuntimeError,
         subprocess.SubprocessError,
     ) as exc:
         parser.error(f"Local training stopped. {exc}")
     print(f"Wrote private model.ply and view.html with {count:,} Gaussians.")
+    if args.catalog:
+        print("Wrote private model.lfgauss and provenance.sqlite from this training run.")

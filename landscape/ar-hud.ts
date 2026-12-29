@@ -1,5 +1,6 @@
 import type { ARPath, ARLayer, ARPoint } from "../shared/ar-contract.ts";
 import { along, delta, projector, wrap, nearestOnPath, type Camera, type Sample } from "./ar-math.ts";
+import { runoff } from "./ar-flow.ts";
 import { labelVisible } from "./ar-render.ts";
 
 export function direction(degrees: number) {
@@ -111,9 +112,11 @@ export function tags(
   }
   if (line && labels) {
     const near = nearestOnPath(cam.eye, line);
+    const flow = runoff(line);
     for (const p of [along(line, 0.5), near.point, along(line, 0.28), along(line, 0.72)]) {
-      const text =
-        (line.label || line.id) + "  ·  " + format(Math.hypot(p[0] - cam.eye[0], p[1] - cam.eye[1]));
+      const text = flow
+        ? "Max " + flow.area + (flow.partial ? " · edge" : "")
+        : (line.label || line.id) + "  ·  " + format(Math.hypot(p[0] - cam.eye[0], p[1] - cam.eye[1]));
       if (tag(p, text, "#ffd15a", true)) break;
     }
   }

@@ -1,13 +1,19 @@
 import symbols from "../shared/legend-symbols.json" with { type: "json" };
-import type { ARLayer, ARPoint } from "../shared/ar-contract.ts";
+import type { ARLayer, ARPoint, ARPath, ARPin } from "../shared/ar-contract.ts";
 import type { ViewState } from "./view.ts";
 import type { Dataset, Route } from "./model.ts";
 import type { Ring, XY } from "./types.ts";
-import { gridCuts, type FlowLink } from "./analysis.ts";
+import { gridCuts } from "./analysis.ts";
+import { buildFlowNetwork } from "./flow-network.ts";
+import { registerRunoff } from "./ar-flow.ts";
 import { bounds, inRing, patchColors } from "./model.ts";
 import { clipRoad } from "./cover-vectors.ts";
 import { frameFor, proposed, short, sources } from "./atlas.ts";
 import { selectedReading, tag } from "./groundwater.ts";
+
+// Local picking metadata never becomes a property of a serialized scene.
+const sharedIds = new WeakMap<ARPin | ARPath, string>();
+export function sharedMarkId(item:ARPin | ARPath){ return sharedIds.get(item); }
 
 type Local = XY | { x: number; y: number };
 interface Design {
@@ -20,6 +26,8 @@ interface Design {
   marker?: boolean;
 }
 export interface ARExtras {
+  /** Committed session annotations only. No cursors or alignment controls. */
+  sharedMarks?: { id: string; label: string; color: string; points: XY[] }[];
   contours?: { level: number; lines: Ring[] }[];
   interval?: number;
   trace?: { points: Local[]; target?: Local | null } | null;
@@ -30,12 +38,12 @@ export interface ARExtras {
 
 const xy = (p: Local): XY => (Array.isArray(p) ? p : [p.x, p.y]);
 const color = (s?: string) => (s && /^#[0-9a-f]{6}$/i.test(s) ? s : undefined);
-const text = (s: string) =>
+const text = (s: string, limit = 64) =>
   typeof s === "string"
     ? s
         .replace(/[\u0000-\u001f]/g, " ")
         .trim()
-        .slice(0, 64)
+        .slice(0, limit)
     : "";
 const valid = (p: XY) => Number.isFinite(p[0]) && Number.isFinite(p[1]);
 const close = (a: XY, b: XY) => Math.abs(a[0] - b[0]) < 1e-7 && Math.abs(a[1] - b[1]) < 1e-7;
@@ -83,10 +91,19 @@ function group(
   note: string,
   weight = 2,
 ) {
-  const layer: ARLayer = { id, title, color: colorHex, note, weight, paths: [], pins: [] };
+  const layer: ARLayer = {
+    id,
+    title,
+    color: colorHex,
+    note,
+    weight,
+    paths: [],
+    pins: [],
+  };
   const { boundary, dataset } = v.site;
   const extent = bounds(boundary);
   const pitch = pitchOf(dataset);
+  const labelLimit = id === "shared-marks" ? 160 : 64;
   let clipped = false,
     gap = false,
     vertices = 0,
@@ -116,9 +133,15 @@ function group(
       gap = true;
       return;
     }
-    layer.pins.push({ point: [p[0], p[1], z], label: text(label), color: color(ink) });
+    layer.pins.push({
+      point: [p[0], p[1], z],
+      label: text(label, labelLimit),
+      color: color(ink),
+    });
+    return layer.pins.at(-1);
   }
   function path(points: Local[], key: string, label?: string, ink?: string, closed = false) {
+    const before = layer.paths.length;
     if (points.length < 2) return;
     if (full()) {
       clipped = true;
@@ -160,9 +183,15 @@ function group(
             id: n ? key + "." + n : key,
             label: label
               ? text(
-                  n && (key === label || id === "manual" || id === "design")
+                  n &&
+                    (key === label ||
+                      id === "manual" ||
+                      id === "design" ||
+                      id === "flow" ||
+                      id === "shared-marks")
                     ? label + " · part " + (n + 1)
                     : label,
+                  labelLimit,
                 )
               : undefined,
             points: segment,
@@ -278,6 +307,8 @@ function group(
         break;
       }
     }
+    if (id === "flow" || id === "shared-marks") return layer.paths.slice(before);
+    return undefined;
   }
   function publish(out: ARLayer[], partial = false) {
     if (!layer.paths.length && !layer.pins.length) return;
@@ -286,36 +317,6 @@ function group(
     out.push(layer);
   }
   return { path, pin, publish };
-}
-
-// Join only consecutive reaches that share an endpoint exactly. Stop at
-// confluences and transitions between partial and complete catchments.
-function channels(links: FlowLink[]) {
-  const key = (p: XY) => p[0] + "," + p[1];
-  const from = new Map<string, FlowLink>(),
-    to = new Map<string, number>();
-  for (const l of links) {
-    from.set(key(l.a), l);
-    to.set(key(l.b), (to.get(key(l.b)) ?? 0) + 1);
-  }
-  const seen = new Set<FlowLink>(),
-    lines: { line: Ring; partial: boolean }[] = [];
-  function trace(start: FlowLink) {
-    if (seen.has(start)) return;
-    let link: FlowLink | undefined = start;
-    const line = [start.a];
-    while (link && !seen.has(link) && link.partial === start.partial) {
-      seen.add(link);
-      line.push(link.b);
-      const end = key(link.b);
-      if (to.get(end) !== 1) break;
-      link = from.get(end);
-    }
-    lines.push({ line, partial: start.partial });
-  }
-  for (const l of links) if (to.get(key(l.a)) !== 1) trace(l);
-  for (const l of links) trace(l);
-  return lines;
 }
 
 function planLayers(v: ViewState, e: ARExtras, out: ARLayer[]) {
@@ -346,7 +347,9 @@ function planLayers(v: ViewState, e: ARExtras, out: ARLayer[]) {
     if (selected) draw(selected);
     for (const route of plan[id] ?? []) if (route !== selected) draw(route);
     if (id === "keylines") {
-      const { candidates } = plan as typeof plan & { candidates?: (Local & { keylineId?: string })[] };
+      const { candidates } = plan as typeof plan & {
+        candidates?: (Local & { keylineId?: string })[];
+      };
       for (const p of candidates ?? [])
         if (p.keylineId && plan.keylines.some((r) => r.id === p.keylineId))
           layer.pin(p, p.keylineId + " keypoint");
@@ -482,6 +485,28 @@ function atlasLayers(v: ViewState, e: ARExtras, out: ARLayer[]) {
   }
 }
 
+/** The project API validates members and revision. Drape only committed XY
+ * positions against this study's ground, splitting strokes at coverage gaps. */
+export function sharedLayer(v: ViewState, e: ARExtras): ARLayer | undefined {
+  if (!e.sharedMarks?.length || v.site.boundary.length < 3) return;
+  const layer = group(
+    v,
+    e,
+    "shared-marks",
+    "Shared marks",
+    "#ffcb55",
+    "Project pins and strokes on the study terrain. Check positions independently.",
+    6,
+  );
+  for (const { id, label, color, points } of e.sharedMarks) {
+    const features = points.length===1 ? [layer.pin(points[0],label,color)] : layer.path(points, "shared-" + id, label, color);
+    for(const f of features??[]) if(f) sharedIds.set(f,id);
+  }
+  const out: ARLayer[] = [];
+  layer.publish(out);
+  return out[0];
+}
+
 /** Assemble once per plan or evidence change, never per camera frame. */
 export function arLayers(v: ViewState, e: ARExtras = {}): ARLayer[] {
   const out: ARLayer[] = [];
@@ -495,23 +520,31 @@ export function arLayers(v: ViewState, e: ARExtras = {}): ARLayer[] {
   contourLayer(v, e, out);
 
   const threshold = Number.isFinite(v.water?.threshold)
-    ? " · ≥ " + v.u.format(v.water.threshold, "acres", 2)
+    ? " · ≥ " + v.u.format(v.water.threshold, "acres", v.water.threshold < 0.1 ? 3 : 2)
     : "";
   const flow = create(
     "flow",
     "Drainage",
     "#54d9ff",
-    `Modeled runoff${threshold}. Pale blue marks incomplete catchments.`,
+    `Modeled runoff${threshold}. Max is the largest upstream area on a modeled reach. Pale blue marks incomplete catchments. Pulses show direction only. Depth and velocity unknown.`,
     2.5,
   );
-  channels(v.water?.links ?? []).forEach(({ line, partial }, i) =>
-    flow.path(
-      line,
-      "flow-" + i,
-      partial ? "Runoff · edge" : "Runoff",
-      partial ? symbols.incomplete.color : undefined,
-    ),
-  );
+  // Use the same exact directed topology and confluence timing as Map and 3D.
+  const network = buildFlowNetwork(v.water?.links ?? []);
+  // Allocate the broad channels first if a dense study exceeds the layer budget.
+  network.paths
+    .sort((a, b) => b.width - a.width)
+    .forEach((reach, i) => {
+      const area = v.u.format(reach.acres, "acres", reach.acres < 0.1 ? 3 : 2);
+      const label = "Runoff " + (i + 1) + " · max " + area + (reach.partial ? " · edge" : "");
+      const fragments = flow.path(
+        reach.points,
+        "flow-" + i,
+        label,
+        reach.partial ? symbols.incomplete.color : undefined,
+      );
+      if (fragments) registerRunoff(reach, fragments, area);
+    });
   flow.publish(out);
   const checks = create(
     "checks",
@@ -648,5 +681,7 @@ export function arLayers(v: ViewState, e: ARExtras = {}): ARLayer[] {
     dataset?.parcels?.forEach((r, i) => parcels.path(r, "parcel-" + i, "Parcel", undefined, true));
     parcels.publish(out);
   }
+  const shared = sharedLayer(v, e);
+  if (shared) out.push(shared);
   return out;
 }

@@ -195,7 +195,7 @@
     return layers[state.mode === "manual" ? "manual" : state.inspectKind] ? state.plotPoint : null;
   }
 
-  let cachedSceneLines, studyDrainage = false, projectWorkspace, teamRoutes = [], teamCursor;
+  let cachedSceneLines, studyDrainage = false, projectWorkspace, teamRoutes = [], sharedMarks = [], teamCursor, sharedCaptionKey;
   let currentStudy = state.site;
   const legend = workspace.querySelector(".atlas-legend");
   let animatedFlow = false, flowSource;
@@ -223,7 +223,7 @@
       destination:state.trace?.target, checks:state.trace?.events?.length,
       reference:state.grade !== 0 && state.reference?.points?.length,
       flow:print ? (studyFlow ? "print" : undefined) : flowSource,
-      team:print || slice || state.setup ? [] : teamRoutes
+      team:print || slice || state.setup ? [] : teamRoutes.filter(r=>!r.transient||r.marker)
     });
     const view = flat ? "map" : slice ? "surface" : "terrain";
     const design = soilOnly ? [] : fieldWorkspace?.getLegend(view, !print && animatedFlow, render?.scene) ?? [];
@@ -1962,6 +1962,7 @@
   });
   flowControl = window.LandformLandscape?.mountFlow(updateTerrainView);
   fieldWorkspace = window.LandformFieldWorkspace.mount({map,localKey,designVisible: layers.design,
+    openFlowScenario: window.LandformLandscape?.openFlowScenario,
     onDesignVisibility: visible => {
       layers.design = visible;
       byId("layer-design").checked = visible;
@@ -1976,7 +1977,9 @@
     regenerate: () => recomputePlan(true), draw: fieldWorkspace.draw,
     localDrawings: () => projectWorkspace?.offlineDrawings?.(),
     localDrawingFiles: () => projectWorkspace?.offlineDrawingFiles?.(),
+    flowChecks: () => projectWorkspace?.canShareCheck ? projectWorkspace : undefined,
     arInputs: () => ({
+      sharedMarks,
       contours: terrain.contourData(state.site.dataset, state.interval).lines, interval: state.interval,
       trace: state.mode === "manual" ? state.trace : null, design: fieldWorkspace.getRoutes(false),
       selected: state.mode === "manual" ? "manual" : state.selectedId, inGap: terrain.inGap,
@@ -2021,7 +2024,7 @@
   recomputePlan(true);
   resetViewport();
   const workspaceLink = /^#(?:project=|pair(?:=|$)|workspace$)/.test(location.hash) || new URLSearchParams(location.search).has("signin");
-  const studyLink = ["#ar", "#online", "#water", "#subsurface", "#atlas", "#groundwater"].includes(location.hash);
+  const studyLink = ["#ar", "#model", "#online", "#water", "#subsurface", "#atlas", "#groundwater"].includes(location.hash);
   if (landscape) {
     const pointAt = ([x,y]) => {
       const z = terrain.ground(x,y,state.site.dataset);
@@ -2032,9 +2035,11 @@
       const p = mapPointFromEvent(map,event);
       teamCursor = p && terrain.inside(p.x,p.y,state.site.boundary) ? pointAt([p.x,p.y]) : undefined;
     });
-    let sharingPointer = false;
+    map.addEventListener("pointerleave", () => { teamCursor = undefined; });
+    let teamSession = false, sharingPointer = false;
     projectWorkspace = window.LandformLandscape.connectWorkspace({
       enablePlanner, hosted, measure: U, localDrawings: offline?.drawings, localDrawingFiles: offline?.drawingFiles,
+      tabletop: () => landscape.tabletop(),
       presence(enabled) {
         sharingPointer = enabled;
         teamCursor = undefined;
@@ -2110,19 +2115,30 @@
         currentStudy = farmSite ?? terrain.sample;
         if (farmSite) openFarm(); else openSample();
       },
-      display(routes,active){
+      display(routes,active,captionKey){
+        const leaving = teamSession && !active;
+        teamSession = active;
+        const marks = active ? routes.filter(r => !r.transient) : [];
+        if (leaving || sharedCaptionKey !== captionKey || JSON.stringify(sharedMarks) !== JSON.stringify(marks)) {
+          sharedCaptionKey = captionKey;
+          sharedMarks = marks;
+          landscape.sessionMarks(active);
+        }
         if (!active) teamCursor = undefined;
         if (JSON.stringify(teamRoutes) === JSON.stringify(routes)) return;
+        const liveOnly = active && !leaving && state.view === "map" &&
+          teamRoutes.length === routes.length && routes.every((r,i) => r.id === teamRoutes[i].id &&
+            r.color === teamRoutes[i].color && (r.transient || r.version === teamRoutes[i].version));
         teamRoutes = routes;
         cachedSceneLines = undefined;
         drawProjectMarks();
-        updateTerrainView();
+        if (!liveOnly) updateTerrainView();
       },
-      draw(kind,{color,signal,coveredStroke,start,review,manualOnly,radius}){
+      draw(kind,{color,signal,coveredStroke,start,review,manualOnly,radius,progress}){
         return new Promise((resolve,reject) => {
           const cancel = () => fieldWorkspace.cancelDraw();
           signal.addEventListener("abort",cancel,{once:true});
-          const { editTools, editOutline, sampleDrawing } = window.LandformLandscape;
+          const { editTools, editOutline, sampleDrawing, maxLiveSketch } = window.LandformLandscape;
           const tool = editTools[kind];
           const freehand = tool.kind === "stroke" || tool.kind === "surface";
           const point = tool.kind === "point";
@@ -2132,6 +2148,8 @@
             initialPoints:start && !freehand && !point ? [start] : [],
             preview:review && !point && !freehand ? points => editOutline(kind, points) : undefined,
             radius, review, manualOnly, freehand, explicitFinish:!point, color,
+            progress: progress && (pts => progress(pts.length > 1 ?
+              sampleDrawing(kind, pts.slice(-maxLiveSketch), state.site, pointAt) || [] : [])),
             accepts:(a,b) => a && tool.kind !== "shape" ? coveredStroke(a,b,state.site,pointAt) : !!pointAt(b),
             onDone(points){
               signal.removeEventListener("abort",cancel);
@@ -2163,7 +2181,9 @@
   });
   mapResize.observe(mapStage);
   mobile.addEventListener("change", renderProfile);
-  if (!offline && location.hash === "#ar" && landscape) {
+  if (!offline && location.hash === "#model" && landscape) {
+    document.addEventListener("DOMContentLoaded", () => landscape.model(), { once: true });
+  } else if (!offline && location.hash === "#ar" && landscape) {
     document.addEventListener("DOMContentLoaded", () => landscape.ar(), { once: true });
   } else if (!offline && studyLink && landscape) {
     // The deferred atlas shell binds the dock tabs after this script.

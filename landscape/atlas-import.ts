@@ -1,3 +1,4 @@
+import { statePlane } from "./state-plane.ts";
 import { fromArrayBuffer } from "geotiff";
 import proj4 from "proj4";
 import { boundedRasterWindow } from "../global-terrain.mjs";
@@ -254,11 +255,8 @@ function projection(epsg: number) {
       "EPSG:4326",
       "+proj=aea +lat_1=29.5 +lat_2=45.5 +lat_0=23 +lon_0=-96 +datum=NAD83 +units=m +no_defs",
     );
-  if (epsg === 6543)
-    return proj4(
-      "EPSG:4326",
-      "+proj=lcc +lat_1=36.1666666667 +lat_2=34.3333333333 +lat_0=33.75 +lon_0=-79 +x_0=609601.2192024384 +y_0=0 +ellps=GRS80 +units=us-ft +no_defs",
-    );
+  const definition = statePlane.get(epsg);
+  if (definition) return proj4("EPSG:4326", definition);
   const zone = epsg % 100,
     hemisphere = Math.floor(epsg / 100);
   if ((hemisphere === 326 || hemisphere === 327) && zone >= 1 && zone <= 60)
@@ -266,7 +264,7 @@ function projection(epsg: number) {
       "EPSG:4326",
       "+proj=utm +zone=" + zone + (hemisphere === 327 ? " +south" : "") + " +datum=WGS84 +units=m +no_defs",
     );
-  throw Error("Export in WGS84, Web Mercator, WGS84 UTM, EPSG:5070 or EPSG:6543.");
+  throw Error("Export in WGS84, Web Mercator, WGS84 UTM, EPSG:5070, EPSG:6543 or EPSG:6597.");
 }
 const dynamic = [
   ["Water", "#419BDF"],

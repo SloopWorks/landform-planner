@@ -4,7 +4,13 @@ Explore the bundled Transou study in 2D and 3D. To load live terrain, [sign in w
 
 Browse the [design studies and interactive explorations](explorations/README.md). The bundled public study includes real geographic data. Keep private project exports, field notes and credentials outside the repository.
 
-Try the separate [site capture prototype](explorations/site-reconstruction/README.md) to reconstruct a small scene from photos or video, check surveyed marks and explore a colored point cloud locally. The [design study](explorations/site-reconstruction/design.md) covers photographic rendering and placement in a study.
+Open [Site model](docs/site-model.md) from Plan, Landscape or Property atlas to compare terrain, imagery and study overlays from the same viewpoint. Use **Photos & video** to open a private 3D view or work with the [local reconstruction lab](explorations/site-reconstruction/README.md). Review camera coverage, follow the capture guide and inspect the result on a tabletop, in a supported XR browser or on [Quest](docs/quest.md#open-a-private-site-model). Captures stay out of shared projects and saved studies. Comparing a capture with terrain requires a separate location-bearing file and a verified survey reference.
+
+The [property foundation](docs/property-foundation.md) connects layers, dates, survey coordinates, source coverage, modeled runoff and shared ground marks across devices. Open a [private Gaussian scene](docs/gaussian.md) at a camera stop or inspect it from above. Use the [visit map](docs/site-model.md#compare-visits) to compare local coverage and switch viewpoints. With a matching private survey file, the browser can overlay runoff inside the control area.
+
+In **Site model → Photos & video**, open a local `.lfgauss` and choose [**Cameras → Explore**](docs/gaussian.md#explore-a-generated-view). Move with the screen controls or **W A S D**, drag to look and press **Home** to return to the selected camera.
+
+On a referenced study, [match a building corner](docs/landmarks.md) across the map and saved camera views. Compare a local orthophoto or [preview a patio](docs/site-model.md#preview-a-patio) on the existing terrain. Only the reviewed outline and label can be shared with a project.
 
 ## Public deployment
 
@@ -27,6 +33,10 @@ Invited users can [sign in](https://landform-planner-explorer.patjackson52.worke
 The [native Quest 3 and 3S app](docs/quest.md) uses OpenXR, Touch or hand input and local rendering. Use the first-run tour or open **Guide** any time. Explore [an aerial tabletop with 3D canopy and buildings](docs/quest-previews/pine-ridge.png), switch between passthrough and VR in place, enter a full-scale view or align eligible survey geometry to two known physical marks. **Ask** supports on-device voice commands with tap or pinch alternatives. Field placement is advisory. Check an independent control mark.
 
 Read the [platform plan](docs/platform-plan.md) for code sharing, [service and privacy guide](docs/project-service.md) for setup, and [AGENTS.md](AGENTS.md) for development conventions. The [land steward](.codex/agents/land-steward.toml) reviews sources, uncertainty and land-use decisions.
+
+### Review a property together
+
+Open a saved property, choose **Projects → Join session → Open tabletop** and select **Present**. A [paired Quest](docs/quest.md#work-together) or another browser can follow the view, point to a feature or take the next turn. Use **Project layers** to compare proposals. Select a shared mark to read the formatted note and open an uploaded photo on either table. Study also plays attached video. On the native Quest app, **View → VR · studio** switches to VR without leaving the session. [Live tabletop guide](docs/workspace.md#present-a-tabletop)
 
 ## Field AR
 
@@ -52,7 +62,9 @@ The [field guide](docs/property-atlas.md) documents all 42 sources, the 33 prepa
 
 Choose **Explore 3D landscape** for the bundled LiDAR study. With live terrain access, use **Landscape → Find address** to open another study with terrain, canopy, buildings, soil, drainage and optional on-device image analysis. [Landscape guide, source coverage and interpretation](docs/landscape.md)
 
-[Watch drainage on the 3D study](https://landform-planner-explorer.patjackson52.workers.dev/#water). In **Landscape → Water**, white pulses follow modeled routes downstream. Switch between **Map** and **3D**, pause the animation or change its speed. Lower the upstream threshold to reveal smaller tributaries. To try a storm, choose **Open drainage scenarios** and step forward. The storm timeline controls simulation time independently of the animation.
+[Open Water on the example study](https://landform-planner-explorer.patjackson52.workers.dev/#water) or choose **Landscape → Water → Follow water in 3D** in a local build. Tap a channel on the tabletop, scrub the ground profile, compare contributing catchments and step along the route in **First person**. The [water guide](docs/landscape.md#follow-a-route) explains the colors, missing data and how to open a storm minute in **Field design → Drainage → Flow tabletop & VR**. Motion shows modeled direction. The storm timeline controls simulation time independently.
+
+In [Field AR](docs/field-ar.md), choose **Layers → Water → Inspect runoff**. On [Quest](docs/quest.md#follow-the-runoff), open **Layers → Water only** to inspect a saved reach. Verify culverts, ponding and outlets in the field.
 
 [Explore a completed Codex review in 3D](https://landform-planner-explorer.patjackson52.workers.dev/#online). Compare the original pixels with suggested cover, follow the numbered field checks, then move between **Landforms**, **Wetness**, **Soil** and **Geology** at the same point. To run a new review, sign in with an invitation or use the local preview, then start the [review companion](docs/intelligence.md#run-a-new-review) on your computer.
 

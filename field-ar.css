@@ -854,3 +854,69 @@ dialog.far {
   margin-top: 0;
   box-shadow: 0 0 0 1px #ffffff75;
 }
+
+#far-water {
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 12px;
+  background: #ddf3ed;
+}
+#far-water p {
+  margin: 4px 0 10px;
+}
+#far-water button {
+  width: 100%;
+}
+#far-flow {
+  padding: 0 0 6px;
+  margin-bottom: 6px;
+  border-bottom: var(--line);
+}
+#far-flow button {
+  min-width: 0;
+  font-size: 13px;
+  padding-inline: 6px;
+  color: #c6f8ff;
+  background: #1788a033;
+}
+#far-flow [data-act="speed-flow"] {
+  flex: 0.48;
+}
+#far-summary figure {
+  margin: 12px 0;
+}
+#far-summary svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+#far-summary figcaption {
+  margin-top: 4px;
+  display: flex;
+  justify-content: space-between;
+  font-weight: 650;
+  font-size: 12px;
+}
+#far-xr-tools [data-command^="flow-"] {
+  grid-column: auto;
+}
+@media (max-width: 850px) {
+  .far:has(#far-flow:not([hidden])) :is(#far-locator, #far-intro) {
+    bottom: calc(var(--edge) + 224px);
+  }
+}
+@media (max-height: 495px) {
+  .far:has(#far-flow:not([hidden])) .far-dock {
+    flex-wrap: wrap;
+  }
+  #far-flow {
+    flex-basis: 100%;
+    padding-bottom: 0;
+    margin-bottom: 0;
+    border-bottom: 0;
+  }
+}
+#far-summary [data-act="downstream"] {
+  margin: 0 0 12px;
+  width: 100%;
+}

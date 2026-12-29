@@ -14,6 +14,7 @@ import {
 import { emptyEdits, emptyEvidence } from "../landscape/model.ts";
 import { decodeStudy, encodeStudy } from "../landscape/offline-codec.ts";
 import { buildScene } from "../landscape/project-scene.ts";
+import { propertyFrame } from "../landscape/property-frame.ts";
 import { buildTerrainModel } from "../landscape/terrain-model.ts";
 import { gradeFits, gradeStrokesSchema } from "../shared/grade.ts";
 import { sceneSchema } from "../shared/schema.ts";
@@ -235,10 +236,10 @@ test("grade changes contours, field samples, study runoff, slope and a portable 
   assert.match(portable.terrainNote, /Proposed grade/);
 });
 
-test("packaged scaled Int16 survey remains intact and grade never establishes field registration", () => {
+test("packaged scaled Int16 survey remains intact and grade never establishes field or Gaussian registration", () => {
   const d = window.LandformTransou;
   assert.equal(gradeInfo(d).available, true);
-  assert.ok(fieldSurvey(d));
+  assert.ok(fieldSurvey(d) && propertyFrame(d));
   const site = { dataset: d, boundary: d.studyArea };
   const x = 640.5 * d.spacing,
     y = 400.5 * d.spacing;
@@ -258,4 +259,5 @@ test("packaged scaled Int16 survey remains intact and grade never establishes fi
   assert.equal(delta(d, proposed, x - 200, y + 100), 0);
   assert.equal(surveyDataset(proposed), d);
   assert.equal(fieldSurvey(proposed), false);
+  assert.equal(propertyFrame(proposed), undefined);
 });

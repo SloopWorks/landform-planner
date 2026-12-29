@@ -1,10 +1,13 @@
 import type { ARLayer, ARPath } from "../shared/ar-contract.ts";
-import { lineMeasurements } from "./ar-math.ts";
+import { runoff } from "./ar-flow.ts";
+import { distance, lineMeasurements } from "./ar-math.ts";
 
 interface Context {
   name: string;
   line: string;
   count: number;
+  reaches: number;
+  shared: boolean;
   field: boolean;
   proposedGrade?: boolean;
   spatial: boolean;
@@ -13,7 +16,7 @@ interface Context {
 interface Lesson {
   title: string;
   text(context: Context): string;
-  action?: ["details" | "layers" | "flags" | "spatial" | "view", string];
+  action?: ["details" | "layers" | "flags" | "spatial" | "view" | "model", string];
 }
 
 // Add feature lessons here. Use the live study and capability checks instead of
@@ -31,11 +34,24 @@ const lessons: Lesson[] = [
   },
   {
     title: "Read the land",
-    text: ({ count }) =>
+    text: ({ count, shared }) =>
       "Use the arrows to change lines. Tap the distance for length, relief and sources. Choose from " +
       count +
-      " groups for this study. Compare one ground surface with any number of lines. Read its color key under Layers or open Legend on the tabletop. Missing data stays unknown. Use Edit on the map to choose project layers and inspect notes. Capture opens a separate camera for photos or short clips. GPS and direction are optional. Review the flag before sharing.",
+      " groups for this study. Compare one ground surface with any number of lines. Read its color key under Layers or open Legend on the tabletop. Missing data stays unknown. In Edit, Capture opens a separate camera for photos or short clips. GPS and direction are optional. Review the flag before sharing." +
+      (shared
+        ? " Shared marks shows visible project pins and strokes. Pick one on the immersive table to read its note and resource summary. Use Edit on the map to choose project layers and open photos or videos. Check positions against independent ground references."
+        : ""),
     action: ["layers", "Choose layers"],
+  },
+  {
+    title: "Follow runoff",
+    text: ({ reaches }) =>
+      reaches
+        ? "Choose Water in Layers, then Inspect runoff. This study has " +
+          reaches +
+          " visible segments. White crests show modeled direction only. Tap the distance for the ground profile. Try Eye level to look downstream in preview. Pause flow or adjust its pace here or in spatial controls. Check crossings and pale blue edge estimates on site."
+        : "No runoff segments are available on covered ground at this threshold. Review the survey and upstream area in Landscape → Water. Mapped water and observed conditions can differ from modeled drainage.",
+    action: ["layers", "Choose water layers"],
   },
   {
     title: "Check two flags",
@@ -62,6 +78,14 @@ const lessons: Lesson[] = [
         ? "Pinch with both hands outside the panels. Twist to turn, spread to zoom and push or pull to move the tabletop. On a phone, drag two fingers up to push away or down to bring it closer. Turn & zoom has buttons too. Look for the gold highlight and select a line or pin. Keep details open while moving the model or selecting another feature. Choose Legend, then Pin legend to keep the movable key beside the model."
         : "In preview, use the line arrows to choose a feature and tap its distance for details. Open Layers to read the key. A spatial browser also supports tabletop rotation, zoom and a movable legend.",
     action: ["spatial", "Spatial AR"],
+  },
+  {
+    title: "Review a site model",
+    text: ({ name }) =>
+      "Open " +
+      name +
+      " on a tabletop or inspect a private capture. In a Gaussian scene, choose Cameras then Explore to move on screen. Return to a camera to match landmarks to the map on a referenced study. You can also preview a patio. This closes Field AR and clears flag alignment. Private images and alignment estimates stay out of the field overlay.",
+    action: ["model", "Open site model"],
   },
   {
     title: "About Field AR",
@@ -145,12 +169,21 @@ export function lineSummary(
   format: (ft: number) => string,
   credit: string,
 ) {
+  const { points } = selected;
+  const reach = runoff(selected);
   const measured = lineMeasurements(selected.points);
   const stats = node("dl", "");
   for (const [label, value] of [
     ["Horizontal length", measured ? format(measured.length) : "Unavailable"],
     ["Ground elevation", measured ? format(measured.low) + " – " + format(measured.high) : "Unavailable"],
     ["Relief along line", measured ? format(measured.relief) : "Unavailable"],
+    ...(reach
+      ? [
+          [reach.drop < 0 ? "Net ground rise" : "Net ground fall", format(Math.abs(reach.drop))],
+          ["Max upstream on reach", reach.area],
+          ["Catchment", reach.partial ? "Incomplete · edge" : "No edge flag"],
+        ]
+      : []),
   ])
     stats.append(node("dt", label), node("dd", value));
   root
@@ -159,9 +192,63 @@ export function lineSummary(
       node("small", (layer?.title ?? "Line") + (visible ? " · On" : " · Hidden")),
       node("h3", title),
       stats,
+      ...(reach && measured
+        ? [
+            profile(selected, format, measured.low, measured.high, measured.length),
+            node(
+              "p",
+              "Ground follows the displayed segment. Routing can cross filled lows. Compare the trace with culverts and evidence after rain.",
+            ),
+          ]
+        : []),
       node("p", layer?.note || "Mapped line on the terrain."),
       node("p", "Values follow the displayed segment of the ground model. Confirm positions on site."),
       node("p", credit),
     );
+  if (reach && measured && layer) {
+    const same = (a: number[], b: number[]) => a[0] === b[0] && a[1] === b[1];
+    const connections = layer.paths.filter(
+      (path) => path !== selected && same(points.at(-1)!, path.points[0]),
+    );
+    if (connections.length === 1) {
+      const link = node("button", "Continue downstream");
+      link.dataset.act = "downstream";
+      link.dataset.path = connections[0].id;
+      root.querySelector("#far-summary")!.querySelector("figure")!.after(link);
+    }
+  }
   root.querySelector('[data-act="reveal"]')!.textContent = visible ? "Return to line" : "Show line";
+}
+
+function profile(path: ARPath, format: (ft: number) => string, low: number, high: number, length: number) {
+  const wrap = node("figure", "");
+  const caption = node("figcaption", "Modeled direction →");
+  const first = format(path.points[0][2]),
+    last = format(path.points.at(-1)![2]);
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 320 70");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "Ground profile from " + first + " to " + last + " over " + format(length));
+  let s = 0;
+  const d = path.points
+    .map((p, i) => {
+      if (i) s += distance(p, path.points[i - 1]);
+      const x = (320 * s) / length,
+        y = high === low ? 35 : 5 + (59 * (high - p[2])) / (high - low);
+      return (i ? "L" : "M") + x.toFixed(2) + " " + y.toFixed(2);
+    })
+    .join("");
+  for (const fill of [true, false]) {
+    const shape = document.createElementNS(ns, "path");
+    shape.setAttribute("d", d + (fill ? "L320 70H0Z" : ""));
+    shape.setAttribute("fill", fill ? "#b1ede3" : "none");
+    shape.setAttribute("stroke", fill ? "none" : "#116256");
+    shape.setAttribute("stroke-width", "2");
+    svg.append(shape);
+  }
+  caption.prepend(node("span", first));
+  caption.append(node("span", last));
+  wrap.append(svg, caption);
+  return wrap;
 }

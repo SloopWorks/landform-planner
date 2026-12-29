@@ -25,6 +25,15 @@ test("metric display converts volume, rainfall, discharge and pipe cost in their
   assert.equal(u.format(1, "yd³"), "1 yd³");
 });
 
+test("drainage thresholds use the displayed area and unit", () => {
+  const u = loadUnits();
+  assert.equal(u.format(1, "acres"), "1 acre");
+  assert.equal(u.format(1.001, "acres", 2), "1 acre");
+  assert.equal(u.format(1.25, "acres", 2), "1.25 acres");
+  u.setMetric(true);
+  assert.equal(u.format(1, "acres", 2), "0.4 ha");
+});
+
 test("metric edits round trip through native-foot control values and constraints", () => {
   const u = loadUnits();
   const label = { nodeType: 3, nodeValue: "Height (ft)" };

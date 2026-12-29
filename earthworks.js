@@ -778,7 +778,7 @@ window.LandformEarthworks = (() => {
       rain = null;
       water = null;
       drainageExport = [];
-      panel("drainage").querySelector("[data-flow-description]").hidden = true;
+      panel("drainage").querySelector("[data-flow-summary]").hidden = true;
       const g = baseGrid();
       if (!g.cells.length) {
         hideScenario("drainage");
@@ -839,7 +839,7 @@ window.LandformEarthworks = (() => {
           ? "Arrows show potential drainage. Speed is illustrative."
           : "No surface paths at this detail. Try Fine or review terrain coverage.";
       if (description.textContent !== message) description.textContent = message;
-      description.hidden = false;
+      description.parentElement.hidden = false;
       let unknownAcres = 0;
       const buckets = new Map();
       for (const c of g.cells) {
@@ -1586,7 +1586,8 @@ window.LandformEarthworks = (() => {
         chk("watersheds", "Show watersheds"),
         btn("3d", "View in 3D"),
       ) +
-      '<p data-flow-description hidden></p>' +
+      '<div data-flow-summary hidden><p data-flow-description></p>' +
+      (api.inspectScenario ? btn("tabletop", "Flow tabletop & VR") : "") + '</div>' +
       row(
         ...["ditch", "dam", "culvert", "drain"].map((k) => btn(k, "Add " + k)),
       ) +
@@ -2011,6 +2012,28 @@ window.LandformEarthworks = (() => {
         if (water) api.showDesign();
         return;
       }
+      if (action === "tabletop") {
+        if (!water?.channels || !api.inspectScenario) return;
+        stopFlowInspection(true);
+        api.timeline.pause();
+        const frame = rain;
+        const settings = water.stormSettings;
+        const g = water.g;
+        api.inspectScenario({
+          step: g.step, threshold: water.channels.threshold / 43560,
+          grading: !!water.designGrade, edited: !!(works.length || brushes.length),
+          watersheds: on(id, "watersheds"),
+          storm: frame && {
+            minutes: frame.minutes, duration: settings.duration, intensity: settings.intensity,
+            infiltration: settings.infiltration, hold: settings.hold,
+            radius: settings.center ? settings.radius : null,
+            applied: frame.rain, infiltrated: frame.infiltrated, discharged: frame.out,
+            unknown: frame.unknown, depth: frame.depth,
+            depthAt: (x, y) => lookup(g, frame.depth, x, y),
+          },
+        });
+        return;
+      }
       if (
         ["rainHere", "rainAll", "step", "reset", "play"].includes(action) &&
         !(action === "play" && api.timeline.isPlaying("drainage")) &&
@@ -2297,7 +2320,7 @@ window.LandformEarthworks = (() => {
       flowOutlets = [];
       drainageExport = [];
       key("drainage", "outlet").replaceChildren(new Option("Choose an outlet", ""));
-      panel("drainage").querySelector("[data-flow-description]").hidden = true;
+      panel("drainage").querySelector("[data-flow-summary]").hidden = true;
       panel("drainage").querySelector("[data-flow-probe]").textContent = "";
       panel("drainage").querySelector("[data-pipe-runoff]").textContent = "";
       survey = [];

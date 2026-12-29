@@ -638,7 +638,9 @@ export async function loadLiveTerrain({ lat, lon, name, boundary, signal: parent
       dataset.crs === "EPSG:" + frame.epsg && dataset.columns === frame.columns && dataset.rows === frame.rows &&
       [frame.west, frame.south, frame.east, frame.north].every((v, i) => dataset.referenceFrame[i] === v);
     try {
-      const active = responseSignal(studySignal(imageryContext), 35_000);
+      // The first preview and any automatic same-recipient refinements
+      // share a single deadline. A reviewed lookup has its own timer.
+      const active = imageryContext.initialSignal ??= responseSignal(studySignal(imageryContext), 35_000);
       active.throwIfAborted();
       if (!matches()) return;
       const reserveRegional = !useUS && globalThis.LandformLandscape?.hasRegionalImagery?.(frame);

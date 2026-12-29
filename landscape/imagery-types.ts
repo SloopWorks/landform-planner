@@ -38,6 +38,7 @@ export type ImageryObservation = {
   resolvedM?: number;
   uncertaintyM?: number;
   registration: "grid" | "checked" | "failed";
+  epoch?: number | null; // coordinate epoch of the delivered aerial grid, independent of flight date
   residualM?: number | null;
   checkpoints?: number;
   rgba: Uint8ClampedArray;
@@ -65,6 +66,7 @@ export type AerialRead = {
   frame: ImageryFrame;
   item: ImageryItem;
   exposures: ImageryCatalog["exposures"];
+  confirmations?: ImageryCatalog["exposures"][];
 };
 export type ImageryBudget = {
   remaining: number;
@@ -111,6 +113,7 @@ export type ImageryContext = {
   discovery: ImageryBudget;
   zoom: ImageryBudget;
   domestic: boolean;
+  initialSignal?: AbortSignal;
   overviewService?: string;
   overviewPins?: number[];
   satellite?: SatelliteInspection;

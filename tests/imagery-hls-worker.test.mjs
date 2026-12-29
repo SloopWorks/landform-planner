@@ -176,6 +176,62 @@ test("a conflicting scene, footprint, grid or band prevents both crop and fallba
   }
 });
 
+test("HLS requires an intact footprint for the request and every snapped cell edge", async (t) => {
+  const { hlsVisualFallback } = await import("../shared/evidence/hls-grid.ts");
+  const ring = (w, s, e, n) => [
+    [w, s],
+    [e, s],
+    [e, n],
+    [w, n],
+    [w, s],
+  ];
+  const outer = ring(-80.01, 35.99, -79.98, 36.02);
+  const hole = ring(-79.997, 36.003, -79.993, 36.007);
+  const away = ring(-80.009, 35.991, -80.008, 35.992);
+  const west = ring(-80.01, 35.99, -79.996, 36.02);
+  const east = ring(-79.994, 35.99, -79.98, 36.02);
+  const feature = item();
+  const upstream = t.mock.method(globalThis, "fetch", async (url) =>
+    String(url).includes("/stac/") ? Response.json(feature) : tiff(),
+  );
+  async function check(parts, expected, box = bbox) {
+    const points = parts.flat(2);
+    const xs = points.map(([x]) => x);
+    const ys = points.map(([, y]) => y);
+    feature.bbox = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    feature.geometry = { type: "MultiPolygon", coordinates: parts };
+    const before = upstream.mock.callCount();
+    const result = await execute(route(feature.id, box));
+    assert.equal(result.status, expected, JSON.stringify(parts));
+    assert.equal(result.headers.has("X-Landform-HLS-Grid"), expected === 200);
+    assert.equal(hlsVisualFallback(result), expected === 422);
+    assert.equal(upstream.mock.callCount() - before, expected === 200 ? 2 : 1);
+  }
+  await check([[outer, hole]], 502);
+  await check([[west], [east]], 502);
+  await check([[outer], [outer]], 502);
+  await check([[outer], [hole]], 502);
+  await check([[outer, [away[0], ...away]]], 502);
+  await check([[outer, away, away]], 502);
+  await check([[outer, ring(-79.979, 36, -79.978, 36.001)]], 502);
+  await check([[outer, [away[0], away[2], away[1], away[3], away[0]]]], 502);
+  await check([[outer, [away[0], away[0], away[0], away[0]]]], 502);
+  await check([[outer, away]], 200);
+  await check([[away], [ring(-80.001, 35.999, -79.989, 36.011)]], 200);
+  // A narrow hole is outside the original bbox but inside the snapped west edge.
+  await check([[outer, ring(-80.00018, 36.005, -80.0001, 36.006)]], 422);
+  await check([[ring(-80, 36, -79.99, 36.01)]], 422);
+
+  // The north edge reaches 36.01020195° at the central meridian, although
+  // both northern corners are south of 36.010199°. Keep that sliver too.
+  feature.id = scene.replace("T17SNV", "T17SMV");
+  for (const asset of Object.values(feature.assets)) asset.href = asset.href.replace(scene, feature.id);
+  feature.properties["proj:transform"][2] = 399960;
+  const crossing = "-81.03,36,-80.97,36.01";
+  await check([[ring(-81.04, 35.99, -80.96, 36.0102)]], 422, crossing);
+  await check([[ring(-81.04, 35.99, -80.96, 36.011)]], 200, crossing);
+});
+
 test("S30 checks STAC 1.1 band fields and inherited defaults before crop or visual fallback", async (t) => {
   const { hlsVisualFallback } = await import("../shared/evidence/hls-grid.ts");
   const feature = item();

@@ -188,9 +188,9 @@ async function samples(
     throw invalid();
   const blocks = await layout(image, data, ranges, rgbn);
   signal.throwIfAborted();
-  const result = await pixels(data, blocks, grid.noData, signal, channelFill);
+  const values = await pixels(data, blocks, grid.noData, signal, channelFill);
   signal.throwIfAborted();
-  return result;
+  return { values, epoch: grid.epoch };
 }
 
 export async function decodeDisplay(
@@ -200,8 +200,8 @@ export async function decodeDisplay(
   signal: AbortSignal,
   channelFill?: number,
 ) {
-  const values = await samples(data, frame, native, signal, false, channelFill);
-  return new Uint8ClampedArray(values.buffer);
+  const { values, epoch } = await samples(data, frame, native, signal, false, channelFill);
+  return { rgba: new Uint8ClampedArray(values.buffer), epoch };
 }
 
 export async function decodeRgbn(
@@ -213,5 +213,6 @@ export async function decodeRgbn(
   const source = imagerySource("nc-rgbn");
   if (source?.operation !== "analysis" || !source.native || !validImageryFrame(source, frame))
     throw invalid();
-  return samples(data, frame, source.native, signal, true);
+  const { values } = await samples(data, frame, source.native, signal, true);
+  return values;
 }

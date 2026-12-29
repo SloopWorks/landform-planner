@@ -96,3 +96,12 @@ test("inside centers and cached masks follow the absolute extent of a cropped wi
     assert.throws(()=>mapPlane(item,4,2,{...grid,...x},parent));
   }
 });
+
+test("cached image crops require an actual delivered grid recoverable from the preview",()=>{
+  const parent=imageGrid(frame,4,1);
+  const item={rgba:new Uint8ClampedArray(32),native:1,delivered:2};
+  const source={...parent,columns:3,rows:1};
+  assert.equal(mapPlane(item,4,2,parent,parent,{source}).rgba.length,32);
+  for(const change of [{columns:3.5},{rows:NaN},{columns:5},{rows:0},{west:parent.west-1},{epsg:32618}])
+    assert.throws(()=>mapPlane(item,4,2,parent,parent,{source:{...source,...change}}));
+});

@@ -197,6 +197,17 @@ export function mountImageryPanel(options: { center(): void; openInfo(): void })
     const season = p.season?.join(" to ");
     const value = p.date ?? (p.acquisition ? "item:" + p.acquisition :
       p.collection ? "group:" + p.collection : season ? "season" : "");
+    // Keep an active date explicit if a revised flight map withdraws it.
+    // Dropping the label would suggest the empty view had no filter.
+    const missing = p.date && !acquisitions.some(a => a.key === p.date);
+    const withdrawn = date.querySelector<HTMLOptionElement>("option[data-withdrawn]");
+    if (withdrawn && (!missing || withdrawn.value !== value)) withdrawn.remove();
+    if (missing && withdrawn?.value !== value) {
+      const option = new Option(value + " · no longer verified", value);
+      option.dataset.withdrawn = "";
+      option.disabled = true;
+      date.append(option);
+    }
     const current = date.querySelector('option[value="season"]');
     if (season) {
       const option = current || new Option("", "season");

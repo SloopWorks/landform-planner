@@ -1,5 +1,5 @@
 import { z } from "zod";
-import clipping from "polygon-clipping";
+import clipping, { type MultiPolygon, type Ring } from "polygon-clipping";
 import proj4 from "proj4";
 import { sceneInfo } from "../../shared/evidence/hls.ts";
 import { hlsBands, hlsOrigin, hlsProof, hlsSide, type HlsProof } from "../../shared/evidence/hls-grid.ts";
@@ -126,6 +126,65 @@ function checkBand(name: keyof typeof spectra, ...sources: (Record<string, unkno
   }
 }
 
+// polygon-clipping will repair crossing rings, discard outlying holes and
+// merge overlaps. Never let a repaired boundary authorize a measurement.
+// Compare each ring's undirected edges irrespective of start point or winding.
+function boundary(parts: MultiPolygon) {
+  function edges(ring: Ring) {
+    return ring
+      .slice(1)
+      .map((point, i) => [String(ring[i]), String(point)].sort().join("/"))
+      .sort()
+      .join(";");
+  }
+  return parts
+    .map(([shell, ...holes]) => [edges(shell), ...holes.map(edges).sort()].join("|"))
+    .sort()
+    .join(":");
+}
+
+function covers(parts: MultiPolygon, w: number, s: number, e: number, n: number) {
+  return !clipping.difference(
+    [
+      [
+        [w, s],
+        [e, s],
+        [e, n],
+        [w, n],
+        [w, s],
+      ],
+    ],
+    parts,
+  ).length;
+}
+
+// UTM pixel edges curve in WGS84. Bound the entire snapped grid, including
+// the latitude extremum on the central meridian, as in coversImageryRegion.
+function coversNativeGrid(parts: MultiPolygon, { frame }: HlsProof) {
+  const { west, south, east, north, epsg } = frame;
+  const crs = proj4("EPSG:4326", "EPSG:" + epsg);
+  const xs = [west, east];
+  if (west < 500000 && east > 500000) xs.push(500000);
+  const points = xs.flatMap((x) =>
+    [south, north].map((y) => {
+      const point = crs.inverse<[number, number]>([x, y]);
+      const [u, v] = crs.forward(point);
+      requireMatch(Math.hypot(x - u, y - v) <= 0.01);
+      return point;
+    }),
+  );
+  const lons = points.map(([x]) => x),
+    lats = points.map(([, y]) => y);
+  const margin = 1e-6;
+  return covers(
+    parts,
+    Math.min(...lons) - margin,
+    Math.min(...lats) - margin,
+    Math.max(...lons) + margin,
+    Math.max(...lats) + margin,
+  );
+}
+
 // Fields on the Item are defaults for every asset. Each requested asset needs
 // a complete effective grid, and even partial declarations must agree.
 export function nativeHlsItem(data: unknown, scene: string, bbox: string): HlsProof | undefined {
@@ -152,18 +211,11 @@ export function nativeHlsItem(data: unknown, scene: string, bbox: string): HlsPr
     ys = vertices.map(([, y]) => y);
   const bounds = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
   requireMatch(bounds.every((n, i) => Math.abs(n - item.bbox[i]) <= 1e-6));
+  requireMatch(bounds[2] - bounds[0] < 180);
+  requireMatch(boundary(coordinates) === boundary(clipping.union(coordinates)));
   const [w, s, e, n] = bbox.split(",").map(Number);
-  requireMatch(
-    clipping.intersection(coordinates, [
-      [
-        [w, s],
-        [e, s],
-        [e, n],
-        [w, n],
-        [w, s],
-      ],
-    ]).length > 0,
-  );
+  // The legacy geographic preview has no way to mask a declared gap either.
+  requireMatch(covers(coordinates, w, s, e, n));
 
   // Legacy Item eo:bands is a named summary, unlike the inherited bands array.
   const summaries = p["eo:bands"] ?? [];
@@ -241,7 +293,8 @@ export function nativeHlsItem(data: unknown, scene: string, bbox: string): HlsPr
     )
   )
     return;
-  return hlsProof(scene, bbox, epsg, ...origin);
+  const proof = hlsProof(scene, bbox, epsg, ...origin);
+  return proof && coversNativeGrid(coordinates, proof) ? proof : undefined;
 }
 
 export function nativeHlsPath({ scene, frame }: HlsProof) {

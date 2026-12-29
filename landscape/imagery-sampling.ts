@@ -32,9 +32,10 @@ export function mapPlane(
   height: number,
   grid: ImageryFrame,
   parent?: ImageryFrame,
-  blank = false,
+  options: { blank?: boolean; source?: ImageryFrame } = {},
 ): ImageryObservation {
   const { columns, rows } = grid;
+  const { blank, source } = options;
   const size = width * height;
   if (
     !Number.isInteger(width) ||
@@ -42,6 +43,9 @@ export function mapPlane(
     width <= 0 ||
     height <= 0 ||
     (parent && (parent.columns !== width || parent.rows !== height || !containsFrame(parent, grid))) ||
+    (source && (!parent || !containsFrame(source, parent) || !containsFrame(parent, source) ||
+      !Number.isInteger(source.columns) || !Number.isInteger(source.rows) ||
+      source.columns > width || source.rows > height || source.columns < 1 || source.rows < 1)) ||
     size * 4 !== item.rgba.length ||
     (item.classes && item.classes.length !== size) ||
     (item.days && item.days.index.length !== size)
@@ -59,14 +63,24 @@ export function mapPlane(
   // Native satellite remapping writes every pixel and class itself. Retain
   // the ordinary sampling path for observations with a separate day index.
   if (blank && !days) return { ...item, delivered, rgba, classes, days };
-  const dx = parent ? width / (parent.east - parent.west) : 1;
-  const dy = parent ? height / (parent.north - parent.south) : 1;
-  const left = parent ? (grid.west - parent.west) * dx : 0;
-  const top = parent ? (parent.north - grid.north) * dy : 0;
-  const w = parent ? (grid.east - grid.west) * dx : width;
-  const h = parent ? (grid.north - grid.south) * dy : height;
-  const x = sampleAxis(width, columns, left, w);
-  const y = sampleAxis(height, rows, top, h);
+  // If a delivered tile was enlarged for comparison, first locate the
+  // actual delivered pixel at the target centre. Its own centre identifies
+  // a retained copy. Sampling the two display grids in succession can move
+  // an edge or turn a transparent column into an opaque one.
+  function axis(stored: number, count: number, delivered: number, offset: number, span: number) {
+    const cells = sampleAxis(delivered, count, offset * delivered, span * delivered);
+    if (stored !== delivered) {
+      for (let i = 0; i < cells.length; i++)
+        cells[i] = Math.floor((cells[i] + .5) * stored / delivered);
+    }
+    return cells;
+  }
+  const dx = parent ? parent.east - parent.west : 1;
+  const dy = parent ? parent.north - parent.south : 1;
+  const x = axis(width, columns, source?.columns ?? width,
+    parent ? (grid.west - parent.west) / dx : 0, parent ? (grid.east - grid.west) / dx : 1);
+  const y = axis(height, rows, source?.rows ?? height,
+    parent ? (parent.north - grid.north) / dy : 0, parent ? (grid.north - grid.south) / dy : 1);
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < columns; col++) {
       const j = row * columns + col,

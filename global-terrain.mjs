@@ -724,7 +724,7 @@ export async function mapSatellitePlane(item, scene, parent, frame, signal = new
   const dy = (parent.north-parent.south) / parent.rows;
   const grid = support?.color;
   const native = grid && dx <= grid.dx && dy <= grid.dy;
-  const plane = mapPlane(item, parent.columns, parent.rows, frame, parent, native);
+  const plane = mapPlane(item, parent.columns, parent.rows, frame, parent, { blank: native });
   const tile = scene.grid;
   if (!tile || support === null || support?.changed) {
     plane.rgba.fill(0);

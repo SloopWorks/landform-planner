@@ -151,6 +151,22 @@ export function naipTiming(id: string | undefined, date: string | null) {
   };
 }
 
+// Exposure polygons are independent of the primary tile revision. Each
+// distinct reviewed map must confirm the same day at the actual centre.
+// The previous-code check also vetoes a newly claimed day in an old gap.
+async function confirmDays(
+  read: AerialRead, grid: ImageryFrame, rgba: Uint8ClampedArray, days: ExposureDays | undefined,
+  pause: ReturnType<typeof workSlice>,
+) {
+  for (const exposures of read.confirmations ?? []) {
+    if (!days?.labels.length) break;
+    const masks = maskRows(grid, validated({...read, exposures}), rgba, days);
+    await maskWindow(masks, grid.rows, pause);
+    days = masks.days();
+  }
+  return days;
+}
+
 export async function decodeAerial(
   data: ArrayBuffer,
   read: AerialRead,
@@ -159,11 +175,12 @@ export async function decodeAerial(
   signal.throwIfAborted();
   const pin = validated(read);
   const { source, frame, item } = pin;
-  const rgba = await decodeDisplay(data, frame, item.native, signal, source.channelFill);
+  const { rgba, epoch } = await decodeDisplay(data, frame, item.native, signal, source.channelFill);
   signal.throwIfAborted();
   const masks = maskRows(frame, pin, rgba);
-  await maskWindow(masks, frame.rows, workSlice(signal));
-  const days = masks.days();
+  const pause = workSlice(signal);
+  await maskWindow(masks, frame.rows, pause);
+  const days = await confirmDays(read, frame, rgba, masks.days(), pause);
   const annual = source.region === "nc" || source.region === "in";
   signal.throwIfAborted();
   return {
@@ -177,6 +194,7 @@ export async function decodeAerial(
       : source.credit,
     product: "aerial",
     registration: "grid",
+    epoch,
     native: item.native,
     delivered: sampling(frame),
     season: source.season,
@@ -234,5 +252,6 @@ export async function clipAerialWindow(
   const masks = mappedMasks(item, read, grid, subset);
   if (!masks) return item;
   await maskWindow(masks, grid.rows, pause);
-  return { ...item, days: item.days && masks.days() };
+  const days = await confirmDays(read, grid, item.rgba, item.days && masks.days(), pause);
+  return { ...item, days };
 }

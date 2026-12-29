@@ -129,7 +129,8 @@ export function mount(api: Bridge) {
       clearInference();
       fieldAR?.close();
       models.reset();
-      api.expireSession?.();
+      if (api.expireSession) api.expireSession();
+      else discardLiveAtlas();
     },
     root,
     state,
@@ -1095,6 +1096,17 @@ export function mount(api: Bridge) {
     click("atlas-landscape-tab");
     chooseMode("land");
   };
+  function discardLiveAtlas() {
+    if (!atlasUI.discardLive(atlas)) return false;
+    id("atlas-caption").replaceChildren();
+    if (enabled && plan && maps.mode === "atlas") {
+      surface = undefined;
+      // Info can hide the inspector with previous dates and charts intact.
+      if (root.hidden) rebuild(state());
+      refresh();
+    }
+    return true;
+  }
   let wasHidden = root.hidden;
   const refreshTab = () => {
     if (wasHidden === root.hidden) return;
@@ -1135,17 +1147,7 @@ export function mount(api: Bridge) {
     studyImageryCredit() {
       return active() && maps.mode === "atlas" && atlasImagery(atlas) ? atlasImageryCredit(atlas) : undefined;
     },
-    discardLiveAtlas() {
-      if (!atlasUI.discardLive(atlas)) return false;
-      id("atlas-caption").replaceChildren();
-      if (enabled && plan && maps.mode === "atlas") {
-        surface = undefined;
-        // Info can hide the inspector with previous dates and charts intact.
-        if (root.hidden) rebuild(state());
-        refresh();
-      }
-      return true;
-    },
+    discardLiveAtlas,
     clearStudyImagery() {
       if (!atlasImagery(atlas)) return;
       atlasUI.pause(atlas);

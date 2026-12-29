@@ -121,7 +121,7 @@ export function atlasControls(api: {
     cancel(a);
     for (const id of live) removeLive(a, id);
     a.report = "";
-    a.notice = "Live maps were cleared. Load a source to see it again.";
+    a.notice = a.offline ? "" : "Live maps were cleared. Load a source to see it again.";
     return true;
   }
   function activate(a: AtlasState, id: string) {
@@ -186,6 +186,10 @@ export function atlasControls(api: {
     const year = a.nlcdYear ?? landCoverYears[0];
     const previous = a.origin.nlcd === "live" ? a.layers.nlcd : undefined;
     if (history && !previous?.frames?.some((f) => f.annual?.verifiedYear)) return;
+    // Grading replaces the site but preserves the Atlas and its requests.
+    // Only the original site can accept data. A refusal still applies to
+    // the retained layer until the request or the whole Atlas is retired.
+    const sameAtlas = () => !signal.aborted && state() === a;
     const current = () => {
       if (signal.aborted) return false;
       const now = api.state();
@@ -270,20 +274,12 @@ export function atlasControls(api: {
       }
       commit(layer, pack);
     } catch (e) {
-      if (current()) {
+      if (invalidatesLayer(e) ? sameAtlas() : current()) {
         if (e instanceof ProviderError && e.sessionExpired) {
-          reset(a);
-          Object.assign(a, {
-            layers: {},
-            origin: {},
-            pending: [],
-            errors: {},
-            visible: [],
-            pack: undefined,
-            anchor: undefined,
-            offline: true,
-            nlcdProgress: undefined,
-          });
+          // The session cleanup needs the live origins and pending requests
+          // to invalidate both the map and terrain before the browser reloads.
+          a.offline = true;
+          a.errors = {};
           api.denied();
           return;
         }
@@ -298,14 +294,14 @@ export function atlasControls(api: {
           (e instanceof Error ? e.message.slice(0, 200) : "Unavailable. Check coverage.") + retry;
       }
     } finally {
-      if (!signal.aborted) {
+      if (sameAtlas()) {
         a.pending = a.pending.filter((x) => x !== id);
         if (id === "nlcd") {
           delete a.nlcdProgress;
           cancelAnimationFrame(nextHistoryPaint);
           nextHistoryPaint = 0;
         }
-        if (current() && api.active()) api.render();
+        if (api.active()) api.render();
       }
     }
   }

@@ -472,13 +472,19 @@
     updateViewport();
   }
 
+  function mapFrame(bounds = map.getBoundingClientRect(), restoring = false) {
+    const ratio = bounds.width / bounds.height;
+    const study = studyBounds(state.setup?.boundary || state.site.boundary);
+    const fitWidth = Math.max(185, (study.right - study.left) * 1.18, (study.bottom - study.top) * 1.14 * ratio);
+    const maxZoom = aerialDetail?.maxZoom(state.site.dataset, fitWidth, bounds, restoring) ?? 12;
+    return {ratio, fitWidth, maxZoom};
+  }
+
   function updateViewport() {
     const bounds = map.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
-    const ratio = bounds.width / bounds.height;
     const dataset = state.site.dataset;
-    const study = studyBounds(state.setup?.boundary || state.site.boundary);
-    const fitWidth = Math.max(185, (study.right - study.left) * 1.18, (study.bottom - study.top) * 1.14 * ratio);
+    const {ratio, fitWidth, maxZoom} = mapFrame(bounds);
     const viewWidth = fitWidth / state.zoom;
     const viewHeight = viewWidth / ratio;
     const [centerX, centerY] = state.center;
@@ -490,7 +496,7 @@
     const scaleFeet = [1000, 750, 500, 400, 300, 200, 100, 50, 25, 10, 5].find(feet => feet * pixelsPerFoot <= 158) ?? 5;
     byId("live-scale").style.width = (scaleFeet * pixelsPerFoot) + "px";
     byId("live-scale-label").textContent = U.format(scaleFeet,"ft",1);
-    byId("zoom-in").disabled = state.zoom >= 12;
+    byId("zoom-in").disabled = state.zoom >= maxZoom;
     byId("zoom-out").disabled = state.zoom <= .8;
     updateMap();
   }
@@ -843,6 +849,7 @@
     aerialDetail?.refresh?.(dataset);
     terrainView?.refreshImagery?.();
     graphics.addAerial(map, dataset, preview ? preview.url : dataset.aerial);
+    if (state.view === "map") byId("zoom-in").disabled = state.zoom >= mapFrame().maxZoom;
     refreshLayerControls();
     drawLegend();
   }
@@ -1101,6 +1108,7 @@
   function refreshSurfaceLabel() {
     const dataset = state.site.dataset;
     const in3D = state.view === "terrain";
+    if (in3D) byId("zoom-in").disabled = canvas.dataset.lodZoomAtLimit === "true";
     const activeSurface = surfaceFor(state.view);
     const aerial = activeSurface === "aerial";
     const aerialStatus = in3D ? canvas.dataset.aerialStatus : "ready";
@@ -1634,7 +1642,7 @@
 
   byId("zoom-in").addEventListener("click", () => {
     if (state.view === "terrain") return terrainView.zoom(1.32);
-    state.zoom = Math.min(12, state.zoom * 1.32);
+    state.zoom = Math.min(mapFrame().maxZoom, state.zoom * 1.32);
     updateViewport();
   });
   byId("zoom-out").addEventListener("click", () => {
@@ -1667,7 +1675,8 @@
   function zoomAt(zoom, world, clientX, clientY) {
     const rect = map.getBoundingClientRect();
     if (!world || !rect.width) return;
-    const next = terrain.clamp(zoom, .8, 12);
+    // Switching to a coarser flight keeps the camera and allows a gradual zoom out.
+    const next = terrain.clamp(zoom, .8, Math.max(state.zoom, mapFrame(rect).maxZoom));
     const scale = map.viewBox.baseVal.width / rect.width * state.zoom / next;
     state.zoom = next;
     setMapCenter(world.x - (clientX - rect.left - rect.width / 2) * scale,
@@ -1949,7 +1958,7 @@
     stopImagery(!cached || live || hadAtlas);
     // A live overlay can be displayed over a packaged or saved background.
     if (hadAtlas && !live) terrainView?.refreshImagery?.();
-    if (cached && live) {
+    if (live) {
       imageryStatus.set(dataset, "Live imagery was cleared. Reopen this study to load it again.");
       renderTerrainInfo(dataset);
     }
@@ -2023,12 +2032,13 @@
       notice = "Imagery access is unavailable.";
     }
     if (!current()) return;
-    pendingImagery = undefined;
     if (notice) imageryStatus.set(dataset, notice);
     else imageryStatus.delete(dataset);
     const session = task.session = host.beginImagery(context, event => {
       if (!current()) return;
       if (event === "status") return imageryReadout();
+      // A painted first image can precede its decoded footprint and date controls.
+      if (event === "revoked" || !session.preparing) pendingImagery = undefined;
       if (event === "revoked") {
         // A denial can be a revoked grant. Drop live pixels before another
         // render, project operation or export. Only a 401 restarts sign-in.
@@ -2145,7 +2155,8 @@
         renderSite(); recomputePlan(true);
       }
       if (Array.isArray(saved.center) && saved.center.length === 2 && saved.center.every(Number.isFinite) && Number.isFinite(saved.zoom)) {
-        state.zoom = terrain.clamp(saved.zoom,.8,12); setMapCenter(...saved.center); updateViewport();
+        state.zoom = terrain.clamp(saved.zoom, .8, mapFrame(undefined, true).maxZoom);
+        setMapCenter(...saved.center);
       }
     } catch (error) {
       if (!controller.signal.aborted) announce("Could not reload the last field. Open Explore to retry.");

@@ -4,9 +4,10 @@ import { deflateSync } from "node:zlib";
 import proj4 from "proj4";
 import { imagerySource } from "../shared/sources/imagery.ts";
 import { decodeRgbn } from "../landscape/imagery-tiff.ts";
-import { mapPlane } from "../landscape/imagery-window.ts";
+import { fieldMask, mapPlane } from "../landscape/imagery-window.ts";
 import { clipAerial, decodeAerial } from "../landscape/imagery-raster.ts";
-import { observationMatches } from "../landscape/imagery-choice.ts";
+import { chooseImagery, observationMatches } from "../landscape/imagery-choice.ts";
+import { zoomRead } from "../landscape/imagery-zoom.ts";
 import { syntheticOrtho } from "./fixtures/private-ortho.mjs";
 
 const frame = {
@@ -94,6 +95,7 @@ test("one pinned RGB plane has original channel bytes, actual maximum pitch and 
   assert.equal(result.credit, d.credit);
   assert.equal(result.product, "aerial");
   assert.equal(result.registration, "grid");
+  assert.equal(result.epoch, null);
   assert.equal(result.native, 0.3);
   assert.equal(result.delivered, 1.5);
   assert.equal(result.recordDate, item.date);
@@ -109,6 +111,69 @@ test("one pinned RGB plane has original channel bytes, actual maximum pitch and 
   assert.deepEqual(pixel(result, 7, 3), [7, 10, 200, 255]);
   assert.equal(alpha(result), "1".repeat(32));
   assert.equal(observationMatches(result, 0, { priority: "analysis" }), false);
+});
+
+// The GeoTIFF writer has no alias for CoordinateEpochGeoKey.
+function epochTags(epoch) {
+  if (epoch == null) return {};
+  return {
+    GeoKeyDirectory: [1, 1, 1, 4, 1024, 0, 1, 1, 1025, 0, 1, 1, 3072, 0, 1, frame.epsg, 5120, 34736, 1, 0],
+    GeoDoubleParams: [epoch],
+  };
+}
+
+test("aerial coordinate epoch survives clipping without supplying a flight day or ground check", async () => {
+  const original = await read(fixture({ tags: epochTags(2018.25) }));
+  const grid = { ...frame, columns: 16 };
+  const mapped = clipAerial(mapPlane(original, 8, 4, grid), naip, grid);
+  assert.equal(mapped.epoch, 2018.25);
+  assert.equal(mapped.date, null);
+  assert.equal(mapped.recordDate, item.date);
+  assert.equal(mapped.registration, "grid");
+  assert.equal(observationMatches(mapped, 0, { priority: "analysis" }), false);
+  await assert.rejects(read(fixture({ tags: epochTags(1800) })));
+});
+
+for (const [label, initial, detail, accepted] of [
+  ["matching", 2018.25, 2018.25, true],
+  ["missing", 2018.25, null, false],
+  ["added", null, 2018.25, false],
+  ["changed", 2018.25, 2018.5, false],
+  ["both unknown", null, null, true],
+  ["original PNG and untagged detail", undefined, null, true],
+]) test("zoom checks the reviewed aerial coordinate epoch · " + label, async (t) => {
+  const original = await read(fixture({ tags: epochTags(initial) }));
+  if (initial === undefined) {
+    original.overview = true;
+    delete original.epoch;
+  }
+  const dataset = { width: 8 / 0.3048, height: 6 / 0.3048 };
+  const { width, height } = dataset;
+  const site = { dataset, boundary: [[0, 0], [width, 0], [width, height], [0, height]] };
+  const signal = new AbortController().signal;
+  const library = {
+    grid: frame, items: [original], pins: new Map([[original.id, naip]]), scenes: new Map(),
+    context: { site, dataset, frame, signal, zoom: { requests: 1, remaining: 8192 } },
+  };
+  const fine = [210, 94, 13];
+  const bytes = fixture({ grid: { ...frame, columns: 16, rows: 12 }, tags: epochTags(detail), pixel: () => fine });
+  t.mock.method(globalThis, "fetch", async () => new Response(bytes, { headers: {
+    "Content-Type": "image/tiff", "X-Imagery-Delivery": naip.delivery, "X-Imagery-Pins": item.id + "." + item.revision,
+  } }));
+  const before = { document: globalThis.document, ImageData: globalThis.ImageData };
+  t.after(() => Object.assign(globalThis, before));
+  globalThis.ImageData = class { constructor(data) { this.data = data; } };
+  let pixels;
+  globalThis.document = { createElement: () => ({ getContext: () => ({ putImageData(image) { pixels = image.data; } }) }) };
+  const preference = { priority: "detail" };
+  const choice = chooseImagery(library.items, fieldMask(site, frame), preference);
+  const crop = await zoomRead(library, choice, preference, signal)([0, 0, width, height], 16, signal);
+  assert.equal(library.context.zoom.remaining, 8192 - bytes.length);
+  assert.deepEqual([...pixels.slice(0, 4)], accepted ? [...fine, 255] : pixel(original, 0));
+  assert.equal(crop.degraded, !accepted);
+  assert.equal(crop.sample(1, 1).includes("Overview fallback"), !accepted);
+  assert.equal(original.epoch, initial);
+  crop.close();
 });
 
 test("lossless Deflate and row-reset horizontal differencing reproduce the same samples", async () => {

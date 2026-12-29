@@ -26,6 +26,10 @@ const sentinel = {
 const memory = "Retained image limit reached. More observations may exist.";
 const workingWidth = 640;
 
+function exposureKey(records: AerialRead["exposures"]) {
+  return records.map(record => JSON.stringify(record)).sort().join("\n");
+}
+
 function sourceFrame(id: string, frame: ImageryFrame) {
   const d = imagerySource(id);
   if (!d || d.operation !== "display") return;
@@ -63,6 +67,8 @@ export class StudyImages {
   readonly scenes = new Map<string, SatelliteScene>();
   readonly reports: string[] = [];
   readonly mappedDays = new Set<string>();
+  evidenceChanges = 0;
+  onEvidenceChange?: () => void;
   private originalSupport?: { url: string; columns: number; rows: number; gaps?: Uint8Array };
   analysisBytes = 0;
   get remainingBytes() {
@@ -100,13 +106,10 @@ export class StudyImages {
     return !mask.gaps || !(mask.gaps[i >> 3] & (1 << (i & 7)));
   }
 
-  // Only the already-authorized, decoded live image can be used as fallback.
-  // Opaque pixels establish support, never clarity or a local flight day.
-  async addOriginal(signal: AbortSignal) {
-    const { dataset, satellite, overviewService, overviewPins, overviewNative, overviewSampling } = this.context;
+  private async decodeOriginal(signal: AbortSignal) {
     signal.throwIfAborted();
     if (this.context.denied || this.context.signal.aborted) return;
-    if (satellite) return this.addSatellite(satellite, signal);
+    const {dataset} = this.context;
     if (!dataset.aerial || !dataset.live || !dataset.aerial.startsWith("blob:")) return;
     const source = new Image();
     source.src = dataset.aerial;
@@ -129,6 +132,39 @@ export class StudyImages {
     } finally {
       canvas.width = canvas.height = 0;
     }
+    return {url:source.src, columns, rows, rgba};
+  }
+
+  // A registered overview and the comparison grid can differ in either
+  // direction. Always sample a fallback from the original pixel grid.
+  async originalWindow(item: ImageryObservation, grid: ImageryFrame, signal: AbortSignal) {
+    const mask = this.originalSupport;
+    if (!mask || this.context.dataset.aerial !== mask.url) return;
+    const {columns,rows} = mask;
+    const source = {...this.grid, columns, rows};
+    if (columns <= this.grid.columns && rows <= this.grid.rows)
+      return mapPlane(item, this.grid.columns, this.grid.rows, grid, this.grid, {source});
+    // Decode only the local, already authorized blob. No second full-resolution
+    // plane lives beyond this crop or consumes a slot in a later lookup.
+    const original = await this.decodeOriginal(signal);
+    signal.throwIfAborted();
+    if (!original || mask !== this.originalSupport || mask.url !== original.url ||
+        columns !== original.columns || rows !== original.rows) return;
+    const delivered = Math.max(sampling(source),this.context.overviewSampling || 0,item.native || 0);
+    return mapPlane({...item,rgba:original.rgba,delivered},columns,rows,grid,source);
+  }
+
+  // Only the already-authorized, decoded live image can be used as fallback.
+  // Opaque pixels establish support, never clarity or a local flight day.
+  async addOriginal(signal: AbortSignal) {
+    const { dataset, satellite, overviewService, overviewPins, overviewNative, overviewSampling } = this.context;
+    signal.throwIfAborted();
+    if (this.context.denied || this.context.signal.aborted) return;
+    if (satellite) return this.addSatellite(satellite, signal);
+    const original = await this.decodeOriginal(signal);
+    signal.throwIfAborted();
+    if (!original || this.context.denied || original.url !== dataset.aerial) return;
+    const {columns,rows,rgba,url} = original;
     // Fully opaque images need no extra plane. Otherwise retain one bit per
     // delivered pixel, including holes too small for the comparison grid.
     let gaps: Uint8Array | undefined;
@@ -150,10 +186,10 @@ export class StudyImages {
       product:"aerial", credit: dataset.aerialCredit || "Original imagery",
       ...naipTiming(overviewService, date && /^\d{4}-\d\d-\d\d$/.test(date) ? date : null),
       native: overviewNative ?? null,
-      delivered: Math.max(sampling(this.grid), overviewSampling || 0, overviewNative || 0),
+      delivered: Math.max(sampling({...this.grid,columns,rows}), overviewSampling || 0, overviewNative || 0),
       rgba, registration:"grid",
     }, columns, rows, this.grid));
-    this.originalSupport = {url: source.src, columns, rows, gaps};
+    this.originalSupport = {url,columns,rows,gaps};
   }
 
   private get room() {
@@ -194,6 +230,37 @@ export class StudyImages {
     }
   }
 
+  // A flight boundary can change independently of the primary tile. Never
+  // undo a disagreement when a previous map is returned again. Retain at
+  // most one catalog's worth of distinct flight records per pin.
+  private confirmExposures(prior: ImageryObservation, pin: AerialRead, current: AerialRead) {
+    if (!pin.exposures.length) return false;
+    const maps = [pin.exposures, ...(pin.confirmations ?? [])];
+    const next = current.exposures;
+    const key = exposureKey(next);
+    if (maps.some(map => exposureKey(map) === key)) return false;
+    if (next.length && maps.reduce((sum, map) => sum + map.length, next.length) <= 64) {
+      // Only remove unsupported dates. The original colour and stable
+      // portions of both sides remain available for inspection.
+      prior.days = clipAerial(prior, current, this.grid, true).days;
+      (pin.confirmations ??= []).push(next);
+    } else {
+      pin.exposures = [];
+      pin.confirmations = undefined;
+      prior.days = undefined;
+    }
+    return true;
+  }
+
+  private noteFlights(read: AerialRead) {
+    // A flight narrower than one overview cell can still be seen on zoom.
+    for (const e of read.exposures) {
+      if (!this.mappedDays.has(e.date) &&
+          (read.confirmations ?? []).every(map => map.some(entry => entry.date === e.date)))
+        this.mappedDays.add(e.date);
+    }
+  }
+
   private automaticLimit(bytes: number) {
     try {
       checkRegionalReserve(this.context.discovery, bytes);
@@ -215,7 +282,7 @@ export class StudyImages {
     };
     checkAccess();
     if (budget.stopped) throw budget.stopped;
-    if (this.room < 1) {
+    if (this.room < 1 && !this.items.some(o => o.days && this.pins.get(o.id)?.delivery === id)) {
       this.reports.push(memory);
       return;
     }
@@ -245,17 +312,46 @@ export class StudyImages {
       return;
     }
     let checked = 0, failed = 0;
+    // A comparison may shrink to reserve memory for regional imagery.
+    // Request only samples that can each be represented on that grid.
+    const side = Math.min(workingWidth, Math.max(this.grid.columns, this.grid.rows));
+    const reads = catalog.items.map(item => {
+      const window = imageGrid(frame, side, item.native);
+      window.columns = Math.min(window.columns, this.grid.columns);
+      window.rows = Math.min(window.rows, this.grid.rows);
+      return {
+        delivery:id, item, frame:window,
+        exposures:catalog.exposures.filter(e => Number(e.date.slice(0,4)) === item.year
+          && intersectsImagery(this.grid,e.rings,item.rings)),
+      };
+    });
+    if (d.region === "nc") {
+      let changed = false;
+      for (const read of reads) {
+        const key = id + ":" + read.item.id;
+        const pin = this.pins.get(key);
+        const prior = this.items.find(o => o.id === key);
+        if (pin && prior && pin.item.revision === read.item.revision && this.confirmExposures(prior,pin,read))
+          changed = true;
+      }
+      if (changed) {
+        this.mappedDays.clear();
+        for (const read of this.pins.values()) this.noteFlights(read);
+        this.evidenceChanges++;
+        this.reports.push(d.label + " · Flight maps changed. Only confirmed days are shown.");
+        this.onEvidenceChange?.();
+      }
+    }
     // The catalog is ordered by native sampling, year, date and stable ID.
     // Never break on full coverage. Each authorized pin has its own mask.
-    for (const item of catalog.items) {
+    for (const read of reads) {
+      const {item} = read;
       checkAccess();
       if (this.room < 1) {
         this.reports.push(memory);
         break;
       }
       const key = id + ":" + item.id;
-      const read = {delivery:id, item, exposures:catalog.exposures,
-        frame:imageGrid(frame,workingWidth,item.native)};
       const prior = this.items.find((o) => o.id === key);
       // A matching overview may appear after the last affordable image.
       // Bind its reviewed pin without fetching or retaining another plane.
@@ -291,12 +387,7 @@ export class StudyImages {
         const plane = mapPlane(decoded,read.frame.columns,read.frame.rows,this.grid);
         this.items.push(clipAerial(plane,read,this.grid));
         this.pins.set(key,read);
-        // A flight can be narrower than one preview pixel. Offer only the
-        // flight days that overlap this loaded tile within this study.
-        for (const e of read.exposures) {
-          if (Number(e.date.slice(0, 4)) === item.year && !this.mappedDays.has(e.date)
-            && intersectsImagery(this.grid,e.rings,item.rings)) this.mappedDays.add(e.date);
-        }
+        this.noteFlights(read);
       } catch(error) {
         checkAccess();
         if (budget.stopped || stopFallback(error)) throw error;

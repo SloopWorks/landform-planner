@@ -120,7 +120,9 @@ test("invited Atlas · independent years, late history, interruption and targete
   const browser = await chromium.launch({
     args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader", "--disable-accelerated-2d-canvas"],
   });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 900 }, offline: true, serviceWorkers: "block",
+  });
   const pending = Promise.withResolvers(),
     requests = [],
     radarReads = [],
@@ -138,7 +140,7 @@ test("invited Atlas · independent years, late history, interruption and targete
   });
   page.setDefaultTimeout(24000);
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.route("**/*", async (route) => {
+  await page.route(/^https?:/, async (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
     const file = url.pathname.slice(1) || "index.html";
@@ -399,7 +401,8 @@ test("invited Atlas · independent years, late history, interruption and targete
   const [study] = await Promise.all([page.waitForEvent("download"), page.locator("#ls-save").click()]);
   const path = join(dir, "study.html");
   await study.saveAs(path);
-  const reopened = await browser.newPage({ offline: true });
+  const reopened = await browser.newPage({ offline: true, serviceWorkers: "block" });
+  await reopened.context().route(/^https?:/, (route) => route.abort());
   reopened.on("pageerror", (e) => errors.push(e.message));
   reopened.on("request", (req) => {
     if (/^https?:/.test(req.url())) errors.push("Unexpected request from offline study");
@@ -559,11 +562,11 @@ async function liveAtlasLayer(t, id, { status, packaged = false } = {}) {
   await page.click("#open-atlas");
   const panel = page.locator("#landscape-tools .pa");
   const control = (key) => panel.locator('[data-atlas="' + key + '"]').first();
-  const refresh = async () => {
-    const details = panel.locator('[data-section="pa-credit-' + id + '"]');
+  const refresh = async (source = id) => {
+    const details = panel.locator('[data-section="pa-credit-' + source + '"]');
     if ((await details.count()) && !(await details.evaluate((el) => el.open)))
       await details.locator("summary").click();
-    await control("load:" + id).click();
+    await control("load:" + source).click();
   };
   const capture = () => page.locator("#ft-snapshot, #ft-record").evaluateAll((buttons) => buttons.map((b) => b.disabled));
   const green = (terrain) => page.evaluate(async (terrain) => {
@@ -588,10 +591,10 @@ async function liveAtlasLayer(t, id, { status, packaged = false } = {}) {
   await control("cancel").waitFor({ state: "detached" });
   await control("opacity").press("End");
   await page.click("#view-map");
-  const pending = async () => {
+  const pending = async (source = id) => {
     hold = true;
     const start = page.waitForRequest(/\/api\/atlas\/crops\//);
-    await refresh();
+    await refresh(source);
     await control("cancel").waitFor();
     await start;
   };
@@ -659,5 +662,128 @@ for (const id of ["hls", "opera", "nlcd"]) {
       assert.equal(await control("layer:nwi").count(), 1, "Packaged wetlands remain available");
     }
     assert.equal(reads(), before, "A late response cannot start another lookup");
+  });
+}
+
+async function regrade(page, undo = false) {
+  await page.click("#atlas-edit-tab");
+  const tools = page.locator("#edit-tools");
+  await tools.locator("[data-tool=grade]").click();
+  await page.fill("#edit-radius", "100");
+  await page.fill("#edit-delta", "2");
+  await tools.locator("[data-edit=draw]").click();
+  await page.locator("#field-draw-bar").waitFor();
+  const box = await page.locator("#map").boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x - 40, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 40, y, { steps: 8 });
+  await page.mouse.up();
+  await page.click("#field-draw-bar [data-finish]");
+  await tools.locator("[data-edit=apply-grade]").click();
+  const revert = tools.locator("[data-edit=undo-grade]");
+  await revert.waitFor();
+  assert.match(await page.textContent("#map-mode-label"), /Proposed grade/);
+  if (undo) {
+    await revert.click();
+    assert.doesNotMatch(await page.textContent("#map-mode-label"), /Proposed grade/);
+  }
+  await page.click("#atlas-landscape-tab");
+}
+
+for (const status of [403, 410]) {
+  test("HLS " + status + " invalidates the prior live layer after " + (status === 403 ? "grading" : "grade undo"), async (t) => {
+    const { page, control, panel, pending, capture, green, release, reads } = await liveAtlasLayer(t, "hls", { status });
+    await pending();
+    await regrade(page, status === 410);
+    assert.ok((await green(false)) > 0.5);
+    await page.click("#view-terrain");
+    await page.selectOption("#terrain-surface", "relief");
+    assert.ok((await green(true)) > 0.5);
+    assert.deepEqual(await capture(), [true, true]);
+    const before = reads();
+    const response = page.waitForResponse(/\/crops\/scenes\//);
+    release.resolve();
+    assert.equal((await response).status(), status);
+    assert.ok((await green(true)) < 0.05, "The refused layer must leave the active terrain");
+    assert.deepEqual(await capture(), [false, false]);
+    assert.equal(await control("layer:hls").count(), 0);
+    assert.equal(await control("cancel").count(), 0);
+    assert.match(await panel.innerText(), status === 403 ? /declined access/i : /no longer available/i);
+    assert.doesNotMatch(await page.textContent("#atlas-caption"), /Greenness|NDVI/);
+    await page.click("#view-map");
+    assert.ok((await green(false)) < 0.05);
+    assert.equal(reads(), before);
+  });
+}
+
+test("an earlier successful land-cover refresh cannot replace the new grade's map", async (t) => {
+  const { page, control, pending, release } = await liveAtlasLayer(t, "nlcd");
+  await control("nlcdYear").selectOption("2022");
+  await pending();
+  await regrade(page);
+  const response = page.waitForResponse(/\/crops\/nlcd\/2022/);
+  release.resolve();
+  assert.equal((await response).status(), 200);
+  await control("cancel").waitFor({ state: "detached" });
+  assert.match(await page.textContent("#atlas-caption"), /2023/);
+  assert.doesNotMatch(await page.textContent("#atlas-caption"), /2022/);
+});
+
+for (const { view, source, terrain, undo } of [
+  { view: "the packaged map", source: "nlcd" },
+  { view: "packaged 3D", source: "hls", terrain: true },
+  { view: "3D after grade undo", source: "hls", terrain: true, undo: true },
+]) {
+  test(source.toUpperCase() + " 401 clears HLS from " + view + " before sign-in reload completes", async (t) => {
+    const { page, control, pending, capture, green, release, reads } = await liveAtlasLayer(t, "hls", {
+      status: 401, packaged: !undo,
+    });
+    // Expiry also removes live imagery displayed over another source's pending request.
+    if (source !== "hls") await control("id").selectOption(source);
+    await pending(source);
+    if (source !== "hls") await control("id").selectOption("hls");
+    if (undo) await regrade(page, true);
+    assert.ok((await green(false)) > 0.5);
+    if (terrain) {
+      await page.click("#view-terrain");
+      await page.selectOption("#terrain-surface", "relief");
+      assert.ok((await green(true)) > 0.5);
+      assert.deepEqual(await capture(), [true, true]);
+    }
+    // Inspect the outgoing document and interrupt the actual sign-in
+    // navigation. The previous view must be safe even if reload fails.
+    await page.evaluate(() => {
+      addEventListener("beforeunload", () => {
+        window.atlasAtExpiry = {
+          caption: document.querySelector("#atlas-caption").textContent,
+          stale: !!document.querySelector('[data-atlas="layer:hls"], [data-atlas="cancel"], [data-atlas="load:hls"]'),
+        };
+      }, { once: true });
+    });
+    const before = reads();
+    await page.route(page.url(), (route) =>
+      route.request().isNavigationRequest() ? route.abort("aborted") : route.fallback(),
+    );
+    const reload = page.waitForEvent("requestfailed", { predicate: (r) => r.isNavigationRequest() });
+    const response = page.waitForResponse(source === "nlcd" ? /\/crops\/nlcd\// : /\/crops\/scenes\//);
+    release.resolve();
+    const [denied] = await Promise.all([response, reload]);
+    assert.equal(denied.status(), 401);
+    const prior = await page.evaluate(() => window.atlasAtExpiry);
+    const pixels = await green(terrain);
+    assert.ok(pixels < 0.05, "Navigation cancelled with " + Math.round(100 * pixels) + "% live HLS pixels");
+    assert.equal(prior.stale, false);
+    assert.doesNotMatch(prior.caption, /Greenness|NDVI/);
+    assert.equal(await control("layer:hls").count(), 0);
+    assert.equal(await control("cancel").count(), 0);
+    assert.equal(await control("load:hls").count(), 0);
+    if (terrain) assert.deepEqual(await capture(), [false, false]);
+    const base = page.locator('#map [data-layer="aerial"] image');
+    if (undo) {
+      assert.equal(await base.count(), 0);
+      assert.doesNotMatch(await page.textContent("#terrain-quality"), /National Agriculture Imagery Program/);
+    } else assert.match(await base.getAttribute("href"), /transou-aerial/);
+    assert.equal(reads(), before);
   });
 }

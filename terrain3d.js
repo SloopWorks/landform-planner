@@ -4,6 +4,7 @@ window.LandformTerrain3D = (() => {
   const terrain = window.LandformTerrain;
   const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
   const radians = degrees => degrees * Math.PI / 180;
+  const windowDiameterFactor = 2.4; // diameter plus 20% for panning
   const defaultView = { azimuth: radians(-32), elevation: radians(36), zoom: 1, panX: 0, panY: 0 };
   const colors = {
     contours: "#4f6950",
@@ -1022,7 +1023,7 @@ window.LandformTerrain3D = (() => {
         cos = Math.abs(Math.cos(camera.azimuth));
       function extent(center, radius, min, max) {
         // Half-octave levels and overlapping windows absorb small camera movements.
-        const wanted = 2.4 * radius;
+        const wanted = windowDiameterFactor * radius;
         const size = Math.min(max - min, span * 2 ** (Math.ceil(2 * Math.log2(wanted / span)) / 2));
         const increment = size / 8;
         const low = clamp(min + Math.round((center - size / 2 - min) / increment) * increment, min, max - size);
@@ -1070,7 +1071,7 @@ window.LandformTerrain3D = (() => {
       lastStats = "";
     }
 
-    function diagnostics(view) {
+    function diagnostics(view, rect) {
       syncImageCredits();
       const recordBounds = uploadedDetail && settings.layers.aerial ? activeRecord?.bounds : null;
       const vals = {
@@ -1088,6 +1089,7 @@ window.LandformTerrain3D = (() => {
           (recordBounds[3] - recordBounds[1]) / uploadedDetail.height,
           (photoView ?? meshDataset?.detailSource)?.imagerySpacing || 0)),
         lodZoom: camera.zoom,
+        lodZoomAtLimit: camera.zoom >= maxZoom(view, rect),
         lodCenter: JSON.stringify([view.x, view.y]),
         lodElevation: activeRecord?.elevation ? "source" : detailBounds ? "native" : "overview",
         lodSourceSpacing: mesh.sourceSpacing
@@ -1099,6 +1101,11 @@ window.LandformTerrain3D = (() => {
       canvas.dispatchEvent(new CustomEvent("terraindetailchange", { detail: vals }));
     }
 
+    function drawingSize(rect) {
+      const scale = Math.min(window.devicePixelRatio || 1, 2);
+      return { scale, width: Math.round(rect.width * scale), height: Math.round(rect.height * scale) };
+    }
+
     function draw() {
       raf = 0;
       const rect = canvas.getBoundingClientRect();
@@ -1107,9 +1114,7 @@ window.LandformTerrain3D = (() => {
         wells?.hide();
         return clearPins();
       }
-      const scale = Math.min(window.devicePixelRatio || 1, 2);
-      const width = Math.round(rect.width * scale);
-      const height = Math.round(rect.height * scale);
+      const { scale, width, height } = drawingSize(rect);
       if (width !== canvas.width) canvas.width = width;
       if (height !== canvas.height) canvas.height = height;
       const view = projection(width/height);
@@ -1123,7 +1128,7 @@ window.LandformTerrain3D = (() => {
         target[2]+horizontal*Math.cos(camera.azimuth)];
       const matrix=cameraMatrix(eye,target,halfWidth,halfHeight,distance,slice || view.reach ? distance : 3);
       pickView = { matrix, ex };
-      diagnostics(view);
+      diagnostics(view, rect);
       gl.viewport(0, 0, width, height);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -1759,10 +1764,29 @@ window.LandformTerrain3D = (() => {
       schedule();
     }
 
+    function maxZoom(view, rect) {
+      if (!meshDataset?.live || !overview || slice) return 64;
+      rect ??= canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return 64;
+      // Fractional phone layouts must use the same projection when
+      // handling input and reporting the limit after the next draw.
+      if (!view) {
+        const { width, height } = drawingSize(rect);
+        view = projection(width / height);
+      }
+      const along = view.halfWidth * overview.span * camera.zoom;
+      const across = view.halfHeight * overview.span * camera.zoom / Math.sin(camera.elevation);
+      // Fit the oblique footprint at any heading, including the padding
+      // and upward half-octave rounding used by cameraWindow.
+      const padded = windowDiameterFactor * Math.SQRT2 * Math.hypot(along, across);
+      const pitch = Math.max(2 * across / rect.height, padded / photoPixels);
+      return window.LandformDetail?.zoomLimit?.(meshDataset, 64, pitch) ?? 64;
+    }
+
     function zoom(factor) {
       if (!Number.isFinite(factor) || factor <= 0) return;
       detailPaused = false;
-      camera.zoom = clamp(camera.zoom * factor, 0.62, 64);
+      camera.zoom = clamp(camera.zoom * factor, 0.62, Math.max(camera.zoom, maxZoom()));
       schedule();
     }
 

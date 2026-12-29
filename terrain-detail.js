@@ -7,6 +7,7 @@ window.LandformDetail = (() => {
   const tileSize = 512;
   const levels = [2, 1, 0.5];
   const displayLimit = 2048;
+  const mapDivisions = 12;
   const readLimit = 1024;
   const selected = dataset => window.LandformLandscape?.imageryView?.(dataset);
   if (home) {
@@ -15,6 +16,25 @@ window.LandformDetail = (() => {
       imagerySpacing: 0.5,
       overviewImagerySpacing: home.width / 1500,
     };
+  }
+
+  // At maximum zoom a source sample can occupy at least one CSS pixel.
+  // fitPitch also accounts for any larger, padded display window. A restored
+  // live camera can precede discovery. Bound that geometry by the imagery
+  // contract's 5 cm floor without restoring an image or a provider grant.
+  function zoomLimit(dataset, base, fitPitch, restoring = false) {
+    if (!dataset?.live || !Number.isFinite(fitPitch)) return base;
+    let spacing = .05 / .3048;
+    if (!restoring) {
+      const view = selected(dataset);
+      if (view ? !view.url || !view.request : !dataset.aerial) return base;
+      const source = view ?? dataset.detailSource;
+      if (!(source?.imagerySpacing > 0 && source.imagerySpacing < source.overviewImagerySpacing * .99)) return base;
+      spacing = source.imagerySpacing;
+    }
+    // Bound magnification even for tiny viewports and untrusted saved zooms.
+    // A normalized float32 texture axis has 24 bits of significand.
+    return Math.max(base, Math.min(2 ** 14, Math.ceil(fitPitch / spacing)));
   }
 
   // Keep compressed source tiles for return visits to a window. Decoded images
@@ -421,7 +441,9 @@ window.LandformDetail = (() => {
       const ratio = Math.min(2, (window.devicePixelRatio || 1) * 1.5);
       const pitch = view.width / Math.max(1, svg.clientWidth * ratio);
       // Allow a little panning within the same downloaded window.
-      const unit = Math.max(dataset.spacing, Math.max(view.width, view.height) / 12);
+      // Coarse elevation cells must not impose a minimum photographic window.
+      const spacing = dataset.live ? Math.min(dataset.spacing, source.imagerySpacing) : dataset.spacing;
+      const unit = Math.max(spacing, Math.max(view.width, view.height) / mapDivisions);
       const bounds = [
         Math.max(0, Math.floor(view.x / unit) * unit),
         Math.max(0, Math.floor(view.y / unit) * unit),
@@ -445,7 +467,11 @@ window.LandformDetail = (() => {
     function sample(x, y) {
       return installed?.isConnected && selected(owner) === selection ? installedSample?.(x, y) ?? "" : "";
     }
-    return {update, clear, refresh, sample};
+    function maxZoom(dataset, fitWidth, {width, height}, restoring) {
+      const padded = fitWidth * Math.max(1, height / width) * (1 + 2 / mapDivisions);
+      return zoomLimit(dataset, 12, Math.max(fitWidth / width, padded / displayLimit), restoring);
+    }
+    return {update, clear, refresh, sample, maxZoom};
   }
-  return {request, mapLayer};
+  return {request, mapLayer, zoomLimit};
 })();

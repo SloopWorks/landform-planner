@@ -86,7 +86,7 @@ export function atlasDates(items: readonly Observation[], inside: Uint8Array) {
 
 interface Listing {
   site: Site;
-  count: number;
+  version: number;
   inside: Uint8Array;
   dates: Acquisition[];
 }
@@ -142,9 +142,9 @@ function eligibleSession(a: AtlasState, site: Site) {
 
 function listing(site: Site, session: ImagerySession) {
   const cached = listings.get(session);
-  if (cached?.site === site && cached.count === session.items.length) return cached;
+  if (cached?.site === site && cached.version === session.version) return cached;
   const inside = fieldMask(site, session.grid);
-  const result = { site, inside, count: session.items.length, dates: atlasDates(session.items, inside) };
+  const result = { site, inside, version: session.version, dates: atlasDates(session.items, inside) };
   listings.set(session, result);
   return result;
 }
@@ -225,7 +225,7 @@ export function syncAtlasImagery(a: AtlasState, site: Site): void {
   const state = reviews.get(a);
   if (!state) return;
   if (state.site !== site || eligibleSession(a, site) !== state.session) return clearAtlasImagery(a);
-  if (state.count === state.session.items.length) return;
+  if (state.version === state.session.version) return;
   const next = listing(site, state.session);
   const locate = (index: number) => next.dates.findIndex((d) => d.key === state.dates[index]?.key);
   const index = locate(state.index),

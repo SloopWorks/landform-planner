@@ -45,6 +45,7 @@ function scene(date, scenario) {
   const mask = Uint8Array.from({ length: 221 * 12 }, (_, i) => {
     const x = (i % 221 - 110) * 20;
     if (scenario === "capped" || (scenario === "cloudy" && Math.abs(x) < 1600)) return 9;
+    if (scenario === "unused") return date === older ? 6 : x === 0 ? 9 : 5;
     // The west edge pins the older day, beyond the eventual zoom window.
     // Its only clear sample near the probe is the stripe the overview missed.
     const water = x === 0 || x < -1700 || (scenario === "outage" && x === 60);
@@ -318,5 +319,33 @@ for (const failed of [older + " SCL", newer + " TCI"]) {
     assert.equal(line, expected);
     assert.match(await page.locator("#map").evaluate(el => el.imageCredits.join(" ")),
       /Copernicus Sentinel data 2025, 2026/);
+  });
+}
+
+for (const mode of ["Map","3D"]) {
+  test(mode+" finest detail recovers from a loaded date absent from the original overview", async t => {
+    const {page,reads}=await openStudy(t,"unused");
+    const start=reads.length;
+    assert.ok(reads.includes(older+" TCI"));
+    if (mode==="3D") {
+      await page.click("#view-terrain");
+      await page.locator('#terrain-3d[data-aerial-status="ready"]').waitFor();
+    }
+    await page.click("#imagery-center");
+    const probe=page.locator("#satellite-probe");
+    assert.match(await probe.textContent(),/2026-06-02.*Non-vegetated/);
+    await zoom(page,mode,mode==="Map" ? 7 : 11);
+    assert.equal(await centerColor(page,mode),"older");
+    assert.match(await probe.textContent(),/2025-12-31.*Water.*Fallback/);
+    const surface=page.locator(mode==="Map" ? "#map" : "#terrain-3d");
+    assert.match(await surface.evaluate(el=>el.imageCredits.join(" ")),/Copernicus Sentinel data 2025/);
+    assert.deepEqual(reads.slice(start).sort(),[newer+" SCL",newer+" TCI",older+" SCL",older+" TCI"].sort());
+
+    const used=reads.length;
+    await page.click("#imagery-original");
+    await zoom(page,mode,mode==="Map" ? 1 : 2);
+    assert.equal(await centerColor(page,mode),"terrain","Original keeps only its original contributors");
+    assert.deepEqual(reads.slice(used),[newer+" SCL",newer+" TCI"]);
+    assert.match(await probe.textContent(),/Cloud.*No clear sample/);
   });
 }

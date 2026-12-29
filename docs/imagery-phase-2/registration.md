@@ -34,6 +34,8 @@ Check both dimensions, both starting edges, both opposite edges and the accumula
 
 A standard WGS 84 UTM code implies its datum and metre units. Conflicting datum, ellipsoid, unit or projection keys invalidate the delivery. No transformation between datum realizations or epochs is inferred. Preserve a declared [coordinate epoch](https://gdal.org/en/stable/user/coordinate_epoch.html) from GeoKey 5120 or a separately verified declaration. Require agreement if both are supplied. A required epoch cannot be missing. An unknown epoch stays unknown. Flight date is a different observation.
 
+The browser keeps the validated coordinate epoch with each temporary aerial observation. A zoom crop of the same tile must declare the same value or leave it unknown on both reads. The original PNG has no epoch. If a crop adds, drops or changes the declaration, the browser discards that crop and considers only eligible fallback samples. A match alone cannot establish photographic alignment.
+
 Keep a numeric [GDAL NoData tag](https://gdal.org/en/stable/drivers/raster/gtiff.html) distinct from an absent tag, including an explicit zero. Reject malformed values and conflicts with an expected declaration. Apply the provider's masking rule before resampling or computing an index. This validator covers projected UTM GeoTIFFs. The packaged State Plane imagery and the global satellite reader have separate registration contracts.
 
 ## Is the photographic content aligned?
@@ -56,5 +58,5 @@ The synthetic 1 m grid has four independent fixture points. Exact agreement give
 Publisher documentation reviewed 29 December 2026. Reproduce the synthetic checks with Node 24 in the [isolated environment](../../AGENTS.md).
 
 ```sh
-node --test tests/imagery-grid.test.mjs tests/imagery-contract.test.mjs
+node --test tests/imagery-{grid,contract,raster,zoom}.test.mjs
 ```

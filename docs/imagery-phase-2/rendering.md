@@ -16,9 +16,23 @@ The active view owns both the overview and the detail. Transparent pixels reveal
 - Transou uses up to four local 512-pixel tile readers with an 8 MiB compressed cache. The renderer joins source pixels before resampling. Large inputs use a reusable scratch canvas capped at 2,048 pixels per dimension with overlap at the internal cuts. The completed texture and scratch canvas each have a separate 16 MiB ceiling. A missing tile uses its matching parent quadrant when present.
 - A new camera window supersedes pending work. If it completes without an image, Map removes the previous detail, clip, point readout, credit and pitch. A delayed reply from an older window cannot restore them. A change in study, authorization or view invalidates previous results. Context recovery restores the selected overview and camera, then waits for navigation before reading more of that view. The packaged example can restore detail from local assets.
 
+### Zooming on a large property
+
+Center the feature, then use **Zoom in**, the wheel or a pinch. On a live study with finer eligible imagery, Map and 3D can continue past their usual 12× and 64× limits. Pause for the new window and compare **At the probe** with the map badge. Each settled window uses the same study allowance of 32 zoom reads and 64 MiB. An outage, a gap or an exhausted allowance can leave coarser imagery in view. Use **Fit study area** or **Reset 3D camera** to return to the overview.
+
+Both cameras aim to show a native sample across at least one CSS pixel. Map allows for padding on both axes independently of the survey cell size. The 3D limit accounts for the tilt, the diagonal of the ground footprint, the next half-octave window size and the available texture size. These are flat-ground estimates. Relief can expand a visible window. Magnification stays bounded at 16,384×. A coarser flight preserves the current camera and allows a gradual zoom out. Restoring a saved live Map viewport retains its bounded geometry and confers no regional lookup permission. Packaged, imported and offline cameras retain their usual limits.
+
+The [large-property test](../../tests/browser/imagery-deep-zoom.test.mjs) uses intercepted Worker requests, synthetic CT ECO 2023 responses with 0.0762 m nominal spacing, Chromium and SwiftShader. Measurements below are metres per displayed image sample at the center of a square outline, using the coarser axis. The earlier camera is `1d5101c`. The test checks the request grids, rendered SVG image, WebGL pixels, source at the probe, Map screen scale and 3D ground movement. The small differences from nominal spacing come from whole rows and columns. These fixtures establish neither optical sharpness nor location accuracy.
+
+| Outline | Viewport | Map before → after | 3D before → after | Final reads, Map / 3D |
+| --- | --- | ---: | ---: | ---: |
+| 3 km | 1280 × 820 | 0.26291 → 0.07638 | 0.10632 → 0.07624 | 2 / 4 |
+| 12 km | 1280 × 820 | 1.05164 → 0.07627 | 0.42529 → 0.07624 | 2 / 4 |
+| 12 km | 360 × 820 | 2.18625 → 0.07627 | 0.60152 → 0.07624 | 1 / 1 |
+
 ### Local checks
 
-After an isolated build, run `node --test tests/browser/terrain-detail*.test.mjs tests/project-imagery.test.mjs` and `node scripts/benchmark-imagery.mjs`. The [synthetic checks](../../tests/browser/terrain-detail-imagery.test.mjs) include a missing quadrant, alpha, a shifted edge, a late fine reply after a coarser neighbor, retirement, delayed results across date changes, a missing original, hidden textures, WebGL recovery and a separate elevation request. The [packaged example](../../tests/browser/terrain-detail.test.mjs) checks real tile joins and scratch release.
+After an isolated build, run `node --test tests/browser/terrain-detail*.test.mjs tests/browser/imagery-deep-zoom.test.mjs tests/project-imagery.test.mjs` and `node scripts/benchmark-imagery.mjs`. The [synthetic checks](../../tests/browser/terrain-detail-imagery.test.mjs) include a missing quadrant, alpha, a shifted edge, a late fine reply after a coarser neighbor, retirement, delayed results across date changes, a missing original, hidden textures, WebGL recovery and a separate elevation request. The [packaged example](../../tests/browser/terrain-detail.test.mjs) checks real tile joins and scratch release.
 
 An isolated development pass on 29 December 2026 used the [baseline](baseline.md) inputs, Chromium 161 with SwiftShader and the two renderer files overlaid on a local build. The table reports delivered ground spacing. Counts include earlier packaged detail reads on the same page.
 

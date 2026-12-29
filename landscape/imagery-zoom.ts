@@ -60,6 +60,8 @@ async function refine(library:StudyImages, index:number, grid:ImageryFrame, pixe
     const bytes = await readPinnedImage(read.delivery,frame,[read.item],signal,context.zoom);
     if (!bytes) return;
     const decoded = await decodeAerial(bytes,{...read,frame},signal);
+    // The original PNG has no epoch. Only an untagged crop can match it.
+    if (decoded.epoch !== (item.epoch ?? null)) return;
     return clipAerialWindow(mapPlane(decoded,frame.columns,frame.rows,grid),{...read,frame},grid,pause);
   }
   if (scene) {
@@ -86,7 +88,9 @@ function intersectsWindow(library: StudyImages, item: ImageryObservation, prefer
     return matchesWindow(item, preference) && intersectsImagery(grid, pin.item.rings);
   return pin.exposures.some(e => Number(e.date.slice(0,4)) === pin.item.year
     && matchesWindow(item, preference, [e.date])
-    && intersectsImagery(grid, e.rings, pin.item.rings));
+    && intersectsImagery(grid, e.rings, pin.item.rings)
+    && (pin.confirmations ?? []).every(map => map.some(other =>
+      other.date === e.date && intersectsImagery(grid, other.rings, pin.item.rings))));
 }
 
 export function finestSpacing(library: StudyImages, preference: ImageryPreference, selected: ImageryObservation[]) {
@@ -156,8 +160,11 @@ async function cachedWindow(library: StudyImages, item: ImageryObservation, grid
   const base = library.grid;
   const scene = library.scenes.get(item.id);
   if (scene) return mapSatellitePlane(item, scene, base, {...library.context.frame,...grid}, signal);
-  const prior = mapPlane(item,base.columns,base.rows,grid,base);
   const pin = library.pins.get(item.id);
+  const prior = item.overview
+    ? await library.originalWindow(item,grid,signal).catch(() => { signal.throwIfAborted(); })
+    : mapPlane(item,base.columns,base.rows,grid,base,{source:pin?.frame});
+  if (!prior) return;
   return pin ? clipAerialWindow(prior,pin,grid,pause,true) : prior;
 }
 
@@ -209,6 +216,10 @@ export function zoomRead(library: StudyImages, choice: ImageryChoice, preference
       // cached center against the actual footprint and exposure seam.
       const source = plane ?? await cachedWindow(library,item,window,pause,signal);
       await pause();
+      if (!source) {
+        failed = true;
+        continue;
+      }
       const samples = new Uint32Array(source.rgba.buffer,source.rgba.byteOffset,size);
       if (source.classes) {
         const gaps = new Uint16Array(256);

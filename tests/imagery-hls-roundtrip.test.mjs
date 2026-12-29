@@ -20,9 +20,9 @@ const frame = {
   ],
   toGeo: (x, y) => [-80 + x / 295300, 36.01 - y / 364200],
 };
-function item(id) {
+function item(id, extent = [-80.01, 35.99, -79.98, 36.02]) {
   const day = id.split(".")[3].slice(0, 4) + "-01-01";
-  const [w, s, e, n] = [-80.01, 35.99, -79.98, 36.02];
+  const [w, s, e, n] = extent;
   return {
     type: "Feature",
     stac_version: "1.0.0",
@@ -111,6 +111,7 @@ function crop(later, shift = 0) {
 test("The browser and isolated Worker agree on S30 shape, band order, masks and calibration", async (t) => {
   const calls = [];
   let shift = 0;
+  let laterItem = item;
   t.mock.method(globalThis, "fetch", async (path, init) => {
     if (path.startsWith("/api/atlas/crops/")) {
       const request = new Request("http://localhost" + path, init);
@@ -126,7 +127,8 @@ test("The browser and isolated Worker agree on S30 shape, band order, masks and 
     }
     if (url.pathname.includes("/items/")) {
       calls.push("item");
-      return Response.json(item(url.pathname.split("/").at(-1)));
+      const id = url.pathname.split("/").at(-1);
+      return Response.json(id.includes("." + year) ? laterItem(id) : item(id));
     }
     calls.push("crop");
     assert.equal(url.pathname, "/api/data/v1/item/bbox/590100,3984390,591060,3985530/32x38.tif");
@@ -138,6 +140,24 @@ test("The browser and isolated Worker agree on S30 shape, band order, masks and 
   assert.deepEqual(calls.sort(), ["crop", "crop", "item", "item", "search", "search"]);
   assert.match(compareMaps("hls", ...layer.frames), /1110 of 1110.*\+0\.500 NDVI/);
   assert.match(hlsProbe(layer.frames[1], [100, 100]), /Fmask 64.*NDMI 0\.200.*MNDWI 0\.333/);
+  // The same well-formed TIFF cannot authorize pixels beyond the actual item.
+  for (laterItem of [
+    (id) => item(id, [-80.01, 35.99, -79.9999, 36.02]),
+    (id) => {
+      const scene = item(id);
+      scene.geometry.coordinates.push(item(id, [-79.997, 36.003, -79.993, 36.007]).geometry.coordinates[0]);
+      return scene;
+    },
+  ]) {
+    calls.length = 0;
+    const partial = await load();
+    assert.deepEqual(
+      partial.frames.map((f) => f.date),
+      [year - 1 + "-01-01"],
+    );
+    assert.deepEqual(calls.sort(), ["crop", "item", "item", "search", "search"]);
+  }
+  laterItem = item;
   shift = 15;
   await assert.rejects(load(), /registration/);
 });

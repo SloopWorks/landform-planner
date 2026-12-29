@@ -127,6 +127,28 @@ async function setup(t, width, satellite) {
   return page;
 }
 
+test("the loading label stays until the first acquisition is ready to inspect", async t => {
+  const page = await setup(t, 375);
+  await page.evaluate(() => {
+    const decode = HTMLImageElement.prototype.decode;
+    const hold = new Promise(resolve => { window.releaseDecode = resolve; });
+    HTMLImageElement.prototype.decode = async function () {
+      if (this.src.startsWith("blob:")) {
+        window.decodeStarted = true;
+        await hold;
+      }
+      return decode.call(this);
+    };
+    window.releaseImagery(200);
+  });
+  await page.waitForFunction(() => window.decodeStarted);
+  assert.match(await page.textContent("#map-mode-label"), /Imagery loading/);
+  await page.evaluate(() => window.releaseDecode());
+  await page.waitForFunction(() => !document.querySelector("#map-mode-label").textContent.includes("Imagery loading"));
+  await page.click("#atlas-info-tab");
+  assert.ok(await page.isVisible("#satellite-date"));
+});
+
 for (const width of [1280, 375]) {
   test("terrain is usable while imagery stalls and keeps its viewpoint at " + width + "px", async t => {
     const page = await setup(t, width);

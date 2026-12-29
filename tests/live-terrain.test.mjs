@@ -633,3 +633,58 @@ test("a cross-border terrain survey outside the imagery mask keeps the reviewed 
   assert.equal(calls.filter(path => path === "/api/remote/earth").length,1);
   assert.match(library.reports.at(-1),/2024-06-01 to 2024-06-02 UTC.*0 of 0.*No usable/i);
 });
+
+test("the initial USGS overview, catalog and tiles share one 35 s deadline, later explicit searches are independent", async t => {
+  const {loadLiveTerrain} = await import("../live-terrain.mjs");
+  const {beginImagery} = await import("../landscape/imagery-session.ts");
+  const {parseImageryRequest} = await import("../shared/providers/imagery-contract.ts");
+  const clocks=[], starts=[];
+  let now=0, later=false;
+  t.mock.method(AbortSignal,"timeout",ms=>{
+    const owner=new AbortController();
+    clocks.push({owner,at:now+ms});
+    return owner.signal;
+  });
+  function advance(seconds) {
+    now+=seconds*1000;
+    for(const {at,owner} of clocks)
+      if(now>=at) owner.abort(new DOMException("Time limit","TimeoutError"));
+  }
+  t.mock.method(globalThis,"fetch", async raw=>{
+    const url=new URL(raw,"https://test.invalid");
+    if (url.pathname==="/api/us/elevation") return surveyResponse(url);
+    starts.push(now/1000);
+    if (url.pathname==="/api/us/imagery") {
+      advance(7);
+      const response=photoResponse(url);
+      response.headers.set("X-Imagery-Delivery","usgs-naip");
+      return response;
+    }
+    const {pins,frame,delivery}=parseImageryRequest(url);
+    assert.equal(delivery.id,"usgs-naip");
+    if (later) return new Response(null,{status:404});
+    if (pins) {
+      advance(19);
+      return new Response(null,{status:503});
+    }
+    advance(10);
+    const {west,south,east,north}=frame;
+    const rings=[[[west,south],[west,north],[east,north],[east,south],[west,south]]];
+    const items=[41,42].map(id=>({id,revision:"a".repeat(64),native:.3,year:2024,date:"2024-06-01",rings}));
+    return Response.json({version:1,delivery:delivery.id,frame,items,exposures:[],limited:false});
+  });
+  const {loadImagery,imageryContext:context}=await loadLiveTerrain(study);
+  await loadImagery();
+  assert.equal(context.overviewService,"usgs-naip");
+  const session=beginImagery(context,()=>{});
+  t.after(()=>{session.dispose();URL.revokeObjectURL(context.dataset.aerial);});
+  await session.ready();
+  assert.deepEqual(starts,[0,7,17],"no new automatic tile at second 36");
+  assert.equal(context.discovery.requests,29);
+  assert.match(session.notice,/time limit/i);
+  assert.ok(context.dataset.aerial.startsWith("blob:"));
+  later=true;
+  await session.search("usgs-naip");
+  assert.deepEqual(starts,[0,7,17,36]);
+  assert.equal(context.discovery.requests,28);
+});

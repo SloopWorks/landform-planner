@@ -29,7 +29,7 @@ export async function mapPixels(page,selector='#map [data-layer="aerial"] image:
   });
 }
 
-export async function openImagery(t,browser,{width=1280,height=820,region="nc",hasTouch=false,intercept,waitForRefinement=true,...settings}={}){
+export async function openImagery(t,browser,{width=1280,height=820,region="nc",sideMeters,hasTouch=false,intercept,waitForRefinement=true,...settings}={}){
   live??=build({entryPoints:[fileURLToPath(new URL("../../live-terrain.mjs", import.meta.url))],
     format:"esm",bundle:true,platform:"browser",target:"es2022",write:false}).then(r=>r.outputFiles[0].contents);
   const scripts=await live;
@@ -46,8 +46,14 @@ export async function openImagery(t,browser,{width=1280,height=820,region="nc",h
     await Promise.all([page.close(),drawing.close()]);
     assert.deepEqual(errors,[]);
   });
+  const input={name:"Clover field",lat,lon};
+  if (sideMeters) {
+    const {toProjected,toGeographic}=makeArea(input);
+    const [x,y]=toProjected(lon,lat);
+    input.boundary=[[[-1,-1],[1,-1],[1,1],[-1,1]].map(([i,j])=>toGeographic(x+i*sideMeters/2,y+j*sideMeters/2))];
+  }
   const spacing={on:2,nb:2,ib:15}[region];
-  const internationalFrame=spacing?makeFrame(makeArea({lat,lon}),spacing):undefined;
+  const internationalFrame=spacing?makeFrame(makeArea(input),spacing):undefined;
   const {provider,log}=imageryService({internationalFrame,...settings,jpeg:async (width,height,color)=>{
     const bytes=await drawing.evaluate(({width,height,color})=>{
       const image=document.createElement("canvas");
@@ -65,9 +71,10 @@ export async function openImagery(t,browser,{width=1280,height=820,region="nc",h
     return String(raw).includes("_analysis/ImageServer/") ? analysis.provider(raw,init) : provider(raw,init);
   });
   await page.addInitScript(input=>{
-    localStorage.setItem("landform-last-atlas-view:river",JSON.stringify({kind:"live",input}));
+    const key="landform-last-atlas-view:river";
+    if (!localStorage.getItem(key)) localStorage.setItem(key,JSON.stringify({kind:"live",input}));
     localStorage.setItem("landform-atlas-layers",JSON.stringify({aerial:true,terrainSurface:"aerial"}));
-  },{name:"Clover field",lat,lon});
+  },input);
   await page.context().route(/^https?:/,async route=>{
     const url=new URL(route.request().url());
     const file=url.pathname.slice(1)||"index.html";

@@ -87,6 +87,9 @@ export class ImagerySession {
     this.update=update;
     this.preparing=!!(context.satellite || context.dataset.aerial);
     this.library=new StudyImages(context);
+    this.library.onEvidenceChange=()=>{
+      if (this.active) this.paint("library");
+    };
     this.inside=fieldMask(context.site,this.grid);
     this.choice=chooseImagery(this.items,this.inside,this.preference);
     const analysis=imagerySource("nc-rgbn");
@@ -102,6 +105,7 @@ export class ImagerySession {
 
   get targets(){return this.library.targets;}
   get items(){return this.library.items;}
+  get version(){return this.items.length+this.library.evidenceChanges;}
   get grid(){return this.library.grid;}
   get reports(){return this.library.reports;}
   get mappedDays(){return this.library.mappedDays;}
@@ -188,8 +192,9 @@ export class ImagerySession {
     if(!this.active || this.preparing || this.pending || !this.targets.some(t=>t.id===id)) return;
     const {context}=this;
     const controller=this.pending=new AbortController();
-    const signal=AbortSignal.any([controller.signal,this.lifetime.signal,context.signal,AbortSignal.timeout(35_000)]);
-    const count=this.items.length;
+    const deadline=automatic && context.initialSignal ? context.initialSignal : AbortSignal.timeout(35_000);
+    const signal=AbortSignal.any([controller.signal,this.lifetime.signal,context.signal,deadline]);
+    const count=this.items.length, changes=this.library.evidenceChanges;
     this.busy=id;
     this.notice="Checking "+this.targets.find(t=>t.id===id)!.label+"…";
     this.update("status");
@@ -213,8 +218,9 @@ export class ImagerySession {
         await this.library.load(id,signal,period,automatic);
         signal.throwIfAborted();
         const added=this.items.length-count;
-        this.notice=added ? "Loaded "+added+(added===1?" observation.":" observations.") :
-          (this.reports.at(-1) ?? "No new observations.");
+        this.notice=this.library.evidenceChanges!==changes ? "Flight maps changed. Only confirmed days are shown." :
+          added ? "Loaded "+added+(added===1?" observation.":" observations.") :
+            (this.reports.at(-1) ?? "No new observations.");
         if(added) this.original=false;
       }
     } catch(error) {
@@ -275,10 +281,13 @@ export class ImagerySession {
   // Reuse the immutable starting image only when its day / ID ordering
   // really produced the selected pixels. Equal-day overlaps can rank
   // differently after the outline's coverage has been considered.
-  private matchesStartingImage() {
+  private matchesStartingImage(contributorCount: number) {
     const { satellite } = this.context;
     if (!satellite) return this.items.every(item => item.overview);
     const { observations } = satellite;
+    // A loaded scene can own no overview centres yet be the only clear
+    // source at zoom. The original's short pin list is for Restore only.
+    if (contributorCount < observations.length && observations.some(o => o.native && o.native < .99 * o.delivered)) return false;
     if (observations.length !== this.items.length ||
         observations.some((item, i) => item.id !== this.items[i].id)) return false;
     // A regional lookup can reserve a larger comparison grid. Compare the
@@ -318,7 +327,7 @@ export class ImagerySession {
     const shown=new Set(this.choice.source);
     const selected=items.filter((_,i)=>shown.has(i));
     const unfiltered=!p.acquisition && !p.collection && !p.date && !p.season;
-    const overview=unfiltered && p.priority==="detail" && this.matchesStartingImage();
+    const overview=unfiltered && p.priority==="detail" && this.matchesStartingImage(selected.length);
     this.view=undefined;
     if(!this.original && !overview){
       this.view=neutral(p.priority==="analysis"?"Analysis · no matching evidence":"No matching image");

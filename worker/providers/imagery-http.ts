@@ -9,7 +9,9 @@ function failure(code: unknown) {
   return 502;
 }
 
-export function checkAerialStatus(response: Response) {
+// Elevation and annual crops retain their own outage and retry handling.
+export function checkAerialStatus(response: Response, mode: "strict" | "access" = "strict") {
+  if (mode === "access" && failure(response.status) !== 403) return;
   if (response.status === 200 && !response.redirected && !response.headers.has("Retry-After")) return;
   const error = new UpstreamStatus(response);
   error.status = failure(error.status);
@@ -53,20 +55,18 @@ export async function aerialBytes(
   checkAerialStatus(response);
   const media = response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
   const json = media === "application/json";
-  if (!json && (operation === "query" || media !== "image/tiff")) {
-    void response.body?.cancel().catch(() => {});
-    throw Error("Unexpected image service response.");
-  }
-  const body = await readBytes(response, json ? 512 * 1024 : 5 * 1024 * 1024, signal);
+  const raster = operation === "exportImage" && media === "image/tiff";
+  const body = await readBytes(response, raster ? 5 * 1024 * 1024 : 512 * 1024, signal);
   if (!body?.length) throw Error("Missing or oversized response.");
-  if (json) {
-    const result: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
-    checkAerialError(result);
-    if (operation === "query") return result;
-  } else if (
+  if (raster && (
     (body[0] === 73 && body[1] === 73 && body[2] === 42 && body[3] === 0) ||
     (body[0] === 77 && body[1] === 77 && body[2] === 0 && body[3] === 42)
-  )
-    return body;
-  throw Error("Unexpected raster.");
+  )) return body;
+  // An incorrect media type cannot hide a refusal or authorize a result.
+  if (body.length <= 512 * 1024) {
+    const result: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+    checkAerialError(result);
+    if (json && operation === "query") return result;
+  }
+  throw Error("Unexpected image service response.");
 }

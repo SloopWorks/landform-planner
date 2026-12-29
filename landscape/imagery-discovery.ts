@@ -1,4 +1,6 @@
-import { checkRegionalReserve, clipSatelliteCoverage, loadGlobalImagery, satelliteReport, stopFallback } from "../global-terrain.mjs";
+import { checkRegionalReserve, loadGlobalImagery, mapSatellitePlane, satelliteReport, stopFallback } from "../global-terrain.mjs";
+import { projectedCenters } from "./imagery-projection.ts";
+import { supportBytes } from "./imagery-support.ts";
 import { intersectsImagery } from "../shared/evidence/imagery-grid.ts";
 import { imageryDeliveries, imagerySource } from "../shared/sources/imagery.ts";
 import { validImageryFrame, type ImageryFrame } from "../shared/providers/imagery-contract.ts";
@@ -78,8 +80,7 @@ export class StudyImages {
     );
     this.targets = context.denied ? [] : [...local, sentinel];
     this.grid = comparisonGrid(context, local.length > 0);
-    if (satellite && !context.denied) this.addSatellite(satellite);
-    else if (!context.denied && context.satelliteNotice) this.reports.push(context.satelliteNotice);
+    if (!satellite && !context.denied && context.satelliteNotice) this.reports.push(context.satelliteNotice);
   }
 
   clear() {
@@ -103,8 +104,10 @@ export class StudyImages {
   // Opaque pixels establish support, never clarity or a local flight day.
   async addOriginal(signal: AbortSignal) {
     const { dataset, satellite, overviewService, overviewPins, overviewNative, overviewSampling } = this.context;
-    if (satellite || !dataset.aerial || !dataset.live || !dataset.aerial.startsWith("blob:")) return;
     signal.throwIfAborted();
+    if (this.context.denied || this.context.signal.aborted) return;
+    if (satellite) return this.addSatellite(satellite, signal);
+    if (!dataset.aerial || !dataset.live || !dataset.aerial.startsWith("blob:")) return;
     const source = new Image();
     source.src = dataset.aerial;
     await source.decode();
@@ -159,17 +162,33 @@ export class StudyImages {
     ));
   }
 
-  private addSatellite(s: SatelliteInspection) {
+  private async addSatellite(s: SatelliteInspection, signal: AbortSignal) {
     this.reports.push(satelliteReport(s));
+    const { columns, rows } = this.grid;
+    const enlarged = s.columns !== columns || s.rows !== rows;
+    const parent = { ...this.grid, columns:s.columns, rows:s.rows };
+    const frame = { ...this.context.frame, ...this.grid };
+    let projected: { epsg:number; positions:Float64Array } | undefined;
     for (const [i, item] of s.observations.entries()) {
+      signal.throwIfAborted();
       if (this.scenes.has(item.id)) continue;
-      if (this.room < 1) {
+      const shared = this.context.satellite === s && enlarged;
+      const extra = shared ? 0 : supportBytes(item.support);
+      if (this.room < 1 || this.remainingBytes < extra + 5 * this.grid.columns * this.grid.rows) {
         this.reports.push(memory);
         break;
       }
-      const mapped = mapPlane(item, s.columns, s.rows, this.grid);
-      if (mapped.rgba !== item.rgba)
-        clipSatelliteCoverage(mapped,s.scenes[i],{...this.context.frame,...this.grid},this.context.signal);
+      const {epsg} = s.scenes[i];
+      if (enlarged && epsg !== frame.epsg && projected?.epsg !== epsg) {
+        // Adjacent acquisitions often share a UTM zone. Keep at most one
+        // projected grid and release it with this batch.
+        projected = {epsg, positions:await projectedCenters(frame,epsg,columns,rows,signal)};
+      }
+      const mapped = enlarged
+        ? await mapSatellitePlane(item, s.scenes[i], parent, frame, signal, projected?.epsg === epsg ? projected.positions : undefined)
+        : mapPlane(item, s.columns, s.rows, this.grid);
+      signal.throwIfAborted();
+      if (this.context.denied || this.context.signal.aborted) return;
       this.items.push(mapped);
       this.scenes.set(item.id, s.scenes[i]);
     }
@@ -207,7 +226,7 @@ export class StudyImages {
         planeBytes:this.remainingBytes, onEmpty:text => { notice=text; },
       });
       checkAccess();
-      if (image?.inspection) this.addSatellite(image.inspection);
+      if (image?.inspection) await this.addSatellite(image.inspection,signal);
       else if (notice) this.reports.push(notice);
       return;
     }

@@ -32,6 +32,7 @@ export function mapPlane(
   height: number,
   grid: ImageryFrame,
   parent?: ImageryFrame,
+  blank = false,
 ): ImageryObservation {
   const { columns, rows } = grid;
   const size = width * height;
@@ -47,7 +48,17 @@ export function mapPlane(
   )
     throw Error("Image plane size mismatch.");
   const delivered = Math.max(item.delivered, sampling(grid));
-  if (!parent && width === columns && height === rows) return { ...item, delivered };
+  if (!blank && !parent && width === columns && height === rows) return { ...item, delivered };
+  const count = columns * rows;
+  const rgba = new Uint8ClampedArray(count * 4);
+  const classes = item.classes && new Uint8Array(count);
+  const days = item.days && {
+    labels: item.days.labels,
+    index: new Uint8Array(count),
+  };
+  // Native satellite remapping writes every pixel and class itself. Retain
+  // the ordinary sampling path for observations with a separate day index.
+  if (blank && !days) return { ...item, delivered, rgba, classes, days };
   const dx = parent ? width / (parent.east - parent.west) : 1;
   const dy = parent ? height / (parent.north - parent.south) : 1;
   const left = parent ? (grid.west - parent.west) * dx : 0;
@@ -56,13 +67,6 @@ export function mapPlane(
   const h = parent ? (grid.north - grid.south) * dy : height;
   const x = sampleAxis(width, columns, left, w);
   const y = sampleAxis(height, rows, top, h);
-  const count = columns * rows;
-  const rgba = new Uint8ClampedArray(count * 4);
-  const classes = item.classes && new Uint8Array(count);
-  const days = item.days && {
-    labels: item.days.labels,
-    index: new Uint8Array(count),
-  };
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < columns; col++) {
       const j = row * columns + col,

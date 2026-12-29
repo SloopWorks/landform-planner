@@ -93,6 +93,37 @@ export function atlasControls(api: {
     study = new AbortController();
     task = requestScope(study.signal);
   };
+  function cancel(a: AtlasState) {
+    task.abort();
+    task = requestScope(study.signal);
+    cancelAnimationFrame(nextHistoryPaint);
+    nextHistoryPaint = 0;
+    delete a.nlcdProgress;
+    a.pending = [];
+  }
+  function removeLive(a: AtlasState, id: string) {
+    delete a.layers[id];
+    delete a.origin[id];
+    a.visible = a.visible.filter((name) => name !== id);
+    if (id === "alphaearth") a.pack = a.anchor = undefined;
+    if (a.id === id && !atlasImagery(a)) {
+      pause(a);
+      resetArea(a);
+      a.pin = -1;
+      a.index = 0;
+    }
+  }
+  function discardLive(a: AtlasState) {
+    const live = Object.keys(a.origin).filter((id) => a.origin[id] === "live");
+    if (!live.length && !a.pending.length) return false;
+    // Stop callbacks, including partial annual history, without resetting
+    // the study's service refusals, cooldowns or byte limits.
+    cancel(a);
+    for (const id of live) removeLive(a, id);
+    a.report = "";
+    a.notice = "Live maps were cleared. Load a source to see it again.";
+    return true;
+  }
   function activate(a: AtlasState, id: string) {
     clearAtlasImagery(a);
     a.id = id;
@@ -258,18 +289,7 @@ export function atlasControls(api: {
         }
         // A provider can decline access while the planner account remains
         // valid. The shared queue has already stopped its sibling requests.
-        if (invalidatesLayer(e) && a.origin[id] === "live") {
-          delete a.layers[id];
-          delete a.origin[id];
-          a.visible = a.visible.filter((name) => name !== id);
-          if (id === "alphaearth") a.pack = a.anchor = undefined;
-          if (a.id === id && !atlasImagery(a)) {
-            pause(a);
-            resetArea(a);
-            a.pin = -1;
-            a.index = 0;
-          }
-        }
+        if (invalidatesLayer(e) && a.origin[id] === "live") removeLive(a, id);
         const retry =
           e instanceof ProviderError && e.retryAt !== undefined
             ? " Retry after " + new Date(e.retryAt).toLocaleTimeString() + "."
@@ -396,10 +416,7 @@ export function atlasControls(api: {
         if (!a.pending.length) exportAtlas(v);
         break;
       case "cancel":
-        task.abort();
-        task = requestScope(study.signal);
-        delete a.nlcdProgress;
-        a.pending = [];
+        cancel(a);
         a.notice = "Loading cancelled. Completed maps remain available.";
         break;
       case "next":
@@ -639,6 +656,7 @@ export function atlasControls(api: {
   }
   return {
     reset,
+    discardLive,
     pause(a: AtlasState) {
       pause(a);
       releaseAtlasImages(a);

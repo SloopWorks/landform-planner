@@ -522,27 +522,36 @@ test("invited Atlas · independent years, late history, interruption and targete
   assert.doesNotMatch(await panel.innerText(), /Synthetic watershed|Incomplete year/);
 });
 
-test("a hidden HLS refusal removes the cached 2D and 3D layer before Atlas returns", async (t) => {
+async function liveAtlasLayer(t, id, { status, packaged = false } = {}) {
   const browser = await chromium.launch({
     args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader", "--disable-accelerated-2d-canvas"],
   });
   t.after(() => browser.close());
   const { page } = await openImagery(t, browser);
+  if (packaged) {
+    await page.click("#atlas-property-menu > summary");
+    await page.click("#farm-button");
+  }
   const release = Promise.withResolvers();
-  let refuse = false, reads = 0;
+  let hold = false, reads = 0;
   t.after(() => release.resolve());
   await page.route(new URL("/api/atlas/crops/**", page.url()).href, async (route) => {
     reads++;
     const url = new URL(route.request().url());
     const file = url.pathname.slice(1);
     const scenes = /^api\/atlas\/crops\/scenes\/(\d{4})$/.exec(file);
-    if (scenes) {
-      if (refuse) {
-        await release.promise;
-        return route.fulfill({ status: 403 });
-      }
-      return route.fulfill(greennessScene(scenes[1]));
+    if (hold) {
+      await release.promise;
+      if (status) return route.fulfill({ status });
     }
+    if (file === "api/atlas/crops/radar")
+      return route.fulfill({ json: ["2025-01-01", "2025-01-02"] });
+    if (file.startsWith("api/atlas/crops/opera/")) {
+      const data = geographicImage(url, 1, 3, Uint8Array.of(0, 0, 255));
+      return route.fulfill({ body: Buffer.from(data), contentType: "image/tiff" });
+    }
+    if (file.startsWith("api/atlas/crops/nlcd/")) return route.fulfill(annualMap(url, Number(file.split("/").at(-1))));
+    if (scenes) return route.fulfill(greennessScene(scenes[1]));
     const hls = /^api\/atlas\/crops\/hls-native\/([\w.]+)$/.exec(file);
     if (hls) return route.fulfill(greennessMap(url, hls[1]));
     return route.abort();
@@ -551,10 +560,10 @@ test("a hidden HLS refusal removes the cached 2D and 3D layer before Atlas retur
   const panel = page.locator("#landscape-tools .pa");
   const control = (key) => panel.locator('[data-atlas="' + key + '"]').first();
   const refresh = async () => {
-    const details = panel.locator('[data-section="pa-credit-hls"]');
+    const details = panel.locator('[data-section="pa-credit-' + id + '"]');
     if ((await details.count()) && !(await details.evaluate((el) => el.open)))
       await details.locator("summary").click();
-    await control("load:hls").click();
+    await control("load:" + id).click();
   };
   const capture = () => page.locator("#ft-snapshot, #ft-record").evaluateAll((buttons) => buttons.map((b) => b.disabled));
   const green = (terrain) => page.evaluate(async (terrain) => {
@@ -572,16 +581,27 @@ test("a hidden HLS refusal removes the cached 2D and 3D layer before Atlas retur
       if (pixels[i + 1] > Math.max(pixels[i], pixels[i + 2]) + 30) matches++;
     return matches / (64 * 64);
   }, terrain);
-  await control("lens:field").click();
-  await control("id").selectOption("hls");
+  if (id !== "opera") await control("lens:field").click();
+  await control("id").selectOption(id);
+  if (id === "nlcd") await control("nlcdYear").selectOption("2023");
   await refresh();
   await control("cancel").waitFor({ state: "detached" });
   await control("opacity").press("End");
   await page.click("#view-map");
-  refuse = true;
+  const pending = async () => {
+    hold = true;
+    const start = page.waitForRequest(/\/api\/atlas\/crops\//);
+    await refresh();
+    await control("cancel").waitFor();
+    await start;
+  };
+  return { page, panel, control, pending, capture, green, release, reads: () => reads };
+}
+
+test("a hidden HLS refusal removes the cached 2D and 3D layer before Atlas returns", async (t) => {
+  const { page, panel, pending, capture, green, release, reads } = await liveAtlasLayer(t, "hls", { status: 403 });
   const response = page.waitForResponse(/\/crops\/scenes\//);
-  await refresh();
-  await control("cancel").waitFor();
+  await pending();
   assert.ok((await green(false)) > 0.5);
   await page.click("#view-terrain");
   await page.selectOption("#terrain-surface", "relief");
@@ -592,7 +612,7 @@ test("a hidden HLS refusal removes the cached 2D and 3D layer before Atlas retur
   release.resolve();
   assert.equal((await response).status(), 403);
   assert.ok((await green(true)) < 0.05);
-  const before = reads;
+  const before = reads();
   await page.click("#atlas-landscape-tab");
   await panel.getByRole("alert").filter({ hasText: /declined access/i }).waitFor();
   assert.doesNotMatch(await page.textContent("#atlas-caption"), /Greenness|NDVI/);
@@ -600,5 +620,44 @@ test("a hidden HLS refusal removes the cached 2D and 3D layer before Atlas retur
   assert.ok((await green(true)) < 0.05, "The capture must exclude the refused live HLS layer");
   await page.click("#view-map");
   assert.ok((await green(false)) < 0.05, "The cached map must exclude the refused live HLS layer");
-  assert.equal(reads, before);
+  assert.equal(reads(), before);
 });
+
+for (const id of ["hls", "opera", "nlcd"]) {
+  test("a cached return discards live " + id + " and its unfinished refresh before the account check", async (t) => {
+    const packaged = id === "opera";
+    const { page, control, pending, capture, green, release, reads } = await liveAtlasLayer(t, id, { packaged });
+    await pending();
+    await page.click("#view-terrain");
+    await page.selectOption("#terrain-surface", "relief");
+    if (id === "hls") assert.ok((await green(true)) > 0.5);
+    assert.deepEqual(await capture(), [true, true]);
+    assert.equal(await control("layer:" + id).count(), 1);
+    if (id === "opera") await page.click("#atlas-info-tab");
+    await page.route("**/api/v1/me", (route) => route.fulfill({ status: 503 }));
+    const account = page.waitForResponse("**/api/v1/me");
+    const before = reads();
+    const hidden = await page.evaluate((id) => {
+      dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+      const stale = document.querySelectorAll('[data-atlas="layer:' + id + '"], [data-atlas="cancel"]').length;
+      dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+      return stale;
+    }, id);
+    release.resolve();
+    assert.equal((await account).status(), 503);
+    assert.equal(hidden, 0, "Neither the live layer nor the request can survive pagehide");
+    if (id === "opera") await page.click("#atlas-landscape-tab");
+    await page.locator("#terrain-3d:not([data-preview-only])").waitFor();
+    assert.deepEqual(await capture(), [false, false]);
+    assert.equal(await control("layer:" + id).count(), 0);
+    assert.doesNotMatch(await page.textContent("#atlas-caption"), /Greenness|NDVI|Radar water|Land cover/);
+    if (id === "hls") assert.ok((await green(true)) < 0.05);
+    await page.click("#view-map");
+    if (id === "hls") assert.ok((await green(false)) < 0.05);
+    if (packaged) {
+      assert.match(await page.getAttribute('#map [data-layer="aerial"] image', "href"), /transou-aerial/);
+      assert.equal(await control("layer:nwi").count(), 1, "Packaged wetlands remain available");
+    }
+    assert.equal(reads(), before, "A late response cannot start another lookup");
+  });
+}

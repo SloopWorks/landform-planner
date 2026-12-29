@@ -407,6 +407,7 @@ test("Ontario imagery has a regional display grid while Sentinel retains its own
       satellite.scenes.push({date:"2025-06-01",epsg:frame.epsg,grid:{...frame,epoch:null}});
     }
     const library=new StudyImages({...context,domestic:false,frame,satellite});
+    await library.addOriginal(context.signal);
     assert.ok(library.targets.some(d=>d.id==="on-swoop-2025"));
     assert.ok(!library.targets.some(d=>d.id.endsWith("naip")));
     assert.equal(library.items.length,count);

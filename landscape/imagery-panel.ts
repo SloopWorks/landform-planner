@@ -256,7 +256,7 @@ export function mountImageryPanel(options: { center(): void; openInfo(): void })
     write("imagery-remaining", "Study search · " + remaining(discovery) + "." +
       (analysis ? "" : " Zoom · " + remaining(zoom) + "."));
     write("imagery-search", "Search " + target.recipient);
-    search.disabled = !eligible || invalid || busy;
+    search.disabled = !eligible || invalid || busy || session.preparing;
   }
   provider.onchange = start.oninput = end.oninput = reviewLookup;
   search.onclick = () => {

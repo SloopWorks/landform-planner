@@ -8,7 +8,7 @@ export function retainedBytes(planes: readonly ImageryObservation[]) {
   const seen = new Set<ArrayBufferLike>();
   let bytes = 0;
   for (const item of planes) {
-    for (const view of [item.rgba, item.classes, item.days?.index]) {
+    for (const view of [item.rgba, item.classes, item.days?.index, item.support?.classes, item.support?.gaps, item.support?.border]) {
       if (!view || seen.has(view.buffer)) continue;
       seen.add(view.buffer);
       bytes += view.buffer.byteLength;

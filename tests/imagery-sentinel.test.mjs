@@ -448,6 +448,7 @@ test("a fine Sentinel window can be entirely cloudy or lack TCI between two clea
   const original = await loadGlobalImagery({frame:grid,pixels:4});
   assert.equal(original.coverage,1);
   const library = studyImages(grid,original.inspection);
+  await library.addOriginal(library.context.signal);
   const {site,signal} = library.context;
   const pref = {priority:"recent",date:"2024-06-01"};
   const choice = chooseImagery(library.items,fieldMask(site,library.grid),pref);
@@ -470,11 +471,13 @@ test("a fine Sentinel window can be entirely cloudy or lack TCI between two clea
     result.close();
   }
   outage = true;
-  const {result,probe} = await crop(20);
-  assert.equal(result.degraded,true);
-  assert.match(probe,/Overview fallback/i);
-  assert.equal(logs.displays.at(-1)[3],255);
-  result.close();
+  for (const left of [20,80,40]) {
+    const {result,probe} = await crop(left);
+    assert.equal(result.degraded,true);
+    assert.match(probe,left === 40 ? /Overview fallback/i : /No clear sample/);
+    assert.equal(logs.displays.at(-1)[3],left === 40 ? 255 : 0);
+    result.close();
+  }
 });
 
 test("the original zoom identifies the actual finer winner and preserves classified gaps without a color read", async t => {
@@ -523,6 +526,7 @@ test("a reviewed footprint ends between overview centers and zoom cannot extend 
   assert.match(first.inspection.sample(85/120,75/120),/Vegetation/);
   const count = logs.requests.length;
   const library = studyImages(grid,first.inspection);
+  await library.addOriginal(library.context.signal);
   const {site,signal} = library.context;
   const pref = {priority:"recent",date:"2024-06-01"};
   const choice = chooseImagery(library.items,fieldMask(site,library.grid),pref);
@@ -613,6 +617,7 @@ for (const status of [503, 429, 404]) {
       : outage ? new Response(null,{status}) : tiff(false,122,12));
     const initial = await loadGlobalImagery({frame:grid,pixels:4});
     const library = studyImages(grid,initial.inspection);
+    await library.addOriginal(library.context.signal);
     const {site,signal} = library.context;
     const pref = {priority:"recent",date:"2024-06-01"};
     const choice = chooseImagery(library.items,fieldMask(site,library.grid),pref);
@@ -625,6 +630,22 @@ for (const status of [503, 429, 404]) {
     assert.match(result.sample(45/.3048,25/.3048),/Vegetation.*Overview fallback.*30 m delivered/);
     assert.equal(logs.requests.length,5);
     result.close();
+    if (status !== 429) return;
+    for (const left of [20,19]) {
+      const next = await read([left,20,left+40,40].map(m=>m/.3048),32,signal);
+      assert.match(next.sample(25/.3048,25/.3048),/No clear sample.*Cloud/);
+      assert.match(next.sample(45/.3048,25/.3048),/Vegetation.*Overview fallback/);
+      assert.equal(logs.displays.at(-1)[3],0);
+      next.close();
+    }
+    const restored = await loadGlobalImagery({
+      frame:{...grid,west:20,east:60,north:100,south:80}, pixels:32,
+      scenes:initial.scenes, textureOnly:true, nativeZoom:true, budget:library.context.zoom,
+      overview:{grid,observations:initial.inspection.observations},
+    });
+    assert.match(restored.sample(.125,.25),/Cloud.*No clear sample/);
+    assert.match(restored.sample(.625,.25),/Vegetation.*Overview fallback/);
+    assert.equal(logs.requests.length,5);
   });
 }
 
@@ -685,6 +706,7 @@ test("a spent zoom allowance cannot expand the last clear center beyond a Sentin
   const first = await loadGlobalImagery({frame:grid,pixels:4});
   const starts = logs.requests.length;
   const library = studyImages(grid,first.inspection);
+  await library.addOriginal(library.context.signal);
   const {site,signal,zoom} = library.context;
   const pref = {priority:"recent",date:"2024-06-01"};
   const choice = chooseImagery(library.items,fieldMask(site,library.grid),pref);
@@ -728,8 +750,19 @@ for (const [pixels, fail, eastOnly = false] of [[17,false],[17,true],[52,false],
     const session = new ImagerySession(context, () => {});
     await session.ready();
     assert.ok(session.grid.columns > pixels);
-    assert.equal(session.view, undefined, "Reserve the finer display grid for actual changes");
-    assert.equal(logs.displays.length,1);
+    for (const preference of [{priority:"detail"},{priority:"recent",date:"2024-06-01"}]) {
+      session.select(preference);
+      assert.match(session.probe(19.6/.3048,25/.3048), /Vegetation/);
+      assert.match(session.probe(39.6/.3048,25/.3048), /Cloud/);
+      assert.equal(session.items[0].rgba[4*49+3],0);
+      assert.equal(session.items[0].classes[49],9);
+      assert.equal(logs.displays.at(-1)[4*49+3],0);
+    }
+    assert.equal(logs.requests.length,3);
+    session.restore();
+    assert.equal(session.view, undefined);
+    assert.equal(context.dataset.aerial,first.url);
+    session.select({priority:"detail"});
     t.after(() => session.dispose());
     const remote = globalThis.fetch;
     const {provider} = imageryService({
@@ -765,5 +798,88 @@ for (const [pixels, fail, eastOnly = false] of [[17,false],[17,true],[52,false],
       }
       crop.close();
     }
+  });
+}
+
+test("native mask storage shares the observation cap and an unretained mask cannot support a finer grid", async t => {
+  const { retainedBytes, planeLimit } = await import("../landscape/imagery-window.ts");
+  const { mapSatellitePlane } = await import("../global-terrain.mjs");
+  const logs = install(t,[feature(1)],(_,mask) => mask
+    ? tiff(true,i => i === 5 ? 9 : 4)
+    : tiff(false,i => Math.floor(i/3) === 4 ? 0 : 82));
+  const larger = {...frame,columns:80,rows:80};
+  for (const limit of [344,343]) {
+    const { inspection:s } = await loadGlobalImagery({frame,planeBytes:limit});
+    assert.equal(s.planeBytes,320);
+    assert.equal(s.supportBytes,limit === 344 ? 24 : 0);
+    const memory = retainedBytes(s.observations);
+    assert.equal(memory,s.planeBytes+s.supportBytes);
+    assert.ok(memory<=limit);
+    const library = studyImages(frame,s);
+    await library.addOriginal(library.context.signal);
+    assert.equal(planeLimit-library.remainingBytes,memory);
+    const plane = await mapSatellitePlane(s.observations[0],s.scenes[0],frame,larger,library.context.signal);
+    assert.equal(retainedBytes([s.observations[0],plane]),memory+5*80*80);
+    if (limit === 344) {
+      assert.equal(plane.classes[20*80+20],9);
+      assert.equal(plane.rgba[4*(20*80+20)+3],0);
+      assert.equal(plane.rgba[4*40+3],0);
+      assert.equal(plane.rgba[3],255);
+    } else {
+      assert.match(s.stop,/memory/i);
+      assert.ok(plane.rgba.every(x=>x===0));
+    }
+  }
+  assert.equal(logs.requests.length,6);
+});
+
+test("regridding an offset TCI uses the actual source column at a half-cell tie", async t => {
+  const { mapSatellitePlane } = await import("../global-terrain.mjs");
+  const grid = {...frame,west:5,east:85,north:95,south:15};
+  install(t,[feature(1)],(_,mask) => mask
+    ? tiff(true,4,10)
+    : tiff(false,i=>1+Math.floor(i/3),10));
+  const { inspection:s } = await loadGlobalImagery({frame:grid,pixels:8});
+  const target = {...grid,columns:80,rows:80};
+  const plane = await mapSatellitePlane(s.observations[0],s.scenes[0],grid,target);
+  for (let row=0;row<80;row++) for (let col=0;col<80;col++) {
+    const y = Math.floor((5+row+.5)/10);
+    const x = Math.floor((5+col+.5)/10);
+    const i = row*80+col;
+    // The outer half cells were decoded too. Preserve them without
+    // assigning the adjacent parent's colour to the edge of the display.
+    assert.equal(plane.rgba[4*i],1 + y*10 + x,"wrong TCI at "+[col,row]);
+    assert.equal(plane.rgba[4*i+3],255);
+  }
+});
+
+for (const difference of ["colour", "class"]) {
+  test("the same scene ID can supply a different " + difference + " at the new regional grid centers", async t => {
+    const { primaryFrame } = await import("./fixtures/imagery-service.mjs");
+    const { ImagerySession } = await import("../landscape/imagery-session.ts");
+    const { west, north } = primaryFrame;
+    const grid = {...primaryFrame,lat:36,lon:-80.4,
+      toGeographic:(x,y)=>[-80.4+(x-west)/1e5,36+(y-north)/1e5]};
+    const logs = install(t,[feature(1,0,"17/S/PA",grid.epsg)],(_,mask) => tiff(mask,
+      mask ? i => difference==="class" && i%26===1 ? 6 : 4
+        : i => difference==="colour" ? 60 + Math.floor(i/3)%52 : 60,52,{
+        ProjectedCSTypeGeoKey:32617, ModelTiepoint:[0,0,0,west-4,north,0],
+      }));
+    const first = await loadGlobalImagery({frame:grid,pixels:52});
+    const context = {...studyImages(grid,first.inspection).context,domestic:true};
+    context.dataset.aerial = first.url;
+    const session = new ImagerySession(context, () => {});
+    t.after(() => session.dispose());
+    await session.ready();
+    assert.equal(session.items.length,1);
+    assert.equal(session.grid.columns,640);
+    assert.ok(session.view?.url, "Preview must reflect changed source samples even with one clear scene");
+    // A native boundary at 6 or 16 m lies west of the old pixel edge.
+    if (difference==="colour") assert.equal(logs.displays.at(-1)[4*8],61);
+    else assert.match(session.probe(16.4/.3048,5/.3048),/Water/);
+    session.restore();
+    assert.equal(session.view,undefined);
+    assert.equal(context.dataset.aerial,first.url);
+    assert.equal(logs.requests.length,3);
   });
 }

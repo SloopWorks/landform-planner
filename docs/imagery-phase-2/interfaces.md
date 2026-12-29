@@ -10,7 +10,7 @@
 | Jurisdiction researchers, aerial specialist and research verifier | [Jurisdiction review](../../explorations/data-sources/catalog/imagery-jurisdictions.csv) and delivery records | Confirm product, transport, flight precision, sampling, license and the next step separately. |
 | GIS and photogrammetry | `shared/evidence/imagery-grid.ts` | Verify local discovery, projected footprints, sample centers, affine and checkpoint tests. |
 | Worker | `worker/providers/imagery.ts`, `worker/index.mjs`, `worker/usgs.mjs` and satellite routes | Check current role before quota. Use one server-bound recipient and revalidate each pin and frame before export. |
-| Satellite processing | `global-terrain.mjs` | Check classification before colour, retained bytes, distinct scenes after coverage and exact-day gaps. |
+| Satellite processing | `global-terrain.mjs`, `landscape/imagery-support.ts` and `landscape/imagery-projection*.ts` | Check classification before colour, retained bytes, distinct scenes after coverage and exact-day gaps. Compare browser worker coordinates with local cell centres and test cancellation. |
 | Image processing | `landscape/imagery-raster.ts` | Validate a registered response, preserve the footprint, masks, valid neighbors, sample support and uncertainty. |
 | Selection | `landscape/imagery-choice.ts` | Replay the recorded candidates by ID in both orders. Explain eligibility, preference and tie decisions. |
 | Analytical science | HLS and Atlas comparison modules | Withhold quantitative change without distinct, calibrated common observations. Preserve the earlier display-only readers. |

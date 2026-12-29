@@ -1,4 +1,4 @@
-import { classificationLabel, clipSatelliteCoverage, loadGlobalImagery } from "../global-terrain.mjs";
+import { classificationLabel, loadGlobalImagery, mapSatellitePlane } from "../global-terrain.mjs";
 import { intersectsImagery } from "../shared/evidence/imagery-grid.ts";
 import { imagerySource } from "../shared/sources/imagery.ts";
 import { validImageryFrame, type ImageryFrame } from "../shared/providers/imagery-contract.ts";
@@ -152,13 +152,13 @@ async function windowInputs(library: StudyImages, choice: ImageryChoice, prefere
 }
 
 async function cachedWindow(library: StudyImages, item: ImageryObservation, grid: ImageryFrame,
-  pause: ReturnType<typeof workSlice>) {
+  pause: ReturnType<typeof workSlice>, signal: AbortSignal) {
   const base = library.grid;
+  const scene = library.scenes.get(item.id);
+  if (scene) return mapSatellitePlane(item, scene, base, {...library.context.frame,...grid}, signal);
   const prior = mapPlane(item,base.columns,base.rows,grid,base);
   const pin = library.pins.get(item.id);
-  if (pin) return clipAerialWindow(prior,pin,grid,pause,true);
-  const scene = library.scenes.get(item.id);
-  return scene ? clipSatelliteCoverage(prior,scene,{...library.context.frame,...grid},library.context.signal) : prior;
+  return pin ? clipAerialWindow(prior,pin,grid,pause,true) : prior;
 }
 
 export function zoomRead(library: StudyImages, choice: ImageryChoice, preference: ImageryPreference,
@@ -207,16 +207,16 @@ export function zoomRead(library: StudyImages, choice: ImageryChoice, preference
       }
       // A fresh plane's NoData is authoritative. On outage, recheck each
       // cached center against the actual footprint and exposure seam.
-      const source = plane ?? await cachedWindow(library,item,window,pause);
+      const source = plane ?? await cachedWindow(library,item,window,pause,signal);
       await pause();
       const samples = new Uint32Array(source.rgba.buffer,source.rgba.byteOffset,size);
-      if (plane?.classes) {
+      if (source.classes) {
         const gaps = new Uint16Array(256);
         for (let i=0; i<size; i++) {
-          const code = plane.classes[i];
-          if (provenance[i] || code === 255 || plane.rgba[4*i+3]) continue;
-          gaps[code] ||= labels.push("No clear sample · " + plane.date + " UTC · " +
-            classificationLabel(code) + " · " + plane.id) - 1;
+          const code = source.classes[i];
+          if (provenance[i] || code === 255 || source.rgba[4*i+3]) continue;
+          gaps[code] ||= labels.push("No clear sample · " + source.date + " UTC · " +
+            classificationLabel(code) + " · " + source.id) - 1;
           provenance[i] = gaps[code];
         }
       }

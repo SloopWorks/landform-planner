@@ -114,6 +114,7 @@ test("a 12-scene multi-range startup leaves both SWOOP editions for review withi
   assert.equal(discovery.remaining, 40 * MiB - bytes());
   assert.ok(discovery.remaining >= regionalBytes);
   const library = new StudyImages(context);
+  await library.addOriginal(context.signal);
   assert.ok(library.remainingBytes >= 2 * 5 * library.grid.columns * library.grid.rows);
   for (const id of editions) await library.load(id, context.signal);
   assert.deepEqual(requests.slice(28), editions.flatMap(id => ["/api/imagery/" + id + "/catalog", "/api/imagery/" + id + "/image"]));
@@ -139,6 +140,7 @@ test("a full-size Sentinel overview leaves room for both regional planes before 
   assert.ok(retainedBytes(observations) + 2 * columns * rows * 5 <= planeLimit);
   assert.match(stop, /memory.*regional/i);
   const library = new StudyImages(context);
+  await library.addOriginal(context.signal);
   for (const id of editions) await library.load(id, context.signal);
   assert.equal(library.pins.size, 2);
   assert.ok(library.remainingBytes >= 0);
@@ -178,6 +180,7 @@ test("the automatic transfer allowance accounts for earlier reads without renewi
   assert.ok(context.discovery.remaining >= regionalBytes);
   assert.equal(context.discovery.stopped, undefined);
   const library = new StudyImages(context);
+  await library.addOriginal(context.signal);
   for (const id of editions) await library.load(id, context.signal);
   assert.equal(library.pins.size, 2);
   assert.equal(context.discovery.remaining, initial - bytes());
@@ -248,4 +251,25 @@ test("pending ranges cannot each spend the same unreserved bytes", async t => {
   assert.equal(budget.remaining, regionalBytes + 25);
   assert.equal(budget.stopped, undefined);
   assert.equal(calls, 2);
+});
+
+test("a canceled comparison cannot restore a scene or disclose a new region during setup", async t => {
+  const { beginImagery } = await import("../landscape/imagery-session.ts");
+  const { context, loadImagery, requests } = await study(t);
+  await loadImagery();
+  const count = requests.length;
+  const session = beginImagery(context, () => {});
+  t.after(() => session.dispose());
+  assert.ok(session.grid.columns > context.satellite.columns);
+  const pending = session.ready();
+  assert.equal(session.preparing,true);
+  const early = session.search(editions[0]);
+  context.reads.abort();
+  context.onDenied(403);
+  await Promise.all([pending,early]);
+  assert.equal(session.preparing,false);
+  assert.equal(session.items.length,0);
+  assert.equal(session.view.url,null);
+  assert.equal(session.probe(0,0),"");
+  assert.equal(requests.length,count);
 });

@@ -73,6 +73,7 @@ export class ImagerySession {
   private readonly lifetime=new AbortController();
   private selected=new AbortController();
   private pending?:AbortController;
+  preparing:boolean;
   busy="";
   notice="";
   original=false;
@@ -84,6 +85,7 @@ export class ImagerySession {
   constructor(context:ImageryContext,update:Update) {
     this.context=context;
     this.update=update;
+    this.preparing=!!(context.satellite || context.dataset.aerial);
     this.library=new StudyImages(context);
     this.inside=fieldMask(context.site,this.grid);
     this.choice=chooseImagery(this.items,this.inside,this.preference);
@@ -133,9 +135,14 @@ export class ImagerySession {
     if(this.context.denied) return this.revoke(this.context.denied);
     if(!this.active) return;
     try{
-      await this.library.addOriginal(this.lifetime.signal);
+      const signal = this.context.reads
+        ? AbortSignal.any([this.lifetime.signal,this.context.reads.signal])
+        : this.lifetime.signal;
+      await this.library.addOriginal(signal);
     } catch {
       if(this.active) this.notice="The original is available separately.";
+    } finally {
+      this.preparing=false;
     }
     if(!this.active)return;
     this.paint("library");
@@ -178,7 +185,7 @@ export class ImagerySession {
   };
 
   async search(id:string,period?:Period,automatic=false) {
-    if(!this.active || this.pending || !this.targets.some(t=>t.id===id)) return;
+    if(!this.active || this.preparing || this.pending || !this.targets.some(t=>t.id===id)) return;
     const {context}=this;
     const controller=this.pending=new AbortController();
     const signal=AbortSignal.any([controller.signal,this.lifetime.signal,context.signal,AbortSignal.timeout(35_000)]);
@@ -275,19 +282,29 @@ export class ImagerySession {
     if (observations.length !== this.items.length ||
         observations.some((item, i) => item.id !== this.items[i].id)) return false;
     // A regional lookup can reserve a larger comparison grid. Compare the
-    // winners at its centres with the original image before any clipping.
+    // winners, classes and colours at its centres with the original. Even
+    // the same acquisition may cross a native cell edge between these grids.
     const { columns, rows } = this.grid;
+    const resized = columns !== satellite.columns || rows !== satellite.rows;
     const x = sampleAxis(satellite.columns, columns);
     const y = sampleAxis(satellite.rows, rows);
     const { source } = this.choice;
     for (let row = 0; row < rows; row++) {
       for (let col = 0; col < columns; col++) {
-        const alpha = 4 * (y[row] * satellite.columns + x[col]) + 3;
+        const from = y[row] * satellite.columns + x[col], to = row * columns + col;
         let winner = 255;
         for (let j = 0; j < observations.length; j++) {
-          if (observations[j].rgba[alpha]) { winner = j; break; }
+          const original = observations[j], mapped = this.items[j];
+          if (resized && original.classes?.[from] !== mapped.classes?.[to]) return false;
+          if (!original.rgba[4 * from + 3]) continue;
+          if (resized) {
+            for (let c = 0; c < 3; c++)
+              if (original.rgba[4 * from + c] !== mapped.rgba[4 * to + c]) return false;
+          }
+          winner = j;
+          break;
         }
-        if (source[row * columns + col] !== winner) return false;
+        if (source[to] !== winner) return false;
       }
     }
     return true;
@@ -320,7 +337,9 @@ export class ImagerySession {
             zoomLabel:titles.size ? undefined : "Flight detail"+(day?" · "+day:""),
             credit:[...new Set(selected.map(i=>i.credit))].join(" · "),
             imagerySpacing:Number.isFinite(finest)?finest/.3048:null,
-            overviewImagerySpacing:sampling(this.grid)/.3048,
+            // An enlarged comparison grid does not make a coarser
+            // observation native. Keep refinements available for it.
+            overviewImagerySpacing:Math.max(sampling(this.grid), ...selected.map(i => i.delivered))/.3048,
             request:zoomRead(library,this.choice,p,this.selected.signal,finest),
           };
         }

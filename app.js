@@ -1906,9 +1906,12 @@
     } catch {}
   }
   window.addEventListener("pagehide",saveViewport);
-  window.addEventListener("pagehide", () => {
+  window.addEventListener("pagehide", event => {
     pendingTerrain?.abort();
-    stopImagery();
+    // A cached page can paint before the account check finishes or if it
+    // fails. Release live pixels and recordings before the browser freezes it.
+    if (event.persisted && account) discardAccountImagery(true);
+    else stopImagery();
   });
   let interacted = false;
   function cancelRestore() { interacted = true; restoreController?.abort(); }
@@ -1923,23 +1926,42 @@
 
   function clearLiveImage(dataset) {
     fieldWorkspace?.field.clearCaptures?.();
-    if (dataset.aerial?.startsWith("blob:")) URL.revokeObjectURL(dataset.aerial);
-    for (const field of ["aerial","aerialCredit","aerialType","aerialDate","aerialNativeSpacing",
-        "satelliteOverview","aerialAlternative","imageryCoverage","imageryContributions"]) delete dataset[field];
+    // Grade undo and exports use the underlying survey. Clear its cached SVG
+    // as well as the working surface so neither can restore an old photo.
+    const survey = window.LandformLandscape?.surveyDataset?.(dataset) ?? dataset;
+    for (const source of new Set([dataset, survey])) {
+      if (source.aerial?.startsWith("blob:")) URL.revokeObjectURL(source.aerial);
+      for (const field of ["aerial","aerialCredit","aerialType","aerialDate","aerialNativeSpacing",
+          "satelliteOverview","aerialAlternative","imageryCoverage","imageryContributions"]) delete source[field];
+      window.LandformLandscape?.previewImagery?.(source);
+      if (source !== dataset) graphics.addAerial(map, source);
+    }
     imageryPoint = null;
-    window.LandformLandscape?.previewImagery?.(dataset);
     landscape?.clearStudyImagery();
     landscape?.revokeImagery(true);
     clearPrintImages();
   }
 
+  function discardAccountImagery(cached = false) {
+    const { dataset, privateProject } = state.site;
+    const live = dataset?.live && !dataset.localImport && !privateProject;
+    const hadAtlas = landscape?.discardLiveAtlas();
+    stopImagery(!cached || live || hadAtlas);
+    // A live overlay can be displayed over a packaged or saved background.
+    if (hadAtlas && !live) terrainView?.refreshImagery?.();
+    if (cached && live) {
+      imageryStatus.set(dataset, "Live imagery was cleared. Reopen this study to load it again.");
+      renderTerrainInfo(dataset);
+    }
+  }
+
   function stopImagery(discard = false) {
     const task = imageryTask;
     if (!task && !discard) return;
-    // After pagehide the provider task is gone, but a live overview may
-    // still belong to the previous account. Leave packaged and saved files intact.
+    // A grade proposal can still use the original after the provider task ends.
+    // Leave packaged and saved files intact.
     const dataset = task?.dataset ?? state.site.dataset;
-    if (!task && (!dataset?.live || state.site.privateProject)) {
+    if (!task && (!dataset?.live || dataset.localImport || state.site.privateProject)) {
       fieldWorkspace?.field.clearCaptures?.();
       landscape?.revokeImagery(true);
       clearPrintImages();
@@ -1972,7 +1994,7 @@
     if (error.status !== 401) return false;
     // Recheck the account before reusing a private viewport or study.
     demo = true;
-    stopImagery(true);
+    discardAccountImagery();
     location.reload();
     return true;
   }
@@ -2370,7 +2392,7 @@
       units(value){ U.setMetric(value === "metric"); },
       reset(){
         pendingTerrain?.abort();
-        stopImagery(true);
+        discardAccountImagery();
         if (!state.site.privateProject) return;
         farmSession = null;
         fieldWorkspace.cancelDraw();

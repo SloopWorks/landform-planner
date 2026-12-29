@@ -4,6 +4,7 @@ import { sceneDate } from "../shared/evidence/hls.ts";
 import { hlsHeaders } from "../shared/evidence/hls-grid.ts";
 import { hlsUtc, nativeHlsItem, nativeHlsPath } from "./providers/hls.ts";
 import { annualHeaders, readAnnualProof } from "../shared/evidence/annual.ts";
+import { checkAerialError, checkAerialStatus } from "./providers/imagery-http.ts";
 import { UpstreamStatus } from "./providers/atlas-response.ts";
 import { forwardRasterRange } from "./global-media.mjs";
 
@@ -57,12 +58,14 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
   if (w < -180 || e > 180 || s < -90 || n > 90 || w >= e || s >= n || e - w > 0.5 || n - s > 0.35)
     return reject();
   if (["cdl", "nlcd", "rap"].includes(kind) && (w < -126 || e > -65 || s < 23 || n > 51)) return reject();
+  const arcgis = kind === "cdl" || kind === "nlcd";
   const year = /^\d{4}$/.test(key) ? +key : 0;
   const bbox = box.join(",");
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(20000)]);
   const load = async (url: string, init?: RequestInit, limit = 600000, media?: RegExp) => {
     signal.throwIfAborted();
     const response = await fetcher(url, { ...init, signal, cache: "no-store", redirect: "manual" });
+    if (arcgis) checkAerialStatus(response, "access");
     if (response.status !== 200 || (media && (response.redirected || response.headers.has("Retry-After"))))
       throw new UpstreamStatus(response);
     if (media && !media.test(response.headers.get("Content-Type") ?? "")) {
@@ -126,7 +129,7 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
         transparent: "true",
       });
       source = "https://titiler.terrascope.be/wms?" + q;
-    } else if (kind === "cdl" || kind === "nlcd") {
+    } else if (arcgis) {
       if (year < (kind === "cdl" ? 2008 : annualYears.first) || year > annualYears.last) return reject();
       const size = dimensions(box, kind === "cdl" && year >= 2024 ? 10 : 30);
       const q = new URLSearchParams({
@@ -151,7 +154,9 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
           f: "json",
         });
         const catalog = await load(nlcd + "/query?" + metadata, undefined, 16384);
-        identity = annualHeaders(JSON.parse(new TextDecoder().decode(catalog)), year);
+        const data = JSON.parse(new TextDecoder().decode(catalog));
+        checkAerialError(data);
+        identity = annualHeaders(data, year);
         const proof = readAnnualProof(new Headers(identity), year);
         if (proof)
           q.set(
@@ -256,7 +261,10 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
         "&assets=B04&assets=B8A&assets=B11&assets=Fmask";
     } else return reject(404);
     const bytes = await load(source, undefined, 600000, kind === "hls-native" ? /^image\/tiff(?:;|$)/i : undefined);
-    if (bytes[0] !== 73 || bytes[1] !== 73 || bytes[2] !== 42 || bytes[3] !== 0) return reject(502);
+    if (bytes[0] !== 73 || bytes[1] !== 73 || bytes[2] !== 42 || bytes[3] !== 0) {
+      if (arcgis) checkAerialError(JSON.parse(new TextDecoder().decode(bytes)));
+      return reject(502);
+    }
     return new Response(bytes, { headers: { ...headers, ...identity, "Content-Type": "image/tiff" } });
   } catch (error) {
     if (error instanceof UpstreamStatus) return error.reply();

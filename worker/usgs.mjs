@@ -8,6 +8,7 @@
  * @typedef {{id: number, native: number | null, acquired: string | null, type?: string, datum?: string | null, survey?: string}} Raster
  * @typedef {Record<string, string | number>} Parameters
  */
+import { readText } from "../shared/providers/response.ts";
 import { imagerySource as registeredDelivery } from "../shared/sources/imagery.ts";
 import { coversImageryRegion } from "../shared/evidence/imagery-grid.ts";
 import { checkAerialStatus, checkAerialError } from "./providers/imagery-http.ts";
@@ -126,8 +127,8 @@ async function fetchService(service, operation, parameters, { signal, deadline, 
     if (signal?.aborted) throw error;
     throw new ProviderFailure(503);
   }
-  if (service !== elevationService) checkAerialStatus(response);
-  if ([401, 403, 410, 429, 503].includes(response.status)) throw new UpstreamStatus(response);
+  checkAerialStatus(response, service === elevationService ? "access" : "strict");
+  if ([410, 429, 503].includes(response.status)) throw new UpstreamStatus(response);
   if (!response.ok || !response.body) {
     await response.body?.cancel();
     throw new ProviderFailure(502);
@@ -146,7 +147,7 @@ function boundedBody(response, limit) {
     transform(chunk, controller) {
       size += chunk.byteLength;
       if (size > limit) controller.error(new Error("Raster response exceeded its size limit."));
-      else controller.enqueue(chunk);
+      else if (chunk.byteLength) controller.enqueue(chunk);
     }
   });
   return response.body.pipeThrough(sizeCheck);
@@ -178,7 +179,7 @@ async function queryCatalog(catalog, frame, relation, options) {
     if (options.signal?.aborted) throw error;
     throw new ProviderFailure(502);
   }
-  if (catalog !== elevationCatalog) checkAerialError(result);
+  checkAerialError(result);
   if (!result || typeof result !== "object" || !("features" in result) || !Array.isArray(result.features)
       || result.features.length > 64 || ("exceededTransferLimit" in result && result.exceededTransferLimit !== false))
     throw new ProviderFailure(502);
@@ -316,7 +317,7 @@ async function projectCandidates(cover, frame, options) {
   } catch (error) {
     options.signal?.throwIfAborted();
     if (error instanceof ProviderFailure ||
-        (error instanceof UpstreamStatus && error.status === 503 && error.retryAt == null)) return;
+        (error instanceof UpstreamStatus && [502, 503].includes(error.status) && error.retryAt == null)) return;
     throw error;
   }
   const projects = rows.map(elevationSource).filter(row => row != null)
@@ -374,6 +375,32 @@ async function selectSources(catalog, transform, sort, frame, options) {
   return { sources: compatible.slice(0, sourceLimit), full: false };
 }
 
+/** @param {Response} response @param {string} contentType @param {AbortSignal | undefined} signal */
+async function rasterStream(response, contentType, signal) {
+  const media = response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
+  const image = media === contentType || media === "application/octet-stream";
+  const body = boundedBody(response, image ? rasterSizeLimit : catalogSizeLimit);
+  if (!body) {
+    await response.body?.cancel();
+    throw new ProviderFailure(502);
+  }
+  // Even a raster MIME can carry a JSON error. Inspect the first chunk
+  // without buffering the image, then bound any error by the catalog cap.
+  const [probe, stream] = body.tee();
+  const reader = probe.getReader();
+  const first = await reader.read().catch(() => null);
+  void reader.cancel().catch(() => {});
+  if (!first?.value) {
+    signal?.throwIfAborted();
+    throw new ProviderFailure(502);
+  }
+  // An object may start with "{", a UTF-8 BOM, or JSON whitespace.
+  if (image && ![0x7b, 0xef, 9, 10, 13, 32].includes(first.value[0])) return stream;
+  const error = await readText(stream, catalogSizeLimit).then(JSON.parse).catch(() => null);
+  checkAerialError(error);
+  throw new ProviderFailure(502);
+}
+
 /**
  * @param {Catalog} catalog
  * @param {Frame} frame
@@ -400,22 +427,7 @@ async function exportRaster(catalog, frame, sources, render, contentType, header
     }),
     ...render
   }, options);
-  const media = response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
-  if (catalog !== elevationCatalog && media === "application/json") {
-    const error = boundedBody(response, catalogSizeLimit);
-    if (error) checkAerialError(await new Response(error).json().catch(() => null));
-    else await response.body?.cancel();
-    throw new ProviderFailure(502);
-  }
-  if (media !== contentType && media !== "application/octet-stream") {
-    await response.body?.cancel();
-    throw new ProviderFailure(502);
-  }
-  const body = boundedBody(response, rasterSizeLimit);
-  if (!body) {
-    await response.body?.cancel();
-    throw new ProviderFailure(502);
-  }
+  const stream = await rasterStream(response, contentType, options.signal);
   const acquired = commonDate(sources);
   if (acquired) headers.set("X-Acquisition-Date", acquired);
   const offset = catalog === fpacCatalog ? fpacOffset : 0;
@@ -423,7 +435,7 @@ async function exportRaster(catalog, frame, sources, render, contentType, header
   headers.set("Content-Type", contentType);
   headers.set("Cache-Control", "no-store");
   headers.set("X-Content-Type-Options", "nosniff");
-  return new Response(body, { headers });
+  return new Response(stream, { headers });
 }
 
 /** @param {unknown} error @param {string} message */

@@ -163,6 +163,7 @@ async function satelliteTrial({ loadGlobalImagery, handleGlobalMedia }, scenario
     ...first, ms, reads, bytes: stats.bytes, masks: masks.size, colors: colors.size,
     clear: (image?.coverage ?? 0) * total, total, contributions: image?.contributions, dates,
     nativeM: image?.nativeSpacing, deliveredM: image?.sampleSpacing, planeBytes,
+    supportBytes: info?.supportBytes ?? 0,
     dayOneClear: firstDay ? firstDay.coverage * total : null, localReads: stats.requests - reads,
     stop: info?.stop, error,
   };

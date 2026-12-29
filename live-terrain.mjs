@@ -1,5 +1,6 @@
 import proj4 from "proj4";
 import { fromArrayBuffer } from "geotiff";
+import { tileDate } from "./landscape/imagery-date.ts";
 import { coversImageryRegion } from "./shared/evidence/imagery-grid.ts";
 import { imagerySource } from "./shared/sources/imagery.ts";
 import { boundedRasterWindow, checkRegionalReserve, northUpAnchor, loadGlobalTerrain, loadGlobalImagery, rasterRequest, stopFallback } from "./global-terrain.mjs";
@@ -846,11 +847,45 @@ function satelliteDetail({ sample, coverage, credit, degraded }, [left, top, rig
   };
 }
 
-async function registeredDetailImage(data, crop, signal) {
+// An original NAIP crop is painted over the overview. Keep its registered
+// support after the renderer releases the tile. Transparent cells defer to
+// the overview probe at the original point, including a possible terrain gap.
+function aerialDetail({ credit, date, nativeSpacing, sourceIds }, [left, top, right, bottom], ctx, lifetime) {
+  const { width, height } = ctx.canvas;
+  const pixels = ctx.getImageData(0, 0, width, height);
+  let gaps, fractional = false, valid = 0;
+  for (let i = 0; i < width * height; i++) {
+    const alpha = pixels.data[4 * i + 3];
+    if (alpha === 255) { valid++; continue; }
+    gaps ??= new Uint8Array(Math.ceil(width * height / 8));
+    gaps[i >> 3] |= 1 << (i & 7);
+    if (alpha) {
+      pixels.data.fill(0, 4 * i, 4 * i + 4);
+      fractional = true;
+    }
+  }
+  if (fractional) ctx.putImageData(pixels, 0, 0);
+  const pitch = Math.max((right - left) / width, (bottom - top) / height) / feetPerMeter;
+  const label = ["Detail pixel", tileDate(date), credit,
+    sourceIds.length === 1 ? "Tile " + sourceIds[0] : "Mosaic", "Clarity unknown",
+    nativeSpacing + " m at source", Number(pitch.toPrecision(4)) + " m delivered"].join(" · ");
+  return {
+    degraded: !!gaps, credits: valid ? [credit] : [],
+    sample(x, y) {
+      if (lifetime.aborted || !(x >= left && x < right && y >= top && y < bottom)) return "";
+      const col = Math.floor((x - left) * width / (right - left));
+      const row = Math.floor((y - top) * height / (bottom - top));
+      const i = row * width + col;
+      return gaps && (gaps[i >> 3] & (1 << (i & 7))) ? "" : label;
+    },
+  };
+}
+
+async function registeredDetailImage(data, crop, signal, inspect) {
   if (!data) return null;
   const input = data.image ?? (data.blob ? await createImageBitmap(data.blob) : null);
   if (!input) return null;
-  let output;
+  let output, canvas;
   try {
     signal?.throwIfAborted();
     // Satellite crops are read at the final pixel centers. A provider
@@ -862,21 +897,25 @@ async function registeredDetailImage(data, crop, signal) {
     }
     const scaleX = crop.width / (crop.columns * crop.spacing);
     const scaleY = crop.height / (crop.rows * crop.spacing);
-    if (Math.abs(scaleX - 1) < 1e-8 && Math.abs(scaleY - 1) < 1e-8
+    if (!inspect && Math.abs(scaleX - 1) < 1e-8 && Math.abs(scaleY - 1) < 1e-8
         && input.width === crop.outputColumns && input.height === crop.outputRows) {
       output = input;
       return output;
     }
-    const canvas = document.createElement("canvas");
+    canvas = document.createElement("canvas");
     canvas.width = crop.outputColumns;
     canvas.height = crop.outputRows;
     const context = canvas.getContext("2d");
     if (!context) return null;
+    // Keep display masks on the same centers as color when removing padding.
+    if (inspect) context.imageSmoothingEnabled = false;
     context.drawImage(input, 0, 0, input.width * scaleX, input.height * scaleY, 0, 0, canvas.width, canvas.height);
+    inspect?.(context);
     output = canvas;
     return output;
   } finally {
     if (output !== input) releaseImage(input);
+    if (canvas && output !== canvas) releaseImage(canvas);
   }
 }
 
@@ -942,6 +981,11 @@ export async function requestPropertyDetail(dataset, request, signal) {
       if (request.display && data?.sample) {
         provenance = satelliteDetail(data, bounds);
         if (data.degraded) context.onLimit?.(context.zoom.stopped ?? Error("Detail unavailable here."));
+      }
+      if (request.display && data?.sourceIds) {
+        return registeredDetailImage(data, photoFrame, active, ctx => {
+          provenance = aerialDetail(data, bounds, ctx, studySignal(context));
+        });
       }
       return registeredDetailImage(data, photoFrame, active);
     }),

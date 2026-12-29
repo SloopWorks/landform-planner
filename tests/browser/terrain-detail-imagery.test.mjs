@@ -404,3 +404,45 @@ test("3D discards late crops across a day change and releases the hidden selecti
   });
   assert.deepEqual(hidden, ["0", true, "ready"]);
 });
+
+test("an empty Map window drops the old detail, probe, credit and clip despite a late neighbor", async t => {
+  const page = await fixture(t);
+  await page.evaluate(() => {
+    window.svg = document.querySelector("svg");
+    const base = document.createElementNS(svg.namespaceURI,"image");
+    base.setAttribute("href",selected.url);
+    svg.querySelector("[data-layer]").append(base);
+    window.layer = LandformDetail.mapLayer(svg);
+    window.skipped = Promise.withResolvers();
+    window.empty = Promise.withResolvers();
+    window.events = [];
+    svg.addEventListener("aerialdetailchange", () => events.push(svg.dataset.imagePitch ?? null));
+    selected.request = async (bounds, pixels) => {
+      if (bounds[0] >= 1024) {
+        empty.resolve();
+        return {bounds};
+      }
+      if (bounds[0] >= 512) await skipped.promise;
+      return {...crop(bounds,pixels,"lime","previous pin"), replace:true, credits:["Imagery in west"]};
+    };
+    window.move = x => {
+      svg.setAttribute("viewBox", x+" 0 512 384");
+      layer.update(dataset,true,4);
+    };
+    move(0);
+  });
+  await page.waitForFunction(() => svg.dataset.imagePitch && layer.sample(10,5) === "previous pin");
+  assert.deepEqual(await page.evaluate(() => [svg.imageCredits,svg.querySelectorAll("clipPath").length]),[["Imagery in west"],1]);
+  const result = await page.evaluate(async () => {
+    move(512);
+    await idle();
+    move(1024);
+    await empty.promise;
+    await idle();
+    skipped.resolve();
+    await idle();
+    return [svg.querySelectorAll("[data-aerial-detail], clipPath, [clip-path]").length,
+      svg.dataset.imagePitch,svg.imageCredits,layer.sample(10,5),layer.sample(530,5),events];
+  });
+  assert.deepEqual(result,[0,undefined,undefined,"","",["1",null]]);
+});

@@ -1135,6 +1135,17 @@ export function mount(api: Bridge) {
     studyImageryCredit() {
       return active() && maps.mode === "atlas" && atlasImagery(atlas) ? atlasImageryCredit(atlas) : undefined;
     },
+    discardLiveAtlas() {
+      if (!atlasUI.discardLive(atlas)) return false;
+      id("atlas-caption").replaceChildren();
+      if (enabled && plan && maps.mode === "atlas") {
+        surface = undefined;
+        // Info can hide the inspector with previous dates and charts intact.
+        if (root.hidden) rebuild(state());
+        refresh();
+      }
+      return true;
+    },
     clearStudyImagery() {
       if (!atlasImagery(atlas)) return;
       atlasUI.pause(atlas);

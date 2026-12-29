@@ -1,6 +1,9 @@
 import { BaseClient, BaseResponse, fromCustomClient } from "geotiff";
 import proj4 from "proj4";
+import { workSlice } from "./landscape/cover-work.ts";
+import { projectedCenters } from "./landscape/imagery-projection.ts";
 import { mapPlane } from "./landscape/imagery-sampling.ts";
+import { borderIndex, cell, hasColor, nativeClass, nativeSupport, supportBytes, validColor } from "./landscape/imagery-support.ts";
 import { providerError, providerHeaders } from "./shared/evidence/transport.ts";
 import { validateImageryGrid } from "./shared/evidence/imagery-grid.ts";
 
@@ -198,10 +201,10 @@ function validateFrame(frame) {
   }
 }
 
-function visitGrid(frame, columns, rows, visitor, signal) {
+function visitGrid(frame, columns, rows, visitor, signal, first = 0, end = rows) {
   const stepX = (frame.east - frame.west) / columns;
   const stepY = (frame.north - frame.south) / rows;
-  for (let row = 0; row < rows; row++) {
+  for (let row = first; row < end; row++) {
     signal?.throwIfAborted();
     const y = frame.north - (row + .5) * stepY;
     for (let col = 0; col < columns; col++) {
@@ -669,17 +672,26 @@ function registeredCrop(match, pin, mask) {
   return footprint;
 }
 
-function sceneGeometry(frame, epsg, columns, rows, signal) {
-  const project = frameToUtm(frame, epsg);
-  const count = columns * rows;
-  const positions = new Float64Array(count * 2);
-  const indices = new Uint32Array(count);
-  visitGrid(frame, columns, rows, (i, x, y) => {
-    const [east, north] = project(x, y);
-    positions[i * 2] = east;
-    positions[i * 2 + 1] = north;
-    indices[i] = i;
-  }, signal);
+// Include the outer half-cell of a decimated observation when possible.
+// Native samples at its edges still determine whether a cached display may
+// cover them. If the extra strip cannot fit, those edges stay unsupported.
+function includeOuterCells(match, spacing) {
+  const { grid, crop } = match;
+  const x = Math.max(0, Math.ceil((spacing / grid.sx - 1) / 2));
+  const y = Math.max(0, Math.ceil((spacing / -grid.sy - 1) / 2));
+  if (!(x || y)) return;
+  const [left, top, right, bottom] = crop.window;
+  const window = [Math.max(0,left-x), Math.max(0,top-y), Math.min(grid.cols,right+x), Math.min(grid.rows,bottom+y)];
+  const width = window[2] - window[0], height = window[3] - window[1];
+  if (width * height <= maxCropPixels && boundedRasterWindow(grid.image, window))
+    match.crop = { window, width, height };
+}
+
+async function sceneGeometry(frame, epsg, columns, rows, signal) {
+  const positions = await projectedCenters({ ...frame, epsg: epsgNumber(frame.epsg) }, epsg, columns, rows, signal);
+  signal?.throwIfAborted();
+  const indices = new Uint32Array(columns * rows);
+  for (let i = 0; i < indices.length; i++) indices[i] = i;
   return { epsg, positions, indices };
 }
 
@@ -699,24 +711,104 @@ function insideScene(grid, east, north) {
   return east >= grid.west && east < grid.east && north <= grid.north && north > grid.south;
 }
 
-// A registered overview center is evidence at that center. Its display cell
-// can cross a tile edge. Clip every resampled copy, even with no reads left.
-export function clipSatelliteCoverage(plane, scene, frame, signal) {
+// Map the observation only once. Its coarse RGB cell may cross a tile,
+// cloud or colour gap. Recheck each display centre on the actual grids
+// even if the next crop is unavailable or the zoom allowance has ended.
+/** @param {Float64Array} [positions] Projected display centres from sceneGeometry. */
+export async function mapSatellitePlane(item, scene, parent, frame, signal = new AbortController().signal, positions) {
+  signal.throwIfAborted();
+  if (positions !== undefined && (!(positions instanceof Float64Array) || positions.length !== frame.columns * frame.rows * 2))
+    throw Error("Image position count mismatch.");
+  const { support } = item;
+  const dx = (parent.east-parent.west) / parent.columns;
+  const dy = (parent.north-parent.south) / parent.rows;
+  const grid = support?.color;
+  const native = grid && dx <= grid.dx && dy <= grid.dy;
+  const plane = mapPlane(item, parent.columns, parent.rows, frame, parent, native);
   const tile = scene.grid;
-  if (!tile) {
+  if (!tile || support === null || support?.changed) {
     plane.rgba.fill(0);
-    plane.classes?.fill(255);
+    plane.classes.fill(255);
     return plane;
   }
-  if (frame.epsg === scene.epsg && frame.west >= tile.west && frame.east <= tile.east &&
-      frame.south >= tile.south && frame.north <= tile.north) return plane;
-  const project = frameToUtm(frame, scene.epsg);
-  visitGrid(frame, frame.columns, frame.rows, (i, x, y) => {
-    const [east, north] = project(x, y);
-    if (insideScene(tile, east, north)) return;
-    plane.rgba.fill(0, 4*i, 4*i+4);
-    if (plane.classes) plane.classes[i] = 255;
-  }, signal);
+  const epsg = epsgNumber(frame.epsg);
+  const project = epsg === scene.epsg ? null : frameToUtm(frame, scene.epsg);
+  if (!positions && project && frame.columns * frame.rows > 4096)
+    positions = await projectedCenters({ ...frame, epsg }, scene.epsg, frame.columns, frame.rows, signal);
+  const pixels = new Uint32Array(plane.rgba.buffer);
+  const original = new Uint32Array(item.rgba.buffer, item.rgba.byteOffset, item.classes.length);
+  const inverse = native && project ? proj4("EPSG:" + scene.epsg, "EPSG:" + epsg) : null;
+  function sourceIndex(color) {
+    let px = grid.west + (color % grid.columns + .5) * grid.dx;
+    let py = grid.north - (Math.floor(color / grid.columns) + .5) * grid.dy;
+    if (inverse) [px, py] = inverse.forward([px, py]);
+    // Equidistant parent samples can lie on the west/north and east/south
+    // edges. Only the first of those edges belongs to this source cell.
+    const col = Math.min(parent.columns-1, Math.max(0, Math.ceil((px-parent.west)/dx)-1));
+    const row = Math.min(parent.rows-1, Math.max(0, Math.ceil((parent.north-py)/dy)-1));
+    const match = (c,r) => {
+      let u = parent.west + (c+.5)*dx, v = parent.north - (r+.5)*dy;
+      if (project) [u, v] = project(u, v);
+      return cell(grid, u, v) === color;
+    };
+    if (match(col,row)) return row * parent.columns + col;
+    // At a UTM zone boundary the nearest sample can be across a rotated
+    // edge. No adjacent sample may lend its colour without the same check.
+    for (let r = Math.max(0,row-1); r <= Math.min(parent.rows-1,row+1); r++) {
+      for (let c = Math.max(0,col-1); c <= Math.min(parent.columns-1,col+1); c++)
+        if (match(c,r)) return r * parent.columns + c;
+    }
+    return -1;
+  }
+  let previousColor = -1, previousIndex = -1;
+  function copy(i, east, north) {
+    if (positions) {
+      east = positions[2*i];
+      north = positions[2*i+1];
+    } else if (project) [east, north] = project(east, north);
+    if (!insideScene(tile, east, north)) {
+      pixels[i] = 0;
+      plane.classes[i] = 255;
+      return;
+    }
+    if (!support) return;
+    const code = nativeClass(support, east, north);
+    const color = cell(grid, east, north);
+    let prior = plane.classes[i];
+    if (!clearClasses.has(code) || !hasColor(support, color)) {
+      pixels[i] = 0;
+    } else if (native) {
+      // The nearest display sample can belong to the next TCI pixel. Find
+      // the retained sample nearest this source pixel's own centre instead.
+      if (color !== previousColor) {
+        previousIndex = sourceIndex(color);
+        previousColor = color;
+      }
+      const j = previousIndex;
+      pixels[i] = j < 0 ? 0 : original[j];
+      prior = item.classes[j];
+      if (j < 0 && support.border) {
+        const edge = borderIndex(grid, color);
+        if (edge >= 0) {
+          plane.rgba.set(support.border.subarray(3*edge, 3*edge+3), 4*i);
+          plane.rgba[4*i+3] = 255;
+          prior = code;
+        }
+      }
+    }
+    if (prior !== code) pixels[i] = 0;
+    plane.classes[i] = code;
+  }
+  const pause = workSlice(signal);
+  for (let row = 0; row < frame.rows; row += 8) {
+    await pause();
+    visitGrid(frame, frame.columns, frame.rows, copy, signal, row, Math.min(row + 8, frame.rows));
+  }
+  // Another active window can disprove this cached support during a yield.
+  if (support?.changed) {
+    plane.rgba.fill(0);
+    plane.classes.fill(255);
+  }
   return plane;
 }
 
@@ -749,12 +841,12 @@ function textureSampler(provenance, columns, rows, pins, loaded) {
 // A provider can deliver the native classification but fail on colour.
 // A fresh veto wins. Only the same authorized pin can lend its reviewed
 // overview colour, at its actual coarser pitch and inside the pinned tile.
-function recoverScene(pin, geometry, window, previous, texture, ordinal) {
+async function recoverScene(pin, geometry, window, previous, texture, ordinal, signal) {
   const { scene, id } = pin;
   const { grid } = scene;
   const { positions } = geometry;
   const { cached, parent, verified } = previous;
-  const observation = mapPlane(cached, parent.columns, parent.rows, window, parent);
+  const observation = await mapSatellitePlane(cached, scene, parent, window, signal, positions);
   const { rgba, classes, delivered } = observation;
   const pixels = new Uint32Array(rgba.buffer, rgba.byteOffset, classes.length);
   const display = texture && new Uint32Array(texture.rgba.buffer);
@@ -807,6 +899,7 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
     return;
   }
   const support = registeredCrop(masked, pin, true);
+  if (!pinned) includeOuterCells(masked, sampleSpacing);
   const mask = masked.grid;
   const flags = await mask.image.readRasters({ window: masked.crop.window, samples: [0], interleave: true, signal })
     .catch(error => { throw masked.client.failure ?? error; });
@@ -820,6 +913,11 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
     const k = sceneIndex(masked, positions, i);
     if (k < 0) continue;
     const value = flags[k] === mask.missing ? 0 : flags[k];
+    const prior = previous?.cached.support;
+    if (prior && !prior.changed) {
+      const before = nativeClass(prior, positions[i*2], positions[i*2+1]);
+      if (before !== 255 && before !== value) prior.changed = true;
+    }
     if (classes) classes[i] = value;
     if (clearClasses.has(value)) clear[eligible++] = i;
     else if (texture && !texture.provenance[i]) texture.provenance[i] = slot + value;
@@ -833,6 +931,7 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
   if (!sameFootprint(footprint, support))
     throw sourceError("The scene and quality mask footprints differ.", "raster-grid");
   const rgb = photo.grid;
+  if (!pinned) includeOuterCells(photo, sampleSpacing);
   const pixels = await rgb.image.readRGB({ window: photo.crop.window, interleave: true, signal })
     .catch(error => { throw photo.client.failure ?? error; });
   signal.throwIfAborted();
@@ -843,7 +942,10 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
   for (let j = 0; j < eligible; j++) {
     const i = clear[j], src = sceneIndex(photo, positions, i) * 3;
     const red = pixels[src], green = pixels[src + 1], blue = pixels[src + 2];
-    const valid = src >= 0 && red && green && blue && red !== rgb.missing && green !== rgb.missing && blue !== rgb.missing;
+    const valid = validColor(pixels, src, rgb.missing);
+    const prior = previous?.cached.support;
+    if (!valid && prior && !prior.changed &&
+        hasColor(prior, cell(prior.color, positions[i*2], positions[i*2+1]))) prior.changed = true;
     if (texture && (valid || !texture.provenance[i])) {
       const fallback = texture.provenance[i] ? fallbackBit : 0;
       texture.provenance[i] = slot + fallback + (valid ? colorBit : 0) + flags[sceneIndex(masked, positions, i)];
@@ -856,7 +958,15 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
     count++;
   }
   if (!count && !pinned) return;
-  return result(footprint, Math.max(sampleSpacing, rgb.sx, -rgb.sy), count, rgba);
+  const loaded = result(footprint, Math.max(sampleSpacing, rgb.sx, -rgb.sy), count, rgba);
+  if (loaded.observation && !pinned) {
+    const border = sampleSpacing <= 10 && (
+      sceneIndex(photo, positions, 0) !== 0 ||
+      sceneIndex(photo, positions, indices.length-1) !== photo.crop.width * photo.crop.height - 1
+    );
+    loaded.observation.support = nativeSupport(masked, flags, photo, pixels, border);
+  }
+  return loaded;
 }
 
 const classifications = [
@@ -906,6 +1016,7 @@ function satelliteInspection(loaded, columns, rows, report) {
   return {
     ...report, columns, rows, observations, scenes, dates,
     planeBytes: observations.length * columns * rows * 5,
+    supportBytes: observations.reduce((sum, item) => sum + supportBytes(item.support), 0),
     sample(x, y, key) {
       if (!(x >= 0 && x < 1 && y >= 0 && y < 1)) return "Outside the overview";
       const i = Math.floor(y * rows) * columns + Math.floor(x * columns);
@@ -1000,8 +1111,9 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
   const cells = columns * rows;
   const sampleSpacing = Math.max(10, width / columns, height / rows);
   const reserve = reserveRegional && !textureOnly && sourceScenes === undefined;
-  const capacity = Math.floor(Math.min(planeBytes, maxPlaneBytes) / (5 * cells)) - (reserve ? regionalReserve.planes : 0);
-  if (!textureOnly && (!Number.isSafeInteger(planeBytes) || capacity < 1))
+  const planeSize = 5 * cells;
+  let space = Math.min(planeBytes, maxPlaneBytes) - (reserve ? planeSize * regionalReserve.planes : 0);
+  if (!textureOnly && (!Number.isSafeInteger(planeBytes) || space < planeSize))
     throw sourceError("The retained image memory limit was reached.", "raster-limit");
 
   onProgress?.("Looking for clear Sentinel-2 imagery…");
@@ -1022,7 +1134,7 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
   let geometry, firstError = search.failure, painted = 0, completed = 0, halted;
   for (const [ordinal, pin] of candidates.entries()) {
     signal?.throwIfAborted();
-    if (!texture && loaded.length === capacity) {
+    if (!texture && space < planeSize) {
       report.stop = reserve ? overviewLimit("image memory").message : "Retained image memory limit reached. More scenes may exist.";
       break;
     }
@@ -1037,7 +1149,7 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
       if (exhausted) throw exhausted;
       if (reserve) checkRegionalReserve(budget, 1);
       if (geometry?.epsg !== pin.scene.epsg)
-        geometry = sceneGeometry(frame, pin.scene.epsg, columns, rows, active);
+        geometry = await sceneGeometry(frame, pin.scene.epsg, columns, rows, active);
       report.checked++;
       item = await readScene(pin, geometry, sampleSpacing, budget, active, texture, reserve,
         sourceScenes !== undefined, ordinal + 1, previous);
@@ -1052,8 +1164,8 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
         if (stopFallback(error) || active.aborted) halted = error;
         firstError ??= error;
         if (geometry?.epsg !== pin.scene.epsg)
-          geometry = sceneGeometry(frame, pin.scene.epsg, columns, rows, signal);
-        item = recoverScene(pin, geometry, outputGrid, previous, texture, ordinal + 1);
+          geometry = await sceneGeometry(frame, pin.scene.epsg, columns, rows, signal);
+        item = await recoverScene(pin, geometry, outputGrid, previous, texture, ordinal + 1, signal);
       } else {
         if (completed && (error.code === "raster-limit" || active.aborted)) {
           report.stop = active.aborted ? "Search time limit reached." : error.message;
@@ -1065,6 +1177,15 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
       }
     }
     if (!item) continue;
+    if (!texture) {
+      space -= planeSize;
+      const extra = supportBytes(item.observation.support);
+      if (extra > space) {
+        item.observation.support = null;
+        report.stop = "Retained image memory limit reached. No finer cached mask for this scene.";
+        space = 0;
+      } else space -= extra;
+    }
     loaded.push(item);
     if (texture) {
       painted += item.count;

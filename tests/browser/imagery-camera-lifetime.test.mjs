@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright";
 import { openImagery } from "../fixtures/imagery-browser.mjs";
+import { colors } from "../fixtures/imagery-service.mjs";
 
 let browser;
 before(async () => {
@@ -168,3 +169,58 @@ for (const reason of ["expiry", "account switch"]) {
     assert.equal(await page.evaluate(() => sessionStorage.getItem("stale-captures")), "0");
   });
 }
+
+test("a pending or failed account check cannot expose the prior live photo or recording", async t => {
+  const page = await openCamera(t, 503);
+  await record(page);
+  const video = await replay(page);
+  const photo = await page.getAttribute('#map [data-layer="aerial"] image', "href");
+  assert.match(photo, /^blob:/);
+  const release = Promise.withResolvers();
+  await page.route("**/api/v1/me", async route => {
+    await release.promise;
+    return route.fulfill({ status: 503, json: {} });
+  });
+  const checking = page.waitForRequest("**/api/v1/me");
+  const failed = page.waitForResponse("**/api/v1/me");
+  const inspect = () => page.evaluate(async ([photo, video, rgb]) => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const read = url => fetch(url).then(() => true, () => false);
+    const canvas = document.querySelector("#terrain-3d");
+    const gl = canvas.getContext("webgl");
+    const pixels = new Uint8Array(32 * 32 * 4);
+    gl.readPixels(canvas.width / 2 - 16, canvas.height / 2 - 16, 32, 32, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    let original = 0;
+    for (let i = 0; i < pixels.length; i += 4)
+      if (rgb.every((v, j) => Math.abs(v - pixels[i + j]) < 15)) original++;
+    return {
+      overview: !!document.querySelector('#map [data-layer="aerial"] image'),
+      photograph: await read(photo),
+      recording: await read(video),
+      replay: !!document.querySelector("#ft-replay:not([hidden]), .ft-playback[open], .ft-playback video[src], .ft-playback a[href]"),
+      credit: !document.querySelector("#map-credit").hidden,
+      terrainPhoto: original > 512,
+    };
+  }, [photo, video, colors[100]]);
+  assert.ok((await inspect()).terrainPhoto, "The original fills the camera before navigation");
+  let pending;
+  try {
+    await page.evaluate(() => {
+      dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+      dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    });
+    await checking;
+    pending = await inspect();
+  } finally {
+    release.resolve();
+  }
+  assert.equal((await failed).status(), 503);
+  const unavailable = await inspect();
+  const cleared = {
+    overview: false, photograph: false, recording: false, replay: false, credit: false, terrainPhoto: false,
+  };
+  assert.deepEqual({ pending, unavailable }, { pending: cleared, unavailable: cleared });
+  await page.click("#print-button");
+  assert.equal(await page.locator('#sheet-map [data-layer="aerial"] image').count(), 0);
+  assert.doesNotMatch(await page.textContent("#sheet-quality"), /National Agriculture Imagery Program/);
+});

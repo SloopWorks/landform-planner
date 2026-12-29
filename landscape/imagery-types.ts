@@ -4,6 +4,7 @@ import type {
   ImageryCatalog,
 } from "../shared/providers/imagery-contract.ts";
 import type { Dataset, Site } from "./model.ts";
+import type { SatelliteSupport } from "./imagery-support.ts";
 import type { XY } from "./types.ts";
 
 // Live, revocable display state. Nothing in this module belongs to a project,
@@ -41,6 +42,7 @@ export type ImageryObservation = {
   checkpoints?: number;
   rgba: Uint8ClampedArray;
   classes?: Uint8Array; // Sentinel-2 SCL on matching sample centres
+  support?: SatelliteSupport | null; // null means no room for native masks
   overview?: boolean;
   issues?: string[];
   blocked?: string;
@@ -89,6 +91,7 @@ export type SatelliteInspection = {
   start?: string;
   end?: string;
   planeBytes: number;
+  supportBytes?: number;
   scenes: SatelliteScene[];
   checked: number;
   available: number;

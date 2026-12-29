@@ -70,26 +70,32 @@ test("actual overview decode stays available for recent, detail, date, season an
   assert.equal(requests.length,initial);
 });
 
-test("restoring a partial USGS PNG shows its tile date only on opaque ground", async t => {
+async function partialUSGS(t, overview = .4, detail = 1) {
   const encoder = await browser.newPage({offline:true,serviceWorkers:"block"});
   t.after(() => encoder.close());
   await encoder.context().route(/^https?:/, route => route.abort());
-  const {page, requests} = await openImagery(t,browser,{intercept: async url => {
+  return openImagery(t,browser,{intercept: async url => {
     if (url.pathname !== "/api/us/imagery") return;
-    const data = await encoder.evaluate(([width,height]) => {
+    const zoom = url.searchParams.has("sourceIds");
+    const data = await encoder.evaluate(({width,height,coverage,zoom}) => {
       const canvas = document.createElement("canvas");
       canvas.width = width;
       canvas.height = height;
       const paint = canvas.getContext("2d");
-      paint.fillStyle = "#668833";
-      paint.fillRect(0,0,Math.floor(.4 * width),height);
+      paint.fillStyle = zoom ? "#ff0000" : "#0033ff";
+      paint.fillRect(0,0,Math.floor(coverage * width),height);
       return canvas.toDataURL("image/png").split(",")[1];
-    }, ["columns","rows"].map(key => Number(url.searchParams.get(key))));
+    }, {width:+url.searchParams.get("columns"), height:+url.searchParams.get("rows"),
+      coverage:zoom ? detail : overview, zoom});
     return new Response(Buffer.from(data,"base64"), {headers:{
       "Content-Type":"image/png", "X-Imagery-Coverage":"partial", "X-Imagery-Delivery":"usgs-naip",
       "X-Raster-Source-Ids":"100", "X-Imagery-Native-Meters":"1", "X-Acquisition-Date":"2025-06-18",
     }});
   }});
+}
+
+test("restoring a partial USGS PNG shows its tile date only on opaque ground", async t => {
+  const {page, requests} = await partialUSGS(t);
   const count = requests.length;
   assert.equal((await mapPixels(page)).right[3],255);
   await page.click("#atlas-info-tab");
@@ -105,6 +111,60 @@ test("restoring a partial USGS PNG shows its tile date only on opaque ground", a
   await page.mouse.click(rect.x + .25 * rect.width, rect.y + .5 * rect.height);
   assert.match(await page.textContent("#satellite-probe"), /Overview pixel.*Tile date 2025-06-18.*local day unknown/);
   assert.equal(requests.length,count);
+});
+
+// Read the composed map or WebGL surface independently of the probe.
+async function centerRGB(page, surface) {
+  const {x,y,width,height} = await surface.boundingBox();
+  // A one-pixel guide can cross the center of the otherwise solid test patch.
+  const png = await page.screenshot({clip:{x:Math.floor(x+width/2)-4, y:Math.floor(y+height/2)-4,width:9,height:9}});
+  return page.evaluate(async data => {
+    const image = new Image();
+    image.src = "data:image/png;base64," + data;
+    await image.decode();
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.drawImage(image,0,0);
+    const pixels = ctx.getImageData(0,0,9,9).data;
+    return [0,1,2].map(channel => pixels.filter((_,i) => i%4 === channel).sort()[40]);
+  }, png.toString("base64"));
+}
+
+for (const mode of ["Map","3D"]) for (const fallback of [false,true])
+test(mode + " probes visible USGS " + (fallback ? "overview beneath a detail gap" : "detail over a restored overview gap"), async t => {
+  const {page,requests} = fallback ? await partialUSGS(t,.65,.2) : await partialUSGS(t);
+  await page.click("#atlas-info-tab");
+  await page.click("#imagery-original");
+  const map = mode === "Map";
+  const surface = page.locator(map ? "#map" : "#terrain-3d");
+  if (!map) {
+    await page.click("#view-terrain");
+    await page.locator('#terrain-3d[data-aerial-status="ready"]').waitFor();
+  }
+  await page.click("#imagery-center");
+  const probe = page.locator("#satellite-probe");
+  assert.match(await probe.textContent(), fallback ? /Overview pixel/ : /No clear sample/);
+  const before = requests.length;
+  await page.locator("#zoom-in").evaluate((button,n) => {
+    for (let i = 0; i < n; i++) button.click();
+  }, map ? 7 : 11);
+  if (map) await surface.locator('[data-aerial-detail][aria-busy="false"]').evaluate(image => image.decode());
+  else await page.waitForFunction(() => {
+    const d = document.querySelector("#terrain-3d").dataset;
+    return d.lodImageWidth > 0 && ["ready","partial"].includes(d.lodStatus);
+  });
+  const [r,g,b] = await centerRGB(page,surface);
+  if (fallback) assert.ok(b > 2 * Math.max(g,r), "the blue overview remains visible through the gap");
+  else assert.ok(r > 2 * Math.max(g,b), "the visible point is the red detail image");
+  assert.ok(requests.length > before);
+  assert.ok(requests.slice(before).every(url => url.pathname === "/api/us/imagery" && url.searchParams.get("sourceIds") === "100"));
+  if (fallback) {
+    assert.match(await probe.textContent(), /Overview pixel.*Tile date 2025-06-18.*local day unknown/);
+    assert.doesNotMatch(await probe.textContent(), /Detail pixel/);
+  } else {
+    assert.match(await probe.textContent(), /Detail pixel.*Tile date 2025-06-18.*local day unknown.*USGS.*1 m at source.*1(\.\d+)? m delivered/);
+    assert.doesNotMatch(await probe.textContent(), /Overview|No clear sample/);
+  }
+  assert.match(await page.textContent("#map-credit"), /USGS/);
 });
 
 test("NC day gaps survive a Map detail reread and 3D, with no new provider on local changes",async t=>{

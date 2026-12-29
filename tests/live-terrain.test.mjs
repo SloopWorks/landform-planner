@@ -445,6 +445,80 @@ function photoResponse(url) {
 }
 const detailRequest = { bounds:[0,0,200,200], pixels:128, elevation:true, imagery:true, display:true };
 
+test("only the registered display crop reports USGS pixels, with transparent holes and measured pitch", async t => {
+  const {loadLiveTerrain} = await import("../live-terrain.mjs");
+  t.mock.method(globalThis, "fetch", async raw => {
+    const url = new URL(raw, "https://test.invalid");
+    return url.pathname === "/api/us/elevation" ? surveyResponse(url) : photoResponse(url);
+  });
+  const before = {createImageBitmap:globalThis.createImageBitmap, document:globalThis.document};
+  t.after(() => Object.assign(globalThis,before));
+  let closed = 0;
+  globalThis.createImageBitmap = async blob => {
+    const image = new DataView(await blob.arrayBuffer());
+    return {width:image.getUint32(16), height:image.getUint32(20), close:() => closed++};
+  };
+  const reads = [];
+  let painted, empty = false;
+  globalThis.document = {createElement: () => {
+    const ctx = {
+      drawImage() {},
+      getImageData(x,y,w,h) {
+        reads.push([x,y,w,h]);
+        const data = new Uint8ClampedArray(w*h*4);
+        if (empty) return {data};
+        data.fill(255);
+        data[7] = 0;
+        data[11] = 127;
+        data[15] = 0;
+        return {data};
+      },
+      putImageData({data}) { painted = data; },
+    };
+    ctx.canvas = {getContext: () => ctx};
+    return ctx.canvas;
+  }};
+  const controller = new AbortController();
+  const {site:{dataset}, loadImagery} = await loadLiveTerrain({...study,signal:controller.signal});
+  await loadImagery();
+  t.after(() => URL.revokeObjectURL(dataset.aerial));
+  // The 4 × 3 padded 0.6 m request is clipped to 3 × 2 display cells.
+  const [left,top,right,bottom] = [30,60,32.15,61.55].map(m => m/.3048);
+  const options = {bounds:[left,top,right,bottom],pixels:256,imagery:true};
+  const original = await requestPropertyDetail(dataset,options);
+  assert.equal(original.sample, undefined);
+  assert.equal(original.credits, undefined);
+  assert.deepEqual(reads, []);
+  original.close();
+  const tile = await requestPropertyDetail(dataset,{...options,display:true});
+  assert.equal(typeof tile.sample, "function");
+  assert.deepEqual(reads, [[0,0,3,2]]);
+  assert.equal(painted[11], 0, "fractional alpha cannot tint an overview fallback");
+  assert.deepEqual(tile.credits, ["Test imagery"]);
+  assert.equal(tile.degraded, true);
+  assert.ok(!tile.replace, "transparent detail must reveal the overview");
+  assert.equal(closed, 3);
+  const label = tile.sample(left,top);
+  assert.match(label, /Detail pixel.*Tile date 2025-07-04.*local day unknown.*Test imagery.*0\.6 m at source.*0\.775 m delivered/);
+  const center = [(left+right)/2, (top+bottom)/2];
+  assert.equal(tile.sample(center[0],top), "");
+  assert.equal(tile.sample(right-.01,top), "");
+  assert.equal(tile.sample(left,bottom-.01), "");
+  assert.equal(tile.sample(right-.01,bottom-.01), label);
+  for (const point of [[left-1,top],[right,top],[left,top-1],[left,bottom],[NaN,top]]) assert.equal(tile.sample(...point),"");
+  tile.close();
+  assert.equal(tile.image.width,0);
+  assert.equal(tile.sample(left,top), label, "Map and 3D release each tile after composing it");
+  empty = true;
+  const gap = await requestPropertyDetail(dataset,{...options,display:true});
+  assert.deepEqual(gap.credits, []);
+  assert.equal(gap.sample(left,top), "");
+  assert.ok(!gap.replace);
+  gap.close();
+  controller.abort();
+  assert.equal(tile.sample(left,top), "");
+});
+
 test("rejected overviews block every following image and elevation crop, including a retry", async t => {
   let status, calls;
   t.mock.method(globalThis, "fetch", async raw => {

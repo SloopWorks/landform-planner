@@ -84,6 +84,17 @@ await cp(new URL(feedbackPath + "feedback.html", root),
   new URL(`assets/vendor-field/feedback-${feedbackLock.sha256["feedback.html"]}.txt`, target));
 await build({
   absWorkingDir: fileURLToPath(root),
+  entryPoints: ["landscape/imagery-projection-worker.ts"],
+  outfile: "dist/imagery-projection.js",
+  bundle: true,
+  platform: "browser",
+  target: "es2022",
+  minify: true,
+  legalComments: "linked"
+});
+
+await build({
+  absWorkingDir: fileURLToPath(root),
   entryPoints: ["live-terrain.mjs"],
   outfile: "dist/live-terrain.mjs",
   bundle: true,

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { writeArrayBuffer } from "geotiff";
+import { decodeStudy } from "../../landscape/offline-codec.ts";
 import { openImagery, mapPixels } from "../fixtures/imagery-browser.mjs";
 import { colors } from "../fixtures/imagery-service.mjs";
 
@@ -300,7 +301,7 @@ test("DC credit follows clipped sides and reset by Hide all layers", async (t) =
   assert.equal(await page.locator(".pa-imagery").count(), 0);
 });
 
-test("a restored page drops Study imagery from both maps before enabling capture", async (t) => {
+test("a restored live study drops both preview and original before enabling capture", async (t) => {
   const { page, requests } = await openImagery(t, browser, { region: "ct" });
   await lookup(page, "ct-2016");
   await openTimeline(page);
@@ -333,19 +334,26 @@ test("a restored page drops Study imagery from both maps before enabling capture
   });
   assert.deepEqual(pending, [true, true], "The last restricted frame still blocks capture");
   await account;
-  await page.locator('#terrain-3d[data-aerial-status="ready"]:not([data-preview-only])').waitFor();
+  await page.locator('#terrain-3d[data-aerial-status="unavailable"]:not([data-preview-only])').waitFor();
   assert.deepEqual(await capture(), [false, false]);
-  assert.ok((await terrain(colors[100])) > 0.5, "The camera sees the original overview");
+  assert.equal(await terrain(colors[100]), 0, "The camera cannot capture the old original either");
   assert.equal(await terrain(flight), 0);
-  assert.match(await page.textContent("#map-credit"), /National Agriculture Imagery Program/);
+  assert.ok(await page.isHidden("#map-credit"));
   assert.doesNotMatch(await page.textContent("#atlas-caption"), /Connecticut|2016/);
   assert.equal(await page.locator(".pa-imagery, #map [data-landscape] canvas").count(), 0);
   await page.click("#view-map");
-  assert.equal(await page.locator("#map [data-landscape] canvas").count(), 0);
-  const original = await mapPixels(page);
-  assert.ok(colors[100].every((v, i) => Math.abs(v - original.left[i]) <= 3));
-  assert.deepEqual(original.left, original.right);
+  assert.equal(await page.locator("#map [data-landscape] canvas, #map [data-layer=aerial] image").count(), 0);
+  await page.locator("#map [data-layer=hillshade]").waitFor();
+  assert.equal(await page.textContent("#site-title"), "Clover field");
+  assert.match(await page.textContent("#terrain-context"), /Reopen this study/);
+  assert.doesNotMatch(await page.textContent("#terrain-quality"), /National Agriculture Imagery Program/);
   assert.equal(requests.length, before);
+
+  // A deliberate reload checks the account and starts a new study as usual.
+  await page.reload();
+  await page.locator('#map [data-layer="aerial"] image[href^="data:image/png"]').waitFor({ state: "attached" });
+  assert.ok(requests.length > before);
+  assert.deepEqual((await mapPixels(page)).left, [...colors[201], 255]);
 });
 
 test("a changed account clears a restored Atlas overview before reload", async (t) => {
@@ -353,10 +361,19 @@ test("a changed account clears a restored Atlas overview before reload", async (
   await openTimeline(page);
   await page.click("#view-terrain");
   await page.locator("#terrain-3d[data-preview-only]").waitFor();
-  await page.route(page.url(), (route) => route.fulfill({ contentType: "text/html", body: "<p>Reloaded</p>" }));
-  await page.route("**/api/v1/me", (route) => route.fulfill({
-    json: { access: "full", user: { id: "brook", name: "Brook", handle: "brook", units: "imperial" } },
-  }));
+  await page.route(page.url(), (route) =>
+    route.request().isNavigationRequest()
+      ? route.fulfill({ contentType: "text/html", body: "<p>Reloaded</p>" })
+      : route.fallback(),
+  );
+  const release = Promise.withResolvers();
+  await page.route("**/api/v1/me", async (route) => {
+    await release.promise;
+    return route.fulfill({
+      json: { access: "full", user: { id: "brook", name: "Brook", handle: "brook", units: "imperial" } },
+    });
+  });
+  const checking = page.waitForRequest("**/api/v1/me");
   const before = requests.length;
   await page.evaluate(() => {
     addEventListener("beforeunload", () => {
@@ -368,6 +385,24 @@ test("a changed account clears a restored Atlas overview before reload", async (
     dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
     dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
   });
+  try {
+    await checking;
+    assert.equal(await page.locator("#map [data-layer=aerial] image, .pa-imagery").count(), 0);
+    assert.ok(await page.isHidden("#map-credit"));
+    // The study stays usable while account verification is delayed.
+    // Inspect the actual downloaded payload, including the original survey.
+    const [download] = await Promise.all([page.waitForEvent("download"), page.click("#ls-save:enabled")]);
+    const html = await readFile(await download.path(), "utf8");
+    const payload = /<script[^>]*\bid="landform-study-snapshot"[^>]*>([\s\S]*?)<\/script>/.exec(html);
+    assert.ok(payload);
+    const { site, atlas } = decodeStudy(payload[1]);
+    assert.equal(site.name, "Clover field");
+    for (const field of ["aerial", "aerialCredit", "aerialDate", "imageryCoverage", "satelliteOverview"])
+      assert.equal(site.dataset[field], undefined, field);
+    assert.ok(!Object.values(atlas.origin).includes("live"));
+  } finally {
+    release.resolve();
+  }
   await page.getByText("Reloaded", { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => sessionStorage.getItem("stale-atlas")), "0");
   assert.equal(requests.length, before);
@@ -423,8 +458,13 @@ test("offline round trip keeps the original and excludes the applied area, pins,
     assert.deepEqual(errors, []);
   });
   await download.saveAs(path);
+  await offline.context().route(/^https?:/, (route) => route.abort());
   await offline.goto(pathToFileURL(path).href);
   await offline.locator("#ls-save:enabled").waitFor();
+  await offline.evaluate(() => {
+    dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  });
   const snapshot = await offline.evaluate(() => {
     const { atlas, site, baseLayers } = window.LandformLandscape.offline;
     return {
@@ -541,5 +581,44 @@ test("satellite scenes stay distinct on one UTC day and never inherit another sc
   const probes = page.locator(".pa-image-probes p");
   assert.match(await probes.nth(0).textContent(), /UTC.*20240601_0_L2A.*vegetation/i);
   assert.match(await probes.nth(1).textContent(), /UTC.*No clear sample.*cloud.*20240601_1_L2A/i);
+  assert.equal(requests.length, before);
+});
+
+test("undo after a cached return keeps the survey and excludes the previous live photo", async (t) => {
+  const { page, requests } = await openImagery(t, browser);
+  await page.click("#atlas-info-tab");
+  await page.click("#imagery-original");
+  await page.click("#print-button");
+  await page.locator('#sheet-map [data-layer="aerial"] image').waitFor({ state: "attached" });
+  await page.click("#back-from-print");
+  await page.click("#atlas-edit-tab");
+  const tools = page.locator("#edit-tools");
+  await tools.locator("[data-tool=grade]").click();
+  await page.fill("#edit-radius", "100");
+  await page.fill("#edit-delta", "2");
+  await tools.locator("[data-edit=draw]").click();
+  await page.locator("#field-draw-bar").waitFor();
+  const box = await page.locator("#map").boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x - 40, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 40, y, { steps: 8 });
+  await page.mouse.up();
+  await page.click("#field-draw-bar [data-finish]");
+  await tools.locator("[data-edit=apply-grade]").click();
+  await tools.locator("[data-edit=undo-grade]").waitFor();
+  const before = requests.length;
+  const checked = page.waitForResponse("**/api/v1/me");
+  await page.evaluate(() => {
+    dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  });
+  await checked;
+  assert.match(await page.textContent("#map-mode-label"), /Proposed grade/);
+  await tools.locator("[data-edit=undo-grade]").click();
+  assert.doesNotMatch(await page.textContent("#map-mode-label"), /Proposed grade/);
+  await page.click("#print-button");
+  assert.equal(await page.locator('#map [data-layer="aerial"] image, #sheet-map [data-layer="aerial"] image').count(), 0);
+  assert.doesNotMatch(await page.textContent("#sheet-quality"), /National Agriculture Imagery Program/);
   assert.equal(requests.length, before);
 });

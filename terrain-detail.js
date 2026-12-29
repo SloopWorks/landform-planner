@@ -325,15 +325,18 @@ window.LandformDetail = (() => {
       if (installedUrl) URL.revokeObjectURL(installedUrl);
       installed = installedUrl = installedSample = null;
     }
-    function clear() {
-      cancel();
+    function removeDetail() {
       removeImage();
-      owner = selection = null;
-      key = "";
       if (svg.dataset.imagePitch) {
         delete svg.dataset.imagePitch;
         svg.dispatchEvent(new Event("aerialdetailchange"));
       }
+    }
+    function clear() {
+      cancel();
+      owner = selection = null;
+      key = "";
+      removeDetail();
     }
     function camera(zoom) {
       const box = svg.viewBox.baseVal;
@@ -350,12 +353,22 @@ window.LandformDetail = (() => {
       const source = selection ?? dataset.detailSource;
       const current = () => !controller.signal.aborted && owner === dataset && selected(dataset) === selection;
       async function show(crop, pending = false) {
-        if (!crop?.image || !current()) return;
+        if (!current()) return;
         const serial = ++revision;
+        // Finishing without an image invalidates both the previous window
+        // and any preview still encoding. Keep the key to avoid a redraw loop.
+        if (!crop?.image) {
+          if (!pending) removeDetail();
+          return;
+        }
         const {width, height} = crop.image;
         const blob = await new Promise(resolve => crop.image.toBlob(resolve, "image/png"));
         const layer = svg.querySelector('[data-layer="aerial"]');
-        if (!blob || !layer || serial !== revision || !current()) return;
+        if (serial !== revision || !current()) return;
+        if (!blob || !layer) {
+          if (!pending) removeDetail();
+          return;
+        }
         const [x, y, east, south] = crop.bounds;
         const image = document.createElementNS("http://www.w3.org/2000/svg", "image");
         const url = URL.createObjectURL(blob);

@@ -10,6 +10,9 @@ interface Cell {
 }
 interface Raster {
   step: number;
+  left: number;
+  top: number;
+  at(x: number, y: number): number;
   cols: number;
   rows: number;
   cells: Cell[];
@@ -61,13 +64,67 @@ export function gridCuts(a: XY, b: XY, pitch: number, offset: number) {
   return events.sort((x, y) => x - y);
 }
 
+// Keep a compact reverse index of the original padded field graph, including
+// feeders below the display threshold. Never serialize it with a study.
+interface BasinIndex {
+  left: number;
+  top: number;
+  cols: number;
+  first: Int32Array;
+  next: Int32Array;
+  sources: Map<FlowLink, number>;
+}
+const basins = new WeakMap<Water, BasinIndex>();
+
+export function contributingCells(water: Water, source: FlowLink): XY[] {
+  const index = basins.get(water);
+  const start = index?.sources.get(source);
+  if (!index || start === undefined) return [];
+  const { left, top, cols, first, next } = index;
+  const cells: XY[] = [];
+  const stack = [start];
+  while (stack.length) {
+    const i = stack.pop()!;
+    cells.push([left + ((i % cols) + 0.5) * water.step, top + (Math.floor(i / cols) + 0.5) * water.step]);
+    for (let j = first[i]; j >= 0; j = next[j]) stack.push(j);
+  }
+  return cells;
+}
+
 export function routeWater(site: Site, core: FieldCore, threshold: number): Water {
   const g = core.grid(site, true);
   const { accum, parent } = core.drainage(g);
   const partial = new Uint8Array(parent.length);
-  // Carry any outer or missing neighbor through the downstream chain. Don't add shared areas.
+  const first = new Int32Array(parent.length).fill(-1),
+    next = new Int32Array(parent.length).fill(-1);
+  const pitch = site.dataset?.spacing ?? 3.125;
+  const broken = new Uint8Array(parent.length);
+  let interrupted = false;
+  // A field step can span several native pixels. Stop rather than joining
+  // centers across unsupported terrain, even on a sub-threshold tributary.
   for (const c of g.cells) {
+    const p = g.byIndex[parent[c.i]];
+    if (p) {
+      const a: XY = [c.x, c.y],
+        b: XY = [p.x, p.y];
+      const events = gridCuts(a, b, pitch, site.dataset ? 0.5 : 0);
+      if (!events.length) broken[c.i] = 1;
+      for (let j = 1; j < events.length; j++) {
+        if (events[j] - events[j - 1] <= 1e-10) continue;
+        if (!Number.isFinite(g.at(...lerp(a, b, (events[j] + events[j - 1]) / 2)))) {
+          broken[c.i] = 1;
+          break;
+        }
+      }
+      if (broken[c.i]) interrupted = true;
+      else {
+        next[c.i] = first[p.i];
+        first[p.i] = c.i;
+      }
+    }
+    // Carry any outer or missing neighbor through the downstream chain.
     if (
+      broken[c.i] ||
       c.i < g.cols ||
       c.i >= g.cols * (g.rows - 1) ||
       c.i % g.cols === 0 ||
@@ -77,11 +134,33 @@ export function routeWater(site: Site, core: FieldCore, threshold: number): Wate
       for (let i = c.i; i >= 0 && !partial[i]; i = parent[i]) partial[i] = 1;
     }
   }
+  // Preserve the original receivers. Where a link was lost, count supported
+  // cells in each remaining tree only. Never transfer area across a gap.
+  let supported = accum;
+  if (interrupted) {
+    supported = new Float64Array(parent.length);
+    const order = g.cells.filter((c) => broken[c.i] || parent[c.i] < 0).map((c) => c.i);
+    // Expand from all remaining roots, then walk back from the leaves.
+    for (let n = 0; n < order.length; n++) {
+      for (let j = first[order[n]]; j >= 0; j = next[j]) order.push(j);
+    }
+    for (let j = order.length - 1; j >= 0; j--) {
+      const i = order[j];
+      supported[i] += g.step * g.step;
+      if (!broken[i] && parent[i] >= 0) supported[parent[i]] += supported[i];
+    }
+  }
   const links: FlowLink[] = [];
+  const sources = new Map<FlowLink, number>();
   for (const c of g.cells) {
     const p = g.byIndex[parent[c.i]],
-      acres = accum[c.i] / 43560;
-    if (!p || acres < threshold) continue;
+      acres = supported[c.i] / 43560;
+    if (!p || broken[c.i] || acres < threshold) continue;
+    function appendLink(a: XY, b: XY) {
+      const link = { a, b, acres, partial: !!partial[c.i] };
+      links.push(link);
+      sources.set(link, c.i);
+    }
     // Route using the padded catchment, then clip only the displayed geometry.
     // A narrow notch can cross a link even when both cell centers are inside.
     const a: XY = [c.x, c.y],
@@ -89,7 +168,7 @@ export function routeWater(site: Site, core: FieldCore, threshold: number): Wate
       values = [0, 1];
     cuts(a, b, site.boundary, values);
     if (values.length === 2 && c.inside === p.inside) {
-      if (c.inside) links.push({ a, b, acres, partial: !!partial[c.i] });
+      if (c.inside) appendLink(a, b);
       continue;
     }
     values.sort((x, y) => x - y);
@@ -97,15 +176,12 @@ export function routeWater(site: Site, core: FieldCore, threshold: number): Wate
       const from = values[k - 1],
         to = values[k];
       if (to - from > 1e-8 && inRing(lerp(a, b, (from + to) / 2), site.boundary))
-        links.push({
-          a: lerp(a, b, from),
-          b: lerp(a, b, to),
-          acres,
-          partial: !!partial[c.i],
-        });
+        appendLink(from === 0 ? a : lerp(a, b, from), to === 1 ? b : lerp(a, b, to));
     }
   }
-  return { links, step: g.step, threshold };
+  const water = { links, step: g.step, threshold };
+  if (links.length) basins.set(water, { left: g.left, top: g.top, cols: g.cols, first, next, sources });
+  return water;
 }
 const dist = (a: XY, b: XY) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 const lerp = (a: XY, b: XY, t: number): XY => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];

@@ -47,6 +47,22 @@ Use the lower-left play button to pause and resume. The 0.5×, 1× and 2× contr
 
 The animation does not measure velocity, discharge or channel width. Check outlets, culverts, storage and barriers on site.
 
+### Follow a route
+
+1. Choose **Follow water in 3D** to start with the longest visible route. To investigate a crossing, select it or place the probe first and choose **Trace from probe**. Read the snap distance. A remote channel may drain a different part of the property.
+2. Use **Network** to compare tributaries. Pale blue indicates a catchment touching missing terrain or a grid edge. Select a line to follow the connected route downstream in gold. **Minimum upstream area** also updates the map and 3D threshold. Small studies begin at 0.01 acre below two acres and 0.1 acre below ten acres, unless the offline file specifies a threshold. The usual threshold is one acre. A grid cell sets the smallest area the model can resolve.
+3. In **Trace**, drag the ground profile or use left and right arrows. Read the horizontal distance, ground elevation and contributing area at that position. At the same cursor, check terrain slope, the mapped soil unit and the available ground and soil map dates. These sources can have different resolutions and dates. Unknown means the reading or date is unavailable. Ground change is end elevation minus start elevation. The filled routing model can cross a rise in the original terrain. A stop can be a gap, a junction, or the limit of visible coverage. It does not establish a real outlet.
+4. In **Catchment**, compare the land feeding the start and last visible links. Teal covers upstream grid cells, including feeders too small for visible channels. The displayed footprint clips to the study. Totals can include modeled land in the surrounding grid. Never sum overlapping areas. The rainfall volume uses the selected contributing area times the **Water** depth setting, before storage, infiltration or other losses. A partial catchment can omit substantial inflow.
+5. Choose **First person** to look down the selected route from 1.65 m above the sampled ground. At the final stop, look back upstream. Use **Tabletop** to select another channel. See [Site model](site-model.md#follow-modeled-water) for WebXR, [Field AR](field-ar.md) for reach inspection and [Quest](quest.md#follow-the-runoff) for the portable scene. On a field visit after rain, check the predicted crossing for ponding or a diversion. Record a discrepancy before making a drainage decision.
+
+**Show on map** returns to the Landscape water map and places its probe at that stop, including an endpoint clipped at the study boundary. Moving the profile alone keeps the old map probe. In a joined project, an owner or editor with the current version can choose **Prepare check pin** at a stop with terrain coverage. Add a question for the next visit and choose **Share pin** to post it. See [Plan together](workspace.md#plan-together).
+
+### Inspect a field scenario
+
+In **Field design → Drainage**, choose **Trace flow paths** or open the storm controls and **Advance 5 min**. Choose **Flow tabletop & VR** to inspect that field surface and the selected instant. For a storm, uniform-width lines show the strongest visible surface transfer from each source in the last simulated minute. Read the model budget, maximum stored depth, assumptions and depth at the selected station. The arrows omit buried pipe transfers. A dry minute has no arrows. Pausing the pulses leaves the budget unchanged. Close the viewer to change the simulation minute.
+
+Field scenarios stay separate from study drainage. The headset project scene carries the study's saved modeled reaches. It does not carry a running storm or a camera pose.
+
 **Soil and flood screening.** Read the second member of a dual soil group until adequate drainage is verified. See [NRCS National Engineering Handbook, chapter 7](https://directives.nrcs.usda.gov/sites/default/files2/1712930597/11905.pdf). A missing flood polygon leaves risk unresolved. Consult the [FEMA Map Service Center](https://msc.fema.gov/portal/home) or the local flood authority for effective mapping. The global river layer screens larger rivers. Coastal flooding, storm drains, local runoff and small streams require separate work.
 
 ## Image analysis and checks

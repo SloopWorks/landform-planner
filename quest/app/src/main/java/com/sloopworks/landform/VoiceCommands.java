@@ -13,6 +13,8 @@ final class VoiceCommands {
             .replaceFirst("^(?:hey landform |landform )", "")
             .replaceFirst("^(?:can you |could you |would you )?(?:please )?", "")
             .replaceFirst(" please$", "");
+        if (request.matches("pause (?:the )?(?:water flow|flow|runoff|drainage)")) return "pauseFlow";
+        if (request.matches("(?:play|resume) (?:the )?(?:water flow|flow|runoff|drainage)")) return "playFlow";
         String topic = request.replaceFirst(
             "^(?:show me|show|open|turn on|display|enable|go to|switch to|enter|start|give me|summarize|summarise|what are|tell me about) ", "")
             .replaceFirst("^(?:the |my )", "")
@@ -36,6 +38,7 @@ final class VoiceCommands {
             case "trees", "canopy", "tree canopy" -> "trees";
             case "buildings", "building footprints", "structures" -> "buildings";
             case "layers", "map layers", "layer controls" -> "layers";
+            case "site model", "site models", "private 3d view", "private 3 d view" -> "site";
             case "help", "guide", "tutorial", "tour", "about", "getting started" -> "help";
             default -> "unknown";
         };

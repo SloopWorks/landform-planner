@@ -41,7 +41,8 @@ export function flowVertices(network: FlowNetwork, drape: Drape): Float32Array {
         vertices[i++] = distance + end;
         vertices[i++] = tip;
         vertices[i++] = side;
-        vertices[i++] = path.width;
+        // Negative codes keep the partial flag in the existing vertex layout.
+        vertices[i++] = path.partial ? -1 - path.width : path.width;
       }
     };
     for (let j = 1; j < path.points.length; j++) {
@@ -51,7 +52,7 @@ export function flowVertices(network: FlowNetwork, drape: Drape): Float32Array {
   return vertices.subarray(0, i);
 }
 
-const vertex = `
+export const flowVertex = `
   attribute vec4 aStart;
   attribute vec4 aEnd;
   attribute vec3 aShape;
@@ -62,6 +63,10 @@ const vertex = `
   uniform float uSpacing;
   varying highp vec4 vStroke;
   varying highp vec2 vPhase;
+  varying highp float vPartial;
+  #ifdef TABLETOP
+  uniform bool uFocus;
+  #endif
 
   vec4 project(vec3 p) {
     return uCamera * vec4(p.x, p.y*uExaggeration, p.z, 1.0);
@@ -70,32 +75,66 @@ const vertex = `
   void main() {
     vec4 a = project(aStart.xyz);
     vec4 b = project(aEnd.xyz);
-    vec2 line = (b.xy - a.xy) / uPixel;
+    vec2 station = vec2(aStart.w, aEnd.w);
+    #ifdef TABLETOP
+    // Clip before expansion at eye level. Otherwise one endpoint behind
+    // the wearer can flip a ribbon across the viewport or hide both ends.
+    float nearA = a.z+a.w, nearB = b.z+b.w;
+    if (nearA < 0. && nearB >= 0.) {
+      float t = nearA/(nearA-nearB);
+      a = mix(a,b,t);
+      station.x = mix(station.x,station.y,t);
+    } else if (nearB < 0. && nearA >= 0.) {
+      float t = nearB/(nearB-nearA);
+      b = mix(b,a,t);
+      station.y = mix(station.y,station.x,t);
+    }
+    #endif
+    // The main atlas is orthographic (w=1). The table and eye cameras
+    // need screen widths after perspective division, also at grazing angles.
+    if (a.w <= .0001 || b.w <= .0001) {
+      gl_Position = vec4(0.,0.,2.,1.);
+      return;
+    }
+    vec2 line = (b.xy/b.w - a.xy/a.w) / uPixel;
     float len = max(length(line), .0001);
     vec2 axis = line / len;
     vec2 normal = vec2(-axis.y, axis.x);
     // A narrow canvas has less room to separate nearby tributaries at fit.
     float wide = smoothstep(480., 840., 2. / uPixel.x);
-    float radius = mix(1.05 + .35*wide, 1.85 + .75*wide, aShape.z);
+    vPartial = float(aShape.z < 0.);
+    float weight = vPartial > .5 ? -1.-aShape.z : aShape.z;
+    float radius = mix(1.05 + .35*wide, 1.85 + .75*wide, weight);
+    #ifdef TABLETOP
+    radius *= uFocus ? 2.05 : 1.24;
+    #endif
     float margin = radius + 1.5;
     float cap = (2.0*aShape.x - 1.0) * margin;
     float side = aShape.y * margin;
     vec4 tip = mix(a, b, aShape.x);
-    tip.xy += (axis*cap + normal*side) * uPixel;
+    tip.xy += (axis*cap + normal*side) * uPixel * tip.w;
     // Bias the screen-space edges against the ground at grazing camera angles.
+    #ifdef TABLETOP
+    tip.z -= uDepth + tip.w*.000014;
+    #else
     tip.z -= .00004 + (radius + 1.) * uDepth;
+    #endif
     gl_Position = tip;
     vStroke = vec4(aShape.x*len + cap, side, len, radius);
     // Wrap in the high precision vertex stage before interpolating on older GPUs.
-    float phase = fract(aStart.w / uSpacing);
-    vPhase = vec2(phase, phase + (aEnd.w - aStart.w) / uSpacing);
+    float phase = fract(station.x / uSpacing);
+    vPhase = vec2(phase, phase + (station.y - station.x) / uSpacing);
   }
 `;
 
-const fragment = `
+export const flowFragment = `
   precision highp float;
   varying highp vec4 vStroke;
   varying highp vec2 vPhase;
+  varying highp float vPartial;
+  #ifdef TABLETOP
+  uniform bool uFocus;
+  #endif
   uniform float uTime;
   uniform bool uOutline;
 
@@ -130,6 +169,10 @@ const fragment = `
     // highlights. Widen only the tips slightly so direction reads at phone fit.
     float crest = max(bow, plume);
     vec3 color = mix(vec3(.01,.635,.96), vec3(.04,.95,1.), max(tail, .32*streak));
+    if (vPartial > .5) color = mix(vec3(.37,.72,1.), vec3(.68,.9,1.), tail);
+    #ifdef TABLETOP
+    if (uFocus) color = mix(vec3(.97,.54,.09), vec3(1.,.88,.32), max(tail, .4*streak));
+    #endif
     color = mix(color, vec3(.98,1.,1.), crest);
     gl_FragColor = vec4(color, 1. - smoothstep(-.43,.43,edge - .35*crest));
   }
@@ -157,8 +200,8 @@ export function createFlowRenderer(gl: WebGLRenderingContext, compile: Compile, 
   const source = (s: string) => (high ? s : s.replaceAll("highp", "mediump"));
   const water = compile(
     gl,
-    source(vertex),
-    source(fragment),
+    source(flowVertex),
+    source(flowFragment),
     [
       ["aStart", 4, 0],
       ["aEnd", 4, 4],

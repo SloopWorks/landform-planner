@@ -23,10 +23,10 @@ export function nextCrest(distance: number, spacing: number, seconds: number) {
 
 function project(network: FlowNetwork, view: DOMRect, width: number, height: number) {
   const scale = width / view.width;
-  const bands = Array.from({ length: 6 }, () => new Path2D());
+  const bands = Array.from({ length: 12 }, () => new Path2D());
   const segments: Segment[] = [];
   for (const path of network.paths) {
-    const band = bands[Math.round(path.width * (bands.length - 1))];
+    const band = bands[(path.partial ? 6 : 0) + Math.round(path.width * 5)];
     let distance = path.start * scale;
     let x = (path.points[0][0] - view.x) * scale,
       y = (path.points[0][1] - view.y) * scale;
@@ -61,9 +61,9 @@ function banks(ctx: CanvasRenderingContext2D, paths: Path2D[], weight: number) {
     [0, "#008ce2"],
     [-1.5, "#19cbff"],
   ] as const) {
-    ctx.strokeStyle = color;
     paths.forEach((p, i) => {
-      ctx.lineWidth = weight * (2.7 + (2.45 * i) / (paths.length - 1) + margin);
+      ctx.strokeStyle = i < 6 || margin > 0 ? color : margin === 0 ? "#64baff" : "#a5deff";
+      ctx.lineWidth = weight * (2.7 + (2.45 * (i % 6)) / 5 + margin);
       ctx.stroke(p);
     });
   }

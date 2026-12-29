@@ -15,6 +15,25 @@ public final class RoomProbe implements LandformRoom.Gateway, LandformRoom.Sink 
         new InputStreamReader(System.in, StandardCharsets.UTF_8));
     private long now, sceneVersion;
     private JSONObject state;
+    private LandformLive.Receiver receive;
+    private boolean live;
+    private int connection;
+
+    @Override public LandformLive.Socket openLive(String path, String token, LandformLive.Receiver sink) {
+        if (!live) return null;
+        int id = ++connection;
+        receive = sink;
+        System.out.println(new JSONObject().put("open", id).put("path", path).put("token", token));
+        return new LandformLive.Socket() {
+            @Override public boolean send(String text) {
+                System.out.println(new JSONObject().put("send", id).put("text", text));
+                return true;
+            }
+            @Override public void close() {
+                System.out.println(new JSONObject().put("close", id));
+            }
+        };
+    }
 
     @Override public JSONObject send(String method, String path, String token, JSONObject body)
             throws IOException {
@@ -41,7 +60,12 @@ public final class RoomProbe implements LandformRoom.Gateway, LandformRoom.Sink 
         String line;
         while ((line = input.readLine()) != null) {
             JSONObject command = new JSONObject(line);
-            if (command.has("advance")) {
+            if (command.has("connection")) {
+                if (command.getInt("connection") == connection && receive != null) {
+                    if (command.has("end")) receive.ended(command.getInt("end"));
+                    else receive.message(command.getString("text"));
+                }
+            } else if (command.has("advance")) {
                 now += command.getLong("advance");
                 room.tick();
             } else {
@@ -52,6 +76,8 @@ public final class RoomProbe implements LandformRoom.Gateway, LandformRoom.Sink 
     }
 
     public static void main(String[] args) throws IOException {
-        new RoomProbe().run(Path.of(args[0]));
+        RoomProbe probe = new RoomProbe();
+        probe.live = args.length == 2 && args[1].equals("--live");
+        probe.run(Path.of(args[0]));
     }
 }

@@ -1,4 +1,5 @@
 // @ts-check
+export { LiveTabletop } from "./platform/live-tabletop.ts";
 import { handlePlatform, expireSessions } from "./platform/api.ts";
 import { authenticate } from "./platform/auth.ts";
 import { localTerrain } from "./platform/access.ts";

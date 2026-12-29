@@ -211,6 +211,18 @@ static void panelShieldsTerrain() {
     assert(w.hud["headAim"] == true && w.hud["headline"] == "Roads · Gate" && w.outbox.empty());
 }
 
+static void overlappingMarks() {
+    World w(true, true);
+    auto data = scene();
+    data["layers"][0]["pins"][0]["point"] = {16, 14, 37};
+    start(w, data);
+    auto mark = w.placement.world({16, 37, 14});
+    w.step(aim(mark, RightTouch, true), .014f);
+    assert(w.hud["headline"] == "Pin · Bench");
+    button(w, 27);
+    assert(w.hud["story"] == "Marked by Sam");
+}
+
 static void snappedLocation() {
     World w(true, true);
     auto data = scene();
@@ -356,13 +368,16 @@ static void layerInspection() {
     w.step(aim(bench, LeftTouch, true), .014f);
     assert(w.hud["headline"] == "Pin · Bench" && w.hud["cells"][4]["text"] == "Project layers");
     button(w, 27);
+    assert(w.hud["story"].get<string>().starts_with("Ground elevation 37 ft"));
+    button(w, 27);
     assert(w.hud["story"] == "Marked by Sam");
     button(w, 27);
     assert(w.hud["story"] == "East park\nCreated by Jo");
+    auto content = notePages("## Planting\n- Verify *shade*\n- 2 * 3", "Note");
+    assert(content[0].text == "Planting\n• Verify shade\n• 2 * 3");
     button(w, 27);
-    assert(w.hud["story"] == "Check **shade**");
-    button(w, 27);
-    assert(w.hud["story"].get<string>().find("image, video, link") != string::npos);
+    assert(w.hud["story"].get<string>().find("1 photo · 1 video · 1 link") != string::npos);
+    assert(w.hud["story"].get<string>().find("Edit on the web") != string::npos);
     button(w, 24);
     assert(w.hud["tab"] == Edit && w.hud["page"] == projectLayerPage);
     assert(w.hud["cells"][2]["text"] == "Hide · East park" && !w.hud["cells"][3]["enabled"]);
@@ -388,6 +403,168 @@ static void layerInspection() {
     w.snapshot(next);
     w.step(home(), .014f);
     assert(w.hud["headline"] == "Inspect the terrain" && w.outbox.empty());
+}
+
+static void richDetails() {
+    World w(false, true);
+    start(w, scene());
+    auto next = layeredRoom();
+    auto& pin = next["pins"][1];
+    pin["photos"] = 2;
+    pin["note"] = "**After the next rain**\n- Check the inlet for debris\n- Photograph the outlet from the path";
+    w.snapshot(next);
+    auto bench = w.placement.world({16, 37, 14});
+    w.step(aim(bench, RightTouch, true), .014f);
+    assert(w.outbox.empty() && w.hud["cells"][5]["text"] == "View photo");
+    assert(w.hud["noteLines"].size() == 3 && w.hud["noteLines"][0][0]["style"] == "bold");
+    assert(w.hud["noteLines"][1][0]["text"].get<string>().starts_with("• "));
+    button(w, 25);
+    auto request = w.outbox.back();
+    assert(request["op"] == "photo" && request["id"] == "two" && request["index"] == 0);
+    assert(request["version"] == 3 && !request.contains("fileId"));
+    next["photo"] = {{"key", request["key"]}, {"status", "ready"}};
+    w.snapshot(next);
+    w.step(home(), .014f);
+    assert(w.hud["photoKey"] == request["key"] && w.hud["photoStatus"] == "ready");
+    assert(w.hud["cells"][4]["text"] == "Close photo");
+    button(w, 27);
+    assert(w.outbox.back()["index"] == 1 && w.outbox.back()["key"] != request["key"]);
+    w.step(aim(w.placement.world({10, 37, 3}), LeftTouch, true), .014f);
+    assert(!w.hud.contains("photoKey") && w.outbox.back()["op"] == "closePhoto");
+    w.snapshot(next);
+    w.step(home(), .014f);
+    assert(!w.hud.contains("photoKey") && w.hud["headline"] == "Path · Fence");
+    w.step(aim(bench, LeftTouch, true), .014f);
+    button(w, 25);
+    w.interrupt();
+    w.step(home(), .014f);
+    assert(!w.hud.contains("photoKey") && w.outbox.back()["op"] == "closePhoto");
+    button(w, 25);
+    pin["version"] = 4;
+    w.snapshot(next);
+    w.step(home(), .014f);
+    assert(!w.hud.contains("photoKey") && w.outbox.back()["op"] == "closePhoto");
+    pin["note"] = "## Water\n" + std::string(480, 'a') + "\nLast line";
+    w.snapshot(next);
+    w.step(aim(bench, RightTouch, true), .014f);
+    assert(w.hud["noteLines"][0][0]["style"] == "heading");
+    int pages = 0;
+    string all;
+    while (w.hud.contains("noteLines")) {
+        assert(w.hud["title"].get<string>().find("Bench") != string::npos);
+        assert(w.hud["noteLines"].size() <= 4);
+        all += w.hud["story"].get<string>();
+        assert(++pages < 30);
+        button(w, 27);
+    }
+    assert(pages > 2 && std::count(all.begin(), all.end(), 'a') >= 480);
+    assert(all.find("Last line") != string::npos);
+}
+
+static void interruptedPhoto() {
+    for (bool ready : {false, true}) {
+        World w(false, true);
+        start(w, scene());
+        auto next = layeredRoom();
+        next["pins"][1]["photos"] = 1;
+        w.snapshot(next);
+        w.step(aim(w.placement.world({16, 37, 14}), RightTouch, true), .014f);
+        button(w, 25);
+        const auto key = w.outbox.back()["key"];
+        next["photo"] = {{"key", key}, {"status", "ready"}};
+        if (ready) {
+            w.snapshot(next);
+            w.step(home(), .014f);
+        }
+        assert(w.hud["photoStatus"] == (ready ? "ready" : "loading"));
+        Json cached = w.hud;
+        bool request = true, texture = true;
+        w.interruptPanel(cached, [&] { request = false; }, [&] { texture = false; });
+        assert(!request && !texture && cached.empty() && !w.hud.contains("photoKey"));
+        // A completion arrives before the next frame. No step or Activity pause.
+        w.snapshot(next);
+        assert(cached.empty() && !w.hud.contains("photoKey"));
+        w.step(home(), .014f);
+        assert(!w.hud.contains("photoKey"));
+    }
+}
+
+static void lostPhotoBeforeLoading() {
+    World w(false, true);
+    start(w, scene());
+    auto next = layeredRoom();
+    next["pins"][1]["photos"] = 1;
+    w.snapshot(next);
+    w.snapshot({{"version", 2}, {"sceneVersion", next.at("sceneVersion")},
+                {"people", Json::array()}, {"live", {{"self", "watch"}}}});
+    w.step(aim(w.placement.world({16, 37, 14}), RightTouch, true), .014f);
+    button(w, 25);
+    assert(w.hud["photoStatus"] == "loading");
+    // The only retained full frame is the disconnect, without a loading reply.
+    next["version"] = 4;
+    w.snapshot(next);
+    w.step(home(), .014f);
+    assert(!w.hud.contains("photoKey"));
+    button(w, 25);
+    next["closedPhoto"] = w.outbox.back()["key"];
+    w.snapshot(next);
+    w.step(home(), .014f);
+    assert(!w.hud.contains("photoKey"));
+}
+
+static void temporaryLayerMatch() {
+    World w(true, true);
+    auto next = layeredRoom();
+    next["role"] = "editor";
+    next["projectSession"] = 1;
+    next["live"] = Json::parse(R"({"self":"watch","presenter":"lead","epoch":"one","name":"Sam",
+        "view":{"x":10,"y":10,"yaw":0,"zoom":1,"relief":1.5,"hidden":[]}})");
+    w.load(scene());
+    w.snapshot(next);
+    w.step(home(), .014f);
+    auto open = home();
+    open.menu = true;
+    w.step(open, .014f);
+    button(w, 12);
+    button(w, 26);
+    button(w, 22); // Hide East park locally.
+    button(w, 13);
+    button(w, 20); // Follow.
+    button(w, 21); // Match the presenter, who shows East park.
+    for (int i = 0; i < 50; ++i)
+        w.step(home(), .02f);
+    button(w, 10);
+    assert(w.hud["cells"][5]["text"] == "Relief   ×1.5");
+    button(w, 30);
+    w.step(aim(w.placement.world({16, 37, 14}), RightTouch, true), .014f);
+    assert(w.hud["headline"] == "Pin · Bench");
+    button(w, 13);
+    button(w, 22); // Focus selection while restoring local choices hides the selected pin.
+    assert((w.placement.origin - V{16, 37, 14}).length() < .001f);
+    assert(w.layerChoices().hidden == vector<string>{"park"});
+    w.step(open, .014f);
+    button(w, 13);
+    assert(!w.hud["cells"][2]["enabled"].get<bool>());
+    button(w, 20);
+    button(w, 21);
+    button(w, 12);
+    button(w, 26);
+    assert(w.hud["cells"][2]["text"] == "Hide · East park");
+    button(w, 22); // Obey the visible Hide action even though locally hidden already.
+    assert(w.hud["cells"][2]["text"] == "Show · East park");
+    assert(w.layerChoices().hidden == vector<string>{"park"});
+
+    button(w, 20); // General, the editing destination, is also hidden locally.
+    button(w, 13);
+    button(w, 21); // Presenter's matched layers now include General again.
+    button(w, 12);
+    assert(!w.hud["cells"][0]["enabled"].get<bool>() && !w.hud["cells"][1]["enabled"].get<bool>());
+    assert(w.hud["sub"].get<string>().find("Use for marks") != string::npos);
+    button(w, 26);
+    assert(w.hud["cells"][1]["text"] == "Use for marks");
+    button(w, 21); // Explicitly show General locally and keep it as the destination.
+    assert(w.hud["cells"][0]["enabled"].get<bool>() && w.hud["cells"][1]["enabled"].get<bool>());
+    assert(w.layerChoices().hidden == vector<string>{"park"} && w.layerChoices().target.empty());
 }
 
 static void revisionChoices() {
@@ -589,6 +766,8 @@ static void gradeAndLegend() {
     const auto bench = w.placement.world({16, 41, 14});
     w.step(aim(bench, RightTouch, true), .014f);
     assert(w.hud["headline"] == "Pin · Bench");
+    assert(w.hud["story"] == "Check shade");
+    button(w, 27);
     assert(w.hud["story"].get<string>().starts_with("Proposed elevation 41 ft"));
     button(w, 10);
     assert(!w.hud["cells"][3]["enabled"]);
@@ -669,12 +848,17 @@ int main() {
     switchSelections(true);
     switchSelections(false);
     panelShieldsTerrain();
+    overlappingMarks();
     snappedLocation();
     roomChanges();
     savedPaths();
     denseSavedPaths();
     layerInspection();
     layeredEditing();
+    richDetails();
+    interruptedPhoto();
+    lostPhotoBeforeLoading();
+    temporaryLayerMatch();
     revisionChoices();
     shapeCoverage();
     shapePreview(Sketch::Circle);

@@ -38,6 +38,10 @@ inline float dot(V a, V b) {
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 constexpr V up{0, 1, 0};
+struct Segment {
+    V start, end, color;
+    float width;
+};
 struct Ray {
     V start, dir;
     V at(float t) const { return start + dir * t; }
@@ -107,53 +111,105 @@ inline optional<Placement> align(V a, V b, V realA, V realB) {
 
 struct TerrainVertex {
     V point;
-    float u, v, light;
+    float u, v;
+    V normal;
 };
 struct Terrain {
+    // Contiguous ranges into the same index buffer sent to GLES. A ray can
+    // discard a whole patch without inspecting its individual triangles.
+    struct Patch {
+        size_t begin, end;
+        V low, high;
+        bool overlaps(Ray ray, float far) const {
+            float near = 0;
+            auto axis = [&](float p, float d, float a, float b) {
+                if (d == 0)
+                    return p >= a && p <= b;
+                float enter = (a - p) / d, exit = (b - p) / d;
+                if (enter > exit)
+                    std::swap(enter, exit);
+                near = std::max(near, enter);
+                far = std::min(far, exit);
+                return near <= far;
+            };
+            return axis(ray.start.x, ray.dir.x, low.x, high.x) &&
+                   axis(ray.start.z, ray.dir.z, low.z, high.z) &&
+                   axis(ray.start.y, ray.dir.y, low.y, high.y);
+        }
+    };
+    std::vector<Patch> patches;
     std::vector<TerrainVertex> vertices;
     std::vector<uint16_t> indices;
-    V center;
     int columns{}, rowCount{};
+    V center;
     float span = 1.f, highest = 0;
     // Misses stay empty. A single missing corner breaks a cell and leaves a visible hole.
     void build(const std::vector<float>& heights, int cols, int rows, float width, float height) {
+        vertices.clear();
+        indices.clear();
+        patches.clear();
         if (cols < 2 || rows < 2 || cols > 253 || rows > 253 || !(width > 0 && height > 0) ||
             heights.size() != size_t(cols * rows))
             return;
         columns = cols;
         rowCount = rows;
         span = std::max(width, height);
-        vertices.clear();
-        indices.clear();
         vertices.reserve(heights.size());
         indices.reserve(6 * heights.size());
         const float dx = width / (cols - 1), dz = height / (rows - 1);
+        if (!(dx > 0 && dz > 0))
+            return;
         float minY = INFINITY, maxY = -INFINITY;
         for (int row = 0; row < rows; row++)
             for (int col = 0; col < cols; col++) {
                 const int n = col + row * cols;
                 const V point{col * dx, heights[n], row * dz};
-                vertices.push_back({point, point.x / width, point.z / height, 1.f});
+                vertices.push_back({point, point.x / width, point.z / height, {}});
                 if (!std::isfinite(point.y))
                     continue;
                 minY = std::min(minY, point.y);
                 maxY = std::max(maxY, point.y);
-                if (col == 0 || row == 0 || !std::isfinite(heights[n - 1]) ||
-                    !std::isfinite(heights[n - cols]) || !std::isfinite(heights[n - cols - 1]))
-                    continue;
-                float slope =
-                    .85f * (point.y - heights[n - 1]) / dx + .62f * (point.y - heights[n - cols]) / dz;
-                vertices.back().light = std::clamp(.93f + slope, .53f, 1.34f);
-                for (int i : {n - cols - 1, n - 1, n, n - cols - 1, n, n - cols})
-                    indices.push_back(uint16_t(i));
             }
+        constexpr int stride = 12;
+        for (int y = 1; y < rows; y += stride)
+            for (int x = 1; x < cols; x += stride) {
+                int lastRow = std::min(y + stride, rows), lastCol = std::min(x + stride, cols);
+                Patch patch{indices.size(),
+                            0,
+                            {(x - 1) * dx, INFINITY, (y - 1) * dz},
+                            {(lastCol - 1) * dx, -INFINITY, (lastRow - 1) * dz}};
+                auto face = [&](int a, int b, int c) {
+                    auto p = vertices[a].point;
+                    V normal = cross(vertices[b].point - p, vertices[c].point - p);
+                    for (int i : {a, b, c}) {
+                        patch.low.y = std::min(patch.low.y, heights[i]);
+                        patch.high.y = std::max(patch.high.y, heights[i]);
+                        vertices[i].normal = vertices[i].normal + normal;
+                        indices.push_back(uint16_t(i));
+                    }
+                };
+                for (int row = y; row < lastRow; row++)
+                    for (int col = x; col < lastCol; col++) {
+                        const int n = col + row * cols;
+                        if (!std::isfinite(heights[n]) || !std::isfinite(heights[n - 1]) ||
+                            !std::isfinite(heights[n - cols]) || !std::isfinite(heights[n - cols - 1]))
+                            continue;
+                        face(n - cols - 1, n - 1, n);
+                        face(n - cols - 1, n, n - cols);
+                    }
+                patch.end = indices.size();
+                if (patch.end > patch.begin)
+                    patches.push_back(patch);
+            }
+        for (auto& v : vertices)
+            v.normal = v.normal.unit();
         if (!indices.empty()) {
             center = {width / 2, (minY + maxY) * .5f, height / 2};
             highest = maxY;
         }
     }
 
-    // Team marks follow the rendered mesh. Include
+    // Both water reaches and team marks follow the rendered mesh. Include
     // every crossed vertical, horizontal and NW–SE diagonal grid line.
     void crossings(V start, V finish, std::vector<float>& cuts) const {
         auto grid = [&](V p) {
@@ -194,28 +250,32 @@ struct Terrain {
     // Test precisely the triangles we draw, so a controller edit stays on the displayed DEM.
     optional<V> intersect(Ray ray) const {
         float best = INFINITY;
-        for (size_t i = 0; i < indices.size(); i += 3) {
-            V a = vertices[indices[i]].point;
-            V edge1 = vertices[indices[i + 1]].point - a, edge2 = vertices[indices[i + 2]].point - a;
-            V h = cross(ray.dir, edge2);
-            float det = dot(edge1, h);
-            if (std::abs(det) < 1e-8f)
+        for (const auto& patch : patches) {
+            if (!patch.overlaps(ray, best))
                 continue;
-            V s = ray.start - a;
-            float u = dot(s, h) / det;
-            // Both triangles of a drawable cell share its NW–SE diagonal.
-            // A ray exactly on it can round just outside both halves.
-            // Tolerate that seam only, never a cell edge next to a gap.
-            const bool firstHalf = i % 6 == 0;
-            if (u < (firstHalf ? -1e-6f : 0.f) || u > 1)
-                continue;
-            V q = cross(s, edge1);
-            float v = dot(ray.dir, q) / det;
-            if (v < (firstHalf ? 0.f : -1e-6f) || u + v > 1)
-                continue;
-            float t = dot(edge2, q) / det;
-            if (t > 0 && t < best)
-                best = t;
+            for (size_t i = patch.begin; i < patch.end; i += 3) {
+                V a = vertices[indices[i]].point;
+                V edge1 = vertices[indices[i + 1]].point - a, edge2 = vertices[indices[i + 2]].point - a;
+                V h = cross(ray.dir, edge2);
+                float det = dot(edge1, h);
+                if (std::abs(det) < 1e-8f)
+                    continue;
+                V s = ray.start - a;
+                float u = dot(s, h) / det;
+                // Both triangles of a drawable cell share its NW–SE diagonal.
+                // A ray exactly on it can round just outside both halves.
+                // Tolerate that seam only, never a cell edge next to a gap.
+                const bool firstHalf = i % 6 == 0;
+                if (u < (firstHalf ? -1e-6f : 0.f) || u > 1)
+                    continue;
+                V q = cross(s, edge1);
+                float v = dot(ray.dir, q) / det;
+                if (v < (firstHalf ? 0.f : -1e-6f) || u + v > 1)
+                    continue;
+                float t = dot(edge2, q) / det;
+                if (t > 0 && t < best)
+                    best = t;
+            }
         }
         if (std::isfinite(best))
             return ray.at(best);

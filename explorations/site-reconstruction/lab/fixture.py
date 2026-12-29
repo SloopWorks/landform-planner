@@ -1,6 +1,8 @@
 """Render a small calibration range with exact image measurements, no real site data."""
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import cv2
@@ -133,9 +135,37 @@ def generate(directory: Path, offset=(0, 0, 0)):
     }
 
 
-if __name__ == "__main__":
-    import sys
+def mixed_media(root):
+    """Shared private test batch for the HTTP and desktop journeys."""
+    spec = generate(root / "images")
+    # Use a separate interpreter so OpenCV and the PyAV wheel never share FFmpeg.
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+from pathlib import Path
+import av
+from PIL import Image
+with av.open('test.mp4','w') as target:
+    stream=target.add_stream('mpeg4',rate=2)
+    stream.cctx.width,stream.cctx.height,stream.cctx.pix_fmt=1200,800,'yuv420p'
+    stream.cctx.bit_rate=10_000_000
+    for path in sorted(Path('images').glob('*.jpg'))[:11]:
+        for packet in stream.encode(av.VideoFrame.from_image(Image.open(path))):
+            target.mux(packet)
+    for packet in stream.encode():
+        target.mux(packet)
+""",
+        ],
+        cwd=root,
+        check=True,
+    )
+    files = [root / "test.mp4"] + sorted((root / "images").glob("*.jpg"))[11:]
+    return spec, files
 
+
+if __name__ == "__main__":
     dest = Path(sys.argv[1])
     dest.mkdir(parents=True)
     (dest / "marks.json").write_text(json.dumps(generate(dest / "images"), indent=2))

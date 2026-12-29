@@ -1,12 +1,74 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { annotationSchema, sceneSchema, snapshotSchema } from "../../shared/schema.ts";
+import { propertyFrame } from "../../landscape/property-frame.ts";
+import { gaussianFixture } from "../fixtures/gaussian.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const origin = "http://127.0.0.1";
+
+// Put a synthetic scene over the session's first pin using the demo's actual
+// survey frame. Neither file is uploaded, even when viewing a shared project.
+async function compareProjectMarks(page, pin) {
+  const frame = propertyFrame(
+    await page.evaluate(() => {
+      const { crs, units, extent, verticalDatum, width, height } = window.LandformTransou;
+      return { crs, units, extent, verticalDatum, width, height };
+    }),
+  );
+  const buffer = gaussianFixture();
+  const [e, u, s] = frame.toEUS(pin);
+  const placement = {
+    format: "landform-gaussian-placement-1",
+    frame: frame.label,
+    accuracy: 0.01,
+    maximum: [0.09, 0.03],
+    checks: 2,
+    sha256: createHash("sha256").update(buffer).digest("hex"),
+    originEUSm: [e, u, s],
+    metresPerUnit: 2,
+    displayToEUS: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+    hullESm: [
+      [e - 6, s - 6],
+      [e + 6, s - 6],
+      [e + 6, s + 6],
+      [e - 6, s + 6],
+    ],
+  };
+  await page
+    .getByRole("button", { name: /Site model/ })
+    .first()
+    .click();
+  await page.locator(".site-model input[type=file]").setInputFiles([
+    { name: "local.lfplace", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(placement)) },
+    { name: "local.lfgauss", mimeType: "application/octet-stream", buffer },
+  ]);
+  await page.click(".sm-registration summary");
+  await page.click("[data-view=explore]");
+  assert.equal(await page.locator("#sm-mark").count(), 0);
+  assert.ok(await page.locator('[data-site="compare"]').isDisabled());
+  await page.check("#sm-confirm");
+  await page.click('[data-site="compare"]');
+  await page.selectOption("#sm-mark", { label: "Pin · Channel inlet" });
+  const counts = page.locator("[data-site-counts]");
+  assert.match(await counts.innerText(), /1 pin.*0 line/);
+  await page.selectOption("#sm-mark", { label: "Path · Field edge" });
+  assert.match(await counts.innerText(), /0 pin.*[1-9]\d* line/);
+  await page.selectOption("#sm-mark", { label: "Pin · Verify the inlet after rain" });
+  assert.match(await counts.innerText(), /No visible marks/);
+  await page.selectOption("#sm-mark", "all");
+  assert.match(await counts.innerText(), /1 pin.*[1-9]\d* line/);
+  assert.ok(await page.locator(".capture-view.is-exploring").isVisible());
+  await page.click('[data-site="separate"]');
+  assert.equal(await page.locator("#sm-mark").count(), 0);
+  assert.match(await page.innerText(".sm-caption"), /Unplaced/);
+  await page.click("[data-view=return]");
+  await page.click('[data-site="close"]');
+}
 
 // Exercise actual capture, restoration, drawing and drawer controls. No real OAuth,
 // user credentials, third-party requests, storage service or test sign-in endpoint.
@@ -328,9 +390,138 @@ test("project lifecycle, headset consent, permissions and shared marks across ph
   await confirm();
   await wait(/Unable to reach the project service/);
   await resuming;
+  await click("home");
+  await click("join");
+  await confirm();
+  await wait("Channel inlet");
+  await click("close");
+  await page.setViewportSize({ width: 1280, height: 810 });
+  await page.getByRole("button", { name: /Site model/ }).first().click();
+  await page.selectOption("#sm-overlay", "shared-marks");
+  await page.selectOption("#sm-mark", { label: "Pin · Channel inlet" });
+  assert.match(await page.innerText(".sm-panel"), /Pin · Channel inlet/);
+  await page.selectOption("#sm-overlay", "flow");
+  await page.selectOption("#sm-mark", { label: "Path · Proposed border" });
+  await page.locator(".sm-caption").filter({ hasText: /Drainage · Shared marks/ }).waitFor();
+  // Removing the selected path must clear it, even if other paths remain.
+  await page.selectOption("#sm-mark", { label: "Path · Long stroke" });
+  const removed = annotations.pop();
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.locator("#sm-mark option").filter({ hasText: "Long stroke" }).waitFor({ state: "detached" });
+  assert.equal(await page.inputValue("#sm-mark"), "");
+  assert.equal(await page.inputValue("#sm-overlay"), "flow");
+  annotations.push(removed);
+  const refreshRoom = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await refreshRoom();
+  await page.locator("#sm-mark option").filter({ hasText: "Long stroke" }).waitFor({ state: "attached" });
+  await page.locator('[data-flow-view="route"]').click();
+  const prepare = page.locator("[data-wf-check]");
+  const check = page.locator(".wp-confirm").filter({ hasText: "Prepare a field check" });
+  const note = check.getByRole("textbox");
+  const sharePin = check.getByRole("button", { name: "Share pin" });
+  await page.locator("#wf-evidence dd").first().waitFor();
+  assert.ok(await prepare.isHidden(), "viewer cannot prepare a pin");
+  project.role = "editor";
+  await refreshRoom();
+  await prepare.waitFor();
+  await page.getByRole("slider", { name: "Position along route" }).press("ArrowRight");
+  const selected = await page.locator("#wf-evidence dd").first().innerText();
+  await prepare.click();
+  assert.ok(await sharePin.isDisabled());
+  assert.ok((await check.innerText()).includes(selected));
+  await note.fill("Discard this note");
+  await check.getByText("Cancel").click();
+  assert.equal(annotations.length, 4);
+  await prepare.click();
+  await note.fill("Do not send after the revision changes");
+  project.revision++;
+  await refreshRoom();
+  await check.waitFor({ state: "detached" });
+  assert.ok(await prepare.isHidden());
+  assert.equal(annotations.length, 4);
+  project.revision--;
+  await refreshRoom();
+  await prepare.click();
+  await note.fill("Verify the inlet after rain");
+  assert.equal(annotations.length, 4, "typing a note is still local");
+  await sharePin.click();
+  await page
+    .locator("#sm-mark option")
+    .filter({ hasText: "Verify the inlet after rain" })
+    .waitFor({ state: "attached" });
+  assert.equal(annotations.length, 5);
+  const { author: checkAuthor, authorId: checkUser, ...pin } = annotations[4];
+  assert.equal(checkUser, user.id);
+  assert.equal(checkAuthor, user.name);
+  assert.equal(annotationSchema.parse(pin).revision, project.revision);
+  assert.equal(pin.points.length, 1);
+  const [[east, south]] = pin.points;
+  const position = await page.evaluate(([x, y]) => {
+    const u = window.LandformFieldUnits;
+    return u.format(x, "ft", 1) + " east · " + u.format(y, "ft", 1) + " south";
+  }, pin.points[0]);
+  assert.equal(position, selected);
+  assert.equal(await page.locator("#wf-evidence dd").first().innerText(), selected);
+  assert.match(await page.innerText("#wf-check-status"), /Check pin shared/);
+  await page.click('[data-site="layout"]');
+  const proposal = page.locator(".plot-editor");
+  const review = proposal.locator("#plot-share");
+  const outline = page.locator(".wp-confirm").filter({ hasText: "Review proposed outline" });
+  assert.match(await proposal.innerText(), /4\.8 × 3\.6/);
+  await review.click();
+  const label = "Proposed limestone patio · 4.8 × 3.6 m";
+  assert.ok((await outline.innerText()).includes(label));
+  assert.equal(annotations.length, 5);
+  await outline.getByText("Cancel").click();
+  await review.click();
+  project.role = "viewer";
+  await refreshRoom();
+  await outline.waitFor({ state: "detached" });
+  assert.ok(await review.isHidden());
+  assert.equal(annotations.length, 5);
+  project.role = "editor";
+  await refreshRoom();
+  await review.click();
+  await outline.getByRole("button", { name: "Share outline" }).click();
+  await proposal.locator("#plot-note").filter({ hasText: "Proposed outline shared" }).waitFor();
+  assert.equal(annotations.length, 6);
+  const { authorId: designer, author: designerName, ...pathMark } = annotations[5];
+  assert.equal(designer, user.id);
+  assert.equal(designerName, user.name);
+  assert.equal(annotationSchema.parse(pathMark).revision, project.revision);
+  assert.equal(pathMark.label, label);
+  assert.equal(pathMark.points.length, 5);
+  assert.deepEqual(pathMark.points.at(-1), pathMark.points[0]);
+  const length = ([x, y], [e, s]) => (Math.hypot(e - x, s - y) * 1200) / 3937;
+  const dimensions = [0, 1].map((i) => length(pathMark.points[i], pathMark.points[i + 1]).toFixed(2)).sort();
+  assert.deepEqual(dimensions, ["3.60", "4.80"]);
+  await proposal.locator("#plot-close").click();
+  await page.locator("#sm-mark option").filter({ hasText: label }).waitFor({ state: "attached" });
+  project.role = "viewer";
+  await refreshRoom();
+  await prepare.waitFor({ state: "hidden" });
+  await page.locator("[data-wf-map]").click();
+  await page.locator(".site-model").waitFor({ state: "detached" });
+  assert.equal(
+    await page.locator("#map [data-map-focus] > g").getAttribute("transform"),
+    "translate(" + Number(east.toFixed(1)) + " " + Number(south.toFixed(1)) + ")",
+  );
+  await compareProjectMarks(page, mark.points[0]);
+  assert.equal(annotations.length, 6, "private comparison leaves the room unchanged");
+  await page.setViewportSize({ width: 360, height: 804 });
+  await page.locator("#view-ar").click();
+  await page.locator(".far[data-alignment=preview]").waitFor();
+  assert.ok(await page.locator('#far-layers [value="shared-marks"]').isChecked());
+  const border = page.locator("#far-route option").filter({ hasText: "Proposed border" });
+  await border.first().waitFor({ state: "attached" });
+  annotations.splice(2, 1);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await border.first().waitFor({ state: "detached" });
+  assert.ok(await page.locator(".far").isVisible());
   revoked = true;
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await wait(/Access changed/);
+  assert.equal(await page.locator(".far").count(), 0);
   await ready();
   assert.ok(await page.locator(".wp-bar").isHidden());
   await click("profile");

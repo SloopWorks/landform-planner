@@ -11,7 +11,7 @@ export interface WorkspaceBridge {
   enablePlanner?(userId?: string): void;
   hosted: boolean;
   localDrawings?: import("../shared/schema.ts").ProjectDraft;
-  localDrawingFiles?: Record<string, string>;
+  localDrawingFiles?: Record<string,string>;
   name(): string;
   gradeInfo(): GradeInfo;
   grade(action: GradeStroke | "undo" | "clear"): GradeInfo;
@@ -34,6 +34,7 @@ export interface WorkspaceBridge {
   showRoom(value: Room | null, local?: boolean): void;
   checkPoint(point: [number, number]): Point | undefined;
   reviewPath(points: Point[]): Point[] | undefined;
+  outlinePoints(path: [number, number][]): Point[] | undefined;
   draw(
     kind: MarkTool,
     options: {
@@ -44,10 +45,12 @@ export interface WorkspaceBridge {
       review?: boolean;
       manualOnly?: boolean;
       radius?: number;
+      progress?: (points: Point[]) => void;
     },
   ): Promise<Point[]>;
   focus(point: Point, mapOnly?: boolean): void;
   cursor(): Point | undefined;
+  tabletop():void;
 }
 
 export type Member = Pick<Profile, "id" | "handle" | "name"> & Pick<ProjectSummary, "role">;
@@ -67,6 +70,7 @@ export async function request<T>(
   method = "GET",
   body?: unknown,
   signal?: AbortSignal,
+  profile?: string,
 ): Promise<T> {
   const timeout = AbortSignal.timeout(25000);
   const response = await fetch("/api/v1" + path, {
@@ -76,7 +80,10 @@ export async function request<T>(
     redirect: "error",
     cache: "no-store",
     signal: signal && AbortSignal.any ? AbortSignal.any([signal, timeout]) : (signal ?? timeout),
-    headers: body === undefined ? {} : { "content-type": "application/json" },
+    headers: {
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+      ...(profile ? { "X-Landform-Profile": profile } : {}),
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (response.status === 204) return undefined as T;
@@ -94,6 +101,8 @@ export async function request<T>(
 }
 
 export const projectPath = (id: string) => "/projects/" + encodeURIComponent(id);
+export const mediaUrl = (project: string, fileId: string) =>
+  "/api/v1" + projectPath(project) + "/media/" + encodeURIComponent(fileId);
 
 /** Only the two collections can come from the last successful poll. */
 function completeRoom(id: string, next: RoomResponse, previous?: Room): Room {
@@ -135,6 +144,7 @@ export function roomLink(
   update: (room: Room) => void,
   failed: (error: unknown) => void,
   presence: boolean,
+  profile: string,
 ) {
   const path = projectPath(id) + "/room";
   let cached: Room | undefined;
@@ -160,6 +170,7 @@ export function roomLink(
         send ? "POST" : "GET",
         send ? { point: bridge.cursor() } : undefined,
         controller.signal,
+        profile,
       );
       if (current !== generation) return;
       cached = completeRoom(id, next, cached);
@@ -187,7 +198,7 @@ export function roomLink(
       cached = undefined;
       document.removeEventListener("visibilitychange", visibility);
       if (notify && presence)
-        void request(path, "DELETE", {}).catch(() => {
+        void request(path, "DELETE", {}, undefined, profile).catch(() => {
           /* Presence expires server-side. */
         });
     },

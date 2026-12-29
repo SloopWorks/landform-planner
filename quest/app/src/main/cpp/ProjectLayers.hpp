@@ -24,12 +24,24 @@ struct ProjectLayers {
     };
     // Only transport the switches and target through a scene replacement.
     // The refreshed catalog supplies all names, authors and available IDs.
-    Choices choices(const Json& room) const {
-        Choices saved{room.value("projectSession", int64_t{}), room.value("projectId", ""), target().id};
+    std::vector<std::string> hidden() const {
+        std::vector<std::string> ids;
         for (const auto& row : rows)
             if (!row.visible)
-                saved.hidden.push_back(row.id);
-        return saved;
+                ids.push_back(row.id);
+        return ids;
+    }
+    bool applyHidden(const std::vector<std::string>& ids) {
+        bool changed = false;
+        for (auto& row : rows) {
+            bool visible = std::find(ids.begin(), ids.end(), row.id) == ids.end();
+            changed |= visible != row.visible;
+            row.visible = visible;
+        }
+        return changed;
+    }
+    Choices choices(const Json& room) const {
+        return {room.value("projectSession", int64_t{}), room.value("projectId", ""), target().id, hidden()};
     }
     void restore(const Json& room, const Choices& saved) {
         if (!saved.session || saved.session != room.value("projectSession", int64_t{}) ||

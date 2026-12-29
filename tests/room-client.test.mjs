@@ -19,6 +19,7 @@ function client(t, presence = false) {
   globalThis.document = new EventTarget();
   globalThis.window = globalThis;
   t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(new Headers(init.headers).get("X-Landform-Profile"), "test-profile");
     requests.push([url, init.method]);
     return Response.json(reply, { status: reply.status ?? 200 });
   });
@@ -28,6 +29,7 @@ function client(t, presence = false) {
     (value) => received.push(value),
     (e) => errors.push(e),
     presence,
+    "test-profile",
   );
   t.after(() => {
     link.leave(false);

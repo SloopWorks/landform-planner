@@ -1,8 +1,9 @@
 import { desktopOrigin, productionOrigin, type VisionJob } from "../landscape/vision-contract.ts";
 import { model } from "./runner.ts";
+import { guideFocus, type GuideJob, type Focus } from "../landscape/capture-guide-contract.ts";
 
 // This function runs in a separate, loopback-only document. The host page never gets the nonce.
-function consent(api: boolean, trusted: string[], nonce: string) {
+function consent(api: boolean, trusted: string[], nonce: string, guiding: boolean) {
   const id = (s: string) => document.getElementById(s)!;
   const submit = id("submit") as HTMLButtonElement,
     cancel = id("cancel") as HTMLButtonElement;
@@ -13,6 +14,8 @@ function consent(api: boolean, trusted: string[], nonce: string) {
     task: AbortController | undefined;
   const photo = id("photo") as HTMLImageElement;
   let generation = 0;
+  const focus = id("focus") as HTMLSelectElement;
+  let guide: GuideJob | undefined;
 
   // Read JPEG frame dimensions before asking the browser to allocate pixel storage.
   // A small compressed file can still claim an enormous image.
@@ -102,22 +105,40 @@ function consent(api: boolean, trusted: string[], nonce: string) {
     }
   }
   window.addEventListener("message", (event) => {
-    if (!window.opener || event.source !== window.opener || !trusted.includes(event.origin)) return;
+    if (!window.opener || event.source !== window.opener || event.origin !== origin) return;
     if (event.data?.type === "landform-cancel") {
       generation++;
       task?.abort();
       window.close();
       return;
     }
+    if (guiding) {
+      if (guide || event.data?.type !== "landform-guide-job") return;
+      const summary = event.data.summary;
+      if (summary !== null && (!summary || typeof summary !== "object")) return;
+      parentOrigin = event.origin;
+      focus.value = summary ? "gaps" : "photos";
+      const update = () => {
+        guide = { version: 1, summary, focus: focus.value as Focus };
+        id("data").textContent = JSON.stringify(guide, null, 2);
+      };
+      focus.onchange = update;
+      update();
+      id("inspect").hidden = submit.hidden = cancel.hidden = submit.disabled = false;
+      status("Review the exact summary below before sending.");
+      return;
+    }
     if (event.data?.type !== "landform-grid" || job) return;
     void preview(event.data.job, event.origin);
   });
   const origin = trusted.find((candidate) => encodeURIComponent(candidate) === location.hash.slice(1));
-  if (window.opener && origin) window.opener.postMessage({ type: "landform-ready" }, origin);
-  id("file").onchange = (e) => {
-    const file = (e.target as HTMLInputElement).files?.[0];
-    if (file) void preview(undefined, "", file);
-  };
+  if (window.opener && origin)
+    window.opener.postMessage({ type: guiding ? "landform-guide-ready" : "landform-ready" }, origin);
+  if (!guiding)
+    id("file").onchange = (e) => {
+      const file = (e.target as HTMLInputElement).files?.[0];
+      if (file) void preview(undefined, "", file);
+    };
   cancel.onclick = () => {
     generation++;
     task?.abort();
@@ -125,19 +146,33 @@ function consent(api: boolean, trusted: string[], nonce: string) {
     else location.reload();
   };
   submit.onclick = async () => {
-    if (!job || busy) return;
+    if ((!job && !guide) || busy) return;
+    if (guiding) focus.disabled = true;
     busy = submit.disabled = true;
     task = new AbortController();
-    status("Reading the image with " + (api ? "OpenAI" : "Codex") + "… Keep this window open.");
+    status(
+      guiding
+        ? "Choosing lessons… Keep this window open."
+        : "Reading the image with " + (api ? "OpenAI" : "Codex") + "… Keep this window open.",
+    );
     try {
-      const res = await fetch("/review", {
+      const res = await fetch(guiding ? "/guide" : "/review", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Review": nonce },
-        body: JSON.stringify(job),
+        body: JSON.stringify(guide ?? job),
         signal: task.signal,
       });
       const body = await res.json();
       if (!res.ok) throw Error(body.error || "Review unavailable.");
+      if (guiding) {
+        if (window.opener && !window.opener.closed) {
+          window.opener.postMessage({ type: "landform-guide-result", plan: body }, parentOrigin);
+          status("Return to Site model for your three lessons.");
+        } else status("The planner closed. Reopen Site model to start again.");
+        submit.hidden = true;
+        cancel.textContent = "Close";
+        return;
+      }
       const a = id("save") as HTMLAnchorElement;
       a.href = URL.createObjectURL(new Blob([JSON.stringify(body)], { type: "application/json" }));
       a.hidden = false;
@@ -149,6 +184,7 @@ function consent(api: boolean, trusted: string[], nonce: string) {
       cancel.textContent = "Close";
       id("result").textContent = body.prediction.summary;
     } catch (e) {
+      if (guiding) focus.disabled = false;
       status(e instanceof Error ? e.message : "Review failed. Please retry.");
       submit.disabled = false;
     } finally {
@@ -157,18 +193,30 @@ function consent(api: boolean, trusted: string[], nonce: string) {
   };
 }
 
-export function consentPage(nonce: string, api: boolean) {
+export function consentPage(nonce: string, api: boolean, guiding = false) {
   const origins = [productionOrigin, "http://127.0.0.1:8789", "http://localhost:8789"];
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Review image · Landform</title>
- <style nonce="${nonce}">*{box-sizing:border-box}body{margin:0 auto;padding:24px;max-width:660px;background:#f7f9f5;color:#18392e;font:15px/1.48 system-ui}h1{font:600 30px Georgia;margin:12px 0}p{margin:10px 0}img{width:100%;max-height:44vh;object-fit:contain;background:#1f3535;border-radius:6px}small{color:#4c6257}button,a{display:inline-block;border-radius:6px;border:none;background:#184f41;color:white;font-weight:bold;text-decoration:none;cursor:pointer;padding:12px 16px;margin:8px 6px 4px 0}button:disabled{opacity:.6}#cancel{background:#dde8dd;color:#18392e}pre{white-space:pre-wrap;max-height:12em;overflow:auto}#status{font-weight:600}details{margin:10px 0}[hidden]{display:none!important}</style>
- <main><small>Landform Planner · ${desktopOrigin}</small><h1>Review image for OpenAI</h1>
+  const title = guiding ? "Plan a site capture" : "Review image for OpenAI";
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · Landform</title>
+ <style nonce="${nonce}">*{box-sizing:border-box}body{margin:0 auto;padding:24px;max-width:660px;background:#f7f9f5;color:#18392e;font:15px/1.48 system-ui}h1{font:600 30px Georgia;margin:12px 0}p{margin:10px 0}img{width:100%;max-height:44vh;object-fit:contain;background:#1f3535;border-radius:6px}small{color:#4c6257}button,a{display:inline-block;border-radius:6px;border:none;background:#184f41;color:white;font-weight:bold;text-decoration:none;cursor:pointer;padding:12px 16px;margin:8px 6px 4px 0}button:disabled{opacity:.6}#cancel{background:#dde8dd;color:#18392e}pre{white-space:pre-wrap;max-height:24em;overflow:auto}select{display:block;font:inherit;width:100%;padding:10px;margin:6px 0}#status{font-weight:600}details{margin:10px 0}[hidden]{display:none!important}</style>
+ <main><small>Landform Planner · ${desktopOrigin}</small><h1>${title}</h1>
  <p>${api ? "Responses API · uses the local API key and API billing" : "Codex · uses this computer’s signed-in account"} · ${model}</p>
+ ${
+   guiding
+     ? `
+ <p>Choose a goal for three suggested lessons. OpenAI receives the goal and the summary shown here. Photos, video, coordinates and model geometry stay on this device. This request uses account quota.</p>
+ <p id="status" role="status">Waiting for Site model.</p>
+ <div id="inspect" hidden><label>Goal<select id="focus">${Object.entries(guideFocus)
+   .map(([key, value]) => `<option value="${key}">${value}</option>`)
+   .join("")}</select></label>
+ <pre id="data"></pre></div>`
+     : `
  <img id="photo" hidden alt="The masked aerial grid to be sent"><p id="count"></p>
  <details id="inspect" hidden><summary>Inspect included data</summary><pre id="data"></pre></details>
  <p>OpenAI receives the image, selected source attributes and terrain measurements. The image itself may identify the location. This review uses account quota.</p>
  <p id="file-warning">Only open files you exported from Landform Planner. The JPEG is sent unchanged. Images from other sources can contain hidden location metadata.</p>
  <input type="file" id="file" accept=".json,application/json" aria-label="Open a landscape job">
  <p id="status" role="status">Waiting for Landform Planner, or choose an exported job.</p>
- <p id="result"></p><button id="submit" hidden disabled>Send to OpenAI</button><a hidden id="save" download="landform-result.json">Save result</a><button id="cancel" hidden>Cancel</button>
- </main><script nonce="${nonce}">(${consent.toString()})(${api},${JSON.stringify(origins)},${JSON.stringify(nonce)})</script></html>`;
+ <p id="result"></p>`
+ }<button id="submit" hidden disabled>Send to OpenAI</button><a hidden id="save" download="landform-result.json">Save result</a><button id="cancel" hidden>Cancel</button>
+ </main><script nonce="${nonce}">(${consent.toString()})(${api},${JSON.stringify(origins)},${JSON.stringify(nonce)},${guiding})</script></html>`;
 }

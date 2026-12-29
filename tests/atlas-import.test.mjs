@@ -227,3 +227,24 @@ test("TreeMap codes remain discrete, OpenET depth is continuous, missing dates a
     /overlap/,
   );
 });
+
+test("Washington North survey feet register with the same projection used by field exports", async () => {
+  const { transform } = await import("../field-io.mjs");
+  // Independent PROJ cs2cs result for a synthetic round longitude and latitude.
+  const west = 1599613.4112785,
+    north = 364813.7194783;
+  const nativeSpan = (400 * 0.3048) / (1200 / 3937);
+  const axes = transform({
+    dataset: { crs: "EPSG:6597", width: 400, extent: [west, north - nativeSpan, west + nativeSpan, north] },
+  });
+  assert.ok(Math.hypot(...axes.toLocal(-121, 48)) < 0.001);
+  const cells = [100, 100, 0, 0, 100, 0, 0, 100, 100, 0, 0, 100, 0, 0, 100, 100];
+  const raster = tiff(new Uint8Array(cells), {
+    ModelTiepoint: [0, 0, 0, west, north, 0],
+    ModelPixelScale: [nativeSpan / 4, nativeSpan / 4, 0],
+    GTModelTypeGeoKey: 1,
+    ProjectedCSTypeGeoKey: 6597,
+  });
+  const grid = (await load("worldcereal", raster, "maize_2021.tiff", { ...frame, ...axes })).frames[0].grid;
+  assert.deepEqual(grid.values, cells);
+});

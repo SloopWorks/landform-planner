@@ -49,8 +49,14 @@ export function mountFlow(redraw: () => void) {
   document.addEventListener("visibilitychange", redraw);
   const observer = new MutationObserver(redraw);
   observer.observe(workspace, { attributes: true, attributeFilter: ["hidden", "data-atlas-dock"] });
+  // Model and storm dialogs are direct children of body, mounted on demand.
+  // They can be removed before their close events reach the document.
   for (const dialog of document.querySelectorAll("dialog"))
     observer.observe(dialog, { attributes: true, attributeFilter: ["open"] });
+  new MutationObserver((records) => {
+    if (records.some((r) => [...r.addedNodes, ...r.removedNodes].some((n) => n instanceof HTMLDialogElement)))
+      redraw();
+  }).observe(document.body, { childList: true });
 
   // Per-source object identity changes on a new study, threshold or storm minute.
   const networks = new WeakMap<readonly FlowLink[], ReturnType<typeof buildFlowNetwork>>();

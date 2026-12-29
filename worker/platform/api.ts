@@ -1,3 +1,4 @@
+import { joinLive, invalidateLive, invalidateAccount } from "./live.ts";
 import { cleanupProviders, providerRoute } from "./federation.ts";
 import { authenticate, identity, oauth } from "./auth.ts";
 import { cleanupEmail, emailEnabled, emailRoute } from "./email.ts";
@@ -46,14 +47,29 @@ export async function handlePlatform(
       return await emailRoute(req, env, route, ctx);
     }
     const session = device ? null : await authenticate(req, env);
+    // The cookie can change between tabs while the current project stays
+    // open. A supplied profile may narrow the session, never authorize it.
+    const expected = req.headers.get("X-Landform-Profile");
+    if (expected !== null && (upload || path === "projects" || path.startsWith("projects/")))
+      check(session?.id === expected, 401, "The signed-in profile changed.");
     if (session && req.method !== "GET") await throttle(env.WRITE_RATE, "write:" + session.id);
     const emailLoginEnabled = (route === "GET me" || route === "POST pair/start") && emailEnabled(env);
     const response = await identity(req, env, route, session, emailLoginEnabled);
-    if (response) return response;
+    if (response) {
+      if (session && (route === "POST logout" || route === "POST unpair" || route === "PATCH me"))
+        await invalidateAccount(env, session.id);
+      return response;
+    }
     check(session, 401, "Sign in to open a project.");
     if (upload) return await stageMedia(req, env, session, upload[1]);
     if (download) return await getMedia(req, env, session, download[1], download[2]);
-    return await projects(req, env.DB, session, path.split("/"));
+    const parts = path.split("/");
+    const [root, id, sub] = parts;
+    if (req.method === "GET" && root === "projects" && sub === "live" && parts.length === 3)
+      return await joinLive(req, env, session, id);
+    const result = await projects(req, env.DB, session, parts);
+    if (id && req.method !== "GET" && sub !== "room") await invalidateLive(env, id);
+    return result;
   } catch (e) {
     // Provider buttons navigate a separate tab. A stale configuration or
     // expired session should lead back to the drawer with a retry option.

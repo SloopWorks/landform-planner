@@ -68,11 +68,27 @@ def similarity(source, target):
     a, b = source - source.mean(0), target - target.mean(0)
     u, singular, vt = np.linalg.svd(b.T @ a)
     require(singular[1] > singular[0] * 0.01, "The fit marks do not constrain orientation.")
-    sign = np.array([1, 1, np.linalg.det(u @ vt)])
-    rotation = (u * sign) @ vt
-    scale = (singular @ sign) / (a * a).sum()
+    # A forced proper rotation can hide a flipped axis on a shallow slope.
+    # Require the data themselves to resolve a right-handed correspondence.
+    rotation = u @ vt
+    require(
+        singular[-1] > 3 * np.finfo(float).eps * singular[0] and np.linalg.det(rotation) > 0,
+        "The fit suggests a reflection or ambiguous axes. Check the survey directions and heights.",
+    )
+    scale = singular.sum() / (a * a).sum()
     require(np.isfinite(scale) and scale > 0, "No positive scale.")
     return rotation, scale, target.mean(0) - scale * rotation @ source.mean(0)
+
+
+def depth_checks(points, fit, thickness):
+    """Measure departures from the fit plane in metres, without fitting the checks."""
+    centered = points - points[fit].mean(0)
+    _, singular, axes = np.linalg.svd(centered[fit], full_matrices=False)
+    require(
+        singular[-1] / np.sqrt(fit.sum()) > thickness,
+        "Avoid a single plane. Raise a fit target above the others and measure it again.",
+    )
+    return np.abs(centered[~fit] @ axes[-1]) > thickness
 
 
 def register(spec, cameras, sizes):
@@ -121,17 +137,8 @@ def register(spec, cameras, sizes):
     require(np.ptp(target[fit, 1]) >= 0.5, "Include fit marks at different heights (at least 0.50 m).")
     # A tilted plane can satisfy the height and footprint rules while allowing
     # a mirrored datum to masquerade as a proper rotation about that plane.
-    centered = target - target[fit].mean(0)
-    _, singular, axes = np.linalg.svd(centered[fit], full_matrices=False)
     thickness = max(0.04, 2 * spec["accuracy"])
-    require(
-        singular[-1] / np.sqrt(fit.sum()) > thickness,
-        "Avoid a single plane. Raise a fit target above the others and measure it again.",
-    )
-    require(
-        np.abs(centered[~fit] @ axes[-1]).max() > thickness,
-        "Include an independent check away from the fit plane.",
-    )
+    surveyed_depth = depth_checks(target, fit, thickness)
     require(
         np.linalg.norm(horizontal[~fit] - horizontal[~fit, None], axis=2).max() >= 0.3 * spread,
         "Move independent checks farther apart.",
@@ -143,6 +150,11 @@ def register(spec, cameras, sizes):
 
     rotation, scale, offset = similarity(source[fit], target[fit])
     computed = scale * source @ rotation.T + offset
+    # The same held-out point must constrain depth in both measurements.
+    require(
+        (surveyed_depth & depth_checks(computed, fit, thickness)).any(),
+        "Include an independent check away from the fit plane.",
+    )
     for positions in (computed, target):
         require(
             np.all(np.linalg.norm(positions - positions[:, None], axis=2) + np.eye(len(fit)) > 0.30),

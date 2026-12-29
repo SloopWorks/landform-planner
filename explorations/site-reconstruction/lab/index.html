@@ -369,6 +369,7 @@
   </header>
   <main>
     <div role="status" id="status"></div>
+    <p id="connection" hidden class="note"></p>
     <section id="entry">
       <div>
         <h1>Your site in 3D</h1>
@@ -376,6 +377,7 @@
           Drop photos, a short video or a Quest capture ZIP. Locate five surveyed landmarks and two
           independent checks to unlock the tabletop and first-person views.
         </p>
+        <button id="receive" hidden class="main">Prepare selected files</button>
         <button id="demo">Try the synthetic garden</button>
         <details>
           <summary>How to record a site</summary>
@@ -497,7 +499,14 @@
             <tbody id="residuals"></tbody>
           </table>
         </details>
+        <button id="return" class="main" hidden>Open in planner</button>
+        <p class="note" id="destination" hidden></p>
         <button id="save" class="main">Save private 3D view</button>
+        <details id="located" hidden>
+          <summary>Compare with study terrain</summary>
+          <p class="note">Only for a matching Landform survey reference. This separate file contains the grid origin, height datum and model center. Keep it private. Open in Site model and confirm the reference before comparing.</p>
+          <button id="save-study">Save private study view</button>
+        </details>
         <button id="back">Review marks</button>
         <p class="note">
           Open the saved file in the standalone player on a phone or VR browser. It contains recognizable site
@@ -513,8 +522,9 @@
         <details>
           <summary>Export photographic training data</summary>
           <p class="note">
-            Private COLMAP archive with images, surveyed coordinates and poses. Includes areas beyond the
-            checked footprint. Review before sharing.
+            This private COLMAP archive includes images, surveyed coordinates, camera poses, source file
+            hashes and available capture dates or frame times. Images may show areas beyond the checked
+            footprint. Review before sharing.
           </p>
           <button id="train">Save training ZIP</button>
         </details>

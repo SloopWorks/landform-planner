@@ -102,6 +102,301 @@ public final class LandformRoomTest implements LandformRoom.Gateway, LandformRoo
         };
     }
 
+    private boolean enableLive, socketClosed;
+    private LandformLive.Receiver socket;
+    private final JSONArray sent = new JSONArray();
+
+    @Override public LandformLive.Socket openLive(String path, String token, LandformLive.Receiver receiver) {
+        if (!enableLive) return null;
+        assertEquals("/api/v1/projects/p1/live?revision=" + revision, path);
+        assertEquals(SECRET, token);
+        socket = receiver;
+        return new LandformLive.Socket() {
+            @Override public boolean send(String payload) {
+                try { sent.put(new JSONObject(payload)); }
+                catch (JSONException malformed) { throw new AssertionError(malformed); }
+                return true;
+            }
+            @Override public void close() { socketClosed = true; }
+        };
+    }
+
+    private static final String ROSTER = """
+        {"type":"roster","self":"a","presenter":"b","epoch":"e",
+         "peers":[{"id":"a","user":"self","name":"Pilot","device":"quest","color":"#000001"},
+                  {"id":"b","user":"self","name":"Pilot","device":"web","color":"#000002"}]}
+        """;
+    private static final String VIEW = """
+        {"x":4,"y":9,"yaw":90,"zoom":2,"relief":1.5,"hidden":[""]}
+        """;
+
+    @Test public void pairedDevicesShareExplicitMotionAndDropStaleCallbacks() throws Exception {
+        enableLive = true;
+        login();
+        assertNull(socket);
+        open();
+        socket.message(ROSTER);
+        assertEquals("You · Web", state.getJSONArray("people").getJSONObject(0).getString("name"));
+        assertEquals("b", state.getJSONObject("live").getString("presenter"));
+        socket.message(new JSONObject().put("type", "motion").put("id", "b").put("view", new JSONObject(VIEW))
+            .put("sketch", new JSONArray("[[4,9,3], [7,11,2]]")).toString());
+        assertEquals(90, state.getJSONObject("live").getJSONObject("view").getInt("yaw"));
+        assertEquals(2, state.getJSONArray("people").getJSONObject(0).getJSONArray("sketch").length());
+        send(new JSONObject().put("op", "cursor").put("point", new JSONArray("[3,8,12]")).toString());
+        room.tick();
+        assertEquals("motion", sent.getJSONObject(0).getString("type"));
+        assertEquals(3, sent.getJSONObject(0).getJSONArray("point").getInt(0));
+        socket.message(new JSONObject(ROSTER).put("presenter", "a").toString());
+        assertFalse(state.getJSONObject("live").has("view"));
+        send(new JSONObject().put("op", "live").put("type", "motion").put("self", "a").put("epoch", "e")
+            .put("view", new JSONObject(VIEW)).put("ignored", "private").toString());
+        advance(55);
+        assertTrue(sent.getJSONObject(sent.length() - 1).has("view"));
+        assertFalse(sent.toString().contains("private"));
+        var old = socket;
+        op("demo");
+        assertTrue(socketClosed);
+        old.message(ROSTER);
+        assertFalse(state.has("live"));
+        assertEquals(0, state.getJSONArray("people").length());
+    }
+
+    @Test public void duplicateProfilesGetDistinctLabelsAndPointerColors() throws Exception {
+        enableLive = true;
+        login();
+        open();
+        socket.message(ROSTER);
+        var roster = new JSONObject(ROSTER);
+        var peers = roster.getJSONArray("peers");
+        peers.put(new JSONObject(peers.getJSONObject(1).toString()).put("id", "c"));
+        socket.message(roster.toString());
+        var people = state.getJSONArray("people");
+        assertEquals(2, people.length());
+        assertEquals("You · Web 2", people.getJSONObject(1).getString("name"));
+        assertNotEquals(people.getJSONObject(0).getString("color"), people.getJSONObject(1).getString("color"));
+    }
+
+    @Test public void failedRefreshOrSaveCannotReplayLivePointerToHttp() throws Exception {
+        enableLive = true;
+        login();
+        open();
+        for (boolean save : new boolean[]{false, true}) {
+            socket.message(ROSTER);
+            send(new JSONObject().put("op", "cursor").put("self", "a")
+                .put("point", new JSONArray("[3,8,12]")).toString());
+            failWith = 503;
+            if (save) pin();
+            else advance(50);
+            assertFalse(state.has("live"));
+            enableLive = false;
+            for (int i = 0; i < 3; i++) {
+                advance(12000);
+                assertEquals("POST", lastMethod);
+                assertEquals(ROOM, lastPath);
+                assertFalse(lastBody.has("point"));
+            }
+            enableLive = true;
+            if (!save) open();
+        }
+    }
+
+    @Test public void liveDisconnectResumesPollingWithoutRejoiningOrPublishingDrafts() throws Exception {
+        enableLive = true;
+        login();
+        open();
+        socket.message(ROSTER);
+        socket.ended(1006);
+        assertFalse(state.has("live"));
+        advance(4000);
+        assertEquals(ROOM, lastPath);
+        assertEquals(1, state.getJSONArray("people").length());
+        advance(100);
+        socket.message(ROSTER);
+        assertTrue(state.has("live"));
+        socket.ended(4403);
+        assertEquals("demo", state.getString("role"));
+        assertFalse(state.has("live"));
+    }
+
+    @Test public void viewerCannotSendDraftsOrReplayAfterPause() throws Exception {
+        role = "viewer";
+        enableLive = true;
+        login();
+        open();
+        socket.message(ROSTER);
+        send(new JSONObject().put("op", "live").put("type", "motion").put("self", "a")
+            .put("sketch", new JSONArray("[[3,4,5]]")).toString());
+        send(new JSONObject().put("op", "cursor").put("self", "stale").put("point", new JSONArray("[3,4,5]")).toString());
+        assertEquals(0, sent.length());
+        for (int i = 1; i <= 9; ++i)
+            send(new JSONObject().put("op", "cursor").put("self", "a").put("point", new JSONArray().put(i).put(4).put(5)).toString());
+        assertEquals(1, sent.length());
+        advance(55);
+        assertEquals(2, sent.length());
+        assertEquals(9, sent.getJSONObject(1).getJSONArray("point").getInt(0));
+        var prior = socket;
+        room.pause();
+        assertTrue(socketClosed);
+        room.resume();
+        prior.message(ROSTER);
+        assertFalse(state.has("live"));
+        socket.message(ROSTER);
+        assertTrue(state.has("live"));
+        socket.message(new JSONObject().put("type", "motion").put("id", "b").put("view", new JSONObject(VIEW).put("zoom",100)).toString());
+        assertFalse(state.has("live"));
+    }
+
+    private LandformRoom.PhotoFinished pendingPhoto;
+    private LandformPhotos.File requested;
+    private int downloads;
+
+    @Override public void loadPhoto(String key, LandformPhotos.File file, String token,
+                                    LandformRoom.PhotoFinished finished) {
+        assertEquals(SECRET, token);
+        requested = file;
+        pendingPhoto = finished;
+        downloads++;
+    }
+
+    @Override public void clearPhoto() { requested = null; }
+
+    private void openPhotos() throws JSONException {
+        login();
+        remote.put(new JSONObject("""
+            {"id":"m","authorId":"self","version":3,"label":"Crossing",
+             "media":[{"kind":"image","url":"https://example.org/nofetch.jpg"},
+                      {"kind":"image","fileId":"1fcf9d35-a607-4812-a0ef-04af89dffe17","mime":"image/jpeg","bytes":200},
+                      {"kind":"video","fileId":"0bc785e7-8362-496f-8e7f-98d240c269a2","mime":"video/mp4","bytes":200}]}
+            """));
+        open();
+        assertEquals(0, downloads);
+        assertEquals(1, pins().getJSONObject(0).getInt("photos"));
+        assertFalse(state.toString().contains("example.org"));
+        assertFalse(state.toString().contains("1fcf9d35"));
+        assertFalse(state.toString().contains("image/jpeg"));
+    }
+
+    private void photo(String key, int index, int version) throws JSONException {
+        send(new JSONObject().put("op", "photo").put("key", key).put("id", "m")
+            .put("index", index).put("version", version).put("role", role)
+            .put("photoVisit", state.getLong("photoVisit"))
+            .put("projectId", "p1").put("sceneVersion", sceneVersion).toString());
+    }
+
+    @Test public void photoRequiresCurrentMarkAndNeverReappearsAfterCloseOrPause() throws Exception {
+        photo("demo", 0, 3);
+        assertEquals(0, downloads);
+        openPhotos();
+        photo("stale", 0, 2);
+        photo("out", 1, 3);
+        assertEquals(0, downloads);
+        photo("first", 0, 3);
+        var first = pendingPhoto;
+        assertTrue(requested.path().startsWith("/api/v1/projects/p1/media/"));
+        assertEquals(1, downloads);
+        send(new JSONObject().put("op", "closePhoto").put("key", "first").toString());
+        assertNull(requested);
+        photo("second", 0, 3);
+        first.complete(200);
+        assertEquals("loading", state.getJSONObject("photo").getString("status"));
+        pendingPhoto.complete(200);
+        assertEquals("ready", state.getJSONObject("photo").getString("status"));
+        photo("third", 0, 3);
+        room.pause();
+        assertNull(requested);
+        room.resume();
+        pendingPhoto.complete(200);
+        assertFalse(state.has("photo"));
+        assertEquals(3, downloads);
+    }
+
+    @Test public void photoTimeoutAllowsRetry() throws Exception {
+        openPhotos();
+        photo("slow", 0, 3);
+        pendingPhoto.complete(0);
+        assertEquals("failed", state.getJSONObject("photo").getString("status"));
+        photo("retry", 0, 3);
+        pendingPhoto.complete(200);
+        assertEquals("ready", state.getJSONObject("photo").getString("status"));
+    }
+
+    @Test public void photoClearsWithoutActivityPauseOrFurtherFrames() throws Exception {
+        openPhotos();
+        photo("pending", 0, 3);
+        var late = pendingPhoto;
+        room.interruptPhoto();
+        late.complete(200);
+        assertNull(requested);
+        assertFalse(state.has("photo"));
+        assertEquals("pending", state.getString("closedPhoto"));
+        photo("ready", 0, 3);
+        pendingPhoto.complete(200);
+        assertEquals("ready", state.getJSONObject("photo").getString("status"));
+        room.interruptPhoto();
+        assertNull(requested);
+        assertFalse(state.has("photo"));
+        assertEquals("ready", state.getString("closedPhoto"));
+    }
+
+    @Test public void photoQueuedBeforeDisconnectCannotStartOnFallback() throws Exception {
+        enableLive = true;
+        openPhotos();
+        socket.message(ROSTER);
+        var stale = new JSONObject().put("op", "photo").put("key", "stale").put("id", "m")
+            .put("index", 0).put("version", 3).put("role", role)
+            .put("photoVisit", state.getLong("photoVisit"))
+            .put("projectId", "p1").put("sceneVersion", sceneVersion);
+        socket.ended(1006);
+        send(stale.toString());
+        assertNull(requested);
+        assertFalse(state.has("photo"));
+        assertEquals("stale", state.getString("closedPhoto"));
+        op("refresh");
+        assertEquals("stale", state.getString("closedPhoto"));
+    }
+
+    @Test public void photoClearsOnRevisionRoleRevocationAndLostConnection() throws Exception {
+        enableLive = true;
+        openPhotos();
+        socket.message(ROSTER);
+        photo("first", 0, 3);
+        pendingPhoto.complete(404);
+        assertEquals("failed", state.getJSONObject("photo").getString("status"));
+        photo("again", 0, 3);
+        socket.ended(1006);
+        assertNull(requested);
+        pendingPhoto.complete(200);
+        assertFalse(state.has("photo"));
+        photo("fallback", 0, 3);
+        pendingPhoto.complete(200);
+        role = "viewer";
+        op("refresh");
+        assertNull(requested);
+        assertFalse(state.has("photo"));
+        photo("viewer", 0, 3);
+        remote.getJSONObject(0).put("version", 4);
+        op("refresh");
+        pendingPhoto.complete(200);
+        assertNull(requested);
+        assertFalse(state.has("photo"));
+        photo("new", 0, 4);
+        pendingPhoto.complete(403);
+        assertEquals("demo", state.getString("role"));
+        assertEquals(0, pins().length());
+        assertNull(requested);
+    }
+
+    @Test public void photoBoundsAndFormatAreEnforcedBeforeDecode() {
+        assertArrayEquals(new int[]{640, 384}, LandformPhotos.size(4000, 2400));
+        assertArrayEquals(new int[]{384, 640}, LandformPhotos.size(2400, 4000));
+        assertArrayEquals(new int[]{32, 24}, LandformPhotos.size(32, 24));
+        assertNull(LandformPhotos.size(40000, 40000));
+        assertNull(LandformPhotos.size(0, 400));
+        assertFalse(LandformPhotos.matches("image/jpeg", new byte[]{1, 2, 3}));
+        assertFalse(LandformPhotos.matches("image/png", "<svg>".getBytes(StandardCharsets.UTF_8)));
+        assertTrue(LandformPhotos.matches("image/jpeg", new byte[]{-1, -40, -1}));
+    }
+
     private void send(String json) throws JSONException { room.command(json, sceneVersion); }
     private void op(String op) throws JSONException { send(new JSONObject().put("op", op).toString()); }
     private void advance(long millis) throws JSONException { now += millis; room.tick(); }
@@ -120,6 +415,33 @@ public final class LandformRoomTest implements LandformRoom.Gateway, LandformRoo
         send(new JSONObject().put("op", "delete").put("id", id).toString());
     }
     private JSONArray pins() throws JSONException { return state.getJSONArray("pins"); }
+
+    @Test public void unchangedLiveRoomPreservesPrivatePhotoUntilAccessChanges() throws Exception {
+        enableLive = true;
+        roomVersion = "p1:5";
+        shortRoom = new JSONObject().put("unchanged", true).put("roomVersion", roomVersion)
+            .put("revision", revision).put("role", role).put("participants", new JSONArray());
+        openPhotos();
+        socket.message(ROSTER);
+        advance(100);
+        assertEquals("GET", lastMethod);
+        assertEquals(ROOM + "?since=p1:5", lastPath);
+        assertEquals(1, pins().getJSONObject(0).getInt("photos"));
+        photo("ready", 0, 3);
+        assertNotNull(requested);
+        pendingPhoto.complete(200);
+        assertEquals(ROOM, lastPath);
+        assertEquals("ready", state.getJSONObject("photo").getString("status"));
+        op("refresh");
+        assertEquals(ROOM + "?since=p1:5", lastPath);
+        assertEquals("ready", state.getJSONObject("photo").getString("status"));
+        assertFalse(state.toString().contains("1fcf9d35"));
+        shortRoom.put("role", "viewer");
+        op("refresh");
+        assertNull(requested);
+        assertFalse(state.has("photo"));
+        assertFalse(pins().getJSONObject(0).getBoolean("canDelete"));
+    }
 
     @Test public void conditionalRoomsKeepMediaPrivateAndRecheckPermissions() throws JSONException {
         login();

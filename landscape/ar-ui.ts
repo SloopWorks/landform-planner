@@ -56,6 +56,11 @@ export function fieldDialog() {
  <div class="far-row"><button data-act="confirm" class="far-primary">${icon("center")} Sight B</button>
  <button data-act="gps">${icon("locate")} Use GPS</button></div>
  </div>
+ <div class="far-row" id="far-flow" hidden>
+ <button data-act="play-flow">Pause flow</button>
+ <button data-act="speed-flow">1×</button>
+ <button data-act="walk-flow">Eye level</button>
+ </div>
  <div class="far-line">
  <button data-act="prev" aria-label="Previous line">${icon("back")}</button>
  <div><select id="far-route" aria-label="Focus line"></select><button id="far-station" data-act="details" aria-label="Focused line details"></button></div>
@@ -101,6 +106,12 @@ export function fieldDialog() {
  </div>
  <div data-pane="layers">
  <div class="far-row"><button data-act="plan">Plan</button><button data-act="water">Water</button><button data-act="all">All lines</button><button data-act="clear">Clear</button></div>
+ <div id="far-water" hidden>
+ <b id="far-water-count"></b>
+ <p>White crests move downstream. Wider cyan lines have more upstream area. Pale blue marks incomplete coverage. Depth and speed are unknown.</p>
+ <button data-act="inspect-flow" class="far-primary">Inspect runoff</button>
+ </div>
+ <p id="far-water-empty" hidden>No modeled reaches at this threshold on covered ground. Check the upstream threshold in Landscape → Water.</p>
  <h3>Ground surface</h3>
  <select id="far-tint" aria-label="Ground surface"></select>
  <p id="far-note"></p><div id="far-key" tabindex="0" role="region" aria-label="Surface legend"></div>

@@ -2,8 +2,9 @@ import { fieldAngle, fieldPosition } from "./field-observation.ts";
 import { decodeGrid, encodeGrid } from "./project-grid.ts";
 import { editGrade, gradeInfo, gradeStrokes, replayGrade, surveyDataset } from "./grade.ts";
 import { mountWorkspace } from "./workspace.ts";
-import { inRing } from "./model.ts";
+import { outlinePoints } from "./workspace-paint.ts";
 import { sampleDrawing } from "./edit-tools.ts";
+import { tracePointOnStudy } from "./flow-inspector.ts";
 import type { WorkspaceBridge } from "./workspace-client.ts";
 import type { Dataset, Site, Transform } from "./model.ts";
 import type { ViewState } from "./view.ts";
@@ -35,6 +36,7 @@ interface Host extends Omit<
   | "restore"
   | "name"
   | "showRoom"
+  | "outlinePoints"
   | "reviewPath"
 > {
   site(): ProjectSite;
@@ -44,7 +46,7 @@ interface Host extends Omit<
   bundled?: Dataset;
   capture(): Inputs & { view: ViewState; extras: ARExtras };
   apply(site: ProjectSite, data: Snapshot): void;
-  display(features: ReturnType<typeof routes>, active: boolean): void;
+  display(features: ReturnType<typeof routes>, active: boolean, captionKey?: string): void;
 }
 
 function routes(room: Room | null) {
@@ -60,10 +62,11 @@ function routes(room: Room | null) {
   });
   return room
     ? [
-        ...room.annotations.map((a) => feature(a.id, a.label, a.color, a.points)),
-        ...room.participants.flatMap((p) =>
-          p.point ? [{ ...feature(p.id, p.name, p.color, [p.point]), transient: true }] : [],
-        ),
+        ...room.annotations.map((a) => ({ ...feature(a.id, a.label, a.color, a.points), version:a.version })),
+        ...room.participants.flatMap((p) => [
+          ...(p.point ? [{ ...feature(p.id, p.name, p.color, [p.point]), transient: true }] : []),
+          ...(p.sketch?.length ? [{...feature("preview-"+p.id,p.name+" · Preview",p.color,p.sketch),transient:true}]:[])
+        ]),
       ]
     : [];
 }
@@ -137,6 +140,13 @@ export function plotRoom(map: SVGSVGElement, team: ReturnType<typeof routes>, sc
       mark.setAttribute("cy", String(y));
       mark.setAttribute("r", String((transient ? 7 : 5) * scale));
     } else mark.setAttribute("points", points.join(" "));
+    if(transient){
+      item.setAttribute("data-live-mark",marker?"pointer":"preview");
+      if(!marker){
+        mark.setAttribute("stroke-dasharray",8*scale+" "+5*scale);
+        mark.setAttribute("stroke-opacity",".8");
+      }
+    }
     mark.setAttribute("fill", marker ? color : "none");
     mark.setAttribute("stroke", marker ? "white" : color);
     mark.setAttribute("stroke-width", String((marker ? 2 : 4) * scale));
@@ -172,7 +182,7 @@ export function plotRoom(map: SVGSVGElement, team: ReturnType<typeof routes>, sc
 
 export function connectWorkspace(host: Host) {
   const checkPoint = (point: [number, number]) => {
-    if (point.every(Number.isFinite) && inRing(point, host.site().boundary)) return host.checkPoint(point);
+    if (tracePointOnStudy(point, host.site().boundary)) return host.checkPoint(point);
     return undefined;
   };
   return mountWorkspace({
@@ -200,8 +210,17 @@ export function connectWorkspace(host: Host) {
         checkPoint,
       );
     },
+    outlinePoints: (path) => outlinePoints(path, host.site(), (p) => host.checkPoint(p)),
     name: () => host.site().name,
-    showRoom: (room, local) => host.display(routes(room), !!room && !local),
+    showRoom(room, local) {
+      // A rename changes the selected caption without changing any geometry.
+      // Keep the comparison key separate from all spatial and export data.
+      const active = !!room && !local;
+      const captionKey = active
+        ? room.roomVersion ?? JSON.stringify([room.layers, room.annotations.map((a) => a.author)])
+        : undefined;
+      host.display(routes(room), active, captionKey);
+    },
     finerImage: () => canRefine(surveyDataset(host.site().dataset)),
     async capture(finer = false) {
       const { view, extras, ...inputs } = host.capture();

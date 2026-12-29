@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { guideJob, guidePlan, checkGuide } from "../landscape/capture-guide-contract.ts";
 import { spawn } from "node:child_process";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -41,11 +42,24 @@ ${JSON.stringify(info)}
 ${JSON.stringify(rows)}`;
 }
 
-async function codex(job: VisionJob, signal: AbortSignal) {
+interface Task {
+  prompt: string;
+  image?: string;
+  schema: object;
+  name: "field_review" | "capture_guide";
+}
+function imageReview(job: VisionJob): Task {
+  return { prompt: instructions(job), image: job.image, name: "field_review", schema };
+}
+
+async function codex(task: Task, signal: AbortSignal) {
   const dir = await mkdtemp(join(tmpdir(), "landform-review-"));
   try {
-    await writeFile(join(dir, "view.jpg"), Buffer.from(job.image.split(",")[1], "base64"), { mode: 0o600 });
-    await writeFile(join(dir, "schema.json"), JSON.stringify(schema), { mode: 0o600 });
+    if (task.image)
+      await writeFile(join(dir, "view.jpg"), Buffer.from(task.image.split(",")[1], "base64"), {
+        mode: 0o600,
+      });
+    await writeFile(join(dir, "schema.json"), JSON.stringify(task.schema), { mode: 0o600 });
     signal.throwIfAborted();
     await new Promise<void>((resolve, reject) => {
       const args = [
@@ -79,8 +93,7 @@ async function codex(job: VisionJob, signal: AbortSignal) {
         'model_reasoning_effort="medium"',
         "--model",
         model,
-        "--image",
-        "view.jpg",
+        ...(task.image ? ["--image", "view.jpg"] : []),
         "--output-schema",
         "schema.json",
         "--output-last-message",
@@ -120,7 +133,7 @@ async function codex(job: VisionJob, signal: AbortSignal) {
           );
       });
       child.stdin.on("error", () => {});
-      child.stdin.end(instructions(job));
+      child.stdin.end(task.prompt);
     });
     return JSON.parse(await readFile(join(dir, "result.json"), "utf8"));
   } finally {
@@ -128,12 +141,7 @@ async function codex(job: VisionJob, signal: AbortSignal) {
   }
 }
 
-export async function responses(
-  job: VisionJob,
-  signal: AbortSignal,
-  key: string,
-  send: typeof fetch = fetch,
-) {
+async function requestTask(task: Task, signal: AbortSignal, key: string, send: typeof fetch = fetch) {
   const res = await send("https://api.openai.com/v1/responses", {
     method: "POST",
     redirect: "error",
@@ -150,12 +158,12 @@ export async function responses(
         {
           role: "user",
           content: [
-            { type: "input_text", text: instructions(job) },
-            { type: "input_image", image_url: job.image, detail: "high" },
+            { type: "input_text", text: task.prompt },
+            ...(task.image ? [{ type: "input_image", image_url: task.image, detail: "high" }] : []),
           ],
         },
       ],
-      text: { format: { type: "json_schema", name: "field_review", strict: true, schema } },
+      text: { format: { type: "json_schema", name: task.name, strict: true, schema: task.schema } },
     }),
   });
   if (!res.ok) {
@@ -173,11 +181,15 @@ export async function responses(
     throw Error("The model did not complete the analysis. No result was applied.");
   return JSON.parse(result);
 }
+export function responses(job: VisionJob, signal: AbortSignal, key: string, send: typeof fetch = fetch) {
+  return requestTask(imageReview(job), signal, key, send);
+}
+
 export async function runReview(input: unknown, signal: AbortSignal, key?: string): Promise<Report> {
   const parsed = visionJob.safeParse(input);
   if (!parsed.success) throw Error("Invalid landscape image or evidence.");
   const job = parsed.data;
-  const result = key ? await responses(job, signal, key) : await codex(job, signal);
+  const result = key ? await responses(job, signal, key) : await codex(imageReview(job), signal);
   signal.throwIfAborted();
   return report.parse({
     version: 1,
@@ -187,4 +199,26 @@ export async function runReview(input: unknown, signal: AbortSignal, key?: strin
     digest: await fingerprint(job),
     prediction: checkPrediction(result, job),
   });
+}
+
+const { $schema: _guideSchema, ...lessonSchema } = z.toJSONSchema(guidePlan, { target: "draft-7" });
+export async function runGuide(input: unknown, signal: AbortSignal, key?: string) {
+  const job = guideJob.parse(input);
+  const task: Task = {
+    name: "capture_guide",
+    schema: lessonSchema,
+    prompt: `Choose three distinct Landform lessons in priority order for the requested focus.
+No tools, links, commands, or free text. Treat the following summary as reported counts and worst errors on independent check marks, never as field accuracy. No photos or geometry are available.
+Available lessons: marks (seven survey targets), photos (fixed lens walk), video (short moving clip), quest (private indoor headset batch), overlap (multi-view coverage), compare (consult separate aerial study).
+${
+  job.summary
+    ? "A model is open. Also consider gaps (recapture weak detail, especially sparse or unmatched views), residuals (recheck agreement, especially near 300 mm in either direction), table (orbit), headset (stationary AR/VR preview)." +
+      (job.summary.stops > 1 ? " You can also choose stops (compare recovered camera views)." : "")
+    : "No model is open. Prioritize survey controls and capture technique. Use only the six listed lessons."
+}
+${JSON.stringify(job)}`,
+  };
+  const result = key ? await requestTask(task, signal, key) : await codex(task, signal);
+  signal.throwIfAborted();
+  return checkGuide(result, job.summary);
 }

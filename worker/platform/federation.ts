@@ -1,3 +1,4 @@
+import { invalidateAccount } from "./live.ts";
 import { z } from "zod";
 import { hasGithubInvites, hasInvites, invitationFor } from "./access.ts";
 import { check, digest, parse, read, readText, redirect, reply, throttle } from "./http.ts";
@@ -133,6 +134,7 @@ async function unlink(env: Bindings, provider: Provider, user: Session) {
       .bind(user.id, provider, current, ...args),
   ]);
   check(results[3].meta.changes, 409, "Sign-in methods changed. Reopen your profile.");
+  await invalidateAccount(env, user.id);
   return reply({ ok: true });
 }
 

@@ -6,6 +6,7 @@ import {
   type ImageryFrame,
   type ImageryPin,
 } from "../shared/providers/imagery-contract.ts";
+import { readNaipRecords } from "../shared/providers/naip-record.ts";
 import type { ImageryBudget } from "./imagery-types.ts";
 
 export const catalogByteLimit = 256 * 1024;
@@ -43,7 +44,11 @@ export async function readCatalog(
     unexpected(response);
   const value: unknown = await response.json();
   signal.throwIfAborted();
-  return readImageryCatalog(value, id, frame);
+  const catalog = readImageryCatalog(value, id, frame);
+  const records = id === "usgs-naip" || id === "fpac-naip"
+    ? readNaipRecords(response.headers.get("X-Imagery-Records"), catalog.items.map(i => i.id))
+    : undefined;
+  return records ? { ...catalog, records } : catalog;
 }
 
 // Reauthorize every crop. A provider-supplied URL or cached object ID by

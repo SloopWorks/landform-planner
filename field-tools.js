@@ -655,6 +655,7 @@ window.LandformFieldTools = (() => {
       rangeInitialized = false,
       activeDataset;
     let referenceOptions = [],
+      satellitePause = "",
       referenceUrl,
       referenceDenied,
       generation = 0;
@@ -831,7 +832,9 @@ window.LandformFieldTools = (() => {
       }
       for (const input of page.querySelectorAll(".ft-reference input:checked:not(:disabled)")) {
         const id = input.dataset.reference;
-        controls.push([input.parentElement.textContent, () => el('.ft-reference input[data-reference="' + id + '"]').click()]);
+        const paused = id === "satellite" && satellitePause;
+        controls.push([input.parentElement.textContent + (paused ? " · paused" : ""),
+          () => el('.ft-reference input[data-reference="' + id + '"]').click()]);
       }
       const signature = JSON.stringify(controls.map(([label]) => label));
       if (signature === activeOverlays.dataset.items) return;
@@ -850,10 +853,12 @@ window.LandformFieldTools = (() => {
         return label;
       }));
     }
-    function loadedSources() {
+    function visibleReferences() {
       return Array.from(choices.values())
-        .filter((item) => item.image)
-        .map((item) => item.option);
+        .filter(item => item.image && !(satellitePause && item.option.id === "satellite"));
+    }
+    function loadedSources() {
+      return visibleReferences().map(item => item.option);
     }
     function getLegend() {
       const sections = raster && composite ? reliefLegend(state, U) : [];
@@ -879,10 +884,8 @@ window.LandformFieldTools = (() => {
         legend.append(credit);
       }
     }
-    function paint() {
-      frame = 0;
-      if (!site) return;
-      const loaded = Array.from(choices.values()).filter((item) => item.image);
+    function composeSurface() {
+      const loaded = visibleReferences();
       const show = state.mode !== "off" && state.opacity > 0;
       composite = png = null;
       if (show || loaded.length) {
@@ -910,6 +913,29 @@ window.LandformFieldTools = (() => {
       }
       updateSceneSurface();
       describe();
+    }
+    // Update both surfaces before the host paints the next imagery choice.
+    // A later reference decode goes through the same filter in composeSurface.
+    function setImageryPreview(active, clipped) {
+      const reason = active ? "Choose Original overview in Info or Property atlas to show this reference." :
+        clipped ? "Original coverage changed. Select Hillshade to show this reference." : "";
+      if (satellitePause === reason) return false;
+      satellitePause = reason;
+      const hint = el("#ft-satellite-hint");
+      if (hint) hint.textContent = reason;
+      if (site && displayed.has("satellite")) {
+        if (frame) cancelAnimationFrame(frame);
+        frame = 0;
+        composeSurface();
+        return Boolean(reason);
+      }
+      listActiveOverlays();
+      return false;
+    }
+    function paint() {
+      frame = 0;
+      if (!site) return;
+      composeSurface();
       applyMap(document.getElementById("map"));
       onReliefChange?.();
     }
@@ -994,6 +1020,10 @@ window.LandformFieldTools = (() => {
           refused.set(option.id, message);
           checkbox.checked = false;
           checkbox.disabled = true;
+          if (option.id === "satellite") {
+            el("#ft-satellite-hint")?.remove();
+            checkbox.removeAttribute("aria-describedby");
+          }
           status.textContent = message;
           listActiveOverlays();
           // A previous selection can still be in print or a recorded frame.
@@ -1058,6 +1088,13 @@ window.LandformFieldTools = (() => {
         status.setAttribute("role", "status");
         status.textContent = refused.get(option.id) ?? "";
         row.append(label, status);
+        if (option.id === "satellite" && !checkbox.disabled) {
+          const hint = document.createElement("small");
+          hint.id = "ft-satellite-hint";
+          hint.textContent = satellitePause;
+          checkbox.setAttribute("aria-describedby", hint.id);
+          row.append(" ", hint);
+        }
         box.append(row);
         checkbox.onchange = () => {
           if (checkbox.checked) {
@@ -1145,7 +1182,7 @@ window.LandformFieldTools = (() => {
     });
     if (referenceLayers) setReferences(referenceLayers, referenceImageUrl);
     return {
-      ...shell, setSite, hideOverlays, setReferences, setEngineeringRaster, applyMap, getLegend,
+      ...shell, setSite, hideOverlays, setReferences, setImageryPreview, setEngineeringRaster, applyMap, getLegend,
       getSurface: () => sceneSurface, clearCaptures: cameraControls.clearCaptures
     };
   }

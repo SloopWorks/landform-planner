@@ -177,6 +177,16 @@ export class StudyImages {
     this.correct(item.id + " · " + why);
   }
 
+  readonly onOriginalConflict = (ids: readonly number[]) => {
+    if (this.context.denied || this.context.signal.aborted || this.context.dataset.aerialClipped) return;
+    for (const item of [...this.items]) {
+      const pin = this.pins.get(item.id);
+      if (pin && this.originalTile(pin) && ids.includes(pin.item.id)) this.remove(item);
+    }
+    this.dropOriginal();
+    this.correct("The original aerial records changed. Search again to check the affected tiles.");
+  };
+
   readonly onSceneConflict = (id: string) => {
     if (this.context.denied || this.context.signal.aborted || !this.scenes.has(id)) return;
     const prior = this.items.find(item => item.id === id);
@@ -211,14 +221,16 @@ export class StudyImages {
     }
   }
 
-  private checkOriginal(catalog: ImageryCatalog) {
+  private checkOriginal(catalog: ImageryCatalog & { records?: ReadonlyMap<number, string> }) {
     if (this.context.overviewService !== catalog.delivery || !this.originalPins.size) return;
     const { overviewNative, dataset } = this.context;
     const footprints: Footprint[] = [];
     for (const [id, revision] of this.originalPins) {
       const tile = catalog.items.find(i => i.id === id);
       if (!tile && catalog.limited) continue;
+      const record = this.context.overviewRecords?.get(id);
       if (!tile || (revision && revision !== tile.revision) ||
+          (record && catalog.records && record !== catalog.records.get(id)) ||
           (overviewNative && overviewNative !== tile.native) ||
           (dataset.aerialDate && dataset.aerialDate !== tile.date)) {
         this.dropOriginal();
@@ -322,7 +334,7 @@ export class StudyImages {
     }
     const original = await this.decodeOriginal(signal);
     signal.throwIfAborted();
-    if (!original || this.context.denied || original.url !== dataset.aerial) return;
+    if (!original || this.context.denied || dataset.aerialClipped || original.url !== dataset.aerial) return;
     const {columns,rows,rgba,url} = original;
     // Fully opaque images need no extra plane. Otherwise retain one bit per
     // delivered pixel, including holes too small for the comparison grid.
@@ -466,7 +478,7 @@ export class StudyImages {
         recheck: (id: string) => {
           const prior = this.scenes.has(id) ? this.items.find(o => o.id === id) : undefined;
           if (!prior) return;
-          return {support:prior.support, instant:this.scenes.get(id)?.instant, withdraw:(why: string) => {
+          return {support:prior.support, scene:this.scenes.get(id), withdraw:(why: string) => {
             checkAccess();
             this.withdraw(prior, why);
           }};
@@ -519,18 +531,26 @@ export class StudyImages {
       window.rows = Math.min(window.rows, this.grid.rows);
       return {
         delivery:id, item, frame:window,
+        awaitingExposures:d.region === "nc" && catalog.limited && catalog.items.length < 12 && !catalog.exposures.length,
         exposures:catalog.exposures.filter(e => Number(e.date.slice(0,4)) === item.year
           && intersectsImagery(this.grid,e.rings,item.rings)),
       };
     });
+    const recover = new Set<AerialRead>();
     if (d.region === "nc") {
       let changed = false;
       for (const read of reads) {
         const key = id + ":" + read.item.id;
         const pin = this.pins.get(key);
         const prior = this.items.find(o => o.id === key);
-        if (pin && prior && pin.item.revision === read.item.revision && this.confirmExposures(prior,pin,read))
-          changed = true;
+        if (!pin || !prior || pin.item.revision !== read.item.revision) continue;
+        // A failed first lookup supplied no date evidence. A complete
+        // retry can verify the photograph and its first map together.
+        // A complete empty map or a subsequent dispute closes this path.
+        if (pin.awaitingExposures && !catalog.limited) {
+          if (read.exposures.length) recover.add(read);
+          else pin.awaitingExposures = false;
+        } else if (this.confirmExposures(prior,pin,read)) changed = true;
       }
       if (changed) {
         this.rebuildFlights();
@@ -555,7 +575,7 @@ export class StudyImages {
         if (limit) continue;
       }
       checked++;
-      if (prior) {
+      if (prior && !recover.has(read)) {
         if (this.pins.has(key) || !prior.overview) continue;
         if (prior.recordDate === item.date && prior.native === item.native) {
           this.pins.set(prior.id, read);
@@ -580,9 +600,15 @@ export class StudyImages {
         decoded.elapsedMs = performance.now()-started;
         decoded.bytes = data.byteLength;
         const plane = mapPlane(decoded,read.frame.columns,read.frame.rows,this.grid);
-        this.items.push(clipAerial(plane,read,this.grid));
+        const verified = clipAerial(plane,read,this.grid);
+        if (prior && recover.has(read)) {
+          const index = this.items.indexOf(prior);
+          if (index < 0) continue;
+          this.items[index] = verified;
+        } else this.items.push(verified);
         this.pins.set(key,read);
         this.noteFlights(read);
+        if (recover.has(read)) this.correct(d.label + " · Rechecked the photograph and its flight map.");
       } catch(error) {
         checkAccess();
         if (budget.stopped || stopFallback(error)) throw error;

@@ -300,27 +300,29 @@ async function changingStudy(t) {
     scl: classification(),
     tci: raster(cols * 2, rows * 2, frame.west, frame.north, 10, 3, new Uint8Array(cols * rows * 12).fill(120)),
   };
-  const { page, reads } = await openStudy(t, [observation]);
+  const { page, reads, unavailable } = await openStudy(t, [observation]);
   await page.click("#imagery-center");
   const probe = page.locator("#satellite-probe");
   assert.match(await probe.textContent(), /Overview pixel.*2026-06-02.*Non-vegetated/);
   assert.match(await page.textContent("#satellite-status"), /^100%/);
-  async function correct() {
+  function cloud() {
     // The same three native columns now report cloud. They had clear
     // overview centers, unlike the subpixel stripe in the other journeys.
     const middle = Math.floor(cols / 2);
     for (let i = middle; i < mask.length; i += cols) mask.fill(9, i - 1, i + 2);
     observation.scl = classification();
+  }
+  async function correct() {
+    cloud();
     const start = reads.length;
     await page.locator("#zoom-in").evaluate(button => { for (let i = 0; i < 7; i++) button.click(); });
     await page.waitForFunction(() => !document.querySelector('#satellite-date option[value="2026-06-02"]'));
     assert.ok(reads.slice(start).includes(newer + " SCL"));
   }
-  return { page, reads, probe, observation, correct };
+  return { page, reads, probe, observation, correct, cloud, unavailable };
 }
 
-test("direct original zoom withdraws a changed Sentinel classification before the next project save", async t => {
-  const { page, reads, probe, observation, correct } = await changingStudy(t);
+async function projectDrawer(page) {
   const project = { id: crypto.randomUUID(), name: input.name, role: "owner", revision: 1, updatedAt: 1 };
   let saved;
   await page.route("**/api/v1/projects", route => {
@@ -335,6 +337,57 @@ test("direct original zoom withdraws a changed Sentinel classification before th
     await page.click(".wp-drawer [data-wp=create]");
     return page.locator(".wp-drawer [name=finer]").count();
   }
+  return { newProject, written: () => saved };
+}
+
+for (const change of ["cloud", "color fill", "outage", "unchanged"]) {
+  test("a sharper first project save rechecks native support without a preceding zoom · " + change, async t => {
+    const { page, reads, cloud, observation, unavailable } = await changingStudy(t);
+    const { newProject, written } = await projectDrawer(page);
+    assert.equal(await newProject(), 1);
+    await page.check(".wp-drawer [name=finer]");
+    await page.fill(".wp-drawer [name=notes]", "Keep this note");
+    if (change === "cloud") cloud();
+    if (change === "color fill") {
+      const cols = 2 * Math.ceil((frame.east - frame.west) / 20);
+      const rows = 2 * Math.ceil((frame.north - frame.south) / 20);
+      const colors = new Uint8Array(cols * rows * 3).fill(120);
+      colors.fill(0, 3 * cols * 4, 3 * cols * 7);
+      observation.tci = raster(cols, rows, frame.west, frame.north, 10, 3, colors);
+    }
+    if (change === "outage") unavailable.add(newer + " TCI");
+    const start = reads.length;
+    const save = page.locator(".wp-drawer [data-form=save] [type=submit]");
+    await save.click();
+    const status = page.locator(".wp-drawer .wp-status");
+    await status.filter({ hasText:/Project saved|changed.*review/i }).waitFor();
+    assert.ok(reads.slice(start).includes(newer + " SCL"));
+    if (change === "outage" || change === "unchanged") {
+      assert.match(await status.innerText(), change === "outage" ? /Overview saved/ : /Finer image saved/);
+      assert.ok(written().snapshot.grid.aerial);
+      assert.ok(written().scene.image);
+      return;
+    }
+    assert.equal(!!written(), false);
+    assert.match(await status.innerText(), /changed.*review/i);
+    assert.equal(await page.locator('#satellite-date option[value="2026-06-02"]').count(), 0);
+    if (change === "cloud") assert.equal(reads.slice(start).includes(newer + " TCI"), false);
+    // Retry in place without re-entering notes or reselecting local drawings.
+    assert.equal(await page.locator(".wp-drawer [name=finer]").count(), 0);
+    assert.equal(await page.inputValue(".wp-drawer [name=notes]"), "Keep this note");
+    assert.match(await page.innerText(".wp-drawer [data-save-imagery]"), /without the image, dates or coverage/);
+    await save.click();
+    await status.filter({hasText:/Project saved/}).waitFor();
+    assert.equal(written().notes, "Keep this note");
+    assert.equal(written().snapshot.grid.aerial, undefined);
+    assert.equal(written().snapshot.grid.imageryCoverage, undefined);
+    assert.equal(written().scene.image, undefined);
+  });
+}
+
+test("direct original zoom withdraws a changed Sentinel classification before the next project save", async t => {
+  const { page, reads, probe, observation, correct } = await changingStudy(t);
+  const { newProject, written } = await projectDrawer(page);
   assert.equal(await newProject(), 1);
   await page.click(".wp-drawer [data-wp=close]");
 
@@ -349,6 +402,7 @@ test("direct original zoom withdraws a changed Sentinel classification before th
   const finer = await newProject();
   await page.click(".wp-drawer [data-form=save] [type=submit]");
   await page.locator(".wp-drawer").getByText(/Project saved/).waitFor();
+  const saved = written();
   assert.deepEqual({ days, detail, finer, snapshot: !!saved.snapshot.grid.aerial, scene: !!saved.scene.image },
     { days: 0, detail: 0, finer: 0, snapshot: false, scene: false });
   assert.equal(saved.snapshot.grid.imageryCoverage, undefined);

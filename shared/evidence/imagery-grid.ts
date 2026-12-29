@@ -499,6 +499,20 @@ function northUp(image: GeoTIFFImage, allowMatrix: boolean) {
 
 // Check both edges and accumulated drift over the full window. The absolute
 // tolerance is in the model's units, capped at 1% of the finer pixel spacing.
+/** Pyramid levels can omit their grid tags but declare their own fill.
+ * null means absent, undefined means malformed. */
+export function imageryNoData(image: GeoTIFFImage, geographic = false) {
+  // Legacy geographic exports can omit the ASCII terminator. Do not truncate
+  // the last digit, accept an empty string as zero or parse a non-decimal token.
+  const raw = image.fileDirectory.getValue("GDAL_NODATA");
+  if (raw === undefined) return null;
+  if (typeof raw !== "string" || (!geographic && !raw.endsWith("\0"))) return;
+  const token = raw.replace(/\0$/, "").trim();
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(token)) return;
+  const noData = Number(token);
+  return Number.isFinite(noData) ? noData : undefined;
+}
+
 function checkedGrid(image: GeoTIFFImage, frame: ImageryFrame, options: GridOptions) {
   const reference = gridReference(image, frame.epsg, options);
   const actual = northUp(image, options.allowMatrix === true);
@@ -512,18 +526,8 @@ function checkedGrid(image: GeoTIFFImage, frame: ImageryFrame, options: GridOpti
     Math.abs(west + dx * frame.columns - frame.east), Math.abs(north + dy * frame.rows - frame.south),
     Math.abs(dx - expected.dx) * frame.columns, Math.abs(dy - expected.dy) * frame.rows,
   ) > tolerance) return;
-  // Legacy geographic exports can omit the ASCII terminator. Do not truncate
-  // the last digit, accept an empty string as zero or parse a non-decimal token.
-  const raw = image.fileDirectory.getValue("GDAL_NODATA");
-  let noData: number | null = null;
-  if (raw !== undefined) {
-    if (typeof raw !== "string" || (!geographic && !raw.endsWith("\0"))) return;
-    const token = raw.replace(/\0$/, "").trim();
-    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(token)) return;
-    noData = Number(token);
-    if (!Number.isFinite(noData)) return;
-  }
-  if (options.noData !== undefined && options.noData !== noData) return;
+  const noData = imageryNoData(image, geographic);
+  if (noData === undefined || (options.noData !== undefined && options.noData !== noData)) return;
   return { expected, actual, ...reference, noData };
 }
 

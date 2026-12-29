@@ -3,6 +3,7 @@ import { fromArrayBuffer } from "geotiff";
 import { tileDate } from "./landscape/imagery-date.ts";
 import { coversImageryRegion } from "./shared/evidence/imagery-grid.ts";
 import { imagerySource } from "./shared/sources/imagery.ts";
+import { readNaipRecords } from "./shared/providers/naip-record.ts";
 import { boundedRasterWindow, checkRegionalReserve, northUpAnchor, loadGlobalTerrain, loadGlobalImagery, rasterRequest, stopFallback } from "./global-terrain.mjs";
 
 import { canadianSurveyProjects, sourcesForArea, loadRegionalTerrain, loadRegionalDetail, loadGemTerrain } from "./regional-terrain.mjs";
@@ -250,11 +251,12 @@ async function loadUSImagery(frame, signal, refine = false, budget) {
         other.native > 0 && other.native <= 10) alternative = {date: other.date, spacing: other.native};
   } catch { /* An unreadable optional comparison cannot replace the credited overview. */ }
   const pins = sourceIds(response.headers);
+  const records = readNaipRecords(response.headers.get("X-Imagery-Records"), pins);
   // A new Worker can offer intersections from this same USGS delivery. An old
   // response, a pinned crop or a different service grants no further scope.
   const delivery = !refine && pins?.length && pins.every(id => id < 2 ** 31) &&
     response.headers.get("X-Imagery-Delivery") === "usgs-naip" ? "usgs-naip" : undefined;
-  return { alternative, delivery, alpha:dimensions.alpha, blob: bytes, type: "Aerial imagery", sourceIds: pins, sampleSpacing, credit: response.headers.get("X-Imagery-Credit") || "USDA NAIP · USGS The National Map",
+  return { alternative, delivery, records, alpha:dimensions.alpha, blob: bytes, type: "Aerial imagery", sourceIds: pins, sampleSpacing, credit: response.headers.get("X-Imagery-Credit") || "USDA NAIP · USGS The National Map",
     date: response.headers.get("X-Acquisition-Date"), nativeSpacing: headerMeters(response.headers, "X-Imagery-Native-Meters"),
     coverage: response.headers.get("X-Imagery-Coverage") };
 }
@@ -687,6 +689,7 @@ export async function loadLiveTerrain({ lat, lon, name, boundary, signal: parent
       imageryContext.overviewService = imagery.delivery;
       imageryContext.overviewAlpha = imagery.alpha;
       imageryContext.overviewPins = imagery.sourceIds;
+      imageryContext.overviewRecords = imagery.records;
       imageryContext.overviewNative = imagery.nativeSpacing;
       imageryContext.overviewSampling = imagery.sampleSpacing;
       imageryContext.satellite = imagery.inspection;
@@ -741,17 +744,30 @@ function registerDetail(dataset, frame, terrain, imagery, context) {
     // Mixed source records have no common date against which to recheck a crop.
     if (imagery.alpha && imagery.sourceIds && /^\d{4}-\d{2}-\d{2}$/.test(imagery.date)) {
       readImagery = async (crop, signal, pixels, budget) => {
-        const result = await loadUSImagery({ ...crop, sourceIds: imagery.sourceIds }, signal, true, budget);
-        return result?.alpha && compatibleIds(imagery.sourceIds, result.sourceIds)
-          && result.nativeSpacing === nativeImagery && result.date === imagery.date
-          ? result : null;
+        let result;
+        try {
+          result = await loadUSImagery({ ...crop, sourceIds: imagery.sourceIds }, signal, true, budget);
+        } catch (error) {
+          signal.throwIfAborted();
+          if (error.status === 409) context.onOriginalConflict?.(imagery.sourceIds);
+          throw error;
+        }
+        signal.throwIfAborted();
+        if (!result?.sourceIds) return null;
+        const changed = changedAerialPins(imagery, result, frame, crop);
+        if (changed.length) {
+          context.onOriginalConflict?.(changed);
+          return null;
+        }
+        return result.alpha && result.nativeSpacing === nativeImagery && result.date === imagery.date &&
+          (!imagery.records || result.records) ? result : null;
       };
     } else if (imagery.scenes?.length) {
       const scenes = imagery.scenes;
       readImagery = (crop, signal, pixels, budget) => {
-        // Only a display request has a zoom budget. No project JPEG or
-        // original export can inherit a composite made from cached pixels.
-        const initial = budget && context.satellite;
+        // Every re-read can contradict a retained source. Only display
+        // requests have a zoom budget and may paint from cached samples.
+        const initial = context.satellite;
         const overview = initial && {
           grid: { ...frame, columns: initial.columns, rows: initial.rows },
           observations: initial.observations,
@@ -759,7 +775,7 @@ function registerDetail(dataset, frame, terrain, imagery, context) {
         return loadGlobalImagery({
           frame: { ...crop, east: crop.west + crop.width, south: crop.north - crop.height },
           signal, scenes, pixels, nativeZoom: true, textureOnly: true, budget, overview,
-          onConflict: initial && context.onSceneConflict,
+          onConflict: initial && context.onSceneConflict, allowRecovery: !!budget,
         });
       };
     }
@@ -775,6 +791,23 @@ function registerDetail(dataset, frame, terrain, imagery, context) {
   if (readElevation || readImagery) {
     detailProviders.set(dataset, { frame, readElevation, readImagery, context });
   }
+}
+
+// A subwindow can legitimately intersect fewer pins. A full-frame read
+// cannot lose one. A square-pixel request may pad the bottom or right edge,
+// so a partial footprint only contradicts a covering one inside its bounds.
+function changedAerialPins(original, result, frame, crop) {
+  const expected = original.sourceIds, actual = result.sourceIds;
+  if (!compatibleIds(expected, actual)) return expected;
+  if (result.nativeSpacing && result.nativeSpacing !== original.nativeSpacing ||
+      /^\d{4}-\d\d-\d\d$/.test(result.date) && result.date !== original.date) return actual;
+  const contains = (a, b) => a.west <= b.west + 1e-6 && a.north >= b.north - 1e-6 &&
+    a.east >= b.east - 1e-6 && a.south <= b.south + 1e-6;
+  if (original.coverage === "footprint" && result.coverage === "partial" && contains(frame, crop)) return actual;
+  const full = contains(crop, frame);
+  return expected.filter(id => actual.includes(id)
+    ? original.records && result.records && original.records.get(id) !== result.records.get(id)
+    : full);
 }
 
 function compatibleIds(overview, subset) {

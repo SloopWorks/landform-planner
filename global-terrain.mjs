@@ -5,7 +5,8 @@ import { projectedCenters } from "./landscape/imagery-projection.ts";
 import { mapPlane } from "./landscape/imagery-sampling.ts";
 import { borderIndex, cell, hasColor, nativeClass, nativeSupport, supportBytes, validColor } from "./landscape/imagery-support.ts";
 import { providerError, providerHeaders } from "./shared/evidence/transport.ts";
-import { validateImageryGrid } from "./shared/evidence/imagery-grid.ts";
+import { imageryNoData, validateImageryGrid } from "./shared/evidence/imagery-grid.ts";
+import { isByteFill, sentinelFill } from "./shared/providers/sentinel-contract.ts";
 
 const noData = -32768;
 const sentinelBucket = "sentinel-cogs.s3.us-west-2.amazonaws.com";
@@ -244,6 +245,32 @@ export function northUpAnchor(image, allowMatrix = false) {
   return tie?.length === 6 && tie[0] === 0 && tie[1] === 0 && tie[2] === 0;
 }
 
+// An internal mask may follow an otherwise usable small base crop.
+// Check the finite directory chain without decoding any extra pixel blocks.
+async function sentinelDirectories(tiff, signal) {
+  const seen = new Set();
+  const invalid = () => incompatibleGrid("Unsupported Sentinel-2 image mask or missing values.");
+  for (let level = 0; level < 16; level++) {
+    signal?.throwIfAborted();
+    const image = await tiff.getImage(level);
+    const tags = image.fileDirectory;
+    const kind = tags.getValue("NewSubfileType") ?? 0;
+    if (kind !== (level ? 1 : 0) || tags.hasTag("SubIFDs") || tags.getValue("ExtraSamples")?.length ||
+        tags.getValue("PhotometricInterpretation") === 4) throw invalid();
+    if (tags.hasTag("GDAL_METADATA")) {
+      const xml = await tags.loadValue("GDAL_METADATA");
+      if (typeof xml !== "string" || xml.length > 65536 || /nodata|mask|_fillvalue|<!|&#/i.test(xml)) throw invalid();
+    }
+    const fill = imageryNoData(image);
+    if (fill !== null && !isByteFill(fill)) throw invalid();
+    const next = tags.nextIFDByteOffset;
+    if (next === 0) return level + 1;
+    if (!Number.isSafeInteger(next) || next < 8 || seen.has(next)) throw invalid();
+    seen.add(next);
+  }
+  throw invalid();
+}
+
 function rasterLayout(image) {
   const [tieX, tieY] = image.getOrigin();
   const [sx, sy] = image.getResolution();
@@ -284,7 +311,8 @@ export async function openCrop(path, positions, indices, budget, signal, reserve
   const client = new RasterClient(path, budget, signal, reserve);
   try {
     const tiff = await fromCustomClient(client, { blockSize: 65536, cacheSize: 32 }, signal);
-    const result = await cropFor(tiff, positions, indices, signal);
+    const levels = path.startsWith(sentinelPrefix) ? await sentinelDirectories(tiff, signal) : undefined;
+    const result = await cropFor(tiff, positions, indices, signal, levels);
     return result && { ...result, client };
   } catch (error) {
     signal?.throwIfAborted();
@@ -292,14 +320,14 @@ export async function openCrop(path, positions, indices, budget, signal, reserve
   }
 }
 
-async function cropFor(tiff, positions, indices, signal) {
+async function cropFor(tiff, positions, indices, signal, levels) {
   const base = rasterLayout(await tiff.getImage());
   const baseCrop = windowFor(base, positions, indices);
   if (!baseCrop) return null;
   if (baseCrop.width * baseCrop.height <= maxCropPixels) return { grid: base, crop: baseCrop, base, tiff };
 
   // TIFF pyramid levels may omit georeferencing tags. They share the base image's outer footprint.
-  for (let level = 1, count = await tiff.getImageCount(); level < count; level++) {
+  for (let level = 1, count = levels ?? await tiff.getImageCount(); level < count; level++) {
     signal?.throwIfAborted();
     const image = await tiff.getImage(level);
     if (Number(image.fileDirectory.getValue("NewSubfileType")) & 4) continue;
@@ -520,7 +548,7 @@ function acquisitionInstant(value) {
   return new Date(ms).toISOString().slice(0, 19) + "." + (match[1] ?? "").padEnd(9, "0") + "Z";
 }
 
-function checkedPin({ rgb, mask, date, epsg, grid, instant } = {}) {
+function checkedPin({ rgb, mask, date, epsg, grid, instant, rgbNoData, maskNoData } = {}) {
   if (typeof rgb !== "string" || !rgb.startsWith(sentinelPrefix) || rgb.length > 160) return;
   const [zone, band, square, year, month, id, file, ...extra] = rgb.slice(sentinelPrefix.length).split("/");
   const pin = identity(id);
@@ -529,6 +557,11 @@ function checkedPin({ rgb, mask, date, epsg, grid, instant } = {}) {
       year !== pin.year || (month !== pin.month && month !== String(+pin.month)) ||
       date !== pin.date || epsg !== pin.epsg) return;
   const scene = { rgb, mask, date, epsg };
+  for (const [key, value] of Object.entries({ rgbNoData, maskNoData })) {
+    if (value === undefined) continue;
+    if (!isByteFill(value)) return;
+    scene[key] = value;
+  }
   if (instant !== undefined) {
     const utc = acquisitionInstant(instant);
     if (!utc || utc.slice(0, 10) !== date) return;
@@ -552,26 +585,32 @@ function epsgNumber(value) {
 function catalogPin(feature, period) {
   if ((period.start || feature?.collection !== undefined) && feature?.collection !== "sentinel-2-l2a") return;
   const fields = feature?.properties, instant = acquisitionInstant(fields?.datetime);
-  if (!instant) return;
-  const epsg = epsgNumber(fields["proj:epsg"] ?? fields["proj:code"]);
-  if (fields["proj:code"] !== undefined && epsgNumber(fields["proj:code"]) !== epsg) return;
+  const identityFields = identity(feature?.id);
+  if (!instant || !identityFields || (fields["proj:epsg"] === undefined && fields["proj:code"] === undefined)) return;
+  // Establish the scene identity independently of metadata that might
+  // contradict it. Invalid paths and unrelated collections have no say.
+  const { date, epsg } = identityFields;
   const pin = checkedPin({
-    date: instant.slice(0, 10), epsg, instant,
+    date, epsg,
     rgb: sentinelRoute(feature.assets?.visual?.href), mask: sentinelRoute(feature.assets?.scl?.href),
   });
   if (!pin || feature.id !== pin.id) return;
+  pin.scene.instant = instant;
   const grids = {};
   const platform = "sentinel-2" + pin.id[2].toLowerCase();
   const differentPlatform = value => value !== undefined &&
     (typeof value !== "string" || value.toLowerCase() !== platform);
-  let conflict = differentPlatform(fields.platform);
+  const differentGrid = value => value["proj:epoch"] !== undefined ||
+    ["proj:epsg", "proj:code"].some(k => value[k] !== undefined && epsgNumber(value[k]) !== epsg);
+  let conflict = instant.slice(0, 10) !== date || differentPlatform(fields.platform) || differentGrid(fields);
   for (const key of ["visual", "scl"]) {
     const asset = feature.assets[key];
     if ((asset.datetime !== undefined && acquisitionInstant(asset.datetime) !== instant) ||
         (asset.gsd !== undefined && asset.gsd !== (key === "scl" ? 20 : 10)) ||
-        differentPlatform(asset.platform) ||
-        ["proj:epsg", "proj:code"].some(k => asset[k] !== undefined && epsgNumber(asset[k]) !== epsg))
-      conflict = true;
+        differentPlatform(asset.platform) || differentGrid(asset)) conflict = true;
+    const fill = sentinelFill(fields, asset, key === "scl" ? 1 : 3);
+    if (fill === null) conflict = true;
+    else if (fill !== undefined) pin.scene[key === "scl" ? "maskNoData" : "rgbNoData"] = fill;
     grids[key] = {
       shape: asset["proj:shape"] ?? fields["proj:shape"],
       transform: asset["proj:transform"] ?? fields["proj:transform"],
@@ -622,6 +661,7 @@ function sameClaim(a, b) {
     return x.every((n, i) => Number.isFinite(n) && n === y[i]);
   }
   return a.scene.instant === b.scene.instant && a.scene.mask === b.scene.mask && a.scene.rgb === b.scene.rgb &&
+    a.scene.maskNoData === b.scene.maskNoData && a.scene.rgbNoData === b.scene.rgbNoData &&
     ["visual", "scl"].every(key => {
       const x = a.grids[key], y = b.grids[key];
       return vector(x.shape, y.shape) && vector(x.transform, y.transform);
@@ -660,13 +700,14 @@ async function chooseScenes(frame, signal, budget, period, reserve) {
         if (!requested(pin, period)) { counts.filtered++; continue; }
         earlier ||= !period.start && Date.parse(feature.properties.datetime) < since;
         const previous = pins.get(pin.id);
-        if (previous || conflicts.has(pin.id)) counts.duplicates++;
-        if (conflicts.has(pin.id)) continue;
         if (pin.conflict || (previous && !sameClaim(previous, pin))) {
           pins.delete(pin.id);
           conflicts.add(pin.id);
           counts.rejected++;
-        } else if (!previous || pin.cloud < previous.cloud) pins.set(pin.id, pin);
+          continue;
+        }
+        if (previous || conflicts.has(pin.id)) counts.duplicates++;
+        if (!conflicts.has(pin.id) && (!previous || pin.cloud < previous.cloud)) pins.set(pin.id, pin);
       }
     } catch (error) {
       signal.throwIfAborted();
@@ -676,7 +717,7 @@ async function chooseScenes(frame, signal, budget, period, reserve) {
   }
   if (!pins.size && !conflicts.size && failure) throw failure;
   const sorted = [...pins.values()].sort((a, b) => a.cloud - b.cloud || byDay(a, b));
-  return { candidates: sorted.slice(0, maxScenes), available: pins.size, catalog: counts, conflicts,
+  return { candidates: sorted.slice(0, maxScenes), records: sorted, available: pins.size, catalog: counts, conflicts,
     limited: limited || pins.size > maxScenes, incomplete, earlier, failure };
 }
 
@@ -705,6 +746,12 @@ function registeredCrop(match, pin, mask) {
   };
   const reference = validateImageryGrid(base.image, frame, { allowMatrix: true });
   if (!reference) throw malformed();
+  // A STAC-only fill applies to all zooms. A TIFF-only fill is equally
+  // binding on a subsequent read of the same asset, even if a tag vanishes.
+  const key = mask ? "maskNoData" : "rgbNoData";
+  const fills = new Set([scene[key], reference.noData, grid.missing].filter(n => n != null));
+  if (fills.size > 1) throw malformed();
+  if (fills.size) scene[key] = grid.missing = fills.values().next().value;
   const { shape, transform } = (mask ? grids?.scl : grids?.visual) ?? {};
   if (shape !== undefined && (!Array.isArray(shape) || shape.length !== 2 ||
       shape[0] !== frame.rows || shape[1] !== frame.columns)) throw malformed();
@@ -1222,21 +1269,21 @@ export function satelliteReport(s) {
  * A live native zoom can observe a conflict and repaint before this read aborts.
  * @param {{frame: object, signal?: AbortSignal, onProgress?: (text:string) => void,
  *   onEmpty?: (notice:string) => void, onPreview?: (view:object) => void, scenes?: object[], pixels?: number, textureOnly?: boolean,
- *   recheck?: (id:string) => {instant?: string, support?: import("./landscape/imagery-support.ts").SatelliteSupport|null, withdraw:(why:string)=>void}|undefined,
+ *   recheck?: (id:string) => {scene?: import("./landscape/imagery-types.ts").SatelliteScene, support?: import("./landscape/imagery-support.ts").SatelliteSupport|null, withdraw:(why:string)=>void}|undefined,
  *   onConflict?: (id:string) => void,
- *   nativeZoom?: boolean, finalGrid?: boolean, overview?: { grid: object, observations: object[] }, planeBytes?: number, reserveRegional?: boolean, start?: string, end?: string, date?: string, acquisition?: string,
+ *   nativeZoom?: boolean, allowRecovery?: boolean, finalGrid?: boolean, overview?: { grid: object, observations: object[] }, planeBytes?: number, reserveRegional?: boolean, start?: string, end?: string, date?: string, acquisition?: string,
  *   budget?: {remaining:number, requests?:number, stopped?:Error}}} options
  */
 export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, onEmpty, recheck, onConflict, scenes: sourceScenes, pixels = 768,
-  textureOnly = false, nativeZoom = false, finalGrid = false, overview, planeBytes = maxPlaneBytes, reserveRegional = false, start, end, date, acquisition,
+  textureOnly = false, nativeZoom = false, allowRecovery = true, finalGrid = false, overview, planeBytes = maxPlaneBytes, reserveRegional = false, start, end, date, acquisition,
   budget = { remaining: 40 * 1024 * 1024, requests: 32 } }) {
   validateFrame(frame);
   signal?.throwIfAborted();
-  const fallback = nativeZoom && sourceScenes !== undefined && overview;
+  const original = nativeZoom && sourceScenes !== undefined && overview;
   const observe = nativeZoom && sourceScenes !== undefined && onConflict;
   // A spent display allowance may still need an exact clip of previously
   // authorized samples. Access loss always invalidates that permission.
-  if (budget?.stopped && (!fallback || inaccessible(budget.stopped))) throw budget.stopped;
+  if (budget?.stopped && (!original || !allowRecovery || inaccessible(budget.stopped))) throw budget.stopped;
   const period = searchPeriod(start, end, date, acquisition);
   if (!Number.isSafeInteger(pixels) || pixels < 2 || pixels > 1024)
     throw sourceError("The image window is too large.", "raster-limit");
@@ -1275,6 +1322,25 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
     signal?.throwIfAborted();
     recheck?.(id)?.withdraw("Conflicting catalog records for this scene ID. Search again to verify it.");
   }
+  // A confirmed change is evidence even if the budget runs out before
+  // this scene's rasters. A missing declaration cannot relax a pinned fill.
+  const retained = new Map();
+  for (const { id, scene } of search.records ?? []) {
+    const held = recheck?.(id);
+    if (!held) continue;
+    retained.set(id, held);
+    const old = held.scene;
+    if (!old) continue;
+    const changed = ["maskNoData", "rgbNoData"].some(key =>
+      scene[key] !== undefined && scene[key] !== (old[key] ?? 0));
+    if (changed || (old.instant && old.instant !== scene.instant)) {
+      retained.delete(id);
+      held.withdraw("The acquisition or missing values changed. Earlier samples were withdrawn.");
+    } else {
+      for (const key of ["maskNoData", "rgbNoData"])
+        if (old[key] !== undefined) scene[key] ??= old[key];
+    }
+  }
   const texture = textureOnly && candidates.length ? {
     rgba: new Uint8ClampedArray(cells * 4), provenance: new Uint16Array(cells), pins: candidates.sort(byDay),
   } : undefined;
@@ -1289,8 +1355,8 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
       report.stop = reserve ? overviewLimit("image memory").message : "Retained image memory limit reached. More scenes may exist.";
       break;
     }
-    const cached = fallback && pin.scene.grid && fallback.observations.find(o => o.id === pin.id && o.date === pin.scene.date);
-    const previous = cached?.classes && { cached, parent: fallback.grid, observed: !!observe };
+    const cached = original && pin.scene.grid && original.observations.find(o => o.id === pin.id && o.date === pin.scene.date);
+    const previous = cached?.classes && { cached, parent: original.grid, observed: !!observe };
     let item, held;
     function withdraw(why) {
       held?.withdraw(why);
@@ -1305,11 +1371,7 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
       if (reserve) checkRegionalReserve(budget, 1);
       if (geometry?.epsg !== pin.scene.epsg)
         geometry = await sceneGeometry(frame, pin.scene.epsg, columns, rows, active);
-      if (sourceScenes === undefined) {
-        held = recheck?.(pin.id);
-        if (held?.instant && pin.scene.instant !== held.instant)
-          withdraw("The catalog acquisition time changed. Earlier samples were withdrawn.");
-      }
+      held = retained.get(pin.id);
       report.checked++;
       item = await readScene(pin, geometry, sampleSpacing, budget, active, texture, reserve,
         sourceScenes !== undefined, ordinal + 1, { previous, held, withdraw });
@@ -1329,7 +1391,7 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
         excluded++;
         continue;
       }
-      if (previous) {
+      if (previous && allowRecovery) {
         // A quota or retry stop prevents further network reads. Remaining
         // pins can only use their local samples for this display window.
         if (stopFallback(error) || active.aborted) halted = error;

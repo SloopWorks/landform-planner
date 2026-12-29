@@ -97,6 +97,7 @@ export class ImagerySession {
     context.signal.addEventListener("abort",this.dispose,{once:true});
     context.onDenied=this.revoke;
     context.onSceneConflict=this.library.onSceneConflict;
+    context.onOriginalConflict=this.library.onOriginalConflict;
     context.onLimit=error=>{
       if(!this.active) return;
       this.notice=failure(error);
@@ -184,7 +185,8 @@ export class ImagerySession {
     this.pending?.abort();
     const {context}=this;
     context.signal.removeEventListener("abort",this.dispose);
-    context.onDenied=context.onLimit=context.onSceneConflict=undefined;
+    context.onDenied=context.onLimit=context.onSceneConflict=context.onOriginalConflict=undefined;
+    context.overviewRecords=undefined;
     context.satellite=undefined;
     context.satelliteNotice=undefined;
     context.reads?.abort();

@@ -36,6 +36,7 @@ export interface WorkspaceBridge {
   restore(snapshot: unknown): Promise<void>;
   units(value: Profile["units"]): void;
   reset(): void;
+  clearProjectOutputs?(): void;
   showRoom(value: Room | null, local?: boolean): void;
   checkPoint(point: [number, number]): Point | undefined;
   reviewPath(points: Point[]): Point[] | undefined;

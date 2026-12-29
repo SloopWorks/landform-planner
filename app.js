@@ -834,11 +834,16 @@
     renderTerrainInfo(dataset);
   }
 
+  function activeMapCenter() {
+    return state.view === "terrain" ? terrainView?.groundCenter?.() : [...state.center];
+  }
+
   let imageryPoint;
   const imageryPanel = window.LandformLandscape?.mountImageryPanel?.({
     center() {
-      imageryPoint = { x: state.center[0], y: state.center[1] };
-      imageryReadout();
+      const point = activeMapCenter();
+      imageryPoint = point ? { x: point[0], y: point[1] } : null;
+      imageryReadout(point ? undefined : "3D camera unavailable. Return to Map or try again.");
     },
     openInfo() {
       showLayers(false);
@@ -846,10 +851,9 @@
       byId("source-details").open = true;
     }
   });
-  function imageryReadout() {
+  function imageryReadout(text) {
     const session = imagery();
     const visible = surfaceFor(state.view) === "aerial";
-    let text;
     if (imageryPoint && session && !session.context.denied) {
       const {x,y} = imageryPoint;
       const detail = visible && (state.view === "terrain"
@@ -1180,9 +1184,16 @@
     const dataset = state.site.dataset;
     graphics.mapContours(map, dataset, state.interval);
     graphics.mapLayers(map, mapLayersFor("map"));
+    const activeSurface = surfaceFor(state.view);
+    const paused = fieldWorkspace?.field.setImageryPreview(Boolean(imageView() || landscape?.showingStudyImagery()),
+      dataset?.aerialClipped && activeSurface === "aerial");
+    if (paused) {
+      if (!legend.open) byId("map-legend").replaceChildren();
+      if (!preview.hidden) openPrint();
+      else if (byId("sheet-map").querySelector("[data-field-surface]")) clearPrintImages();
+    }
     fieldWorkspace?.field.applyMap(map);
     const aerialAvailable = hasAerial();
-    const activeSurface = surfaceFor(state.view);
     const surface = byId("terrain-surface");
     surface.querySelector('[value="aerial"]').disabled = !aerialAvailable;
     surface.value = surfaceFor("terrain");
@@ -1959,6 +1970,7 @@
   }
 
   function clearLiveImage(dataset) {
+    projectWorkspace?.withdrawImagery?.();
     fieldWorkspace?.field.clearCaptures?.();
     // Grade undo and exports use the underlying survey. Clear its cached SVG
     // as well as the working surface so neither can restore an old photo.
@@ -2020,17 +2032,26 @@
     // A saved photograph belongs to the property. Replace the whole study
     // before navigation, even if the browser never finishes the reload.
     // The example itself may have this profile's saved notes and drawings.
+    clearProjectOutputs();
     checkingProfile = !!account;
     farmSession = null;
     fieldWorkspace.cancelDraw();
     currentStudy = farmSite ?? terrain.sample;
     if (farmSite) openFarm(); else openSample();
     terrainView?.refreshImagery?.();
+    announce("Private property closed. Reopen it from Projects after signing in.");
+  }
+
+  // Project changes can leave the same packaged survey on screen. Its
+  // identity cannot authorize a capture or sheet containing private marks.
+  function clearProjectOutputs() {
+    if (!currentStudy.privateProject) return;
+    fieldWorkspace?.field.clearCaptures?.();
     state.printReturn = null;
     clearPrintImages();
+    byId("sheet-map").removeAttribute("viewBox");
     for (const id of ["sheet-title", "sheet-location", "sheet-status", "sheet-engineering",
         "sheet-profile-title", "sheet-profile", "sheet-metrics", "sheet-checks"]) byId(id).replaceChildren();
-    announce("Private property closed. Reopen it from Projects after signing in.");
   }
 
   function stopImagery(discard = false) {
@@ -2117,6 +2138,7 @@
       const corrected = !withdrewOriginal && dataset.aerialClipped && event !== "revoked";
       if (corrected) {
         withdrewOriginal = true;
+        projectWorkspace?.withdrawImagery?.();
         fieldWorkspace?.field.clearCaptures?.();
         clearPrintImages();
         landscape?.revokeImagery(true);
@@ -2339,7 +2361,7 @@
     demo, localKey, expireSession: () => expiredSession({ status: 401 }),
     invalidateAtlasOutputs: clearRenderedOutputs,
     root: byId("landscape-tools"), units: U, ground: terrain.ground, core: window.LandformFieldCore,
-    transform: window.LandformIO.transform, bundled: imported, redraw: updateMap, mapCenter: () => [...state.center],
+    transform: window.LandformIO.transform, bundled: imported, redraw: updateMap, mapCenter: activeMapCenter,
     savedBase: () => ({ terrainSurface: surfaceFor("terrain", true),
       aerial: surfaceFor("map", true) === "aerial", hillshade: surfaceFor("map", true) === "relief" }),
     regenerate: () => recomputePlan(true), draw: fieldWorkspace.draw,
@@ -2488,6 +2510,7 @@
       },
       units(value){ U.setMetric(value === "metric"); },
       reset: resetAccountStudy,
+      clearProjectOutputs,
       display(routes,active,captionKey){
         const leaving = teamSession && !active;
         teamSession = active;

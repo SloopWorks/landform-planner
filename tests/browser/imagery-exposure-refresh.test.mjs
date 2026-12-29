@@ -181,3 +181,29 @@ test("NC repeat lookup refreshes both cached Fields panes, coverage and probes w
   await key("split").press("Home");
   assert.deepEqual(await samples(canvas), [gap, gap, photo]);
 });
+
+test("rechecking NC after the first flight service outage verifies a previously unknown date", async t => {
+  let attempts = 0;
+  const { page } = await openImagery(t, browser, {
+    onQuery(delivery) {
+      if (delivery === "seams" && ++attempts === 1) throw Error("Temporary flight service failure");
+    },
+  });
+  await page.click("#atlas-info-tab");
+  await page.click("#imagery-review-lookup > summary");
+  await page.selectOption("#imagery-provider", "nc-2024");
+  const option = page.locator('#satellite-date option[value="' + february + '"]');
+  const search = async () => {
+    await page.click("#imagery-search");
+    await page.locator("#imagery-provider:enabled").waitFor({ state:"attached" });
+  };
+  await search();
+  assert.equal(attempts,1);
+  assert.equal(await option.count(),0);
+  await search();
+  assert.equal(attempts,2);
+  assert.equal(await option.count(),1);
+  await page.selectOption("#satellite-date", february);
+  assert.match(await page.textContent("#imagery-evidence"), /2026-02-28/);
+  assert.deepEqual(await samples(page.locator(overview)), [photo, photo, gap]);
+});

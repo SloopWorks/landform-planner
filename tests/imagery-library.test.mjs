@@ -916,3 +916,54 @@ test("a composite NAIP footprint can have overlapping tiles and an uncovered str
   assert.match(session.probe(485/.3048,250/.3048),/No clear sample/);
   assert.match(session.probe(260/.3048,250/.3048),/Tile date/);
 });
+
+for (const first of ["unavailable", "complete empty"]) {
+  test("an NC lookup can recover a missing flight map only after an incomplete first read · " + first, async t => {
+    images(t);
+    let phase = "first";
+    const fail = {};
+    const {library,signal,choice,hits} = study(t,{fail,onQuery(id,features) {
+      if (id !== "seams") return;
+      if (phase === "first" && first === "unavailable") throw Error("Temporary flight service failure");
+      if (phase === "first" || phase === "withdrawn") features.length = 0;
+    }});
+    const dated = { priority:"detail", date:"2026-02-28" };
+    const search = () => library.load("nc-2024",signal);
+    await search();
+    const total = choice().total;
+    assert.equal(choice().covered,total);
+    assert.equal(choice(dated).covered,0);
+    assert.equal(library.mappedDays.size,0);
+    const initial = library.items[0];
+    const before = hits.length;
+    phase = "recovery";
+    fail[301] = 503;
+    await search();
+    assert.equal(library.items[0],initial);
+    assert.equal(choice(dated).covered,0);
+    delete fail[301];
+    await search();
+    assert.equal(library.items.length,1);
+    assert.equal(choice().covered,total);
+    if (first === "complete empty") {
+      assert.equal(library.items[0],initial);
+      assert.equal(hits.length,before+2);
+      assert.equal(choice(dated).covered,0);
+      return;
+    }
+    assert.equal(hits.length,before+4);
+    assert.notEqual(library.items[0],initial);
+    assert.equal(choice(dated).covered,total/2);
+    assert.match(imageryProbe(library.items,choice(),50),/2026-02-28/);
+    assert.equal(library.mappedDays.size,2);
+    assert.equal(planeLimit-library.remainingBytes,retainedBytes(library.items));
+    phase = "withdrawn";
+    await search();
+    assert.equal(choice(dated).covered,0);
+    phase = "replay";
+    await search();
+    assert.equal(choice(dated).covered,0);
+    assert.equal(library.mappedDays.size,0);
+    assert.equal(hits.length,before+6);
+  });
+}

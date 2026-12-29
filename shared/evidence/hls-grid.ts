@@ -2,10 +2,20 @@ import proj4 from "proj4";
 import { sceneInfo } from "./hls.ts";
 import type { ImageryFrame } from "./imagery-grid.ts";
 
+// The product is always S30 v2.0. These optional declarations describe
+// processing of that product, independently of its collection version.
+export type HlsProcessing = {
+  level?: string;
+  version?: string;
+  software?: string;
+  partial?: true;
+};
+
 export type HlsProof = {
   scene: string;
   date: string;
   tile: string;
+  processing?: HlsProcessing;
   epsg: number;
   originX: number;
   originY: number;
@@ -15,6 +25,41 @@ export type HlsProof = {
 export const hlsBands = ["B04", "B8A", "B11", "B03", "Fmask"] as const;
 export const hlsSide = 3660;
 const pitch = 30;
+
+// Only accept short level labels compatible with a processed surface
+// reflectance grid. Never infer a missing declaration from the product ID.
+export const hlsLevels = ["L2", "L2A", "L2G", "L3"] as const;
+export const hlsToken = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/;
+export const hlsSoftwareLimit = 8;
+
+export function compatibleHlsProcessing(a: HlsProof, b: HlsProof) {
+  const x = a.processing, y = b.processing;
+  return !x?.partial && !y?.partial &&
+    x?.level === y?.level && x?.version === y?.version && x?.software === y?.software;
+}
+
+function readProcessing(fields: string[]): HlsProcessing | undefined {
+  const [level, version, software, scope] = fields;
+  if (!(level || version || software) || (scope !== "all" && scope !== "partial")) return;
+  if (level && !hlsLevels.some(v => v === level)) return;
+  if (version && !hlsToken.test(version)) return;
+  if (software) {
+    const pairs = software.split("+");
+    if (pairs.length > hlsSoftwareLimit) return;
+    let previous = "";
+    for (const pair of pairs) {
+      const [name, value, ...extra] = pair.split("=");
+      if (!value || extra.length || !hlsToken.test(name) || !hlsToken.test(value) || name <= previous) return;
+      previous = name;
+    }
+  }
+  return {
+    ...(level && { level }),
+    ...(version && { version }),
+    ...(software && { software }),
+    ...(scope === "partial" && { partial: true }),
+  };
+}
 
 // Cross-check an observed affine against the MGRS square. The upper left
 // Sentinel-2 tile corner lies on the enclosing 60 m lattice. Never substitute
@@ -93,12 +138,17 @@ export function hlsProof(
 
 const gridKey = "X-Landform-HLS-Grid";
 export function hlsHeaders(proof: HlsProof): Record<string, string> {
-  const { scene, date, epsg, originX, originY, frame } = proof;
+  const { scene, date, epsg, originX, originY, frame, processing } = proof;
+  // Keep v1 byte-for-byte for products with no declarations. A v2 grid
+  // requires its processing suffix, so losing it cannot erase a mismatch.
+  const suffix = processing
+    ? [processing.level, processing.version, processing.software, processing.partial ? "partial" : "all"]
+    : [];
   return {
     "X-Landform-HLS-Scene": scene,
     "X-Landform-HLS-Date": date,
     [gridKey]: [
-      "v1",
+      processing ? "v2" : "v1",
       epsg,
       originX,
       originY,
@@ -109,16 +159,24 @@ export function hlsHeaders(proof: HlsProof): Record<string, string> {
       "nearest",
       ...hlsBands,
       "alpha",
+      ...suffix,
     ].join("/"),
   };
 }
 
 export function readHlsProof(headers: Headers, scene: string, bbox: string): HlsProof | undefined {
   const grid = headers.get(gridKey);
-  if (!grid || grid.length > 150) return;
-  const [, epsg, x, y] = grid.split("/");
+  if (!grid || grid.length > 768) return;
+  const fields = grid.split("/");
+  const [format, epsg, x, y] = fields;
   const proof = hlsProof(scene, bbox, Number(epsg), Number(x), Number(y));
-  return proof && Object.entries(hlsHeaders(proof)).every(([key, value]) => headers.get(key) === value)
+  if (!proof) return;
+  if (format === "v2") {
+    const processing = readProcessing(fields.slice(-4));
+    if (!processing) return;
+    proof.processing = processing;
+  }
+  return Object.entries(hlsHeaders(proof)).every(([key, value]) => headers.get(key) === value)
     ? proof
     : undefined;
 }

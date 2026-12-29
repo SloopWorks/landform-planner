@@ -68,6 +68,8 @@ export type AerialRead = {
   item: ImageryItem;
   exposures: ImageryCatalog["exposures"];
   confirmations?: ImageryCatalog["exposures"][];
+  /** No flight map was returned with the first, incomplete catalog. */
+  awaitingExposures?: boolean;
 };
 export type ImageryBudget = {
   remaining: number;
@@ -77,6 +79,9 @@ export type ImageryBudget = {
 export type SatelliteScene = {
   /** Exact catalog acquisition UTC, absent on historical in-memory pins. */
   instant?: string;
+  /** Effective byte fills stay bound to this live TCI/SCL pair. */
+  rgbNoData?: number;
+  maskNoData?: number;
   date: string;
   rgb: string;
   mask: string;
@@ -122,6 +127,7 @@ export type ImageryContext = {
   overviewService?: string;
   overviewAlpha?: boolean;
   overviewPins?: number[];
+  overviewRecords?: ReadonlyMap<number, string>;
   satellite?: SatelliteInspection;
   satelliteNotice?: string;
   reads?: AbortController;
@@ -129,6 +135,7 @@ export type ImageryContext = {
   onDenied?(status: number): void;
   onLimit?(error: unknown): void;
   onSceneConflict?(id: string): void;
+  onOriginalConflict?(ids: readonly number[]): void;
   overviewNative?: number;
   overviewSampling?: number;
   signal: AbortSignal;

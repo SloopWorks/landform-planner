@@ -301,6 +301,11 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
     const count = available(values).length;
     const valid = Math.round((100 * count) / plan.indices.length);
     const native = !!observation;
+    const chain = observation?.proof.processing;
+    const details = chain && [
+      chain.level, chain.version && "version " + chain.version,
+      chain.software?.replaceAll("+", ", "), chain.partial && "partial band record",
+    ].filter(Boolean).join(" · ");
     const item: MapFrame = {
       date: scene.date,
       grid: { ...plan.grid, values, legend: greenness, ramp: true, unit: "NDVI" },
@@ -313,7 +318,8 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
         " clear vegetation samples at study cell centers (" +
         valid +
         "%) · " +
-        (native ? "30 m native grid" : "Visual only. Native grid unverified."),
+        (native ? "30 m native grid" : "Visual only. Native grid unverified.") +
+        (details ? " · Processing " + details : ""),
     };
     if (observation) registerMap(item, plan, dimensions, pixels, observation);
     // A repeated study center cannot give a native cell another vote in

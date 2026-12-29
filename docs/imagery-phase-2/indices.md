@@ -36,6 +36,8 @@ Each center on the clipped study layout is projected to the containing native ce
 
 For a live probe, project the tap inside the property directly onto each retained native grid. A cloudy tap stays cloudy even if the nearest study center is clear. The area summaries, coverage, chart and support checks still use study cell centers. The packaged example labels its study cell center reading separately because it has no retained native crop.
 
+Check the processing details in each date's summary when supplied. A [processing mismatch or incomplete declaration](hls-service.md#processing-compatibility) leaves the two observations available for individual inspection and withholds numerical change.
+
 For paired NDVI, require different days on the same registered S30 v2.0 tile, the same calendar month and a day difference of at most 14 within the month. The applied comparison square restricts the original study centers, including its west and north edges and excluding its east and south edges. At least half the selected samples must have a valid pair, with at least four distinct common native cells. Compute right minus left once per distinct cell, then average. The seasonal screen cannot prove equal crop stage. Grid checks detect declared shifts but have no independent ground checkpoints. Content alignment and resolved detail remain unknown.
 
 Annual NLCD keeps its own edition, year, identity and grid checks. The planner reports how many display centers have classes in both years. A resized export can repeat a source cell. The original cell count remains unknown, so the planner withholds class change estimates and transitions.

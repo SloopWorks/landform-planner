@@ -253,7 +253,8 @@ test("equivalent metadata agrees. A submillisecond conflict removes both claims 
   }
 });
 
-for (const change of ["asset date", "asset resolution", "item instant"]) {
+for (const change of ["asset date", "asset resolution", "item instant", "item day", "item projection",
+    "conflicting codes", "item epoch", "asset epoch", "mask fill", "color fill"]) {
   test("a rechecked " + change + " conflict withdraws the original even without a replacement", async t => {
     const a = feature(1);
     let repeat = false;
@@ -267,11 +268,18 @@ for (const change of ["asset date", "asset resolution", "item instant"]) {
     repeat = true;
     if (change === "asset date") a.assets.scl.datetime = "2024-06-30T10:23:41.782Z";
     else if (change === "asset resolution") a.assets.visual.gsd = 20;
+    else if (change === "item day") a.properties.datetime = "2024-06-02T10:23:41.782Z";
+    else if (change === "item projection") a.properties["proj:epsg"] = 32755;
+    else if (change === "conflicting codes") a.properties["proj:code"] = "EPSG:32755";
+    else if (change === "item epoch") a.properties["proj:epoch"] = 2021.5;
+    else if (change === "asset epoch") a.assets.scl["proj:epoch"] = 2021.5;
+    else if (change === "mask fill") a.assets.scl["raster:bands"] = [{ nodata: 4 }];
+    else if (change === "color fill") a.assets.visual.bands = Array(3).fill({ nodata: 120 });
     else a.properties.datetime = day + "T10:23:41.782000001Z";
     await session.search("sentinel-2",period);
     assert.equal(session.choice.clear, 0);
     assert.equal(context.dataset.aerialClipped, true);
-    if (change !== "item instant") assert.equal(logs.requests.length, 4);
+    assert.equal(logs.requests.length, change === "item instant" || change.endsWith("fill") ? 5 : 4);
   });
 }
 
@@ -282,6 +290,9 @@ test("zoom cannot resolve conflicting pins with identical IDs by array order", a
   for (const edit of [
     { instant: day + "T10:23:41.782000001Z" },
     { instant: "2024-06-03T10:23:41.782Z" },
+    { rgbNoData: 27 },
+    { maskNoData: 4 },
+    { maskNoData: -1 },
     { grid: { ...first.grid, east:first.grid.east + 20 } },
   ]) {
     const second = { ...first, ...edit };

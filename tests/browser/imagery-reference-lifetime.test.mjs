@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 import { chromium } from "playwright";
 import worker from "../../worker/index.mjs";
 import { handleFieldData } from "../../worker/field-data.mjs";
-import { openImagery } from "../fixtures/imagery-browser.mjs";
+import { mapPixels, openImagery } from "../fixtures/imagery-browser.mjs";
 
 let browser;
 before(async () => {
@@ -18,8 +18,8 @@ const frame = page => page.evaluate(() => new Promise(r => requestAnimationFrame
 const clean = { map: false, print: false, credit: false, selected: false };
 const inspect = page => page.evaluate(() => window.referenceState());
 
-async function study(t, { shade = false } = {}) {
-  const { page, hosts } = await openImagery(t, browser);
+async function study(t, { shade = false, original = true, onQuery } = {}) {
+  const { page, hosts } = await openImagery(t, browser, { onQuery });
   const png = await page.evaluate(() => {
     window.referenceState = () => {
       const remote = id => {
@@ -48,6 +48,12 @@ async function study(t, { shade = false } = {}) {
     bound.push(route.request().headers()["x-landform-profile"]);
     return route.fulfill(raster);
   });
+  // Auto-selected fine tiles are a live preview. Start the reference
+  // lifecycle cases on the approved original to check an actual overlay.
+  if (original) {
+    await page.click("#atlas-info-tab");
+    await page.click("#imagery-original");
+  }
   await page.click("#layers-button");
   await page.click(".ft-open");
   if (shade) {
@@ -61,6 +67,18 @@ async function mount(page) {
   await page.check(input("satellite"));
   await page.waitForFunction(() => window.referenceState().map && window.referenceState().credit);
 }
+
+const redTerrain = page => page.evaluate(async () => {
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const canvas = document.querySelector("#terrain-3d");
+  const gl = canvas.getContext("webgl");
+  const pixels = new Uint8Array(32 * 32 * 4);
+  gl.readPixels(canvas.width / 2 - 16, canvas.height / 2 - 16, 32, 32, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+  let matches = 0;
+  for (let i = 0; i < pixels.length; i += 4)
+    if (pixels[i] - pixels[i + 1] > 100) matches++;
+  return matches > 512;
+});
 
 async function preview(page) {
   await page.click(".ft-done");
@@ -153,21 +171,9 @@ test("a reference 401 clears Map, print, credits and the terrain frame before an
   await Promise.all([page.waitForRequest(source("roads")), page.check(input("roads"))]);
   await preview(page);
   await page.click("#atlas-info-tab");
-  await page.click("#imagery-original");
   await page.click("#view-terrain");
   await page.locator('#terrain-3d[data-aerial-status="ready"]:not([data-preview-only])').waitFor();
-  const red = () => page.evaluate(async () => {
-    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-    const canvas = document.querySelector("#terrain-3d");
-    const gl = canvas.getContext("webgl");
-    const pixels = new Uint8Array(32 * 32 * 4);
-    gl.readPixels(canvas.width / 2 - 16, canvas.height / 2 - 16, 32, 32, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-    let matches = 0;
-    for (let i = 0; i < pixels.length; i += 4)
-      if (pixels[i] - pixels[i + 1] > 100) matches++;
-    return matches > 512;
-  });
-  assert.ok(await red(), "reference pixels reached the 3D surface");
+  assert.ok(await redTerrain(page), "reference pixels reached the 3D surface");
   await page.click(".ft-camera summary");
   await page.evaluate(() => {
     const encode = HTMLCanvasElement.prototype.toBlob;
@@ -185,7 +191,7 @@ test("a reference 401 clears Map, print, credits and the terrain frame before an
   await page.waitForFunction(() => window.outgoing || document.querySelector('.ft-reference button'));
   assert.deepEqual(await page.evaluate(() => window.outgoing), clean);
   assert.deepEqual(await inspect(page), clean);
-  assert.equal(await red(), false);
+  assert.equal(await redTerrain(page), false);
   const emitted = await page.evaluate(() => {
     const create = URL.createObjectURL;
     const types = [];
@@ -352,13 +358,20 @@ test("ArcGIS reference refusals clear old prints and cannot be retried as outage
     await page.click("#layers-button");
     await page.click(".ft-open");
     await page.uncheck(input(id));
+    // A terminal reply unchecks the control. Observe the checked state
+    // before letting the provider undo it, even on a fast local response.
+    const deliver = Promise.withResolvers();
+    t.after(() => deliver.resolve());
     const upstream = t.mock.fn(refusal);
-    await page.route(source(id),async route => {
-      const result = await handleFieldData(new Request(route.request().url()),upstream);
-      await route.fulfill({status:result.status, body:await result.text()});
+    await page.route(source(id), async route => {
+      const result = await handleFieldData(new Request(route.request().url()), upstream);
+      await deliver.promise;
+      await route.fulfill({ status: result.status, body: await result.text() });
     });
-    const [response] = await Promise.all([page.waitForResponse(source(id)), page.check(input(id))]);
-    assert.equal(response.status(),403,id);
+    await Promise.all([page.waitForRequest(source(id)), page.check(input(id))]);
+    const response = page.waitForResponse(source(id));
+    deliver.resolve();
+    assert.equal((await response).status(), 403, id);
     await page.locator(input(id) + ":disabled").waitFor();
     await frame(page);
     assert.deepEqual(await inspect(page), clean);
@@ -366,4 +379,148 @@ test("ArcGIS reference refusals clear old prints and cannot be retried as outage
     assert.equal(await page.isDisabled(input(id)),true);
     assert.equal(upstream.mock.callCount(),1);
   }
+});
+
+async function selectFlight(page) {
+  await page.click("#atlas-info-tab");
+  const lookup = page.locator("#imagery-review-lookup");
+  if (!(await lookup.evaluate(el => el.open))) await lookup.locator("summary").click();
+  await page.selectOption("#imagery-provider", "nc-2024");
+  await page.click("#imagery-search");
+  await page.locator('#satellite-date option[value="2026-02-28"]').waitFor({ state: "attached" });
+  await page.selectOption("#satellite-date", "2026-02-28");
+  await frame(page);
+}
+
+const paused = { ...clean, selected: true };
+const satelliteLabel = /Sentinel-2 imagery/;
+async function checkPaused(page) {
+  await page.waitForFunction(() => !document.querySelector('[data-reference=satellite]')
+    .closest(".ft-reference").textContent.includes("Loading"));
+  await frame(page);
+  assert.deepEqual(await inspect(page), paused);
+}
+
+test("a dated NC flight excludes the 2021 reference from both sides, the sheet and the 3D surface", async t => {
+  const { page, bound } = await study(t);
+  await mount(page);
+  await preview(page);
+  await page.click(".atlas-legend > summary");
+  await page.locator("#map-legend").filter({ hasText: satelliteLabel }).waitFor();
+  await page.click(".atlas-legend > summary");
+  await page.click("#view-terrain");
+  await page.locator('#terrain-3d[data-aerial-status="ready"]').waitFor();
+  assert.ok(await redTerrain(page));
+  await page.click("#view-map");
+  await selectFlight(page);
+  assert.deepEqual(await inspect(page), paused, "no stale credit or image in the closed legend and sheet");
+  const pixels = await mapPixels(page);
+  assert.equal(pixels.left[3], 255);
+  assert.equal(pixels.right[3], 0, "the unobserved half has a real gap");
+  await page.click(".atlas-legend > summary");
+  assert.deepEqual(await inspect(page), paused);
+  assert.equal(await page.locator("#map image[data-field-surface]").count(), 0);
+  await page.click(".atlas-legend > summary");
+  await page.click("#print-button");
+  assert.deepEqual(await inspect(page), paused);
+  await page.click("#back-from-print");
+  await page.click("#view-terrain");
+  await page.locator('#terrain-3d[data-aerial-status="ready"][data-preview-only]').waitFor();
+  assert.equal(await redTerrain(page), false);
+  await page.click("#imagery-original");
+  await page.locator('#terrain-3d[data-aerial-status="ready"]:not([data-preview-only])').waitFor();
+  assert.equal(await redTerrain(page), true);
+  await page.click("#view-map");
+  assert.equal((await inspect(page)).map, true);
+  assert.match(await page.textContent(".ft-map-key"), satelliteLabel);
+  assert.deepEqual(bound, ["river"]);
+});
+
+test("the 2021 reference cannot fill a swipe at zero opacity over the original", async t => {
+  const { page, bound } = await study(t);
+  await mount(page);
+  await page.click(".ft-done");
+  const key = id => page.locator('#landscape-tools [data-atlas="' + id + '"]').first();
+  await page.click("#mobile-editor");
+  await page.click("#open-atlas");
+  await page.click("#view-map");
+  await key("lens:field").click();
+  await key("id").selectOption("imagery");
+  await key("compare").click();
+  assert.deepEqual(await inspect(page), paused);
+  await key("opacity").press("Home");
+  await page.waitForFunction(() => document.getElementById("map-credit").hidden);
+  assert.deepEqual(await inspect(page), paused);
+  await page.click("#view-terrain");
+  await page.locator('#terrain-3d[data-preview-only]').waitFor();
+  assert.equal(await redTerrain(page), false);
+  await key("original").click();
+  await page.locator('#terrain-3d[data-aerial-status="ready"]:not([data-preview-only])').waitFor();
+  assert.equal(await redTerrain(page), true);
+  assert.deepEqual(bound, ["river"]);
+});
+
+test("a late 2021 reference stays paused through the exact day while hillshade remains", async t => {
+  const { page, raster } = await study(t, { shade: true });
+  const held = Promise.withResolvers();
+  t.after(() => held.resolve());
+  await page.route(satellite, async route => {
+    await held.promise;
+    return route.fulfill(raster);
+  });
+  await Promise.all([page.waitForRequest(satellite), page.check(input("satellite"))]);
+  await page.click(".ft-done");
+  await selectFlight(page);
+  const received = page.waitForResponse(satellite);
+  held.resolve();
+  await received;
+  await checkPaused(page);
+  assert.equal(await page.locator("#map image[data-field-surface]").count(), 1);
+  await page.click("#print-button");
+  assert.match(await page.textContent("#sheet-legend"), /Grayscale hillshade/);
+  assert.doesNotMatch(await page.textContent("#sheet-legend"), satelliteLabel);
+  assert.deepEqual(await inspect(page), paused);
+  await page.click("#back-from-print");
+  await page.click("#imagery-original");
+  await page.waitForFunction(() => window.referenceState().map && window.referenceState().credit);
+});
+
+test("the 2021 reference explains how to display it during an automatic fine preview", async t => {
+  const { page, bound } = await study(t, { original: false });
+  const row = page.locator('.ft-reference:has([data-reference="satellite"])');
+  await page.check(input("satellite"));
+  await checkPaused(page);
+  assert.match(await row.innerText(), /Original overview/);
+  await page.click(".ft-done");
+  await page.click("#atlas-info-tab");
+  await page.click("#imagery-original");
+  await page.waitForFunction(() => window.referenceState().map && window.referenceState().credit);
+  assert.deepEqual(bound, ["river"]);
+  await page.click("#imagery-original");
+  await page.click("#layers-button");
+  await page.click(".ft-open");
+  await page.uncheck(input("satellite"));
+  await page.route(satellite, route => route.fulfill({ status: 403 }));
+  await page.click(input("satellite"));
+  await page.locator(input("satellite") + ":disabled").waitFor();
+  assert.match(await row.innerText(), /declined access/);
+  assert.doesNotMatch(await row.innerText(), /Original overview/);
+});
+
+test("the 2021 reference cannot cover a withdrawn original", async t => {
+  const { page, bound } = await study(t, { onQuery(delivery, features) {
+    if (delivery === "usgs-naip" && features.length > 1) features.shift();
+  } });
+  assert.match(await page.textContent("#terrain-quality"), /Visual reference only/);
+  assert.match(await page.textContent("#map-mode-label"), /Visual reference only/);
+  await page.check(input("satellite"));
+  await checkPaused(page);
+  assert.match(await page.locator('.ft-reference:has([data-reference="satellite"])').innerText(),
+    /coverage changed.*Hillshade/i);
+  await page.click(".ft-back");
+  await page.check("#layer-hillshade");
+  await page.waitForFunction(() => window.referenceState().map && window.referenceState().credit);
+  await page.check("#layer-aerial");
+  assert.deepEqual(await inspect(page), paused);
+  assert.deepEqual(bound, ["river"]);
 });

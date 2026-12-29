@@ -1,4 +1,5 @@
 import type { AtlasFrame, AtlasGrid } from "../shared/providers/atlas-contract.ts";
+import { compatibleHlsProcessing } from "../shared/evidence/hls-grid.ts";
 import type { Layout } from "./atlas-crops-raster.ts";
 import { nativeIndices, noPixel, probeText, type HlsObservation } from "./atlas-hls.ts";
 import { nativePixelAt } from "./atlas-hls-raster.ts";
@@ -119,6 +120,8 @@ function pairedMaps(id: string, left: AtlasFrame, right: AtlasFrame, box?: reado
       b.grid.unit !== "NDVI"
     )
       return "Visual comparison only. Choose verified scenes from the same tile.";
+    if (!compatibleHlsProcessing(u, v))
+      return "Visual comparison only. The two dates need matching processing details for all bands.";
     if (a.date.slice(5, 7) !== b.date.slice(5, 7) || Math.abs(+a.date.slice(8) - +b.date.slice(8)) > 14)
       return "Visual comparison only. Choose the same month, with days no more than two weeks apart.";
   }

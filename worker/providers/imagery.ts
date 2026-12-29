@@ -70,12 +70,17 @@ export async function handleImagery(request: Request, fetcher = globalThis.fetch
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(pins ? 20000 : 12000)]);
   const transport = { signal, fetch: fetcher };
   try {
-    const catalog = await loadImageryCatalog(delivery, binding, frame, transport, selected);
+    const result = await loadImageryCatalog(delivery, binding, frame, transport, selected);
     signal.throwIfAborted();
-    if (!catalog) return reject(409);
+    if (!result) return reject(409);
+    const { catalog, identities } = result;
     if (!pins)
       return new Response(encodeCatalog(catalog), {
-        headers: { ...headers, "Content-Type": "application/json" },
+        headers: {
+          ...headers,
+          "Content-Type": "application/json",
+          ...(identities && { "X-Imagery-Records": identities }),
+        },
       });
     if (!selected || !verified(catalog, selected, analysis)) return reject(409);
     const bytes = await aerialBytes(

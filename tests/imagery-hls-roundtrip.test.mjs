@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { deflateSync } from "node:zlib";
 import { loadCrop } from "../landscape/atlas-crops.ts";
-import { compareMaps, hlsProbe } from "../landscape/atlas-comparison.ts";
+import { comparableHls, compareMaps, hlsProbe } from "../landscape/atlas-comparison.ts";
 import worker from "../worker/index.mjs";
 
 const bands = ["B04", "B8A", "B11", "B03", "Fmask"];
@@ -108,10 +108,9 @@ function crop(later, shift = 0) {
   return new Response(tiff, { headers: { "Content-Type": "image/tiff" } });
 }
 
-test("The browser and isolated Worker agree on S30 shape, band order, masks and calibration", async (t) => {
+function delivery(t) {
   const calls = [];
-  let shift = 0;
-  let laterItem = item;
+  const source = { first: item, last: item, shift: 0 };
   t.mock.method(globalThis, "fetch", async (path, init) => {
     if (path.startsWith("/api/atlas/crops/")) {
       const request = new Request("http://localhost" + path, init);
@@ -128,20 +127,25 @@ test("The browser and isolated Worker agree on S30 shape, band order, masks and 
     if (url.pathname.includes("/items/")) {
       calls.push("item");
       const id = url.pathname.split("/").at(-1);
-      return Response.json(id.includes("." + year) ? laterItem(id) : item(id));
+      return Response.json((id.includes("." + year) ? source.last : source.first)(id));
     }
     calls.push("crop");
     assert.equal(url.pathname, "/api/data/v1/item/bbox/590100,3984390,591060,3985530/32x38.tif");
     assert.deepEqual(query.getAll("assets"), bands);
-    return crop(query.get("item").includes("." + year), shift);
+    return crop(query.get("item").includes("." + year), source.shift);
   });
   const load = () => loadCrop("hls", frame, new AbortController().signal);
+  return { load, calls, source };
+}
+
+test("The browser and isolated Worker agree on S30 shape, band order, masks and calibration", async (t) => {
+  const { load, calls, source } = delivery(t);
   const layer = await load();
   assert.deepEqual(calls.sort(), ["crop", "crop", "item", "item", "search", "search"]);
   assert.match(compareMaps("hls", ...layer.frames), /1110 of 1110.*\+0\.500 NDVI/);
   assert.match(hlsProbe(layer.frames[1], [100, 100]), /Fmask 64.*NDMI 0\.200.*MNDWI 0\.333/);
   // The same well-formed TIFF cannot authorize pixels beyond the actual item.
-  for (laterItem of [
+  for (source.last of [
     (id) => item(id, [-80.01, 35.99, -79.9999, 36.02]),
     (id) => {
       const scene = item(id);
@@ -157,7 +161,67 @@ test("The browser and isolated Worker agree on S30 shape, band order, masks and 
     );
     assert.deepEqual(calls.sort(), ["crop", "item", "item", "search", "search"]);
   }
-  laterItem = item;
-  shift = 15;
+  source.last = item;
+  source.shift = 15;
   await assert.rejects(load(), /registration/);
+});
+
+function processed(properties, band) {
+  return (id) => {
+    const scene = item(id);
+    Object.assign(band ? scene.assets[band] : scene.properties, properties);
+    return scene;
+  };
+}
+
+test("an unsupported processing level cannot provide a second calibrated HLS image", async t => {
+  const { load, calls, source } = delivery(t);
+  source.first = processed({ "processing:level": "L2" });
+  source.last = processed({ "processing:level": "L1" });
+  const layer = await load();
+  assert.deepEqual(layer.frames.map(f => f.date), [year - 1 + "-01-01"]);
+  assert.deepEqual(calls.sort(), ["crop", "item", "item", "search", "search"]);
+});
+
+for (const [scenario, first, last] of [
+  ["different versions", { "processing:version": "1.0" }, { "processing:version": "2.0" }],
+  ["one version missing", { "processing:version": "1.0" }, {}],
+  ["one level missing", {}, { "processing:level": "L2" }],
+  ["different levels", { "processing:level": "L2" }, { "processing:level": "L2G" }],
+  ["different software", { "processing:software": { MSI: "1" } }, { "processing:software": { MSI: "2" } }],
+  ["one software record missing", {}, { "processing:software": { MSI: "1" } }],
+  ["partial declarations", { "processing:version": "1.0" }, { "processing:version": "1.0" }],
+]) {
+  test("HLS retains individual observations but withholds change with " + scenario, async t => {
+    const { load, source } = delivery(t);
+    const band = scenario === "partial declarations" ? "B11" : undefined;
+    source.first = processed(first, band);
+    source.last = processed(last, band);
+    const { frames } = await load();
+    assert.equal(frames.length, 2);
+    if (band) for (const frame of frames) assert.match(frame.summary, /partial band record/);
+    assert.match(hlsProbe(frames[1], [100, 100]), /NDMI 0\.200/);
+    for (const [a,b] of [frames, frames.toReversed()]) {
+      assert.match(compareMaps("hls", a, b), /processing/i);
+      assert.doesNotMatch(compareMaps("hls", a, b), /mean change|0\.500/i);
+      assert.equal(comparableHls(a, b), false);
+    }
+  });
+}
+
+test("HLS compares equivalent item and per-band processing declarations", async t => {
+  const { load, source } = delivery(t);
+  const level = { "processing:level": "L2", "processing:version": "3.1" };
+  source.first = processed({ ...level, "processing:software": { MSI: "1", Cloud: "2" } });
+  source.last = id => {
+    const scene = item(id);
+    for (const band of bands) Object.assign(scene.assets[band], {
+      ...level, "processing:software": { Cloud: "2", MSI: "1" },
+    });
+    return scene;
+  };
+  const { frames } = await load();
+  assert.equal(comparableHls(...frames), true);
+  for (const frame of frames) assert.match(frame.summary, /Processing L2.*version 3\.1.*Cloud=2.*MSI=1/);
+  assert.match(compareMaps("hls", ...frames), /1110 of 1110.*\+0\.500 NDVI/);
 });

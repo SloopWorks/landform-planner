@@ -8,6 +8,7 @@ import {
   type ImageryPin,
 } from "../../shared/providers/imagery-contract.ts";
 import { fpacSource, imagerySource, naipBinding } from "../usgs.mjs";
+import { naipRecords } from "./naip-record.ts";
 import { UpstreamStatus } from "./atlas-response.ts";
 import { aerialBytes, type Transport } from "./imagery-http.ts";
 
@@ -397,8 +398,9 @@ export async function loadImageryCatalog(
       (b.item.date ?? "").localeCompare(a.item.date ?? "") ||
       a.item.id - b.item.id,
   );
+  const selected = rows.slice(0, 12);
   const items = await Promise.all(
-    rows.slice(0, 12).map(async ({ item, attributes }) => ({
+    selected.map(async ({ item, attributes }) => ({
       ...item,
       revision: await revision(source, binding, attributes, item, frame.epsg),
     })),
@@ -410,6 +412,9 @@ export async function loadImageryCatalog(
   );
   if (pins && source.operation === "analysis" && new Set(rows.map((row) => row.group)).size !== 1) return;
   if (!pins && source.region === "nc" && source.operation === "display")
-    return addExposures(catalog, transport);
-  return catalog;
+    return { catalog: await addExposures(catalog, transport) };
+  const identities = !pins && source.product === "usda-naip" && selected.length
+    ? await naipRecords(source, binding, selected)
+    : undefined;
+  return { catalog, identities };
 }

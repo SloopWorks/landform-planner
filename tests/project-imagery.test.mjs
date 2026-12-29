@@ -242,3 +242,16 @@ test("a gapped original may only be replaced by a complete, explicitly requested
   color = [0,0,0,255];
   assert.equal((await projectImage(dataset,true)).image, undefined);
 });
+
+test("a shallow frame accepts the exact registered rows and columns, including the rounded short edge", async t => {
+  images(t);
+  for (const rotate of [false, true]) {
+    const [width,height] = rotate ? [3150,16260] : [16260,3150];
+    const study = { ...live(), width, height, detailSource:{imagerySpacing:10,overviewImagerySpacing:21} };
+    for (const short of [197,198,199]) {
+      const image = rotate ? { width:short, height:1024 } : { width:1024, height:short };
+      globalThis.LandformDetail = { request:async (_d, {bounds}) => ({bounds,image}) };
+      assert.equal((await projectImage(study, true)).refined, short === 198, "short edge " + short);
+    }
+  }
+});

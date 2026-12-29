@@ -8,6 +8,8 @@ The study keeps its original overview. A temporary view can supply a different o
 
 The active view owns both the overview and the detail. Transparent pixels reveal that view's permitted overview or terrain. Map and 3D use the same north-up window, measured east and south in local feet at pixel edges. A probe uses the owner of the displayed cell, including at a shared edge. An empty detail lookup defers to the overview readout. A failed or misaligned tile leaves its neighbors in place. A coarser neighbor retains its own sampling and the window reports mixed detail. These display samples do not enter measurements.
 
+Map, 3D and the print sheet pause [the 2021 Sentinel-2 reference](../../tests/browser/imagery-reference-lifetime.test.mjs) and its credit during temporary previews and **Fields → Study imagery**, even at zero opacity. This keeps gaps visible without hiding hillshade or other overlays. To restore a loaded reference without another request, choose **Original overview** in Info or Property atlas. If the original coverage changed, switch the base to **Hillshade**.
+
 ### Read the dates at zoom
 
 The Map and 3D badge summarizes the selected overview and its installed detail. **Multiple dates** means at least two verified days contributed. **Some dates unknown** means a dated image appears alongside imagery without a verified day. Open **Legend & sources** to read the dates and credits. **Info** shows the same dates while a preview is zoomed. If more than four days contribute, the key shows the earliest and latest with the number of distinct days. Use **Inspect map center** or tap the map for the exact source at a point.

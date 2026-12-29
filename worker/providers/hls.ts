@@ -2,7 +2,10 @@ import { z } from "zod";
 import clipping, { type MultiPolygon, type Ring } from "polygon-clipping";
 import proj4 from "proj4";
 import { sceneInfo } from "../../shared/evidence/hls.ts";
-import { hlsBands, hlsOrigin, hlsProof, hlsSide, type HlsProof } from "../../shared/evidence/hls-grid.ts";
+import {
+  hlsBands, hlsLevels, hlsOrigin, hlsProof, hlsSide, hlsSoftwareLimit, hlsToken,
+  type HlsProcessing, type HlsProof,
+} from "../../shared/evidence/hls-grid.ts";
 
 export const hlsUtc = z.iso.datetime().refine((d) => Date.parse(d) <= Date.now());
 const point = z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(90)]);
@@ -21,6 +24,10 @@ const spectra = {
   Fmask: undefined,
 } as const;
 const band = z.record(z.string(), z.unknown()).refine((b) => Object.keys(b).length > 0);
+const processorToken = z.string().regex(hlsToken);
+const software = z.record(processorToken, processorToken)
+  .refine(value => Object.keys(value).length > 0 && Object.keys(value).length <= hlsSoftwareLimit)
+  .transform(value => Object.keys(value).sort().map(key => key + "=" + value[key]).join("+"));
 // Preserve extension fields until checkBand has checked each declaration.
 const observation = z.looseObject({
   datetime: hlsUtc,
@@ -30,8 +37,9 @@ const observation = z.looseObject({
   instruments: z.tuple([z.string().regex(/^msi$/i)]).optional(),
   version: z.enum(["v2.0", "2.0"]).optional(),
   "sci:doi": z.string().regex(/^10\.5067\/HLS\/HLSS30\.002$/i).optional(),
-  "processing:level": z.string().min(1).optional(),
-  "processing:version": z.string().min(1).optional(),
+  "processing:level": z.enum(hlsLevels).optional(),
+  "processing:version": processorToken.optional(),
+  "processing:software": software.optional(),
   bands: z.tuple([band]).optional(),
   "raster:bands": z.tuple([band]).optional(),
   gsd: z.literal(30).optional(),
@@ -252,10 +260,17 @@ export function nativeHlsItem(data: unknown, scene: string, bbox: string): HlsPr
     return value;
   });
 
-  // The software or level declaration is separate from the S30 product
-  // version. When present it must be consistent across all five inputs.
-  for (const key of ["processing:level", "processing:version"] as const)
-    requireMatch(new Set([p, ...grids].map((value) => value[key]).filter(Boolean)).size <= 1);
+  // All five assets inherit item declarations. A partial record can
+  // accompany a single observation but cannot verify change across dates.
+  const processing: HlsProcessing = {};
+  for (const field of ["level", "version", "software"] as const) {
+    const key = `processing:${field}` as const;
+    const declared = new Set([p, ...grids].map(value => value[key]).filter(value => value !== undefined));
+    requireMatch(declared.size <= 1);
+    if (!declared.size) continue;
+    processing[field] = [...declared][0];
+    if (!p[key] && grids.some(value => !value[key])) processing.partial = true;
+  }
 
   const epsg = (info.tile[3] >= "N" ? 32600 : 32700) + Number(info.tile.slice(1, 3));
   let origin: [number, number] | undefined;
@@ -311,6 +326,7 @@ export function nativeHlsItem(data: unknown, scene: string, bbox: string): HlsPr
   )
     return;
   const proof = hlsProof(scene, bbox, epsg, ...origin);
+  if (proof && Object.keys(processing).length) proof.processing = processing;
   return proof && coversNativeGrid(coordinates, proof) ? proof : undefined;
 }
 

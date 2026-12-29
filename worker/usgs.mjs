@@ -13,6 +13,7 @@ import { readText } from "../shared/providers/response.ts";
 import { imagerySource as registeredDelivery } from "../shared/sources/imagery.ts";
 import { coversImageryRegion } from "../shared/evidence/imagery-grid.ts";
 import { checkAerialStatus, checkAerialError } from "./providers/imagery-http.ts";
+import { naipRecords } from "./providers/naip-record.ts";
 import { UpstreamStatus } from "./providers/atlas-response.ts";
 // USGS and USDA image services accept an explicit projected bbox and pixel grid. Query the
 // catalog and lock the selected rasters so reported provenance describes the export.
@@ -191,7 +192,7 @@ async function queryCatalog(catalog, frame, relation, options) {
     const row = feature?.attributes;
     if (Number.isSafeInteger(row?.OBJECTID) && row.OBJECTID > 0 && row.OBJECTID < fpacOffset
         && (!frame.sourceIds || frame.sourceIds.includes(row.OBJECTID))) {
-      if (catalog === elevationCatalog && seen.has(row.OBJECTID)) throw new ProviderFailure(502);
+      if (seen.has(row.OBJECTID)) throw new ProviderFailure(502);
       seen.add(row.OBJECTID);
       rows.push(row);
     }
@@ -267,7 +268,7 @@ export function imagerySource(row) {
       || !/^https:\/\/earthexplorer\.usgs\.gov\/download\/options\/naip\/\d+\/?$/i.test(row.download_url)) return null;
   const native = Number(row.resolution_value);
   return {
-    id: row.OBJECTID,
+    id: row.OBJECTID, attributes: row,
     native: typeof row.resolution_units === "string" && /^meters?$/i.test(row.resolution_units) && native > 0 && native <= 10 ? native : null,
     acquired: dateString(row.acquisition_date)
   };
@@ -282,7 +283,7 @@ export function fpacSource(row) {
   const acquired = dateString(row.QQDATE);
   if (!match || acquired?.replaceAll("-", "") !== match[4]
       || row.QQNAME !== (match[1] + match[2] + match[3]).toUpperCase()) return null;
-  return { id: row.OBJECTID, native: Number(match[3]) / 100, acquired };
+  return { id: row.OBJECTID, attributes: row, native: Number(match[3]) / 100, acquired };
 }
 
 /** @param {Raster} a @param {Raster} b */
@@ -334,8 +335,9 @@ async function projectCandidates(cover, frame, options) {
 }
 
 /**
+ * @template {Raster} T
  * @param {Catalog} catalog
- * @param {(row: Attributes) => Raster | null} transform
+ * @param {(row: Attributes) => T | null} transform
  * @param {typeof orderElevation} sort
  * @param {Frame} frame
  * @param {Options} options
@@ -485,8 +487,9 @@ export async function usgsElevation(frame, options = {}) {
   }
 }
 
-/** @param {Catalog} catalog @param {Frame} frame @param {ImageryOptions} options */
-async function aerialCrop(catalog, frame, options) {
+/** @param {{delivery: import("../shared/sources/imagery.ts").ImageryDelivery, catalog: Catalog}} registration
+ * @param {Frame} frame @param {ImageryOptions} options */
+async function aerialCrop({ delivery, catalog }, frame, options) {
   const fpac = catalog === fpacCatalog;
   try {
     const { sources, full, newer } = await selectSources(catalog, fpac ? fpacSource : imagerySource, orderImagery, frame, options);
@@ -499,6 +502,9 @@ async function aerialCrop(catalog, frame, options) {
       "X-Imagery-Coverage": full ? "footprint" : "partial",
       "X-Imagery-Sample-Meters": String(sampleSpacing(frame))
     });
+    if (options.mask) {
+      headers.set("X-Imagery-Records", await naipRecords(delivery, catalog, sources, fpac ? fpacOffset : 0));
+    }
     if (!fpac && !frame.sourceIds) headers.set("X-Imagery-Delivery", "usgs-naip");
     if (newer) headers.set("X-Imagery-Alternative", JSON.stringify({
       version: 1, id: newer.id + (fpac ? fpacOffset : 0), date: newer.acquired, native: newer.native,
@@ -527,11 +533,11 @@ export async function usgsImagery(frame, options = {}) {
   const { delivery, catalog } = registration;
   if (!coversImageryRegion(delivery.region, frame)) return errorResponse(400, "Outside imagery coverage.");
   if (frame.sourceIds) {
-    if (catalog === imageryCatalog) return aerialCrop(catalog, frame, options);
+    if (catalog === imageryCatalog) return aerialCrop(registration, frame, options);
     const sourceIds = frame.sourceIds.map(id => id - fpacOffset);
-    return aerialCrop(catalog, { ...frame, sourceIds }, options);
+    return aerialCrop(registration, { ...frame, sourceIds }, options);
   }
 
   // Automatic discovery stays on USGS, even on delay, empty coverage or outage.
-  return aerialCrop(catalog, frame, { ...options, deadline: AbortSignal.timeout(8_000) });
+  return aerialCrop(registration, frame, { ...options, deadline: AbortSignal.timeout(8_000) });
 }

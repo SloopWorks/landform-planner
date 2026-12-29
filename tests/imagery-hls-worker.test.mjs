@@ -227,6 +227,96 @@ test("S30 asset identity must match the observation before a crop or visual fall
   }
 });
 
+test("incompatible or unsafe processing metadata cannot trigger a crop or visual fallback", async t => {
+  let candidate;
+  const upstream = t.mock.method(globalThis, "fetch", async url =>
+    String(url).includes("/stac/") ? Response.json(candidate) : tiff());
+  for (const change of [
+    f => { f.properties["processing:level"] = "L1"; },
+    f => { f.assets.B11["processing:level"] = "L1C"; },
+    f => { f.properties["processing:level"] = "unknown"; },
+    f => { f.properties["processing:version"] = "x".repeat(33); },
+    f => { f.properties["processing:version"] = "1.0\nX-Limit: 2"; },
+    f => { f.assets.Fmask["processing:software"] = {}; },
+    f => { f.assets.B04["processing:software"] = { MSI: "2/3" }; },
+    f => { f.properties["processing:software"] = { "<MSI>": "1" }; },
+    f => { f.properties["processing:software"] = { MSI: 1 }; },
+    f => { f.properties["processing:software"] = Object.fromEntries(Array.from("abcdefghi", k => [k,"1"])); },
+    f => {
+      f.properties["processing:software"] = { MSI: "1" };
+      f.assets.B03["processing:software"] = { MSI: "2" };
+    },
+    f => {
+      f.assets.B04["processing:software"] = { MSI: "1" };
+      f.assets.B8A["processing:software"] = { Other: "1" };
+    },
+  ]) {
+    for (const missingGrid of [false, true]) {
+      candidate = item();
+      change(candidate);
+      if (missingGrid) delete candidate.properties["proj:transform"];
+      const before = upstream.mock.callCount();
+      const result = await execute();
+      assert.equal(result.status, 502, String(change));
+      assert.equal(result.headers.has("X-Landform-HLS-Reference"), false);
+      assert.equal(upstream.mock.callCount(), before + 1);
+    }
+  }
+});
+
+test("processing proof binds the verified level, version, ordered software and completeness", async t => {
+  const { readHlsProof } = await import("../shared/evidence/hls-grid.ts");
+  const candidate = item();
+  t.mock.method(globalThis, "fetch", async url =>
+    String(url).includes("/stac/") ? Response.json(candidate) : tiff());
+  const key = "X-Landform-HLS-Grid";
+  assert.match((await execute()).headers.get(key), /^v1\//);
+  candidate.properties["processing:version"] = "1.0";
+  candidate.properties["processing:software"] = { MSI: "v1", Cloud: "2" };
+  for (const level of ["L2", "L2A", "L2G", "L3"]) {
+    candidate.properties["processing:level"] = level;
+    const { headers } = await execute();
+    assert.deepEqual(readHlsProof(headers, scene, bbox)?.processing, {
+      level, version: "1.0", software: "Cloud=2+MSI=v1",
+    });
+    const grid = headers.get(key);
+    assert.match(grid, /^v2\//);
+    for (const bad of [
+      grid.replace(/^v2/, "v1"),
+      grid.replace("/" + level + "/", "/L1/"),
+      grid.replace("1.0", "a".repeat(33)),
+      grid.replace("Cloud=2+MSI=v1", "MSI=v1+Cloud=2"),
+      grid.replace("MSI=v1", "Cloud=2"),
+      grid.replace("MSI=v1", "<other>"),
+      grid.replace("MSI=v1", "x".repeat(769)),
+      grid.replace("/all", "/other"),
+      grid.replace("/all", "/partial/"),
+      grid.replace("/all", "/"),
+      grid.replace("/all", "/0"),
+      grid.slice(0, grid.lastIndexOf("/")),
+      grid + "/extra",
+      grid + ", " + grid,
+    ]) {
+      const altered = new Headers(headers);
+      altered.set(key, bad);
+      assert.equal(readHlsProof(altered, scene, bbox), undefined, bad);
+    }
+  }
+  delete candidate.properties["processing:level"];
+  candidate.assets.B11["processing:level"] = "L2";
+  const result = await execute();
+  assert.deepEqual(readHlsProof(result.headers, scene, bbox).processing, {
+    level:"L2", version:"1.0", software:"Cloud=2+MSI=v1", partial:true,
+  });
+  const names = [..."abcdefgh"].map(s => s.repeat(32));
+  candidate.properties["processing:version"] = "c".repeat(32);
+  candidate.properties["processing:software"] = Object.fromEntries(names.map(k => [k,k]));
+  const max = await execute();
+  assert.equal(max.status, 200);
+  assert.ok(max.headers.get(key).length <= 768);
+  assert.equal(readHlsProof(max.headers, scene, bbox).processing.software, names.map(k => k+"="+k).join("+"));
+});
+
 test("HLS requires an intact footprint for the request and every snapped cell edge", async (t) => {
   const { hlsVisualFallback } = await import("../shared/evidence/hls-grid.ts");
   const ring = (w, s, e, n) => [

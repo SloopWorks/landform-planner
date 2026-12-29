@@ -226,6 +226,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     bar.firstElementChild!.replaceChildren();
   }
   function clearProject(reset = false, notify = true) {
+    bridge.clearProjectOutputs?.();
     staging?.abort();
     leave(notify);
     active = undefined;
@@ -1273,5 +1274,21 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
         if (eager && loopback) identify(me);
       });
   }
-  return { siteChanged, discardSession, ...mapControls, ...checks };
+  // A live image can be withdrawn while a save is in progress. Preserve
+  // the name, notes and explicit drawing choice for a reviewed second try.
+  function withdrawImagery() {
+    if (!panel.open) return;
+    const form = body.querySelector<HTMLFormElement>('[data-form="save"]');
+    const note = form?.querySelector<HTMLElement>("[data-save-imagery]");
+    if (!form || !note) return;
+    const option = form.querySelector<HTMLInputElement>('[name="finer"]');
+    const focused = option === document.activeElement;
+    option?.closest("label")?.remove();
+    note.className = "wp-warning";
+    note.setAttribute("role", "status");
+    note.textContent = "Imagery changed. This project will save without the image, dates or coverage.";
+    if (focused) form.querySelector<HTMLElement>('[type="submit"]')?.focus();
+  }
+
+  return { siteChanged, discardSession, withdrawImagery, ...mapControls, ...checks };
 }

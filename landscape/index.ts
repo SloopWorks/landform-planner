@@ -82,7 +82,7 @@ interface Bridge {
   transform: (s: Site) => Transform | null;
   bundled?: Dataset;
   redraw: () => void;
-  mapCenter?: () => XY;
+  mapCenter?: () => XY | undefined;
   savedBase?: () => import("./offline.ts").SavedBase;
   regenerate: () => void;
   draw: (spec: {
@@ -143,7 +143,9 @@ export function mount(api: Bridge) {
     visit,
     pick,
     inspectCenter() {
-      if (api.mapCenter) pick(...api.mapCenter());
+      const point = api.mapCenter?.();
+      if (point) pick(...point);
+      else notice("3D camera unavailable. Return to Map or try again.");
     },
     draw: api.draw,
     active: () => active() && maps.mode === "atlas",

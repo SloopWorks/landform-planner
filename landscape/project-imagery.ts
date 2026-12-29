@@ -67,6 +67,16 @@ export function restoreProjectImage(dataset: Dataset) {
   if (source) acceptedImages.set(dataset, { source, url: source, refined: false });
 }
 
+// Match projectDetailFrame's two independent floors. Reconstructing the
+// long axis from the rounded short one can discard a valid narrow frame.
+function refinementGrid(dataset: Dataset) {
+  const { width, height } = dataset;
+  const step = Math.max(dataset.detailSource!.imagerySpacing!, width / limit, height / limit);
+  const axis = (length: number) => Math.min(limit, Math.floor(length / step + 1e-8));
+  const columns = axis(width), rows = axis(height);
+  return { columns, rows, pitch: Math.max(width / columns, height / rows) };
+}
+
 // A focused crop can never stand in for the entire project. Give the user
 // this option only when the full frame can improve on the current overview.
 export function canRefine(dataset?: Dataset): boolean {
@@ -77,8 +87,8 @@ export function canRefine(dataset?: Dataset): boolean {
   const overview = dataset?.detailSource?.overviewImagerySpacing;
   if (!dataset?.live || !dataset.aerial || !native || !overview || !(native > 0 && overview > 0))
     return false;
-  const spacing = Math.max(native, dataset.width / limit, dataset.height / limit);
-  return spacing < overview * 0.99 && Math.min(dataset.width, dataset.height) >= spacing * 2;
+  const { columns, rows, pitch } = refinementGrid(dataset);
+  return pitch < overview * 0.99 && Math.min(columns, rows) >= 2;
 }
 
 function encode(image: HTMLImageElement | ImageBitmap | HTMLCanvasElement, aerial: boolean) {
@@ -117,13 +127,13 @@ async function refined(dataset: Dataset, assertCurrent: () => void) {
     if (!image || detail.degraded || !bounds.every((v, i) => v === detail.bounds[i])) return;
     const { width, height } = image;
     const sourcePitch = dataset.detailSource!.imagerySpacing!;
-    const pitch = Math.max(dataset.width / width, dataset.height / height);
+    const { columns, rows, pitch } = refinementGrid(dataset);
     if (
       Math.min(width, height) < 2 ||
       Math.max(width, height) > limit ||
       Math.min(dataset.width / width, dataset.height / height) < sourcePitch - 1e-6 ||
-      Math.abs(dataset.width / pitch - width) > 1 ||
-      Math.abs(dataset.height / pitch - height) > 1 ||
+      columns !== width ||
+      rows !== height ||
       !(pitch < dataset.detailSource!.overviewImagerySpacing! * 0.99)
     )
       return;

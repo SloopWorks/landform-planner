@@ -984,14 +984,19 @@ window.LandformTerrain3D = (() => {
       objects.update(mesh, boundary, landscape, (x, y) => terrain.inside(x, y, boundary));
     }
 
+    function cameraTargetXY() {
+      const { bounds, span } = overview;
+      return [(bounds[0] + bounds[2]) / 2 + camera.panX * span,
+        (bounds[1] + bounds[3]) / 2 + camera.panY * span];
+    }
+
     function projection(aspect) {
       const ex = clamp(Number(settings.exaggeration) || 1, 0.25, 6);
       const footprint = Math.hypot(overview.width, overview.height) / (2 * overview.span);
       const modelHeight = ((overview.relief - 2 * overview.floor) * ex) / 2;
       const projectionHeight = Math.sin(camera.elevation) * footprint + Math.cos(camera.elevation) * modelHeight;
       const halfWidth = (1.11 * Math.max(footprint, projectionHeight * aspect)) / camera.zoom;
-      const x = (overview.bounds[0] + overview.bounds[2]) / 2 + camera.panX * overview.span;
-      const y = (overview.bounds[1] + overview.bounds[3]) / 2 + camera.panY * overview.span;
+      const [x, y] = cameraTargetXY();
       const anchor = overview.drape(x, y, 0);
       const blend = clamp(camera.zoom - 1, 0, 1);
       const atHeight = overview.relief / 2;
@@ -1987,6 +1992,11 @@ window.LandformTerrain3D = (() => {
     return {
       supported: true, render, zoom, pan, setVisible, reset, rotate, destroy, refreshImagery,
       deferOnRestore: () => detailPaused || Boolean(photoView),
+      groundCenter() {
+        if (!visible || canvas.hidden || !overview || gl.isContextLost()) return;
+        const point = cameraTargetXY();
+        return contains(overview.bounds, ...point) ? point : undefined;
+      },
       sampleImagery(x, y) {
         return visible && !canvas.hidden && settings?.layers.aerial && uploadedDetail && selected() === photoView ?
           activeRecord.sample?.(x, y) ?? "" : "";
@@ -2061,6 +2071,7 @@ window.LandformTerrain3D = (() => {
         if (recovering) deferOnRestore = true;
         renderer?.refreshImagery?.();
       },
+      groundCenter: () => renderer?.groundCenter?.(),
       sampleImagery: (x, y) => renderer?.sampleImagery?.(x, y) ?? "",
       zoom(factor) {
         renderer?.zoom(factor);

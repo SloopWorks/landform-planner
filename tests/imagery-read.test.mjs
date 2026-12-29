@@ -120,3 +120,21 @@ test("a pin or delivery mismatch, unapproved destination and late completion are
   resolve(Response.json(catalog));
   await assert.rejects(pending, { name: "AbortError" });
 });
+
+test("the optional NAIP record list must match the exact validated item sequence", async t => {
+  const revision = "a".repeat(64);
+  const next = { ...pin, id: 202 };
+  const valid = "201." + revision + ",202." + revision;
+  let records;
+  t.mock.method(globalThis, "fetch", () => Response.json({ ...catalog, items:[pin,next] }, {
+    headers: { "X-Imagery-Records":records },
+  }));
+  for (records of ["", "201." + revision, valid.slice(0, -1), valid + "0", valid.replace("201", "0201"),
+      valid.replace("202", "201"), valid.split(",").reverse().join(","), valid.toUpperCase()]) {
+    await assert.rejects(readCatalog(delivery, frame, signal, params()), /Unexpected aerial record/);
+  }
+  records = valid;
+  const result = await readCatalog(delivery, frame, signal, params());
+  assert.deepEqual([...result.records], [[201, revision], [202, revision]]);
+  assert.deepEqual(result.items, [pin,next]);
+});

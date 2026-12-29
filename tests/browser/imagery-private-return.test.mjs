@@ -285,3 +285,173 @@ test("a cached account check preserves an independent local mark draft and packa
   assert.equal(await title.inputValue(), "Unshared local drawing");
   assert.match(await page.getAttribute(photo, "href"), /transou-aerial/);
 });
+
+// Two saved projects can use the same packaged terrain and still have
+// different access, marks and notes. Exercise a real replay and a PNG
+// whose encoder completes only after leaving the private project.
+async function recordedProject(t) {
+  const { page } = await openImagery(t, browser);
+  await page.click("#atlas-property-menu > summary");
+  await page.click("#farm-button");
+  const first = { id: crypto.randomUUID(), name: "East field", role: "owner", revision: 1, updatedAt: 1 };
+  const second = { ...first, id: crypto.randomUUID(), name: "West field" };
+  let snapshot;
+  const mark = {
+    id: crypto.randomUUID(), label: "Private orchard", kind: "pin", version: 1,
+    author: "River", authorId: "river", color: "#084021", points: [[2000, 1200, 0]],
+  };
+  await page.route("**/api/v1/projects", route => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: { projects: snapshot ? [first, second] : [] } });
+    const project = snapshot ? second : first;
+    snapshot = route.request().postDataJSON().snapshot;
+    return route.fulfill({ json: { project } });
+  });
+  await page.route("**/api/v1/projects/" + first.id, route => {
+    assert.equal(route.request().method(), "PUT");
+    first.revision++;
+    return route.fulfill({ json: { project: first } });
+  });
+  await page.route("**/api/v1/projects/" + second.id, route =>
+    route.fulfill({ json: { project: second, snapshot, notes: "" } }));
+  await page.route("**/api/v1/projects/*/room", route => route.fulfill({ json: {
+    participants: [], layers: [], revision: route.request().url().includes(first.id) ? first.revision : 1,
+    role: "owner", annotations: route.request().url().includes(first.id) ? [mark] : [],
+  } }));
+  await page.click("#project-workspace");
+  await drawer(page, "create");
+  await page.fill(".wp-drawer [name=name]", first.name);
+  await page.click(".wp-drawer [data-form=save] [type=submit]");
+  await page.locator(".wp-drawer").getByText(/Project saved/).waitFor();
+  await drawer(page, "close");
+  assert.equal(snapshot.kind, "transou");
+  await page.locator(marker).filter({ hasText: mark.label }).waitFor({ state: "attached" });
+  await page.click("#view-terrain");
+  await page.locator('#terrain-3d[data-aerial-status="ready"]:not([data-preview-only])').waitFor();
+  await page.click(".ft-camera summary");
+  await page.evaluate(() => {
+    const start = MediaRecorder.prototype.start;
+    MediaRecorder.prototype.start = function (...args) {
+      this.addEventListener("dataavailable", event => {
+        if (event.data.size) window.hasFrames = true;
+      });
+      return start.apply(this, args);
+    };
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (callback, ...args) {
+      HTMLCanvasElement.prototype.toBlob = encode;
+      encode.call(this, blob => { window.finishImage = () => callback(blob); }, ...args);
+    };
+  });
+  await page.click("#ft-snapshot");
+  await page.click("#ft-record");
+  await page.waitForFunction(() => window.finishImage && window.hasFrames);
+  await page.click("#ft-record");
+  await page.click("#ft-replay");
+  await page.waitForFunction(() => document.querySelector(".ft-playback[open] video")?.readyState >= 2);
+  const url = await page.getAttribute(".ft-playback video", "src");
+  assert.match(url, /^blob:/);
+  assert.equal(await page.getAttribute(".ft-playback a", "href"), url);
+  const inspect = () => page.evaluate(async url => ({
+    replay: !document.querySelector("#ft-replay").hidden,
+    player: document.querySelector(".ft-playback").open,
+    source: !!document.querySelector(".ft-playback video[src]"),
+    link: !!document.querySelector(".ft-playback a[href]"),
+    readable: await fetch(url).then(() => true, () => false),
+  }), url);
+  assert.ok((await inspect()).readable);
+  const finish = () => page.evaluate(() => {
+    const create = URL.createObjectURL;
+    const types = [];
+    URL.createObjectURL = blob => { types.push(blob.type); return create(blob); };
+    window.finishImage();
+    URL.createObjectURL = create;
+    return types;
+  });
+  return { page, inspect, finish };
+}
+
+const noRecording = { replay: false, player: false, source: false, link: false, readable: false };
+
+async function checkHistory(t, page, check) {
+  const reply = Promise.withResolvers();
+  t.after(() => reply.resolve());
+  await page.route("**/api/v1/me", async route => {
+    await reply.promise;
+    return route.fulfill({ status: 503, json: {} });
+  });
+  const checking = page.waitForRequest("**/api/v1/me");
+  const failed = page.waitForResponse("**/api/v1/me");
+  await page.evaluate(() => {
+    dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  });
+  await checking;
+  try {
+    await check();
+  } finally {
+    reply.resolve();
+  }
+  assert.equal((await failed).status(), 503);
+  await check();
+}
+
+test("history removes private 3D captures before the same packaged survey reappears", async t => {
+  const { page, inspect, finish } = await recordedProject(t);
+  await checkHistory(t, page, async () => {
+    assert.deepEqual(await inspect(), noRecording);
+    assert.match(await page.getAttribute(photo, "href"), /transou-aerial/);
+    assert.equal(await page.locator(marker).count(), 0);
+  });
+  assert.deepEqual(await finish(), []);
+});
+
+test("a second private project on the same survey cannot inherit the first recording or a late PNG", async t => {
+  const { page, inspect, finish } = await recordedProject(t);
+  await page.click(".ft-playback button");
+  await page.click("#project-workspace");
+  await drawer(page, "open");
+  await confirm(page);
+  await page.locator(".wp-drawer").getByText(/Project opened/).waitFor();
+  await drawer(page, "close");
+  assert.match(await page.getAttribute(photo, "href"), /transou-aerial/);
+  assert.equal(await page.locator(marker).count(), 0);
+  assert.deepEqual(await inspect(), noRecording);
+  assert.deepEqual(await finish(), []);
+});
+
+test("updating notes keeps a recording but saving a different property discards it", async t => {
+  const { page, inspect, finish } = await recordedProject(t);
+  await page.click(".ft-playback button");
+  await page.click("#project-workspace");
+  await drawer(page, "edit");
+  await page.fill(".wp-drawer [name=notes]", "Review the orchard");
+  await page.click(".wp-drawer [data-form=save] [type=submit]");
+  await page.locator(".wp-drawer").getByText(/Project updated/).waitFor();
+  assert.ok((await inspect()).readable);
+  await drawer(page, "create");
+  await page.fill(".wp-drawer [name=name]", "West field");
+  await page.click(".wp-drawer [data-form=save] [type=submit]");
+  await page.locator(".wp-drawer").getByText(/Project saved/).waitFor();
+  assert.deepEqual(await inspect(), noRecording);
+  assert.deepEqual(await finish(), []);
+});
+
+test("a closed private print sheet leaves no photograph, text or geometry after switching properties", async t => {
+  const { page, jpeg } = await privateStudy(t);
+  await page.click("#print-button");
+  assert.equal(await page.getAttribute('#sheet-map [data-layer="aerial"] image', "href"), jpeg);
+  assert.match(await page.textContent("#sheet-title"), /Clover field/);
+  await page.click("#back-from-print");
+  await page.click("#atlas-property-menu > summary");
+  await page.click("#farm-button");
+  const check = async () => {
+    assert.equal(await page.locator("#sheet-map image").count(), 0);
+    assert.equal(await page.getAttribute("#sheet-map", "viewBox"), null);
+    assert.deepEqual(await page.evaluate(() =>
+      [...document.querySelectorAll("#print-preview [id^=sheet-]")].filter(el => el.childNodes.length).map(el => el.id)
+    ), []);
+  };
+  await check();
+  await checkHistory(t, page, check);
+});

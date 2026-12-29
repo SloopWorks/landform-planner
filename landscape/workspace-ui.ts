@@ -207,6 +207,7 @@ export function profile(me: Me) {
     </div>
     <button class="wp-primary" type="submit">Save profile</button>
   </form>
+  <button type="button" class="button" data-feedback aria-haspopup="dialog" hidden>Feedback &amp; updates<span class="feedback-new" hidden>New</span></button><span class="feedback-status" role="status"></span>
   <div data-connections>${connections(me)}</div>
   ${section("Quest access")}
   <div class="wp-stack">${action("pair", "Pair headset", "", "headset")}

@@ -1,0 +1,775 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; connect-src 'self' blob:; base-uri 'none'; form-action 'none'">
+<title>Feedback &amp; updates</title>
+<style>
+:root {
+  color-scheme:light dark;
+  --shell:#fdf6ef; --card:#fffdfa; --ink:#37231b; --soft:#6d5c4a;
+  --accent:#8a3d22; --wash:#fae3d5; --line:#ecc9b2; --ok:#2e6b3e; --error:#a33d2e;
+  background:var(--shell); color:var(--ink);
+  font:100%/1.5 ui-rounded,"Avenir Next",system-ui,sans-serif;
+}
+@media (prefers-color-scheme:dark) {
+  :root {
+    --shell:#241410; --card:#382016; --ink:#f7ece1; --soft:#cfb8a6;
+    --accent:#e8a179; --wash:#4a2a1c; --line:#71472f; --ok:#a8d5a8; --error:#eda99b;
+  }
+}
+main[data-accent="ocean"] {
+  --accent:#164970; --wash:#dfedfa; --primary:#195883; --pressed:#123e5d
+}
+@media (prefers-color-scheme:dark) {
+  main[data-accent="ocean"] { --accent:#b2dbff; --wash:#19384f }
+}
+* { box-sizing:border-box }
+[hidden] { display:none !important }
+body { margin:0; overflow-wrap:anywhere }
+main {
+  width:min(100%,35rem); margin:auto;
+  padding:max(24px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right))
+    max(24px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left));
+}
+h1,h2,p,ul,fieldset { margin:0 }
+h1 { font-size:1.5rem; line-height:1.3; letter-spacing:-.025em; margin:6px 0 20px }
+h2 { font-size:1.13rem; letter-spacing:-.015em }
+p { font-size:.94rem }
+.small, time { color:var(--soft); font-size:.855rem }
+.brand, button, .tool, .choice, .actions, .bar, .file {
+  display:flex; align-items:center; gap:8px;
+}
+.brand { color:var(--accent); font-weight:700; font-size:.94rem }
+.badge { margin-left:auto; font-size:.8rem; border-radius:8px; padding:4px 9px; background:var(--wash) }
+button,textarea,input { font:inherit; color:inherit; border:none; background:none }
+button,.choice,.file {
+  min-height:48px; min-width:48px; cursor:pointer; justify-content:center;
+  font-size:.915rem; font-weight:650; color:var(--accent); padding:9px 12px; border-radius:12px;
+}
+button:disabled { opacity:.62; cursor:default }
+button:enabled:active,.file:active { background:var(--wash) }
+button:focus-visible, .choice:focus-within, .file:focus-within, textarea:focus-visible {
+  outline:3px solid var(--accent); outline-offset:2px;
+}
+svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-linecap:round; stroke-linejoin:round; stroke-width:1.8; flex-shrink:0 }
+fieldset { display:grid; grid-template-columns:1fr 1fr; gap:8px; padding:0; border:none; min-width:0 }
+.choice, .file { position:relative; text-align:center }
+.choice { padding:10px 5px; color:var(--soft); border:1px solid var(--line); background:var(--card) }
+.choice:has(:checked) { color:var(--accent); background:var(--wash); border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent) }
+.choice input, .file input { position:absolute; opacity:0; width:100%; height:100%; inset:0; margin:0; cursor:pointer }
+#prompt { display:block; font-weight:700; margin:22px 0 8px }
+.card { border-radius:16px; border:1px solid var(--line); background:var(--card); padding:16px }
+.editor { padding:0; border-color:var(--soft) }
+textarea {
+  display:block; width:100%; padding:14px; line-height:1.5; resize:vertical;
+  min-height:8rem; border-radius:16px 16px 0 0;
+}
+textarea::placeholder { color:var(--soft) }
+.bar { gap:0; border-top:1px solid var(--line); padding:0 8px 0 2px }
+#count { margin-left:auto; padding:0 5px; font-variant-numeric:tabular-nums }
+.file { justify-content:flex-start; padding-left:0; width:fit-content; margin:4px 0 }
+#attachment { margin-top:10px; text-align:center }
+img { display:block; width:auto; max-width:100%; max-height:28rem; object-fit:contain; border-radius:10px; margin:0 auto }
+#remove { margin:auto }
+.actions { margin-top:22px; justify-content:flex-end; flex-wrap:wrap }
+.actions button:first-child { margin-right:auto }
+button.primary { padding-inline:24px; background:var(--primary,#ad4827); color:#fff }
+button.primary:enabled:active { background:var(--pressed,#8a3d22) }
+.localAction { margin-block:16px; border-top:1px solid var(--line); padding-top:12px }
+.localAction button { margin-top:8px; border:1px solid var(--line); width:100% }
+.localAction [role=status]:not(:empty) { margin-top:8px; white-space:pre-wrap }
+#copyText { white-space:pre-wrap; margin:8px 0; max-height:8rem; overflow:auto; padding:8px 12px }
+#copyText:focus-visible { outline:3px solid var(--accent) }
+button.primary:disabled { background:var(--wash); color:var(--soft); opacity:1 }
+.note { margin-top:14px; line-height:1.55 }
+[role="alert"]:not(:empty) { color:var(--error); margin-top:10px }
+#preview,article { margin:12px 0 }
+.copy { white-space:pre-wrap; line-height:1.6 }
+.copy ul { padding-inline-start:1.25rem; margin-top:6px }
+.copy li::marker { color:var(--accent) }
+.copy li+li { margin-top:4px }
+article header { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:4px; margin-bottom:10px }
+article img { margin-top:12px }
+.match { font-weight:650; color:var(--ok); margin-top:12px }
+#switch { margin:20px auto 0; text-decoration:underline; text-underline-offset:4px }
+@media (max-width:370px) {
+  .choice { flex-direction:column; gap:4px }
+  main { padding-inline:16px }
+}
+@media (min-width:650px) {
+  main { padding:36px 32px; margin:6vh auto }
+}
+/* The dialog styles are opt-in. Standalone and native hosts retain their theme. */
+:root:has(.dialog) {
+  color-scheme:light;
+  --shell:white; --card:#fff; --ink:#223832; --soft:#52635a; --line:#d9e0d8;
+  --accent:#064695; --primary:#095ac6; --pressed:#064695; --wash:#eaf2ff;
+  --error:#963d27; --ok:#345a4c; font-family:system-ui,sans-serif
+}
+.dialog { margin:0; padding-top:env(safe-area-inset-top); font-size:.94rem }
+.dialog[data-accent="ocean"] {
+  --shell:white; --ink:#132f49; --soft:#445d71; --line:#d5e1e7;
+  --accent:#07566c; --primary:#006175; --pressed:#10314f; --wash:#def3f5
+}
+.dialog .brand {
+  color:var(--ink); border-bottom:1px solid var(--line); min-height:68px; gap:6px;
+  margin-inline:-20px; padding-inline:20px 10px
+}
+.dialog .brand > svg { display:none }
+.dialog #brand { font:600 1.52rem/1.1 "Iowan Old Style",Palatino,Georgia,serif; letter-spacing:-.035em }
+.dialog .badge { white-space:nowrap; margin-left:0; font-size:.75rem; line-height:1.2; background:#fbf4e4; color:#795210 }
+.dialog #brand:has(+ #local:not([hidden])) { font-size:clamp(1.12rem,5.55vw,1.52rem) }
+.dialog #closeDialog { color:var(--ink); margin-left:auto; flex-shrink:0 }
+.dialog nav { display:flex; margin:14px 0 20px; border-bottom:1px solid var(--line) }
+.dialog nav button { flex:1; border-radius:0; color:var(--soft); padding-inline:4px }
+.dialog nav button[aria-pressed=true] { box-shadow:inset 0 -3px var(--primary); color:var(--accent) }
+.dialog #heading { margin-block:22px 16px; font:600 1.6rem/1.2 "Iowan Old Style",Palatino,Georgia,serif }
+.dialog #heading.sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); margin:0 }
+.dialog :is(button:not(nav button),.choice,.card,.file) { border-radius:8px }
+.dialog .choice { line-height:1.3; gap:6px }
+.dialog textarea { border-radius:8px 8px 0 0; height:7rem; min-height:6rem; font-size:1rem }
+.dialog .actions { margin-top:14px; gap:4px }
+.dialog .actions button { padding-inline:12px }
+.dialog #classification { color:var(--accent); margin:4px 0; font-weight:650 }
+.dialog #prompt { margin-top:16px }
+.dialog #notice:empty { display:none }
+.dialog .note { margin-top:10px }
+.dialog #received #again { margin-top:16px; border:1px solid var(--line) }
+.dialog #received #receipt { font-variant-numeric:tabular-nums; background:var(--wash); color:var(--ink); padding:12px; border-radius:8px }
+#categories { display:grid; grid-template-columns:2fr 3fr; gap:12px; margin-top:18px }
+#categories label { min-width:0; font-weight:650; font-size:.9rem }
+#categories select {
+  display:block; width:100%; font:400 1rem/1.3 system-ui,sans-serif; color:var(--ink);
+  min-height:46px; margin-top:6px; padding:8px; background:var(--card); border:1px solid var(--soft); border-radius:8px
+}
+#categories select:focus-visible { outline:3px solid var(--accent); outline-offset:2px }
+@media (max-width:370px) {
+  .dialog .brand { margin-inline:-16px; padding-inline:16px 4px }
+  .dialog #brand { font-size:1.25rem }
+  #categories { grid-template-columns:1fr }
+  .dialog .actions button { padding-inline:7px }
+  .dialog nav button { flex:auto; gap:4px; font-size:.86rem }
+}
+</style>
+</head>
+<body>
+<main>
+  <header class="brand">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17a4 4 0 0 1-2-3.5V8a5 5 0 0 1 5-5h10a5 5 0 0 1 5 5v5a5 5 0 0 1-5 5h-6l-7 4zM7 9h10M7 13h6"/></svg>
+    <span id="brand"></span><span class="badge" id="local" hidden>Preview only</span>
+    <button id="closeDialog" hidden aria-label="Close feedback and updates">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M5 19L19 5"/></svg>
+    </button>
+  </header>
+  <nav hidden aria-label="Feedback and updates">
+    <button id="feedbackTab">Send feedback</button>
+    <button id="updatesTab">What’s new<span class="badge" id="unread" hidden>New</span></button>
+  </nav>
+  <h1 id="heading" tabindex="-1"></h1>
+  <section id="editor" hidden>
+    <fieldset aria-label="Feedback type">
+      <label class="choice">
+        <input type="radio" name="kind" value="bug" checked>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="15" rx="6"/><path d="M8 3l2 3m6-3-2 3M3 8l3 3h12l3-3M2 14h4m12 0h4M3 20l3-3m12 0 3 3M12 11v9"/></svg>
+        Report a bug
+      </label>
+      <label class="choice">
+        <input type="radio" name="kind" value="feedback">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 17v-1c0-3-4-3-4-8a7 7 0 0 1 14 0c0 5-4 5-4 8v1zM10 21h4M9 8a3 3 0 0 1 3-3"/></svg>
+        Request a change
+      </label>
+    </fieldset>
+    <div id="categories" hidden>
+      <label>Area<select id="area" required></select></label>
+      <label><span id="categoryQuestion"></span><select id="symptom" required></select></label>
+    </div>
+    <label id="prompt" for="description"></label>
+    <div class="card editor">
+      <textarea id="description" autocapitalize="sentences" rows="5" maxlength="2000" aria-describedby="privacy count" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+      <div class="bar">
+        <button id="bold" aria-label="Bold" title="Bold">
+          <svg aria-hidden="true" viewBox="0 0 24 24" style="stroke-width:3"><path d="M7 4h6a4 4 0 0 1 0 8H7zm0 8h7a4 4 0 0 1 0 8H7z"/></svg>
+        </button>
+        <button id="list" aria-label="Bullet list" title="Bullet list">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h1m5 0h12M3 12h1m5 0h12M3 18h1m5 0h12"/></svg>
+        </button>
+        <span class="small" id="count"></span>
+      </div>
+    </div>
+    <label class="file">
+      <input type="file" id="image" accept="image/png">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 4-4 4 4 5-6 5 6"/></svg>
+      <span id="choose">Add image</span><span class="small" id="imageLimit">PNG, up to 4 MB</span>
+    </label>
+    <p class="small" id="privacy">Leave out names, private meals and children’s details.</p>
+    <p id="imageError" role="alert"></p>
+  </section>
+  <section id="reviewed" hidden>
+    <h2 id="kind"></h2>
+    <p id="classification" hidden></p>
+    <div class="card copy" id="preview"></div>
+    <p class="small" id="build"></p>
+    <div class="localAction" id="clipboard" hidden>
+      <p class="small" id="copyHint">Copy this text and build to the clipboard. Images stay out.</p>
+      <p class="card" id="copyText" tabindex="0"></p>
+      <button id="copy" aria-describedby="copyHint">Copy summary</button>
+      <p id="copyStatus" role="status"></p>
+    </div>
+    <div class="localAction" id="inspection" hidden>
+      <p class="small" id="diagnosticHint">View local diagnostics on this device. They stay out of the report and clipboard.</p>
+      <button id="diagnostics" aria-describedby="diagnosticHint">Review diagnostics</button>
+      <p id="diagnosticText" role="status"></p>
+    </div>
+  </section>
+  <section id="attachment" hidden>
+    <img id="picture" alt="Image attached to this report">
+    <button id="remove">Remove image</button>
+  </section>
+  <section id="actions" hidden>
+    <p id="notice" class="small note"></p>
+    <p role="alert" id="failure"></p>
+    <div class="actions">
+      <button id="cancel">Cancel</button>
+      <button id="edit">Edit</button>
+      <button id="review" class="primary">Review</button>
+      <button id="send" class="primary">Send feedback</button>
+    </div>
+  </section>
+  <section id="received" hidden>
+    <p role="status">Thank you. Your report reached the team for review.</p>
+    <p id="receipt" class="small note"></p>
+    <button id="again">Write another report</button>
+  </section>
+  <section id="updates" hidden></section>
+  <button id="switch" hidden></button>
+</main>
+<!--CONFIG-->
+<script>
+(() => {
+  "use strict";
+  const config = window.feedbackConfig || {};
+  const $ = id => document.getElementById(id);
+  const text = $("description");
+  const product = typeof config.product === "string" ? config.product.trim().toLowerCase() : "";
+  const generalOnly = product === "pickedplate";
+  const dialog = typeof config.close === "function";
+  const categories = !generalOnly && config.categories;
+  const simulated = dialog && config.simulate === true;
+  const allowImages = config.allowImages !== false;
+  const allowChanges = config.allowChangeRequests !== false;
+  const androidCopy = window.SwipFeedbackCopy;
+  const copySummary = typeof config.copySummary === "function" ? config.copySummary :
+    typeof androidCopy?.copy === "function" ? copyOnAndroid : null;
+  const diagnostics = product && !generalOnly && typeof config.reviewDiagnostics === "function"
+    ? config.reviewDiagnostics : null;
+  const canSend = typeof config.submit === "function" &&
+    Number.isSafeInteger(config.build) && config.build > 0 &&
+    typeof config.channel === "string" && !!config.channel &&
+    typeof config.product === "string" && !!config.product;
+  const name = config.name || "Feedback";
+  const session = new AbortController();
+  const receiptPattern = /^rpt_[0-9a-f]{32}$/;
+  const maxPNG = 2 * 1024 * 1024;
+  let generation = 0;
+  let attachment = null;
+  let pending = null;
+  let sending = false;
+  let processing = false;
+
+  function node(tag, copy) {
+    const result = document.createElement(tag);
+    if (copy !== undefined) result.textContent = copy;
+    return result;
+  }
+
+  // Only two formatting rules, for reports and releases alike. Text is never reparsed as HTML.
+  function format(parent, message) {
+    parent.replaceChildren();
+    let list;
+    for (const line of message.split("\n")) {
+      const bullet = line.startsWith("- ");
+      if (bullet && !list) {
+        list = node("ul");
+        parent.append(list);
+      }
+      if (!bullet) list = null;
+      const row = node(bullet ? "li" : "div");
+      const pieces = (bullet ? line.slice(2) : line).split(/\*\*([^*]+)\*\*/g);
+      pieces.forEach((part, index) => row.append(index % 2 ? node("strong", part) : part));
+      if (!line) row.append(node("br"));
+      (list || parent).append(row);
+    }
+  }
+
+  function kind() {
+    return allowChanges && document.querySelector('[value="feedback"]').checked ? "feedback" : "bug";
+  }
+  function populate(id, choices) {
+    const select = $(id);
+    select.replaceChildren(new Option("Choose…", ""));
+    for (const [code,label] of Object.entries(choices)) select.add(new Option(label,code));
+  }
+  function classified() {
+    return Object.hasOwn(categories.areas,$("area").value) &&
+      Object.hasOwn(categories[kind()],$("symptom").value);
+  }
+  if (categories) {
+    $("categories").hidden = false;
+    populate("area",categories.areas);
+    $("area").onchange = $("symptom").onchange = count;
+  }
+  function prompt() {
+    $("prompt").textContent = kind() === "bug" ? "What happened?" : "What would you like to change?";
+    if (categories) {
+      $("categoryQuestion").textContent = kind() === "bug" ? "What happened?" : "What would help?";
+      populate("symptom",categories[kind()]);
+      $("prompt").textContent = "Details";
+      count();
+    }
+    text.placeholder = kind() === "bug"
+      ? "What did you do, and what did you expect to happen?"
+      : "Tell us what would make this easier for you.";
+  }
+  function count() {
+    $("count").textContent = text.value.length + " / 2,000";
+    $("review").disabled = processing || (categories && !classified()) || !text.value.trim() || text.value.length > 2000;
+    $("list").disabled = text.value.length > 1998;
+    $("bold").disabled = text.value.length > 1996;
+  }
+  text.oninput = count;
+  document.querySelector("fieldset").onchange = prompt;
+  $("bold").onclick = () => {
+    const {selectionStart:start, selectionEnd:end} = text;
+    text.setRangeText("**" + text.value.slice(start, end) + "**", start, end, "end");
+    text.focus();
+    text.setSelectionRange(start + 2, end + 2);
+    count();
+  };
+  $("list").onclick = () => {
+    const start = text.value.slice(0, text.selectionStart).lastIndexOf("\n") + 1;
+    const selection = text.value.slice(start, text.selectionEnd);
+    const bullets = selection.split("\n").map(line => "- " + line).join("\n");
+    if (text.value.length + bullets.length - selection.length <= 2000) {
+      text.setRangeText(bullets, start, text.selectionEnd, "end");
+      count();
+    }
+    text.focus();
+  };
+
+  function display(view, focus = true) {
+    const editing = view === "editor";
+    const reviewing = view === "reviewed";
+    const updates = view === "updates";
+    for (const id of ["editor","reviewed","updates","received"]) $(id).hidden = view !== id;
+    $("actions").hidden = !(editing || reviewing);
+    $("review").hidden = !editing;
+    $("edit").hidden = !reviewing;
+    $("remove").hidden = !editing;
+    $("send").hidden = !reviewing || !canSend;
+    $("local").hidden = canSend || updates;
+    $("switch").hidden = dialog || !config.showNavigation || reviewing;
+    if (dialog) {
+      document.querySelector("nav").hidden = reviewing;
+      $("feedbackTab").setAttribute("aria-pressed",String(!updates));
+      $("updatesTab").setAttribute("aria-pressed",String(updates));
+      $("feedbackTab").onclick = () => { if (updates) start(); };
+      $("updatesTab").onclick = () => { if (!updates) $("switch").onclick(); };
+      $("heading").classList.toggle("sr",editing || updates);
+    }
+    $("switch").textContent = updates ? "Send feedback" : "What’s new";
+    $("switch").onclick = () => {
+      if (updates) return start();
+      if (text.value || attachment || processing || $("area").value || $("symptom").value) {
+        $("failure").textContent = "Cancel your draft before opening updates.";
+        return;
+      }
+      showUpdates();
+    };
+    $("notice").textContent = simulated ? "Local demo only. Sending and retrying are simulated. Nothing leaves this page." :
+      !canSend ? "This is a local preview. Nothing will be sent." :
+      reviewing ? "Send this to the team for review? Closing stops an upload in progress. It can’t recall a report the team already received." : "";
+    $("heading").textContent = {
+      editor:"Send feedback", reviewed:"Review feedback", received:"Feedback received", updates:"What’s new"
+    }[view];
+    document.title = $("heading").textContent + " · " + name;
+    if (simulated && view === "received") {
+      $("heading").textContent = "Demo complete";
+      $("received").querySelector("[role=status]").textContent = "Simulated delivery. Nothing left this page.";
+    }
+    if (focus) {
+      if (dialog) window.scrollTo(0,0);
+      if (dialog && (editing || updates)) $(updates ? "updatesTab" : "feedbackTab").focus();
+      else $("heading").focus();
+    }
+  }
+
+  function imageLabel(label) {
+    $("choose").textContent = label;
+    $("image").setAttribute("aria-label", label + ", " + $("imageLimit").textContent);
+  }
+
+  function removeImage() {
+    if (attachment) URL.revokeObjectURL($("picture").src);
+    attachment = null;
+    $("picture").removeAttribute("src");
+    $("attachment").hidden = true;
+    imageLabel("Add image");
+    $("image").value = "";
+    $("imageError").textContent = "";
+  }
+
+  // Bound allocation before image decoding. Only pixels are copied into the new PNG.
+  function dimensions(data) {
+    const d = new DataView(data);
+    if (d.getUint32(0) !== 0x89504e47 || d.getUint32(4) !== 0x0d0a1a0a ||
+        d.getUint32(8) !== 13 || d.getUint32(12) !== 0x49484452) throw new Error();
+    const width = d.getUint32(16), height = d.getUint32(20);
+    if (!width || !height || width > 4096 || height > 4096 || width * height > 8000000) throw new Error();
+  }
+
+  async function cleanImage(file) {
+    if (file.size > 4 * 1024 * 1024) throw new Error();
+    dimensions(await file.slice(0, 24).arrayBuffer());
+    const bitmap = await createImageBitmap(file);
+    const canvas = node("canvas");
+    try {
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      canvas.getContext("2d").drawImage(bitmap, 0, 0);
+      const png = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+      if (!png || png.size > maxPNG) throw new Error();
+      // WebKit adds new EXIF to canvas exports. Only keep the critical
+      // chunks emitted by our truecolor canvas, including their original CRCs.
+      const bytes = new Uint8Array(await png.arrayBuffer());
+      const view = new DataView(bytes.buffer);
+      const parts = [bytes.subarray(0, 8)];
+      for (let i = 8; i < bytes.length;) {
+        const end = i + 12 + view.getUint32(i);
+        if (end > bytes.length) throw new Error();
+        const type = String.fromCharCode(...bytes.subarray(i + 4, i + 8));
+        if (["IHDR", "IDAT", "IEND"].includes(type)) parts.push(bytes.subarray(i, end));
+        i = end;
+      }
+      return new Blob(parts, {type:"image/png"});
+    } finally {
+      bitmap.close();
+      canvas.width = 0;
+    }
+  }
+
+  $("image").onchange = async event => {
+    if (!allowImages || $("editor").hidden || session.signal.aborted) return;
+    const file = event.target.files[0];
+    if (!file) return;
+    const token = ++generation;
+    removeImage();
+    processing = true;
+    $("image").disabled = true;
+    count();
+    try {
+      const png = await cleanImage(file);
+      if (generation !== token) return;
+      attachment = png;
+      $("picture").src = URL.createObjectURL(png);
+      imageLabel("Replace image");
+      $("attachment").hidden = false;
+    } catch {
+      if (generation === token) $("imageError").textContent =
+        "Try a smaller PNG. Images must be under 8 megapixels and fit in 2 MB after processing.";
+    } finally {
+      if (generation === token) {
+        processing = false;
+        $("image").disabled = false;
+        count();
+      }
+    }
+  };
+  $("remove").onclick = removeImage;
+
+  // Local actions have no transport or access to the image, manifest or receipt.
+  // A pending request belongs to this review only, even across an edit/review loop.
+  let draft;
+  function clearReview() {
+    draft?.controller.abort();
+    draft = undefined;
+    $("preview").replaceChildren();
+    $("classification").textContent = "";
+    $("copyText").textContent = $("copyStatus").textContent = $("diagnosticText").textContent = "";
+  }
+
+  function copyOnAndroid(note, signal) {
+    const id = hex(crypto.getRandomValues(new Uint8Array(16)));
+    return new Promise(resolve => {
+      function finish(ok) {
+        signal.removeEventListener("abort", cancel);
+        window.feedbackCopyResult = () => {}; // Ignore duplicate or late callbacks.
+        resolve(ok === true);
+      }
+      function cancel() {
+        finish(false);
+        try { androidCopy.cancel(id); } catch { /* Already detached. */ }
+      }
+      signal.addEventListener("abort", cancel, {once:true});
+      window.feedbackCopyResult = (reply, ok) => { if (reply === id) finish(ok); };
+      try { androidCopy.copy(id, note); } catch { finish(false); }
+    });
+  }
+
+  function localAction(button, status, action, failure) {
+    button.onclick = async event => {
+      if (!event.isTrusted || !draft || button.disabled || sending || session.signal.aborted) return;
+      const review = draft.controller.signal;
+      const request = new AbortController();
+      function stop() {
+        clearTimeout(timer);
+        request.abort();
+        button.disabled = sending;
+        review.removeEventListener("abort", stop);
+        if (!review.aborted) status.textContent = failure;
+      }
+      const timer = setTimeout(stop, 10000);
+      review.addEventListener("abort", stop, {once:true});
+      status.textContent = "";
+      button.disabled = true;
+      try {
+        const result = await action(request.signal);
+        if (!request.signal.aborted) status.textContent = result;
+      } catch {
+        if (!request.signal.aborted) status.textContent = failure;
+      } finally {
+        clearTimeout(timer);
+        review.removeEventListener("abort", stop);
+        if (!request.signal.aborted) button.disabled = false;
+      }
+    };
+  }
+
+  if (copySummary) {
+    $("clipboard").hidden = false;
+    localAction($("copy"), $("copyStatus"), async signal => {
+      if (await copySummary(draft.note, signal) !== true) throw new Error();
+      return "Copied to clipboard.";
+    }, "Couldn't copy. Try again.");
+  }
+  if (diagnostics) {
+    $("inspection").hidden = false;
+    localAction($("diagnostics"), $("diagnosticText"), async signal => {
+      const details = await diagnostics(signal);
+      if (typeof details !== "string" || details.length > 2000 || !details.trim()) throw new Error();
+      return details;
+    }, "Diagnostics unavailable.");
+  }
+
+  function clear() {
+    generation++;
+    processing = false;
+    pending = null;
+    text.value = "";
+    $("area").value = $("symptom").value = "";
+    $("image").disabled = !allowImages;
+    removeImage();
+    clearReview();
+    $("failure").textContent = "";
+    $("receipt").textContent = "";
+    $("updates").replaceChildren();
+    $("send").textContent = "Send feedback";
+    document.querySelector('[value="bug"]').checked = true;
+  }
+
+  function start(focus = true) {
+    clear();
+    count();
+    prompt();
+    display("editor", focus);
+  }
+  $("again").onclick = () => start();
+  $("cancel").onclick = dialog ? () => config.close() : () => start();
+  $("edit").onclick = () => {
+    $("failure").textContent = "";
+    clearReview();
+    display("editor");
+    text.focus();
+  };
+
+  $("review").onclick = () => {
+    if ($("editor").hidden || $("review").disabled || session.signal.aborted) return;
+    if (categories && !classified()) return;
+    draft = {controller:new AbortController(), type:kind(), note:text.value, image:attachment};
+    if (categories) {
+      const area = $("area").value, symptom = $("symptom").value;
+      draft.context = {area,symptom};
+      $("classification").hidden = false;
+      $("classification").textContent = categories.areas[area] + " · " + categories[draft.type][symptom];
+    }
+    $("failure").textContent = "";
+    $("kind").textContent = draft.type === "bug" ? "Bug report" : "Change request";
+    $("build").textContent = name + (config.build ? " · Build " + config.build : "") +
+      (config.channel ? " · " + config.channel : "");
+    if (copySummary) $("copyText").textContent = $("build").textContent + "\n" + draft.note;
+    format($("preview"), draft.note);
+    display("reviewed");
+  };
+
+  function hex(bytes) {
+    return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  // A retry reuses the exact report identity, part bytes and inventory.
+  function report() {
+    const reportId = "rpt_" + hex(crypto.getRandomValues(new Uint8Array(16)));
+    const manifest = {
+      schema:"swip:bugreport:manifest:1", reportId, type:draft.type,
+      trigger:draft.type === "bug" ? "feedback_ui" : "change_request",
+      description:draft.note, context:{appVersion:String(config.build), channel:config.channel, ...draft.context},
+      hasScreenshot:!!draft.image, hasTimeline:false, hasLogs:false, hasBreadcrumbs:false
+    };
+    const files = { manifest:new Blob([JSON.stringify(manifest)], {type:"application/json"}) };
+    if (draft.image) files.screenshot = draft.image;
+    const parts = Object.entries(files).map(([kind, file]) => ({
+      kind, filename:kind === "manifest" ? "manifest.json" : "screenshot.bin",
+      content_type:file.type, bytes:file.size
+    }));
+    const bundle = JSON.stringify({schema:"swip:bugreport:bundle:1", report_id:reportId, parts});
+    return { reportId, form() {
+      const data = new FormData();
+      data.append("bundle", bundle);
+      for (const part of parts) data.append(part.kind, files[part.kind], part.filename);
+      return data;
+    }};
+  }
+
+  function setSending(value) {
+    sending = value;
+    if (session.signal.aborted) return;
+    for (const id of ["send", "edit", "cancel", "copy", "diagnostics"]) $(id).disabled = value;
+  }
+
+  $("send").onclick = async () => {
+    if (!canSend || !draft || sending || $("send").hidden || session.signal.aborted) return;
+    const token = generation;
+    setSending(true);
+    draft.controller.abort();
+    if (session.signal.aborted) return;
+    $("copyStatus").textContent = $("diagnosticText").textContent = "";
+    $("send").textContent = "Sending…";
+    $("failure").textContent = "";
+    try {
+      pending ||= report();
+      const id = pending.reportId;
+      const result = await config.submit(pending.form(), session.signal);
+      if (generation !== token) return;
+      if (result?.report_id !== id || !["accepted","duplicate"].includes(result.status)) throw new Error();
+      clear();
+      display("received");
+      $("receipt").textContent = "Receipt " + id;
+      try { if (!generalOnly) await config.onReceipt?.(id); } catch {
+        if (!session.signal.aborted) $("receipt").textContent += " · Couldn’t save this receipt on this device.";
+      }
+    } catch {
+      if (generation === token) {
+        draft.controller = new AbortController();
+        $("failure").textContent = simulated ? "Simulated interruption. Try again with the same report." :
+          "We couldn’t confirm delivery. Retry this report when you’re online.";
+        $("send").textContent = "Try again";
+        $("edit").hidden = true;
+      }
+    } finally {
+      setSending(false);
+    }
+  };
+
+  async function markMatches(entry, card, token) {
+    if (generalOnly || !crypto.subtle || !Array.isArray(config.receipts) || !Array.isArray(entry.matches)) return;
+    for (const id of config.receipts.slice(0, 32)) {
+      if (generation !== token) return;
+      if (typeof id !== "string" || !receiptPattern.test(id)) continue;
+      const input = JSON.stringify(["swip-feedback-v1", config.product, config.channel, entry.id, id]);
+      const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+      if (generation === token && entry.matches.includes(hex(new Uint8Array(hash)))) {
+        const badge = node("p", "Your feedback helped shape this update.");
+        badge.className = "match";
+        card.append(badge);
+        return;
+      }
+    }
+  }
+
+  function showUpdates(focus = true) {
+    clear();
+    display("updates", focus);
+    if (dialog && !$("unread").hidden) {
+      $("unread").hidden = true;
+      config.onRead();
+    }
+    const seen = new Set();
+    const entries = Array.isArray(config.releases) ? config.releases.slice(0, 50) : [];
+    for (const entry of entries) {
+      if (!entry || typeof entry.id !== "string" || !entry.id || seen.has(entry.id) ||
+          typeof entry.version !== "string" || typeof entry.date !== "string" ||
+          !Number.isSafeInteger(config.build) || !Number.isSafeInteger(entry.build) ||
+          entry.build <= 0 || entry.build > config.build ||
+          typeof entry.notes !== "string" || !entry.notes.trim() || entry.notes.length > 4000) continue;
+      seen.add(entry.id);
+      const card = node("article"), header = node("header"), notes = node("div");
+      card.className = "card";
+      header.append(node("h2", "Version " + entry.version), node("time", entry.date));
+      notes.className = "copy";
+      format(notes, entry.notes);
+      card.append(header, notes);
+      const {png, alt} = entry.image || {};
+      if (typeof png === "string" && png.length <= Math.ceil(maxPNG / 3) * 4 &&
+          typeof alt === "string" && alt.trim()) {
+        try {
+          dimensions(Uint8Array.from(atob(png.slice(0,32)), c => c.charCodeAt(0)).buffer);
+          const image = node("img");
+          image.alt = alt;
+          image.src = "data:image/png;base64," + png;
+          card.append(image);
+        } catch { /* Keep the release readable if its artwork is unavailable. */ }
+      }
+      $("updates").append(card);
+      markMatches(entry, card, generation).catch(() => {});
+    }
+    if (seen.size === 0) $("updates").append(node("p","No updates yet."));
+  }
+
+  window.disposeFeedback = () => {
+    if (session.signal.aborted) return;
+    session.abort();
+    clear();
+    document.querySelector("main").replaceChildren();
+    delete window.feedbackConfig;
+  };
+  window.addEventListener("pagehide", window.disposeFeedback, {once:true});
+  if (dialog) {
+    document.querySelector("main").classList.add("dialog");
+    $("closeDialog").hidden = false;
+    $("closeDialog").onclick = () => config.close();
+    $("unread").hidden = !config.unread;
+    document.addEventListener("keydown",event => {
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        event.preventDefault();
+        config.close();
+      }
+    });
+  }
+  $("brand").textContent = name;
+  document.querySelector(".file").hidden = !allowImages;
+  document.querySelector("fieldset").hidden = !allowChanges;
+  document.querySelector('[value="feedback"]').disabled = !allowChanges;
+  if (config.accent === "ocean") document.querySelector("main").dataset.accent = "ocean";
+  if (!generalOnly) {
+    const hint = config.privacyHint;
+    $("privacy").textContent = typeof hint === "string" && hint.length <= 250 && hint.trim()
+      ? hint : "Leave out personal information, passwords and private details.";
+  }
+  if (config.view === "updates") showUpdates(false);
+  else start(false);
+  if (dialog) $("closeDialog").focus();
+})();
+</script>
+</body>
+</html>

@@ -11,7 +11,7 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*", "/tour/landform.mp4", "/tour/mobile.mp4"],
+    "run_worker_first": ["/api/*", "/feedback/*", "/tour/landform.mp4", "/tour/mobile.mp4"],
     "html_handling": "auto-trailing-slash"
   },
   "vars": {
@@ -25,7 +25,9 @@
   "r2_buckets": [
     { "binding": "MEDIA", "bucket_name": "landform-project-media", "remote": false }
   ],
+  "services": [{ "binding": "SWIP_FEEDBACK", "service": "swip-bugreport-gateway-landform-production" }],
   "ratelimits": [
+    { "name": "FEEDBACK_RATE", "namespace_id": "9172045", "simple": { "limit": 3, "period": 60 } },
     { "name": "IDENTITY_RATE", "namespace_id": "9172043", "simple": { "limit": 15, "period": 60 } },
     { "name": "WRITE_RATE", "namespace_id": "9172044", "simple": { "limit": 36, "period": 60 } },
     { "name": "GEOCODER_RATE", "namespace_id": "9172041", "simple": { "limit": 6, "period": 10 } },

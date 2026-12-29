@@ -1,4 +1,5 @@
 // @ts-check
+import { feedback } from "./platform/feedback.ts";
 import { handlePlatform, expireSessions } from "./platform/api.ts";
 import { authenticate } from "./platform/auth.ts";
 import { localTerrain } from "./platform/access.ts";
@@ -55,6 +56,7 @@ function frameFrom(params, minimumCell) {
 async function serve(request, env, ctx) {
   const url = new URL(request.url);
   const path = url.pathname;
+  if (path.startsWith("/feedback/")) return feedback(request, env);
   if (path.startsWith("/api/v1/")) return handlePlatform(request, env, fetch, ctx);
   if (Object.hasOwn(videos, path) && (request.method === "GET" || request.method === "HEAD")) {
     return tourVideo(request, env.ASSETS, videos[path]);

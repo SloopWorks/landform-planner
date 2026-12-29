@@ -2,6 +2,7 @@ package com.sloopworks.landform;
 
 import android.app.Activity;
 import android.content.SharedPreferences;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -21,6 +22,7 @@ public final class MainActivity extends Activity {
 
     private final XrHud hud = new XrHud();
     private final VoiceInput voice = new VoiceInput(this);
+    private final SitePicker sitePicker = new SitePicker(this);
     private volatile int guideEdition;
     private static final String LAYOUT_PREFS = "panel-layout-v1";
     private static final String[] LAYOUT_KEYS = {
@@ -86,7 +88,14 @@ public final class MainActivity extends Activity {
             voice.permissionResult(results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED);
     }
 
+    @Override protected void onActivityResult(int request, int status, Intent data) {
+        super.onActivityResult(request, status, data);
+        if (request == SitePicker.REQUEST) sitePicker.selected(status, data);
+    }
+
     // Keep JNI methods and calls on the render thread. Standard UTF-8 preserves multilingual labels.
+    private void openSiteXR() { sitePicker.open(); }
+    private byte[] siteXR() { return sitePicker.poll(); }
     private void listenXR() { voice.listen(); }
     private void cancelVoiceXR() { voice.cancel(); }
     private String voiceXR() { return voice.poll(); }

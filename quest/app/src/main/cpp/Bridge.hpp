@@ -14,6 +14,7 @@ struct Bridge {
     JavaVM* vm;
     jmethodID state, display, snapshot, scene, image, label, command;
     jmethodID listenAction, cancelAction, voiceEvent, seenGuide, doneGuide, getLayout, setLayout;
+    jmethodID openSiteAction, siteData;
     void check() {
         if (env->ExceptionCheck()) {
             env->ExceptionClear();
@@ -30,6 +31,8 @@ struct Bridge {
         image = env->GetMethodID(c, "imageXR", "()Landroid/graphics/Bitmap;");
         label = env->GetMethodID(c, "labelXR", "([B)Landroid/graphics/Bitmap;");
         command = env->GetMethodID(c, "commandXR", "([B)V");
+        openSiteAction = env->GetMethodID(c, "openSiteXR", "()V");
+        siteData = env->GetMethodID(c, "siteXR", "()[B");
         listenAction = env->GetMethodID(c, "listenXR", "()V");
         cancelAction = env->GetMethodID(c, "cancelVoiceXR", "()V");
         voiceEvent = env->GetMethodID(c, "voiceXR", "()Ljava/lang/String;");
@@ -44,6 +47,11 @@ struct Bridge {
         env->CallVoidMethod(activity, listenAction);
         check();
     }
+    void openSite() {
+        env->CallVoidMethod(activity, openSiteAction);
+        check();
+    }
+    optional<string> site() { return copy((jbyteArray)env->CallObjectMethod(activity, siteData)); }
     void cancelVoice() {
         env->CallVoidMethod(activity, cancelAction);
         check();
@@ -104,7 +112,9 @@ struct Bridge {
         return allowed;
     }
     optional<string> read(jmethodID method, long long version) {
-        auto data = (jbyteArray)env->CallObjectMethod(activity, method, jlong(version));
+        return copy((jbyteArray)env->CallObjectMethod(activity, method, jlong(version)));
+    }
+    optional<string> copy(jbyteArray data) {
         check();
         if (!data)
             return {};

@@ -11,6 +11,7 @@ import {
 } from "../landscape/ar-xr-fit.ts";
 import symbols from "../shared/legend-symbols.json" with { type: "json" };
 import { featureLegend, legendRows } from "../landscape/ar-legend.ts";
+import { strokeStride } from "../landscape/ar-xr-pick.ts";
 import { overlayGeometry } from "../landscape/ar-xr-gl.ts";
 import { xrMenu } from "../landscape/ar-xr-menu.ts";
 import { headsetPanels } from "../landscape/ar-xr-panels.ts";
@@ -28,7 +29,14 @@ const segment = {
   paths: [{ id: "K1", points: [a, b] }],
   pins: [],
 };
-const spec = { center: a, spanFt: 10, a, b, tabletop: false, layers: [segment] };
+const spec = {
+  center: a,
+  spanFt: 10,
+  a,
+  b,
+  tabletop: false,
+  layers: [segment],
+};
 const transform = (m, [x, y, z]) => [0, 1, 2].map((k) => m[k] * x + m[k + 4] * y + m[k + 8] * z + m[k + 12]);
 
 test("XR flag placement keeps metre scale and vertical relief under arbitrary rotations", () => {
@@ -108,7 +116,12 @@ test("WebGL geometry preserves gaps, prioritizes keylines, limits work and keeps
     ...segment,
     id: "contours",
     color: "#00ffff",
-    paths: [{ id: "C", points: Array.from({ length: 30020 }, (_, i) => (i % 2 ? a : b)) }],
+    paths: [
+      {
+        id: "C",
+        points: Array.from({ length: 30020 }, (_, i) => (i % 2 ? a : b)),
+      },
+    ],
     pins,
   };
   const omitted = {
@@ -128,7 +141,7 @@ test("WebGL geometry preserves gaps, prioritizes keylines, limits work and keeps
   assert.equal(crowded.retained[1].pins.length, 300);
   assert.ok(!legendRows([], crowded.retained).some((row) => row.color === omitted.color));
   assert.equal(crowded.truncated, true);
-  assert.equal(crowded.geometry.length, 30900 * 6 * 11);
+  assert.equal(crowded.geometry.length, 30900 * 6 * strokeStride);
   assert.equal(crowded.geometry[6], 1);
   near(crowded.geometry[3], 3.048);
   near(crowded.geometry[4], 0.3048);
@@ -163,7 +176,12 @@ test("every shared spatial symbol resolves by layer, shape and optional color", 
 });
 
 test("the field key separates like-colored pins and paths and preserves incomplete catchments", () => {
-  const contours = { ...segment, id: "contours", title: "Contours", note: "Terrain contours · 3 m spacing." };
+  const contours = {
+    ...segment,
+    id: "contours",
+    title: "Contours",
+    note: "Terrain contours · 3 m spacing.",
+  };
   assert.equal(legendRows([], [contours])[1].label, contours.note);
   const pair = { ...segment, pins: [{ point: a, label: "Pin" }] };
   const labels = (layer) => featureLegend(layer).map(({ symbol, label }) => [symbol, label]);
@@ -200,7 +218,9 @@ test("XR support checks require secure immersive AR, propagate rejected starts a
   await assert.rejects(startXR({ ...spec, a: b }), /ground flags/);
   await assert.rejects(startXR({ ...spec, tabletop: true, spanFt: 0 }), /valid study/);
   save("window", new EventTarget());
-  save("document", { createElement: () => Object.assign(new EventTarget(), { getContext: () => null }) });
+  save("document", {
+    createElement: () => Object.assign(new EventTarget(), { getContext: () => null }),
+  });
   const root = new EventTarget();
   let ended = 0;
   const session = Object.assign(new EventTarget(), {
@@ -273,7 +293,10 @@ test("panel bounds, profile scope, interrupted gestures and blocked storage", (t
   const key = "landform.xr.headset.1.synthetic";
   const values = new Map();
   const setStorage = (value) =>
-    Object.defineProperty(globalThis, "localStorage", { value, configurable: true });
+    Object.defineProperty(globalThis, "localStorage", {
+      value,
+      configurable: true,
+    });
   setStorage({
     getItem: (key) => values.get(key),
     setItem: (key, value) => values.set(key, value),

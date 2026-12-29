@@ -1,3 +1,4 @@
+import { offlineAssetLimit } from "./offline-limits.ts";
 import { gradeStrokes, replayGrade, surveyDataset } from "./grade.ts";
 import type { Dataset, Site, Transform } from "./model.ts";
 import type { ViewState } from "./view.ts";
@@ -50,7 +51,7 @@ async function asset(path: string, signal: AbortSignal): Promise<Uint8Array> {
   } catch {
     throw unavailable();
   }
-  const limit = path.startsWith("blob:") ? 18 * 1024 * 1024 : 2 * 1024 * 1024;
+  const limit = offlineAssetLimit(path);
   if (!response.ok || !response.body || Number(response.headers.get("content-length")) > limit)
     throw unavailable();
   const reader = response.body.getReader();

@@ -502,6 +502,7 @@ struct Runtime {
             data = {XR_TYPE_EVENT_DATA_BUFFER};
         }
     }
+    XrTime lastDisplay{};
     void frame(Renderer& renderer, bool resumed) {
         XrFrameWaitInfo wait{XR_TYPE_FRAME_WAIT_INFO};
         XrFrameState state{XR_TYPE_FRAME_STATE};
@@ -538,7 +539,8 @@ struct Runtime {
                     controls.sample(input, origin, time, dt);
                 else
                     controls.cancelGestures();
-                renderer.step(input, dt);
+                renderer.step(input, dt, lastDisplay ? (time - lastDisplay) * 1e-9f : 0.f);
+                lastDisplay = time;
 #ifndef NDEBUG
                 // Local one-time diagnostics only. No poses, button IDs or study data.
                 if (!handSeen && (input.pointers[LeftHand].ray || input.pointers[RightHand].ray)) {

@@ -21,6 +21,14 @@ The web application prepares images and processes predictions. A separate compan
 
 A study change, an edit to training outlines or a reload of evidence invalidates the review. Confirmed requests can use quota even if canceled later. Insufficient labels, a mismatched job, unavailable imagery or unsupported evidence can leave the study without a prediction. Previously completed results remain available until replaced or cleared. Where a planner study lacks registered imagery, use the terrain and survey tools directly.
 
+## Site model guide
+
+Open **Plan → Site model → Guide** for three local lessons. Before import, they cover surveyed checks, photos and video. After opening a capture, the guide uses the reported camera coverage and stereo availability to suggest how to inspect gaps. These local lessons work offline, in the demo and with synthetic views.
+
+To tailor the order, use the current local reviewer described above. In the signed-in planner, select **Ask AI to prioritize**. Choose a goal in the reviewer window and inspect the exact summary. Without a model, the guide sends only a version, the goal and an empty summary. With a model, it adds point, frame, camera stop and check counts, the presence of stereo estimates, and the reported worst horizontal and vertical check errors rounded to millimetres. Rounding does not imply millimetre accuracy.
+
+**Send to OpenAI** approves a request using your local account. This guide excludes media, geometry, camera poses, survey coordinates, study names and notes. The model can select three existing lessons. It cannot inspect the capture, alter the terrain or model, authorize placement, or start a camera. Return to Site model to read the steps. If you cancel, the reviewer is unavailable, or its answer fails validation, the local guide remains available.
+
 ## Optional atlas context
 
 Prepare a new image after loading the public layers you want to consider. Expand **Study summaries** in the preview and inspect the values. Choose **Include atlas summaries** to add them to the review or the exported job. The option is off by default. **Remove atlas summaries** returns to the original image and attributes. Make the choice before exporting. A result must match the exact preview, including this choice. Older local reviewers may need the current download to accept the optional data.

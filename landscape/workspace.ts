@@ -1,10 +1,12 @@
 import { mountEditPanel } from "./edit-panel.ts";
 import { uploadFiles } from "./mark-upload.ts";
-import type { Profile, ProjectSummary, Room } from "../shared/project.ts";
+import type { Point, Profile, ProjectSummary, Room } from "../shared/project.ts";
 import { projectPath, request, roomLink, WorkspaceError } from "./workspace-client.ts";
-import { isLinkProvider, type LinkProvider } from "../shared/account.ts";
 import type { MarkTool, Me, Member, Project, WorkspaceBridge } from "./workspace-client.ts";
 import { coveredStroke } from "./workspace-paint.ts";
+import type { FlowChecks } from "./flow-inspector.ts";
+import { annotationSchema } from "../shared/schema.ts";
+import { isLinkProvider, type LinkProvider } from "../shared/account.ts";
 import * as ui from "./workspace-ui.ts";
 import { mountEmailLogin } from "./email-login.ts";
 
@@ -181,6 +183,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     joined = false;
     channel = undefined;
     room = null;
+    updateCheckAccess();
     offline = false;
     bar.hidden = true;
     bar.firstElementChild!.replaceChildren();
@@ -344,6 +347,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
         if (room) room = { ...room, role: existing.role, revision: existing.revision };
         if (existing.role === "viewer" || existing.revision !== active.project.revision) drawing?.abort();
         active.project.role = existing.role;
+        updateCheckAccess(true);
         syncEditor();
         void channel?.poll();
       }
@@ -553,6 +557,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
           room = next;
           if (next.role === "viewer" || next.revision !== active.project.revision) drawing?.abort();
           offline = false;
+          updateCheckAccess(changed);
           syncEditor();
           if (changed && (panel.open || drawing?.signal.aborted) && screen === "session") session();
           else live();
@@ -564,6 +569,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
           }
           offline = true;
           syncEditor();
+          updateCheckAccess();
           live();
         },
         presence,
@@ -595,6 +601,150 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     } finally {
       drawing = undefined;
       if (current === generation && joined && channel && !panel.open) panel.showModal();
+    }
+  }
+
+  // Room updates can change permissions without changing a single annotation.
+  // Keep the trace or layout open while hiding actions and dismissing reviews.
+  const accessListeners = new Set<() => void>();
+  let pendingReview: HTMLDialogElement | undefined;
+  function updateCheckAccess(roleChanged = false) {
+    if (roleChanged || !checks.canShareCheck()) pendingReview?.close();
+    for (const change of accessListeners) change();
+  }
+  const checks: FlowChecks = {
+    canShareCheck() {
+      return !!(
+        me.user &&
+        active &&
+        joined &&
+        channel &&
+        room &&
+        !offline &&
+        (room.role === "owner" || room.role === "editor") &&
+        room.role === active.project.role &&
+        room.revision === active.project.revision
+      );
+    },
+    onCheckAccess(change) {
+      accessListeners.add(change);
+      return () => accessListeners.delete(change);
+    },
+    prepareCheck(point, location, signal) {
+      return reviewMark("pin", location, signal, () => {
+        const anchor = bridge.checkPoint(point);
+        return anchor && [anchor];
+      });
+    },
+    prepareOutline(path, label, signal) {
+      return reviewMark("outline", label, signal, () => bridge.outlinePoints(path));
+    },
+  };
+  async function reviewMark(
+    kind: "pin" | "outline",
+    description: string,
+    signal: AbortSignal,
+    sample: () => Point[] | undefined,
+  ) {
+    if (signal.aborted || pendingReview || busy || !checks.canShareCheck() || !active || !me.user) return "";
+    const pin = kind === "pin";
+    const anchors = sample();
+    if (!anchors)
+      return pin
+        ? "This point needs covered ground in the open project."
+        : "Keep all four edges of the rectangle on covered ground in the open project.";
+    if (!pin && !annotationSchema.shape.label.safeParse(description).success)
+      return "Enter a short outline label without angle brackets.";
+    const current = generation,
+      joined = channel,
+      user = me.user;
+    const { id, revision, name, role } = active.project;
+    const prompt = (pendingReview = document.createElement("dialog"));
+    prompt.className = "wp wp-confirm";
+    prompt.setAttribute("aria-labelledby", "wp-check-title");
+    prompt.innerHTML = `<div class="wp-body wp-stack">
+      <h3 id="wp-check-title">${pin ? "Prepare a field check" : "Review proposed outline"}</h3>
+      <p data-location></p>
+      ${
+        pin
+          ? '<label>Field check note<textarea rows="3" maxlength="160" required placeholder="What should someone check here?"></textarea></label>'
+          : "<p>Share a closed line on existing ground. The 3D preview stays on this device.</p>"
+      }
+      <p data-recipient></p>
+      <div class="wp-row"><button type="button" data-wp="cancel">Cancel</button>
+        <button type="button" class="wp-primary" data-wp="confirm">Share ${kind}</button></div>
+    </div>`;
+    prompt.querySelector("[data-location]")!.textContent = pin
+      ? "On the modeled route · " + description + " from the grid origin."
+      : description;
+    prompt.querySelector("[data-recipient]")!.textContent =
+      "Everyone with access to " +
+      name +
+      (pin
+        ? " will see this location, your name and note."
+        : " will see this outline, your name and the label above.") +
+      " Verify conditions on site.";
+    const note = prompt.querySelector("textarea");
+    const confirm = prompt.querySelector<HTMLButtonElement>('[data-wp="confirm"]')!;
+    const cancel = prompt.querySelector<HTMLButtonElement>('[data-wp="cancel"]')!;
+    const close = () => prompt.close();
+    if (note) {
+      confirm.disabled = true;
+      note.oninput = () => {
+        note.setCustomValidity(/[<>]/.test(note.value) ? "Remove angle brackets from the note." : "");
+        confirm.disabled = !note.value.trim();
+      };
+    }
+    cancel.onclick = close;
+    confirm.onclick = () => {
+      if (!note || (note.value.trim() && note.reportValidity())) prompt.close("share");
+    };
+    document.body.append(prompt);
+    signal.addEventListener("abort", close, { once: true });
+    try {
+      const closed = new Promise<void>((resolve) => (prompt.onclose = () => resolve()));
+      prompt.showModal();
+      (note ?? cancel).focus();
+      await closed;
+      if (signal.aborted || current !== generation || channel !== joined) return "";
+      if (
+        !checks.canShareCheck() ||
+        active?.project.id !== id ||
+        active.project.revision !== revision ||
+        active.project.role !== role ||
+        me.user?.id !== user.id
+      )
+        return "Access or project version changed. Reopen the latest project before sharing.";
+      if (prompt.returnValue !== "share") return "";
+      // Sharing uses the exact study geometry reviewed by this account. Recheck
+      // coverage and coordinates just before submitting an ordinary v1 mark.
+      const now = sample();
+      if (
+        !now ||
+        now.length !== anchors.length ||
+        !now.every((point, i) => point.every((n, j) => n === anchors[i][j]))
+      )
+        return "Ground coverage changed. Review the position again before sharing.";
+      const payload = annotationSchema.safeParse({
+        id: crypto.randomUUID(),
+        revision,
+        points: anchors,
+        color: user.color,
+        label: note?.value.trim() ?? description,
+      });
+      if (!payload.success) return "Check the location and enter a short label.";
+      await api(current, projectPath(id) + "/annotations", "POST", payload.data);
+      if (channel === joined) void joined?.poll();
+      return pin ? "Check pin shared with the project." : "Proposed outline shared with the project.";
+    } catch (error) {
+      if (current !== generation) return "";
+      if (error instanceof WorkspaceError && error.status === 401) expired(error);
+      else if (channel === joined) void joined?.poll();
+      return message(error);
+    } finally {
+      signal.removeEventListener("abort", close);
+      pendingReview = undefined;
+      prompt.remove();
     }
   }
 
@@ -991,5 +1141,5 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
         if (eager && loopback) identify(me);
       });
   }
-  return { siteChanged, ...mapControls };
+  return { siteChanged, ...mapControls, ...checks };
 }

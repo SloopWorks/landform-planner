@@ -2,6 +2,7 @@ import { panelLines, type legendRows } from "./ar-legend.ts";
 import type { PickResult } from "./ar-xr-pick.ts";
 import type { ARLayer } from "./ar-contract.ts";
 import type { HeadsetPanel } from "./ar-xr-panels.ts";
+import type { FlowClock } from "./ar-flow.ts";
 
 // Both DOM overlays and headsets use the same paged layout and commands.
 export const backdrops = ["Room", "Black", "Pine"] as const;
@@ -42,6 +43,7 @@ export function xrMenu(
   legend: ReturnType<typeof legendRows> = [],
   legendPage = -1,
   options?: { tabletop: boolean; turning: boolean; pinned: boolean },
+  water?: { clock: FlowClock; focused: boolean },
 ) {
   const rows = systemButtons();
   const pages = Math.max(1, Math.ceil(layers.length / 4));
@@ -67,6 +69,20 @@ export function xrMenu(
     );
   }
   if (legendPage >= 0 && legend.length) return legendMenu(legend, legendPage, options?.pinned, rows);
+  if (water) {
+    const active = shown.has("flow");
+    rows.push(
+      {
+        id: "flow-inspect",
+        label: active && water.focused ? "Next reach" : "Inspect runoff",
+      },
+      {
+        id: "flow-play",
+        label: active && water.clock.playing ? "Pause flow" : "Play flow",
+      },
+      { id: "flow-speed", label: water.clock.speed + "× motion" },
+    );
+  }
   const controls: XRButton[] = layers.slice(page * 4, (page + 1) * 4).map((layer) => ({
     id: "layer-" + layer.id,
     label: layer.title,
@@ -74,7 +90,11 @@ export function xrMenu(
   }));
   if (options?.tabletop) nav.push({ id: "turn", label: "Turn & zoom" });
   if (legend.length) nav.push({ id: "legend", label: "Legend" });
-  if (pages > 1) nav.push({ id: "next", label: "More layers · " + (page + 1) + " / " + pages });
+  if (pages > 1)
+    nav.push({
+      id: "next",
+      label: "More layers · " + (page + 1) + " / " + pages,
+    });
   return menuPage(rows, controls, nav);
 }
 
@@ -233,7 +253,7 @@ export function paintPanel(
     ctx.fillRect(width * x + 6, height * y + 5, width * w - 12, height * h - 10);
     ctx.fillStyle = active || button.pressed ? "#102f31" : "#fff";
     ctx.textAlign = "center";
-    ctx.font = y === 0 ? "600 32px sans-serif" : "600 38px sans-serif";
+    ctx.font = y === 0 || h < 0.11 ? "600 32px sans-serif" : "600 38px sans-serif";
     const prefix = button.id.startsWith("layer-") ? (button.pressed ? "On · " : "Off · ") : "";
     const label = panel.dragging === button.id ? "Release to set" : prefix + button.label;
     ctx.fillText(label, width * (x + w / 2), height * (y + h / 2) + 12, width * w - 42);

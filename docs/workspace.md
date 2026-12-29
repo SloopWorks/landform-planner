@@ -63,7 +63,7 @@ A flag, line, sketch, rectangle or circle can have a title (160 characters), a n
 
 1. While reviewing a drawing, use **Choose files** or drop files into the Edit panel. For an existing mark, select **Edit mark** first.
 2. Select a thumbnail to check the photo or clip. The original stays on your device until you share it. Remove a file with **×**. To replace one, remove it and choose the new file before saving.
-3. Choose **Add mark** locally, or **Share mark** or **Save edits** on a shared property. On a property, every member can view the original, including any location, date or audio it contains. Check metadata and permission to share first. Landform does not send the original filename. Only files you choose are attached.
+3. Choose **Add mark** locally, or **Share mark** or **Save edits** on a shared property. On a property, every member can view the original, including any location, date or audio it contains. Check metadata and permission to share first. Landform does not send the original filename. The separate Site model and camera capture tools do not provide files to marks automatically.
 4. Select the mark to see its photos and play its videos inline. Use **Expand image** or **Expand video** for a larger view. Select **Close** or press Escape to return. A video uses the browser’s playback, volume, seeking and fullscreen controls. Nothing autoplays.
 5. Save edits after removing an attachment. This ends access through the property. Copies someone already made remain with them. If an upload fails, keep the form open and retry. After a file expires, remove it and select it again.
 
@@ -122,6 +122,14 @@ The live session retains quick tools for **General**. Owners and editors can ent
 
 Choose **Finish** to share a line or painted stroke. Escape or **Cancel** discards the draft. Only your regular session pointer is visible to others while drawing. Sharing uses the same terrain coordinates and note format across the map, 3D, Field AR and Quest. A stroke is a line on the terrain, with no physical width or change to the surface. The current limit is 100 marks, each with at most 256 points. At the point limit the preview stops growing and still needs **Finish**. Shared marks persist when you leave.
 
+In **Site model → Study**, choose **Shared marks** under **Lines and points** to see the whole set or isolate a pin or path by note. Choose **Drainage** and use **Shared marks** below it to see a proposal beside the moving water. Live changes to a mark reset that selection. Only saved pins and paths appear here. Leaving stops live pointer sharing. The visible saved marks remain available while you have access to the property.
+
+In **Site model → Water → Trace**, drag the profile to a crossing and choose **Prepare check pin**. Read the east and south offsets from the grid origin. Write what to check, for example “Does water enter the culvert here after rain?” **Share pin** posts the note at the exact profile stop. Moving the profile keeps your map probe in place. Choose **Show on map** to move it.
+
+In **Site model → Preview a patio**, choose **Review shared outline**. Check the finish, dimensions and project name. **Share outline** posts a single closed line with the proposed label on existing terrain. The preview, source imagery and quantities stay local. The line leaves terrain and drainage calculations unchanged.
+
+Both actions require a connected session, editor or owner access and the current saved revision. **Cancel** discards the review without posting. Losing editing access or receiving a newer project version closes it. Confirm site conditions before acting on a shared mark.
+
 The open tab checks for updates about every 25 seconds, or every four seconds while in a live session. A map revision still needs to be reopened to see another person's terrain or design changes. A hidden browser tab pauses updates. A disconnected presence expires after about 35 seconds. Pointing uses model coordinates and does not synchronize participants’ physical spaces.
 
 ## Connect a Quest
@@ -136,5 +144,5 @@ Pairing authorizes the headset to read the projects your account can open and ed
 - Run `node --test tests/edit-tools.test.mjs tests/grade.test.mjs`, then build and run `LANDFORM_OFFLINE_BROWSER=1 node --test tests/browser/{edit-layers,grade}.test.mjs tests/offline-browser.test.mjs`.
 - `landscape/workspace.ts` coordinates account state, confirmations, revision conflicts and session membership. `landscape/workspace-client.ts` owns the same-origin JSON requests and room polling. `landscape/workspace-ui.ts` and `workspace.css` present the controls. Keep user-provided text escaped, including values inside attributes.
 - The app mounts the controls through `landscape/project-bridge.ts`. The planner owns study capture, restoration, map interactions and cleanup. Use `shared/project.ts` and `shared/schema.ts` for spatial contracts. Keep authentication and role enforcement in the Worker.
-- Use Node 24. After `npm ci`, run `npm run typecheck` and `npm run build`. Run `node --test tests/browser/workspace.test.mjs` against the generated bundle. This checks desktop and narrow layouts, real capture and restoration, consent, sharing, stale saves, viewer controls, marks and access loss. The browser test intercepts HTTP requests and uses fictional identities.
+- Use Node 24. After `npm ci`, run `npm run typecheck` and `npm run build`. Run `node --test tests/workspace-paint.test.mjs tests/browser/workspace.test.mjs` against the generated bundle. This checks desktop and narrow layouts, capture and restoration, consent, sharing, stale saves, viewer controls, stroke coverage, interruptions, explicit sharing and access loss. The browser test intercepts HTTP requests and uses fictional identities.
 - Run `node --test tests/platform.test.mjs` for server behavior. Test configured OAuth, a local D1 instance and physical headset pairing separately. Keep codes, cookies, credentials, screenshots with private data and private project exports out of source control.

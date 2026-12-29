@@ -63,6 +63,31 @@ test(
     await online.click('[data-do="mode:ai"]');
     await online.click('[data-do="analyze"]');
     await online.waitForSelector(".ls-review");
+    // Keep a local model in memory during export to verify the real save boundary.
+    await online.click('[data-do="model"]');
+    await online.click('.site-model nav [data-site="capture"]');
+    const geometry = Buffer.alloc(15);
+    geometry.writeFloatLE(0.375);
+    geometry.set([171, 213, 181], 12);
+    const view = {
+      demo: true,
+      span: 1,
+      count: 1,
+      geometry: geometry.toString("base64"),
+      checks: 2,
+      dense: 0,
+      views: 6,
+      total: 6,
+      maximum: [0.04, 0.06],
+      stations: [{ eye: [0, 1, 1], forward: [0, 0, -1] }],
+    };
+    await online.locator(".site-model input[type=file]").setInputFiles({
+      name: "synthetic.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(view)),
+    });
+    await online.waitForSelector('[data-site="remove"]');
+    await online.click('[data-site="close"]');
     async function save(page, name) {
       const [download] = await Promise.all([page.waitForEvent("download"), page.locator("#ls-save").click()]);
       const file = join(dir, name);
@@ -94,6 +119,14 @@ test(
         32000 * 4,
       );
       assert.equal(await reopened.evaluate(() => window.LandformTransou.elevations.length), 1280 * 768);
+      await reopened.click('[data-do="model"]');
+      await reopened.waitForSelector(".site-model canvas");
+      await reopened.click('.site-model nav [data-site="capture"]');
+      await reopened.waitForSelector('[data-site="pick"]');
+      assert.equal(await reopened.locator('[data-site="remove"],[data-site="connect"]').count(), 0);
+      await reopened.click('.site-model nav [data-site="guide"]');
+      assert.equal(await reopened.locator('[data-site="ask"]').count(), 0);
+      await reopened.click('[data-site="close"]');
       assert.deepEqual(errors, []);
       return reopened;
     }

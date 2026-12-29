@@ -2,9 +2,11 @@
 #include "PanelLayout.hpp"
 #include "CoverModel.hpp"
 #include "Inspection.hpp"
+#include "FlowModel.hpp"
 #include "FieldGuide.hpp"
 #include "ProjectLayers.hpp"
 #include "MarkGeometry.hpp"
+#include "SiteModel.hpp"
 #include <nlohmann/json.hpp>
 #include <string>
 #include <cstdint>
@@ -32,10 +34,6 @@ inline V rgb(uint32_t c) {
     return V{float((c >> 16) & 255), float((c >> 8) & 255), float(c & 255)} * (1.f / 255.f);
 }
 constexpr V gold{1, .8f, .28f}, aqua{.48f, 1, .85f}, white{1, 1, 1};
-struct Segment {
-    V start, end, color;
-    float width;
-};
 using Lines = vector<Segment>;
 inline void flag(Lines& dst, V p, V color, float size) {
     V top = p + up * size;
@@ -87,7 +85,7 @@ struct Label {
     Quad surface;
 };
 enum class Mode { Table, Studio, Walk, AlignA, AlignB, Field };
-enum class Tool { Look, Pin, Path, Teleport, MarkA, MarkB, ConfirmFlags, Point };
+enum class Tool { Look, Pin, Path, Teleport, MarkA, MarkB, ConfirmFlags, Point, Runoff };
 class World {
     static constexpr const char* types[] = {"Site note", "Water", "Planting", "Access", "Erosion"};
     static constexpr const char* colors[] = {"#ffd15a", "#54d9ff", "#8cf8b6", "#eceaf5", "#ffa278"};
@@ -120,6 +118,10 @@ class World {
     bool legendDirty = true;
     vector<std::pair<size_t, size_t>> visibleSymbols;
     vector<Swatch> contextSymbols;
+    optional<Placement> studyPlacement;
+    Mode studyMode = Mode::Table;
+    string siteStatus;
+    int profilePage = -1;
     string pendingDelete, notice, terrainNote;
     bool fieldEligible = false;
     float noticeDuration = 0;
@@ -142,7 +144,10 @@ class World {
             return PanelMode::Strip;
         // Head aim is panel-only. A live editing or placement tool should
         // never act on the map while the user is reading a record.
-        if (tab == Details && tool == Tool::Look && !headAim && !aligning())
+        // Private captures use a smaller tab set inside View. Let users
+        // reposition that tabletop too, while leaving survey picking off.
+        const bool details = tab == Details || (site && table() && tab == View && page == siteDetails());
+        if (details && tool == Tool::Look && !headAim && !aligning())
             return PanelMode::Inspector;
         return PanelMode::Modal;
     }
@@ -161,6 +166,18 @@ class World {
         return sceneVersion > 0 && sceneVersion == state.value("sceneVersion", int64_t{0}) &&
                !terrain.indices.empty();
     }
+    float span() const { return site ? site->span : terrain.span; }
+    bool localDemo() const {
+        return ready() && !shared() && state.value("role", "") == "demo" &&
+               state.value("pairCode", "").empty();
+    }
+    bool siteAllowed() const { return !site && localDemo() && table() && tool == Tool::Look; }
+    bool sitePageOpen() const { return menuOpen && tab == View && page == sitePage && siteAllowed(); }
+    void cancelSiteRequest() {
+        requestSite = siteBusy = false;
+        siteStatus.clear();
+    }
+    int siteDetails() const { return table() ? sitePage : 1; }
     static string distanceLabel(float distanceMetres) {
         const long dm = std::lround(distanceMetres * 10);
         return to_string(dm / 10) + "." + to_string(dm % 10) + " m";
@@ -171,6 +188,8 @@ class World {
                (*flagB - *flagA).planar() * metres >= 3;
     }
     string modeName() const {
+        if (site)
+            return !table() ? "VR CAMERA" : mode == Mode::Table ? "AR TABLE" : "VR TABLE";
         if (ready() && !fieldEligible)
             return "OVERVIEW ONLY";
         switch (mode) {
@@ -231,8 +250,8 @@ class World {
         // At eye height in LOCAL space we know no floor. STAGE permits a
         // lower bound for seated users without changing field calibration.
         const float drop = hasStage ? std::clamp(head.y - .25f, 0.f, .90f) : .90f;
-        placement = {terrain.center, head + forward * 1.2f - up * drop, 1.35f / terrain.span,
-                     std::atan2(forward.x, -forward.z), 2.f};
+        placement = {site ? V{} : terrain.center, head + forward * 1.2f - up * drop, 1.35f / span(),
+                     std::atan2(forward.x, -forward.z), site ? 1.f : 2.f};
         menuOpen = false;
         needsReset = false;
         centerPanels();
@@ -284,7 +303,58 @@ class World {
         placement = *priorTable;
         priorTable.reset();
         select(Tool::Look);
-        page = 0;
+        page = tab == Layers && flow.pick && showFlow() ? flowPage : 0;
+    }
+    void cameraStop(int delta) {
+        if (table()) {
+            priorMode = mode;
+            priorTable = placement;
+        }
+        placement = site->stop(head, forward, delta);
+        mode = Mode::Walk;
+        section(View);
+        panel();
+    }
+    void siteButton(int i) {
+        if (page == siteDetails()) {
+            if (site->gaussian && i < 4) {
+                if (i == 0 && !site->pointsRequired)
+                    site->pointsOnly = !site->pointsOnly;
+                else if (i == 1)
+                    cameraStop(site->start - site->camera);
+                else if (i >= 2)
+                    cameraStop(i == 2 ? -site->skip() : site->skip());
+            } else if (i == 4)
+                section(View);
+            else if (i == 5)
+                closeSite();
+        } else if (i < 2) {
+            if (!table())
+                returnToTable();
+            switchTable(i == 0);
+            if (menuOpen)
+                panel();
+        } else if (i < 4) {
+            cameraStop(i == 2 ? -1 : table() ? 0 : 1);
+        } else if (i == 4)
+            recenter();
+        else
+            closeSite();
+    }
+    void closeSite() {
+        site.reset();
+        priorTable.reset();
+        mode = hasMR ? studyMode : Mode::Studio;
+        tabletopGesture.stop();
+        section(View);
+        if (studyPlacement)
+            placement = *studyPlacement;
+        else
+            recenter();
+        studyPlacement.reset();
+        if (menuOpen)
+            panel();
+        notify("Site model closed · Local demo");
     }
     void save() {
         if (!canMark() || draft.empty() || (tool == Tool::Path && draft.size() < 2))
@@ -310,11 +380,18 @@ class World {
         studyFeatures.clear();
         for (size_t layer = 0; layer < layers.size(); ++layer) {
             const auto& l = layers[layer];
-            for (size_t i = 0; i < l.paths.size(); ++i) {
-                auto& path = l.paths[i];
-                for (size_t j = path.begin; j < path.end; ++j) {
-                    const auto& line = l.lines[j];
-                    studyFeatures.add({MapFeature::Path, layer, i}, line.start, line.end);
+            if (int(layer) == flow.layer) {
+                // Only draped, drawable intervals can yield a station. The
+                // original transport path may cross a gap or exceed the budget.
+                for (const auto& s : flow.strips)
+                    studyFeatures.add({MapFeature::Reach, layer, size_t(s.reach)}, s.start, s.end);
+            } else {
+                for (size_t i = 0; i < l.paths.size(); ++i) {
+                    auto& path = l.paths[i];
+                    for (size_t j = path.begin; j < path.end; ++j) {
+                        const auto& line = l.lines[j];
+                        studyFeatures.add({MapFeature::Path, layer, i}, line.start, line.end);
+                    }
                 }
             }
             for (size_t i = 0; i < l.markers.size(); ++i)
@@ -387,14 +464,17 @@ class World {
 
     MapHit inspect(V sample) const {
         MapHit hit(sample, table() ? .024f / placement.scale : 2.2f);
-        studyFeatures.nearest(hit, coverage, [&](MapFeature f) { return layers[f.layer].visible; });
+        // A shared mark that exactly covers a study feature is drawn last.
         annotations.nearest(hit, coverage, [](MapFeature) { return true; });
+        studyFeatures.nearest(hit, coverage, [&](MapFeature f) { return layers[f.layer].visible; });
         return hit;
     }
 
     string featureName(MapFeature feature) const {
         const size_t i = feature.record;
         switch (feature.kind) {
+        case MapFeature::Reach:
+            return flow.reaches[i].label;
         case MapFeature::Marker:
             return layers[feature.layer].markers[i].name;
         case MapFeature::Path:
@@ -422,7 +502,7 @@ class World {
         if (!hit)
             return;
         const auto& f = hit->feature;
-        if ((f.kind == MapFeature::Path || f.kind == MapFeature::Marker) && !layers[f.layer].visible)
+        if (f.kind != MapFeature::Ground && f.kind != MapFeature::Annotation && !layers[f.layer].visible)
             return;
         const V tint = aimed ? gold : aqua;
         const auto& index = f.kind == MapFeature::Annotation ? annotations : studyFeatures;
@@ -448,6 +528,8 @@ class World {
                                        "press a trigger to read the highlighted feature here."};
     }
     void replaceInspection(vector<Reading> cards) {
+        if (profilePage >= 0)
+            profilePage += int(cards.size()) - int(inspectionCount);
         readings.erase(readings.begin() + 1, readings.begin() + 1 + inspectionCount);
         inspectionCount = cards.size();
         readings.insert(readings.begin() + 1, cards.begin(), cards.end());
@@ -455,6 +537,18 @@ class World {
     void showInspection(V sample) {
         selection = aimed && (aimed->sample - sample).length() < .0001f ? *aimed : inspect(sample);
         const auto& f = selection->feature;
+        if (f.kind == MapFeature::Reach) {
+            const bool picked = showFlow() && profilePage >= 0 &&
+                flow.select(selection->nearest, .01f, coverage, int(f.record));
+            selection.reset(); // The runoff shader owns its highlight and clear action.
+            if (picked) {
+                // A previous mark's pages may include a note and author.
+                // Remove them now that the profile replaces the selection.
+                replaceInspection({inspectionPrompt()});
+                inspectPanel(profilePage);
+            }
+            return;
+        }
         const string name = featureName(f);
         auto feet = [](double value) { return to_string(std::lround(value)) + " ft"; };
         // The highlighted feature can be slightly off the ray. Sample the
@@ -551,6 +645,24 @@ class World {
             page = size_t(page) <= inspectionCount ? 1 : page - int(inspectionCount) + 1;
         replaceInspection({inspectionPrompt()});
     }
+    void walk(V p, float yaw) {
+        if (table()) {
+            priorMode = mode;
+            priorTable = placement;
+        }
+        V floor = head - up * 1.58f;
+        if (hasStage && head.y > .45f)
+            floor.y = 0;
+        placement = {p, floor, metres, yaw};
+        mode = Mode::Walk;
+        page = 0;
+    }
+    string reachNote() const {
+        const auto& reach = flow.reaches[flow.pick->reach];
+        long delta = std::lround(reach.change);
+        return to_string(std::lround(reach.length)) + " ft shown · ground " + (delta > 0 ? "+" : "") +
+               to_string(delta) + " ft";
+    }
     void choose(const V& p) {
         legendDirty = true;
         if (marking() && !markGeometry.inside(p)) {
@@ -562,19 +674,17 @@ class World {
             return;
         }
         switch (tool) {
-        case Tool::Teleport: {
-            if (table()) {
-                priorMode = mode;
-                priorTable = placement;
-            }
-            V floor = head - up * 1.58f;
-            if (hasStage && head.y > .45f)
-                floor.y = 0;
-            placement = {p, floor, metres, placement.yaw};
-            mode = Mode::Walk;
-            page = 0;
+        case Tool::Teleport:
+            walk(p, placement.yaw);
             break;
-        }
+        case Tool::Runoff:
+            if (showFlow() && flow.select(p, table() ? .022f / placement.scale : 2.2f, coverage)) {
+                select(Tool::Look);
+                section(Layers, flowPage);
+                notify(flow.reaches[flow.pick->reach].label);
+            } else
+                notify("Missed · aim closer to a blue line");
+            break;
         case Tool::Pin:
             draft = {p};
             save();
@@ -650,6 +760,7 @@ class World {
     // Rebuild only on scene changes, never on every OpenXR frame.
     void indexStudy() {
         groups.clear();
+        profilePage = -1;
         string sources = terrainNote;
         for (const auto& l : layers) {
             if (l.id == "soil")
@@ -693,7 +804,19 @@ class World {
                     legendPages(readings, layer.title, layer.legend, int(i));
                 string body =
                     layer.note.empty() ? "No source note was included with this overlay." : layer.note;
+                if (layer.id == "flow") {
+                    profilePage = int(readings.size());
+                    readings.push_back({layer.title,
+                                        "Select a visible runoff line to see the ground profile. Use Flow controls "
+                                        "and Pick reach to target only runoff at crossings.",
+                                        int(i)});
+                }
                 paragraphs(readings, layer.title, body, int(i));
+                if (layer.id == "flow")
+                    paragraphs(readings, "Read a reach",
+                               "Max is upstream area along the saved reach. Its end may be clipped. "
+                               "Ground can rise across a pit. Check crossings after rain.",
+                               int(i));
                 if (layer.id == "wells")
                     for (const auto& marker : layer.markers)
                         paragraphs(readings, "Well record", marker.name, int(i));
@@ -778,11 +901,18 @@ class World {
     int keyPages() const {
         return std::max(1, int((symbolCount() + legendRows - 1) / legendRows));
     }
-    int projectStart() const { return tab == Edit ? projectLayerPage : 1 + int(groups.size()); }
+    bool flowControls() const { return tab == Layers && flow.layer >= 0 && page == flowPage; }
+    const LayerPage& layerGroup() const { return groups.at(page - 1 - (flow.layer >= 0)); }
+    int projectStart() const { return tab == Edit ? projectLayerPage : 1 + int(groups.size()) + (flow.layer >= 0); }
     bool projectPage() const { return (tab == Edit || tab == Layers) && page >= projectStart(); }
+    bool canPickFlow() const {
+        return tool == Tool::Look || tool == Tool::Teleport || tool == Tool::Runoff;
+    }
     int pages() const {
+        if (site)
+            return siteDetails() + 1;
         if (tab == View)
-            return table() ? 4 : 1;
+            return table() ? sitePage + 1 : 1;
         if (tab == Layers || tab == Edit)
             return projectStart() + (shared() && ready() ? projectLayers.pages() : 0);
         if (tab == LegendView)
@@ -806,9 +936,32 @@ class World {
         if (showTerrain() && (trees ? cover.treeCount : cover.buildingCount))
             enabled = !enabled;
     }
+    void flowAction(int i) {
+        if (i == 0) {
+            toggle(flow.layer);
+        } else if (i == 1) {
+            flow.playing = !flow.playing;
+        } else if (i == 2) {
+            flow.rate = flow.rate == 2.f ? .5f : flow.rate * 2.f;
+        } else if (i == 3) {
+            if (!showFlow())
+                toggle(flow.layer);
+            select(Tool::Runoff);
+        } else if (i == 4) {
+            flow.pick.reset();
+        } else if (i == 5 && flow.pick && (table() || mode == Mode::Walk)) {
+            auto dir = flow.face(!table());
+            walk(flow.pick->ground, std::atan2(forward.x, -forward.z) - std::atan2(dir.x, -dir.z));
+            select(Tool::Look);
+            section(Layers, flowPage);
+            notify("Facing downstream · Back returns to table");
+        }
+    }
     void layerAction(int i) {
-        if (page) {
-            const auto& rows = groups.at(page - 1).rows;
+        if (flowControls()) {
+            flowAction(i);
+        } else if (page) {
+            const auto& rows = layerGroup().rows;
             if (size_t(i) < rows.size())
                 toggle(rows[i]);
         } else if (i < 2)
@@ -819,9 +972,29 @@ class World {
                                 : i == 4 ? false
                                          : layer.id == "boundary" || category(layer.id) == i - 2;
             vectorsDirty = true;
+            if (i == 3 && flow.layer >= 0)
+                section(Layers, flowPage);
         }
     }
     void command(const string& intent) {
+        if (intent == "pauseFlow" || intent == "playFlow") {
+            if (flow.layer < 0) {
+                voiceNote = "No modeled runoff in this save.";
+                return;
+            }
+            if (!showFlow() && intent == "playFlow")
+                toggle(flow.layer);
+            flow.playing = intent == "playFlow";
+            section(Layers, flowPage);
+            return;
+        }
+        if (intent == "site") {
+            if (table())
+                section(View, sitePage);
+            else
+                voiceNote = "Use Home first, then View and the left arrow.";
+            return;
+        }
         if (intent == "home") {
             recenter();
             return;
@@ -1010,6 +1183,8 @@ class World {
             return (key == 0 && !aligning()) || key == 1 || (key == 2 && table() && hasMR && ready());
         if (key == 26 || key == 27)
             return pages() > 1;
+        if (site && key >= 10 && key < 16)
+            return key - 10 < pages();
         if (key >= 20 && key <= 25) {
             if (!hud.contains("cells"))
                 return false;
@@ -1041,10 +1216,17 @@ class World {
             return;
         }
         if (key == 28) {
-            section(Guide);
+            if (site)
+                section(View, siteDetails());
+            else
+                section(Guide);
             return;
         }
         if (key >= 10 && key < 10 + int(std::size(tabs))) {
+            if (site) {
+                section(View, key - 10);
+                return;
+            }
             if (key == 10 + Details && legendTab()) {
                 if (tab == LegendView)
                     page = 0;
@@ -1054,9 +1236,13 @@ class World {
             }
             if (key == 10 + Details && tab == Layers && page > 0 && !projectPage()) {
                 // Details follows the last layer changed on this page.
-                auto& rows = groups.at(page - 1).rows;
-                int index =
-                    std::find(rows.begin(), rows.end(), lastLayer) != rows.end() ? lastLayer : rows.front();
+                if (flowControls()) {
+                    inspectPanel(profilePage);
+                    return;
+                }
+                const auto& rows = layerGroup().rows;
+                int index = std::find(rows.begin(), rows.end(), lastLayer) != rows.end() ? lastLayer
+                                                                                          : rows.front();
                 for (size_t i = 0; i < readings.size(); ++i)
                     if (readings[i].layer == index) {
                         inspectPanel(int(i));
@@ -1097,6 +1283,8 @@ class World {
             int layer = readings.at(page).layer;
             if (i == 4 && selectedRecord() && tool == Tool::Look)
                 section(Edit, writable() ? editHerePage : projectLayerPage);
+            else if (i == 4 && page == profilePage)
+                section(Layers, flowPage);
             else if (i == 4 && layer >= 0)
                 toggle(layer);
             else if (i == 4)
@@ -1114,6 +1302,18 @@ class World {
                 command(intents[i]);
             }
         } else if (tab == View) {
+            if (site && (page == 0 || page == siteDetails())) {
+                siteButton(i);
+                return;
+            }
+            if (!site && page == sitePage && table()) {
+                if (i == 4 && siteAllowed() && !siteBusy) {
+                    siteStatus = "Opening local file…";
+                    requestSite = siteBusy = true;
+                } else if (i == 5)
+                    section(shared() || !state.value("pairCode", "").empty() ? Team : View);
+                return;
+            }
             if (page == 3 && table()) {
                 if (i < 5) {
                     backdrop = i;
@@ -1135,8 +1335,8 @@ class World {
             }
             if (page == 1 && table()) {
                 if (i < 2)
-                    placement.scale = std::clamp(placement.scale * (i == 0 ? .78f : 1.28f),
-                                                 .3f / terrain.span, 7.5f / terrain.span);
+                    placement.scale =
+                        std::clamp(placement.scale * (i == 0 ? .78f : 1.28f), .3f / span(), 7.5f / span());
                 else if (i < 4)
                     placement.yaw += (i == 2 ? -pi : pi) / 8;
                 else
@@ -1279,6 +1479,14 @@ class World {
                         "You have view access. Select a flag or path for its author and notes in Details. "
                         "Use Edit to share a pointer. Ask the owner for editing access.";
                     cell("Explore controls");
+                } else if (card.destination == Layers && card.page == flowPage && flow.layer < 0) {
+                    story = "No modeled routes in this save. Open Water in the browser, check terrain and "
+                            "the upstream threshold, then save a new revision.";
+                    cell("Flow controls", false, false);
+                } else if (card.page == sitePage && !table()) {
+                    story = "Use Home to return to the table, then choose View and the left arrow to "
+                            "open a private site model.";
+                    cell("Site model", false, false);
                 } else
                     cell(card.action);
                 cell(page + 1 == pages() ? "Finish tour" : "Continue  ›", true);
@@ -1297,7 +1505,10 @@ class World {
                 auto& entry = readings.at(page);
                 headline = entry.title;
                 story = entry.text;
-                if (entry.layer >= 0) {
+                if (page == profilePage) {
+                    cell("Flow controls");
+                    sub = "Next · source and limits";
+                } else if (entry.layer >= 0) {
                     auto& layer = layers[entry.layer];
                     layerCell(layer, layer.visible ? "Hide layer" : "Show layer");
                     sub = to_string(layer.paths.size()) +
@@ -1322,6 +1533,12 @@ class World {
                     note = (entry.legend.empty() ? "Property details   " : "Legend   ") + position;
                 if (!entry.legend.empty() && entry.layer < 0)
                     sub = "Lighting changes the shade. Select ground for elevation.";
+                if (page == profilePage && flow.pick) {
+                    headline = flow.reaches[flow.pick->reach].label;
+                    note = reachNote();
+                    sub = inspector ? "Gold marks the station · Select another point"
+                                    : "Saved elevations · gold marks your station";
+                }
             }
         } else if (tab == Ask) {
             cell(speechPending    ? "Listening…"
@@ -1331,13 +1548,70 @@ class World {
             cell("Summarize sources");
             cell("Show soil levels");
             cell("Show groundwater");
-            cell("Show drainage");
+            cell("Show drainage", false, flow.layer >= 0);
             cell("Show contours");
-            note = voiceNote.empty() ? (voiceAvailable ? "Try “show trees” or “switch to VR”"
+            note = voiceNote.empty() ? (voiceAvailable ? "Try “show site model” or “switch to VR”"
                                                        : "Use the buttons without a microphone")
                                      : voiceNote;
             sub = voiceAvailable ? "One English command · on device · no recording saved"
                                  : "On-device English speech is unavailable";
+        } else if (site && site->gaussian && page == siteDetails()) {
+            cell(site->pointsRequired ? "Points only" : site->pointsOnly ? "Use splats" : "Use points",
+                 false, !site->pointsRequired);
+            cell("Start camera in VR");
+            bool skip = site->views > site->skip();
+            cell("Back " + to_string(site->skip()) + " cameras", false, skip);
+            cell("Ahead " + to_string(site->skip()) + " cameras", false, skip);
+            cell("View controls");
+            cell("Close site model");
+            note = to_string(site->count) + " splats · " + to_string(site->views) + " cameras";
+            sub = "Unscaled · private · no survey or field alignment";
+        } else if (site && page == siteDetails()) {
+            for (int k = 0; k < 4; k++)
+                cells.push_back(nullptr);
+            headline = site->synthetic ? "Synthetic example" : "Private site model";
+            story = site->review;
+            cell("View controls");
+            cell("Close site model");
+            note = to_string(site->count) + " derived points · " + to_string(site->views) + " of " +
+                   to_string(site->total) + " images";
+            sub = "Unverified · no field alignment or walkable surface";
+        } else if (site && !page) {
+            cell("AR tabletop", mode == Mode::Table, hasMR);
+            cell("VR tabletop", mode == Mode::Studio);
+            cell("Previous camera", false, site->cameras.size() > 1);
+            cell(table() ? "Camera " + to_string(site->camera + 1) + " in VR" : "Next camera", false,
+                 table() || site->cameras.size() > 1);
+            cell("Fit in front");
+            cell("Close site model");
+            note = to_string(site->cameras.size()) +
+                   (site->cameras.size() == 1 ? " camera stop" : " camera stops") + " · stay stationary";
+            sub = "Derived points · private · separate from the survey";
+            if (site->gaussian) {
+                note = "Camera " + to_string(site->camera + 1) + " / " + to_string(site->views);
+                const auto time = site->cameras[site->camera].seconds;
+                if (time >= 0)
+                    note += " · clip +" + to_string(int(std::round(time))) + " s";
+                note += " · stay still";
+                sub = site->pointsRequired ? "Point fallback · private · unscaled"
+                      : site->pointsOnly   ? "Points · private · unscaled"
+                                           : "Adaptive splats · private · unscaled";
+            }
+        } else if (tab == View && page == sitePage && table()) {
+            for (int k = 0; k < 4; k++)
+                cells.push_back(nullptr);
+            headline = "Site model";
+            story = "Copy a centered file from Site capture to your headset. Open a private JSON point view "
+                    "or a .lfgauss model for adaptive Gaussian splats.";
+            bool team = shared() || !state.value("pairCode", "").empty();
+            cell("Open 3D view", false, siteAllowed() && !siteBusy);
+            cell(team ? "Open Team" : "View controls");
+            note = shared()             ? "Team → Local demo leaves the project"
+                   : team               ? "Finish or cancel pairing first"
+                   : !siteAllowed()     ? "Finish your current tool or use Back first"
+                   : siteStatus.empty() ? "Local only · JSON ≤6 MB · ≤500k splats"
+                                        : siteStatus;
+            sub = "View only · no upload or alignment to the study";
         } else if (tab == View && page == 3 && table()) {
             const char* settings[] = {"Pine ridge", "Black", "Spruce", "Slate", "Dusk"};
             for (int i = 0; i < 5; i++)
@@ -1350,10 +1624,10 @@ class World {
             cell("Move right");
             cell("Bring closer");
             cell("Move away");
-            cell("Orient north");
+            cell(site ? "Face forward" : "Orient north");
             cell("Fit in front");
             note = "Pan the table   " + position;
-            sub = "Home always fits the study in front of you";
+            sub = "Home fits the model in front of you";
         } else if (tab == View && page == 1 && table()) {
             cell("Zoom out");
             cell("Zoom in");
@@ -1362,7 +1636,7 @@ class World {
             cell("Lower table");
             cell("Raise table");
             note = "Table placement   " + position;
-            sub = "Next · pan by hand and face north";
+            sub = site ? "Next · move and face forward" : "Next · pan by hand and face north";
         } else if (tab == View) {
             cell(table() ? "AR · passthrough" : "Return to AR table", mode == Mode::Table,
                  hasMR && ready());
@@ -1372,7 +1646,7 @@ class World {
             cell("Field · review A + B", mode == Mode::Field, canAlign() && table());
             cell("Aerial", aerial && mode != Mode::Field, image && mode != Mode::Field);
             cell("Relief   ×" + to_string(int(placement.exaggeration)), false, table());
-            note = table() ? "View   " + position + "    ›    Move, pan, backdrops"
+            note = table() ? "‹  Site model     ·     View   " + position + "     ·     Move  ›"
                            : "Home · return to tabletop";
             sub = !fieldEligible ? terrainNote
                   : !hasMR       ? "Passthrough unavailable · VR only"
@@ -1432,10 +1706,42 @@ class World {
                 sub = hover == 20 || hover == 21
                           ? (cover.note.empty() ? "No 3D cover in this save" : cover.note)
                       : shared()        ? "‹  Project layers   ·   Legend for visible colors"
+                      : flow.layer >= 0 ? "Legend for visible colors · Next for flow"
                       : pages() > 1     ? "Legend for visible colors · Next for overlays"
                                         : "Legend for visible colors";
+            } else if (flowControls()) {
+                const auto& layer = layers[flow.layer];
+                const bool active = showFlow();
+                cell(layer.title, active, true, layer.color);
+                cell(flow.playing ? "Pause pulses" : "Play pulses", false, active);
+                cell(flow.rate == .5f   ? "Speed   ×0.5"
+                     : flow.rate == 1.f ? "Speed   ×1"
+                                        : "Speed   ×2",
+                     false, active);
+                cell("Pick reach", false, canPickFlow());
+                cell("Clear pick", false, flow.pick.has_value());
+                const bool step = mode == Mode::Walk && flow.pick;
+                const bool advance = step && flow.nextStop() != flow.pick->station;
+                cell(!step                 ? "Face flow in VR"
+                     : flow.nextStop() > 0 ? "Next downstream"
+                                           : "Start of reach",
+                     false, (table() || advance) && active && canPickFlow() && flow.pick.has_value());
+                note = flow.pick ? flow.reaches[flow.pick->reach].label
+                                 : "Modeled runoff  ·  " + to_string(flow.reaches.size()) + " reaches";
+                sub = flow.pick ? reachNote() + " · Details for profile"
+                                : "Direction only · pale blue may miss inflow";
+                if (!canPickFlow())
+                    sub = "Finish or cancel your current tool to pick";
+                else if (hover == 20)
+                    sub = layer.note;
+                else if (hover == 21 || hover == 22)
+                    sub = "Animation only · speed and depth unknown";
+                else if (hover == 23)
+                    sub = "Select a blue line for length and ground change";
+                else if (hover == 25)
+                    sub = "Stay still · Back returns to this table";
             } else {
-                auto& group = groups.at(page - 1);
+                const auto& group = layerGroup();
                 for (int k : group.rows) {
                     auto& l = layers[k];
                     if (hover == 20 + int(cells.size()))
@@ -1531,6 +1837,17 @@ class World {
                {"title", title},     {"hover", hover},     {"cells", cells},       {"pages", pages() > 1},
                {"note", note},       {"sub", sub},         {"headline", headline}, {"story", story},
                {"page", page},       {"total", pages()}};
+        if (tab == Details && page == profilePage && flow.pick) {
+            hud["profileFor"] = flow.pick->reach;
+            hud["station"] = flow.pick->station;
+        }
+        if (site) {
+            hud["site"] = true;
+            hud["title"] = site->gaussian ? "Gaussian view" : site->synthetic ? "Synthetic site model" : "Site model";
+            hud["tab"] = page;
+            hud["tabs"] = table() ? Json::array({"View", "Scale", "Move", "Studio", "Details"})
+                                  : Json::array({"View", "Details"});
+        }
         if (legendTab())
             hud["legendTab"] = true;
         if (tab == LegendView) {
@@ -1623,6 +1940,10 @@ class World {
             if (aligning())
                 help = "Stay still · Index sets flag · Ring cancels";
         }
+        if (tool == Tool::Runoff) {
+            info = mode == Mode::Field ? "Advisory · Select a runoff line" : "Select a modeled runoff line";
+            help = useHands ? "Index pinch to pick · Ring to cancel" : "Trigger to pick · B to cancel";
+        }
         if (tool == Tool::ConfirmFlags) {
             info = "Suggested A gold / B mint · " + fieldDistance();
             help = "Select terrain only if both real marks match";
@@ -1644,10 +1965,30 @@ class World {
         if (tool == Tool::Look && !aligning() && mode != Mode::Field)
             help = useHands ? "Middle pinch for menu · Hold for head aim"
                             : "A menu · B back · Y fit · Select for details";
+        if (site) {
+            info = (site->synthetic ? "Synthetic" : "Private") + string(" · ") + modeName();
+            if (site->gaussian && table())
+                info += site->pointsOnly || site->pointsRequired ? " · Points" : " · Splats";
+            if (!table())
+                info += " " + to_string(site->camera + 1) + " / " + to_string(site->cameras.size());
+            help = table() ? "Menu for cameras · Home to fit · View only"
+                           : "Stay still · Menu for cameras · Back to table";
+            if (!table() && site->gaussian) {
+                const auto pitch = site->cameras[site->camera].forward.y;
+                if (std::abs(pitch) > .5f)
+                    help = pitch > 0 ? "Look up · Stay still · Back to table"
+                                     : "Look down · Stay still · Back to table";
+            }
+        }
+        if (showFlow() && tool == Tool::Look && flow.pick && mode != Mode::Field && !aimed) {
+            if (noticeDuration <= 0)
+                info = flow.reaches[flow.pick->reach].label;
+            help = reachNote() + " · Menu for flow";
+        }
         if (table() && useHands && tool == Tool::Look && ready()) {
             if (holdingTable()) {
                 info = "Zoom   " +
-                       to_string(int(std::round(100 * placement.scale * terrain.span / 1.35f))) +
+                       to_string(int(std::round(100 * placement.scale * span() / 1.35f))) +
                        "%   ·   " + distanceLabel((placement.anchor - head).planar()) + " away";
                 help = "Spread, turn or push and pull";
             } else if (inBothHands && noticeDuration <= 0)
@@ -1660,6 +2001,7 @@ class World {
             hud.value("dock", -1) != dockHover || hud.value("switch", "") != switchLabel)
             hud = {{"hint", info},
                    {"help", help},
+                   {"site", site.has_value()},
                    {"switch", switchLabel},
                    {"dock", dockHover},
                    {"aligning", aligning()}};
@@ -1671,13 +2013,39 @@ class World {
     string title = "Landform";
     Terrain terrain;
     CoverModel cover;
+    FlowModel flow;
+    bool showFlow() const { return showVectors() && flow.layer >= 0 && layers[flow.layer].visible; }
+    bool tabletop() const { return table(); }
+    bool fieldFlow() const { return mode == Mode::Field; }
     int backdrop = 0;
+    optional<SiteModel> site;
+    bool requestSite = false, siteBusy = false;
+    bool finishSite(optional<SiteModel> model, string status = "Choose an intact 3D view from the lab") {
+        if (!siteBusy)
+            return false;
+        siteBusy = false;
+        if (!sitePageOpen()) {
+            siteStatus.clear();
+            return false;
+        }
+        if (!model) {
+            siteStatus = std::move(status);
+            return false;
+        }
+        siteStatus.clear();
+        studyPlacement = placement;
+        studyMode = mode;
+        site = std::move(model);
+        noticeDuration = 0;
+        recenter();
+        return true;
+    }
     bool guideRequested = false, guideDismissed = false, startVoice = false;
     bool handControlPressed = false;
     bool holdingTable() const { return tabletopGesture.active(); }
     void receiveVoice(const string& event) { voiceEvent(event); }
     bool asking() const { return menuOpen && tab == Ask; }
-    bool canShowGuide() const { return ready() && !menuOpen && !aligning(); }
+    bool canShowGuide() const { return ready() && !site && !menuOpen && !aligning(); }
     vector<Layer> layers;
     vector<Person> people;
     Placement placement;
@@ -1690,8 +2058,8 @@ class World {
     explicit World(bool mr, bool stage)
         : mode(mr ? Mode::Table : Mode::Studio), hasMR(mr), hasStage(stage) {}
     bool passthrough() const { return mode == Mode::Table || aligning() || mode == Mode::Field; }
-    bool showTerrain() const { return !aligning() && mode != Mode::Field && ready(); }
-    bool showVectors() const { return !aligning() && ready(); }
+    bool showTerrain() const { return !site && !aligning() && mode != Mode::Field && ready(); }
+    bool showVectors() const { return !site && !aligning() && ready(); }
     // A compositor interruption invalidates field placement. Do not throw away
     // a tabletop, edit or guide just because a permission dialog appeared.
     void interrupt() {
@@ -1703,7 +2071,12 @@ class World {
         speechPending = false;
         startVoice = false;
     }
-    void reset() { needsReset = true; }
+    void reset() {
+        // A new OpenXR reference space invalidates every old room transform.
+        studyPlacement.reset();
+        cancelSiteRequest();
+        needsReset = true;
+    }
     void disableCamera() {
         hasMR = false;
         if (!table() && mode != Mode::Walk)
@@ -1713,6 +2086,7 @@ class World {
         notify("Passthrough unavailable · VR studio");
     }
     void load(const Json& j) {
+        site.reset();
         vector<float> z;
         for (const auto& h : j.at("elevations"))
             z.push_back(h.is_number() ? h.get<float>() : NAN);
@@ -1735,7 +2109,8 @@ class World {
             section(Layers);
         layers.clear();
         lastLayer = -1;
-        if (marking())
+        flow = {};
+        if (tool == Tool::Runoff || marking())
             clearTool();
         for (const auto& source : j.at("layers")) {
             Layer layer{source.at("title"), argb(source.value("color", "")),
@@ -1764,6 +2139,17 @@ class World {
                 for (size_t i = 1; i < pts.size(); i++)
                     layer.lines.push_back({fromWire(pts[i - 1]), fromWire(pts[i]), rgb(ink), width});
                 layer.paths.push_back({first, layer.lines.size(), std::move(name)});
+                if (layer.id == "flow")
+                    flow.add(std::span<const Segment>(layer.lines).subspan(first), path.value("label", ""),
+                             terrain);
+            }
+            if (layer.id == "flow") {
+                if (flow.reaches.empty())
+                    continue;
+                flow.layer = int(layers.size());
+                flow.finishProfiles();
+                if (flow.clipped)
+                    layer.note += " Display limited by terrain gaps or line budget.";
             }
             for (const auto& pin : source.at("pins")) {
                 auto [ink, name] = feature(pin, Symbol::Point);
@@ -1801,6 +2187,11 @@ class World {
         const bool switched = next.value("projectId", "") != state.value("projectId", "") ||
                               next.value("projectSession", int64_t{}) != state.value("projectSession", int64_t{});
         state = std::move(next);
+        if ((site || siteBusy) && !localDemo()) {
+            cancelSiteRequest();
+            if (site)
+                closeSite();
+        }
         projects = state.value("projects", Json::array());
         if (!ready() || switched) {
             projectLayers = {};
@@ -1987,14 +2378,14 @@ class World {
         const bool allowGesture = canGrab && !in.menu && !in.headAim && !in.back && !in.reset &&
                                   !in.pointers[LeftTouch].click && !in.pointers[RightTouch].click &&
                                   !adjusting && !panelPress;
-        const bool moving = tabletopGesture.update(in, allowGesture, dt, terrain.span, placement);
+        const bool moving = tabletopGesture.update(in, allowGesture, dt, span(), placement);
         if (!allowGesture || tabletopGesture.untilRelease() || !in.pointers[inspectionHand].ray)
             inspectOnRelease.reset();
         if (table() && !modal && !moving && !adjusting && !panelPress) {
             auto axis = [](float s) { return std::abs(s) < .16f ? 0.f : s; };
             placement.yaw += axis(in.turn) * dt;
-            placement.scale = std::clamp(placement.scale * std::exp(axis(in.zoom) * dt), .3f / terrain.span,
-                                         7.5f / terrain.span);
+            placement.scale =
+                std::clamp(placement.scale * std::exp(axis(in.zoom) * dt), .3f / span(), 7.5f / span());
             placement.anchor = placement.anchor +
                                (cross(forward, up) * axis(in.east) + forward * axis(in.north)) * dt * .58f;
         }
@@ -2068,7 +2459,7 @@ class World {
                     if (click)
                         calibrate(*p);
                 }
-            } else if (ready()) {
+            } else if (ready() && !site) {
                 if (auto p = terrain.intersect(placement.local(ray))) {
                     end = placement.world(*p);
                     hit = true;
@@ -2112,7 +2503,7 @@ class World {
                 } else if (aligning()) {
                     float y = mode == Mode::AlignA ? 0 : (flagB->y - flagA->y) * metres;
                     end = ray.plane(y, 26.f).value_or(end);
-                } else if (ready()) {
+                } else if (ready() && !site) {
                     if (auto p = terrain.intersect(placement.local(ray)))
                         end = placement.world(*p);
                 }
@@ -2158,6 +2549,18 @@ class World {
                     flag(dynamic, placement.world(*peer.point), rgb(peer.color), table() ? .14f : 1.55f);
         }
         drawInspection();
+        if (showFlow())
+            flow.tick(dt);
+        else if (flow.layer >= 0 && !layers[flow.layer].visible) {
+            flow.pick.reset();
+            if (tool == Tool::Runoff)
+                clearTool();
+        }
+        // Leaving the import screen invalidates the user's selection, even if
+        // they return before decoding finishes. An Android picker pause alone
+        // leaves the page open and must not cancel a valid result.
+        if (siteBusy && !sitePageOpen())
+            cancelSiteRequest();
         if (menuOpen)
             menu();
         else {

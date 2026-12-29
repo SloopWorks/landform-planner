@@ -1,3 +1,4 @@
+import { runoff, streamVertex, streamFragment } from "./ar-flow.ts";
 import type { ARLayer, ARPoint, ARPath } from "./ar-contract.ts";
 import { axes, clamp, distance, projector, type Camera, type Sample } from "./ar-math.ts";
 
@@ -94,19 +95,23 @@ void main(){
 }`;
 const lineVert =
   common +
+  streamVertex +
   `
 attribute vec3 start,end;
 attribute vec2 corner;
 attribute vec4 ink;
 attribute float weight;
 varying mediump vec4 color;
-uniform float halo;
+uniform mediump float halo;
 void main(){
  vec3 a=toCamera(start),b=toCamera(end);
  float minZ=.66;
- if(a.z<minZ&&b.z<minZ){gl_Position=vec4(2.,2.,2.,1.);color=vec4(0.);return;}
- if(a.z<minZ)a=mix(a,b,(minZ-a.z)/(b.z-a.z));
- if(b.z<minZ)b=mix(b,a,(minZ-b.z)/(a.z-b.z));
+ if(a.z<minZ&&b.z<minZ){gl_Position=vec4(2.,2.,2.,1.);color=vec4(0.);pulse=vec2(-1.);return;}
+ float t0=a.z<minZ?(minZ-a.z)/(b.z-a.z):0.;
+ float t1=b.z<minZ?(minZ-a.z)/(b.z-a.z):1.;
+ current(mix(t0,t1,corner.x),corner.y);
+ if(a.z<minZ)a=mix(a,b,t0);
+ if(b.z<minZ)b=mix(a,b,t1);
  vec2 diff=b.xy/b.z-a.xy/a.z;
  vec2 v=diff/max(.000001,length(diff));
  vec3 p=mix(a,b,corner.x);
@@ -118,11 +123,15 @@ void main(){
  gl_Position=q;
  color=vec4(mix(ink.rgb,vec3(.02,.11,.12),halo),ink.a*(1.-.45*halo)*(1.-smoothstep(.80,1.,p.z/reach)));
 }`;
-const lineFrag = `precision mediump float; varying mediump vec4 color; void main(){gl_FragColor=color;}`;
+const lineFrag = `precision mediump float;
+varying mediump vec4 color;
+uniform mediump float halo;
+${streamFragment}
+void main(){gl_FragColor=vec4(halo>.5?color.rgb:currentColor(color.rgb),color.a);}`;
 export interface Drawing {
   layers: (layers: ARLayer[], selected?: ARPath) => void;
   texture: (image: TexImageSource | undefined, overlay: boolean) => void;
-  draw: (cam: Camera | undefined, live: boolean, opacity: number) => void;
+  draw: (cam: Camera | undefined, live: boolean, opacity: number, phase: number, spacing: number) => void;
   destroy: () => void;
 }
 export function createDrawing(
@@ -211,7 +220,7 @@ export function createDrawing(
     const all = set
       .flatMap((layer) => layer.paths.map((p) => ({ p, layer })))
       .sort((a, b) => Number(a.p === selected) - Number(b.p === selected));
-    const stride = 13;
+    const stride = 15;
     const data = new Float32Array(
       all.reduce((n, { p }) => n + Math.max(0, p.points.length - 1), 0) * stride * 6,
     );
@@ -219,11 +228,23 @@ export function createDrawing(
     for (const { p, layer } of all) {
       const focus = p === selected,
         hex = Number.parseInt((focus ? "#ffd15a" : p.color || layer.color).slice(1), 16);
-      const w = focus ? 5 : layer.id === "contours" ? 1.25 : clamp(layer.weight ?? 2.4, 1.25, 4);
+      const flow = layer.id === "flow";
+      const info = flow ? runoff(p) : undefined;
+      let station = info?.start ?? 0;
+      const w = flow
+        ? focus
+          ? 9
+          : 3.4 + 3 * (info?.width ?? 0.5)
+        : focus
+          ? 5
+          : layer.id === "contours"
+            ? 1.25
+            : clamp(layer.weight ?? 2.4, 1.25, 4);
       const alpha = focus ? 1 : layer.id === "contours" ? 0.47 : layer.id === "guides" ? 0.82 : 0.96;
       for (let i = 1; i < p.points.length; i++) {
         const a = p.points[i - 1],
-          b = p.points[i];
+          b = p.points[i],
+          len = flow ? distance(a, b) : 0;
         for (let j = 0; j < 12; j += 2) {
           data[pos++] = a[0];
           data[pos++] = a[1];
@@ -238,14 +259,17 @@ export function createDrawing(
           data[pos++] = (hex & 255) / 255;
           data[pos++] = alpha;
           data[pos++] = w;
+          data[pos++] = station;
+          data[pos++] = len;
         }
+        station += len;
       }
     }
     count = pos / stride;
     gl!.bindBuffer(gl!.ARRAY_BUFFER, segments);
     gl!.bufferData(gl!.ARRAY_BUFFER, data, gl!.STATIC_DRAW);
   }
-  function draw(cam: Camera | undefined, live: boolean, opacity: number) {
+  function draw(cam: Camera | undefined, live: boolean, opacity: number, phase = 0, spacing = 23) {
     if (!gl || gl.isContextLost()) return;
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(0, 0, 0, 0);
@@ -288,17 +312,19 @@ export function createDrawing(
     gl.uniform1i(u("base"), 0);
     gl.uniform1i(u("tint"), 1);
     gl.uniform1f(u("live"), +live);
-    gl.uniform1f(u("opacity"), opacity);
+    gl.uniform1f(u("opacity"), live ? Math.min(0.45, opacity) : opacity);
     gl.uniform1f(u("haze"), live ? cam.range : Math.min(cam.range, Math.max(width, height) * 0.64));
     gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_SHORT, 0);
     if (!count) return;
     gl.depthMask(false);
-    const v = bind(lines, segments, 13, { start: 3, end: 3, corner: 2, ink: 4, weight: 1 });
+    const v = bind(lines, segments, 15, { start: 3, end: 3, corner: 2, ink: 4, weight: 1, travel: 2 });
+    gl.uniform1f(v("phase"), phase);
+    gl.uniform1f(v("spacing"), spacing);
     for (const halo of [1, 0]) {
       gl.uniform1f(v("halo"), halo);
       gl.drawArrays(gl.TRIANGLES, 0, count);
     }
-    for (let i = 0; i < 5; i++) gl.disableVertexAttribArray(i);
+    for (let i = 0; i < 6; i++) gl.disableVertexAttribArray(i);
   }
   return {
     draw,
@@ -310,7 +336,13 @@ export function createDrawing(
     },
   };
 }
-export function fallback(c: CanvasRenderingContext2D, cam: Camera, layers: ARLayer[], active?: ARPath) {
+export function fallback(
+  c: CanvasRenderingContext2D,
+  cam: Camera,
+  layers: ARLayer[],
+  active?: ARPath,
+  phase = 0,
+) {
   const project = projector(cam);
   for (const layer of layers)
     for (const path of layer.paths) {
@@ -329,6 +361,15 @@ export function fallback(c: CanvasRenderingContext2D, cam: Camera, layers: ARLay
       c.lineWidth = path === active ? 5 : 2;
       c.strokeStyle = path === active ? "#ffd15a" : (path.color ?? layer.color);
       c.stroke();
+      if (layer.id === "flow") {
+        c.save();
+        c.strokeStyle = "#fff";
+        c.lineWidth = 2;
+        c.setLineDash([8, 42]);
+        c.lineDashOffset = -phase * 50;
+        c.stroke();
+        c.restore();
+      }
     }
 }
 export function labelVisible(eye: ARPoint, point: ARPoint, sample: Sample) {

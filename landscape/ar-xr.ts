@@ -12,8 +12,9 @@ import {
 import type { PickResult } from "./ar-xr-pick.ts";
 import { tableGestures } from "./ar-xr-table.ts";
 import { headsetPanels } from "./ar-xr-panels.ts";
-import type { ARLayer, ARPoint } from "./ar-contract.ts";
+import type { ARLayer, ARPath, ARPoint } from "./ar-contract.ts";
 import { depthFar, type Eye, type SceneSpec, type Surface, xrRenderer } from "./ar-xr-gl.ts";
+import { featuredReach, flowClock, runoff, type FlowClock } from "./ar-flow.ts";
 import {
   baseline,
   finite,
@@ -37,12 +38,16 @@ export interface XRConfig extends SceneSpec {
   legend?: LegendSection[];
   designKey?: readonly LegendItem[];
   onLayers?: (shown: Set<string>) => void;
+  onReach?: (id: string) => void;
+  flowClock?: FlowClock;
+  formatDistance?: (ft: number) => string;
   report: (message: string) => void;
   end: () => void;
 }
 interface XRControls {
   stop: () => void;
   reset: () => void;
+  updateSharedLayer: (layer: ARLayer | undefined, enabled: boolean) => void;
 }
 // WebXR is feature-detected. Use only the small API subset needed here.
 type Space = object;
@@ -235,7 +240,7 @@ async function openXR(config: XRConfig): Promise<XRControls> {
   const panels = dom ? undefined : headsetPanels(config.layoutScope ?? "guest");
   const tools = dom ? config.root.querySelector?.<HTMLElement>("#far-xr-tools") : null;
   const canHide = config.tabletop && session.environmentBlendMode === "alpha-blend";
-  const choices = config.available ?? config.layers;
+  let choices = config.available ?? config.layers;
   const shown = new Set(config.layers.map((l) => l.id));
   // Derive the key only at session entry and after layer toggles. Both
   // menu renderers consume the same four rows and navigation commands.
@@ -251,6 +256,21 @@ async function openXR(config: XRConfig): Promise<XRControls> {
   } catch {
     // Storage is optional. Keep the pin available for this session.
   }
+  const clock =
+    config.flowClock ?? flowClock(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+  const reaches = choices.find((l) => l.id === "flow")?.paths ?? [];
+  const fmt = config.formatDistance ?? ((x: number) => x.toFixed(1) + " ft");
+  let focus = reaches.find((p) => p.id === config.focusFlow);
+  function summary(path: ARPath) {
+    const meta = runoff(path);
+    return (
+      (path.label || "Modeled runoff") +
+      (meta
+        ? " · " + fmt(meta.length) + " · " + fmt(Math.abs(meta.drop)) + (meta.drop < 0 ? " rise" : " fall")
+        : "")
+    );
+  }
+  let reachSummary = focus ? summary(focus) : "";
   let displayed: PickResult | undefined;
   let selected: { feature?: PickResult } | undefined;
   let details: { feature: PickResult; pages: Menu[]; page: number } | undefined;
@@ -273,11 +293,20 @@ async function openXR(config: XRConfig): Promise<XRControls> {
   function model() {
     return (
       details?.pages[details.page] ??
-      xrMenu(choices, shown, canHide ? backdrop : undefined, page, entries, legendPage, {
-        tabletop: config.tabletop,
-        turning,
-        pinned: !!pinned,
-      })
+      xrMenu(
+        choices,
+        shown,
+        canHide ? backdrop : undefined,
+        page,
+        entries,
+        legendPage,
+        {
+          tabletop: config.tabletop,
+          turning,
+          pinned: !!pinned,
+        },
+        reaches.length ? { clock, focused: !!focus } : undefined,
+      )
     );
   }
   function buttonsFor(container: HTMLElement, buttons: XRButton[], shortcuts?: XRButton[]) {
@@ -335,6 +364,21 @@ async function openXR(config: XRConfig): Promise<XRControls> {
     turning = false;
     legendPage = -1;
   }
+  function updateSharedLayer(layer: ARLayer | undefined, enabled: boolean) {
+    if (closed || !renderer) return;
+    choices = choices.filter((l) => l.id !== "shared-marks");
+    if (layer) choices.push(layer);
+    if (layer && enabled) shown.add("shared-marks");
+    else shown.delete("shared-marks");
+    // Packed ranges and hit indices can change after a mark is deleted.
+    selected = displayed = details = undefined;
+    renderer.setLayers(visible(), focus?.id);
+    refreshLegend(renderer);
+    page = Math.max(0, Math.min(page, Math.ceil(choices.length / 4) - 1));
+    legendPage = Math.min(legendPage, Math.ceil(entries.length / 4) - 1);
+    if (menu) menu = model();
+    renderTools();
+  }
   function command(id: string, floating = false) {
     if (!placed || closed || !id) return;
     if (id === "reset") return reset();
@@ -373,15 +417,32 @@ async function openXR(config: XRConfig): Promise<XRControls> {
     }
     if (id === "next") page = (page + 1) % Math.max(1, Math.ceil(choices.length / 4));
     if (canHide && backdrops.includes(id as Backdrop)) backdrop = id as Backdrop;
+    const hadWater = shown.has("flow");
+    if (id.startsWith("flow-") && reaches.length) {
+      shown.add("flow");
+      if (id === "flow-play" && (hadWater || !clock.playing)) clock.toggle();
+      if (id === "flow-speed") clock.faster();
+      if (id === "flow-inspect") {
+        focus = focus
+          ? reaches[(reaches.indexOf(focus) + 1) % reaches.length]
+          : (featuredReach(reaches) ?? reaches[0]);
+        reachSummary = summary(focus);
+        config.onReach?.(focus.id);
+        menu = undefined;
+        expanded = false;
+      }
+    }
     if (id.startsWith("layer-")) {
       const key = id.slice(6);
       if (shown.has(key)) shown.delete(key);
       else shown.add(key);
+    }
+    if (id.startsWith("layer-") || id === "flow-inspect" || hadWater !== shown.has("flow")) {
       if (renderer) {
-        renderer.setLayers(visible());
+        renderer.setLayers(visible(), focus?.id);
         refreshLegend(renderer);
       }
-      config.onLayers?.(new Set(shown));
+      if (id.startsWith("layer-") || hadWater !== shown.has("flow")) config.onLayers?.(new Set(shown));
     }
     if (menu) menu = model();
     renderTools(id === "more-detail");
@@ -391,6 +452,7 @@ async function openXR(config: XRConfig): Promise<XRControls> {
     panels?.recenter();
     table?.cancel();
     menu = undefined;
+    clock.tick(0, false);
     backdrop = "Room";
     layersPage();
     placed = expanded = false;
@@ -511,7 +573,11 @@ async function openXR(config: XRConfig): Promise<XRControls> {
     await (gl as WebGLRenderingContext & { makeXRCompatible?: () => Promise<void> }).makeXRCompatible?.();
     check();
     const surface = new Layer(session, gl, { alpha: true, antialias: true });
-    session.updateRenderState({ baseLayer: surface, depthNear: 0.05, depthFar: depthFar(config.tabletop) });
+    session.updateRenderState({
+      baseLayer: surface,
+      depthNear: 0.05,
+      depthFar: depthFar(config.tabletop),
+    });
     const space = (local = await session.requestReferenceSpace("local"));
     check();
     if (!low && session.requestHitTestSource) {
@@ -683,7 +749,9 @@ async function openXR(config: XRConfig): Promise<XRControls> {
           if (dom && !expanded) message += " · Tap for details";
         }
         if (overlay && backdrop !== "Room") message += " · " + backdrop + " VR";
-        report(message);
+        const visibleFlow = !!overlay && shown.has("flow");
+        const inspection = visibleFlow && focus ? reachSummary : "";
+        report(inspection ? message + " · " + inspection : message);
         draw.draw(surface, viewer.views, {
           panel,
           flags: config.tabletop ? [] : marks.map((m) => m.at),
@@ -691,14 +759,13 @@ async function openXR(config: XRConfig): Promise<XRControls> {
           overlay,
           backdrop,
           menu,
+          phase: clock.tick(t, visibleFlow),
           // Preview the next target without changing the selected card.
           feature: displayed ?? feature,
           legend: side(),
           hint: feature
             ? "Select for details"
-            : placed
-              ? "Select clear space for controls   •   Squeeze to reset"
-              : undefined,
+            : inspection || (placed ? "Select clear space for controls   •   Squeeze to reset" : undefined),
           message,
         });
         next();
@@ -717,7 +784,7 @@ async function openXR(config: XRConfig): Promise<XRControls> {
     canvas.addEventListener("webglcontextlost", failed);
     next();
     started = true;
-    return { reset, stop };
+    return { reset, stop, updateSharedLayer };
   } catch (error) {
     stop();
     throw error;

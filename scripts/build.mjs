@@ -1,3 +1,4 @@
+import { offlineAssetLimit } from "../landscape/offline-limits.ts";
 import { build } from "esbuild";
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -5,7 +6,7 @@ import { fileURLToPath } from "node:url";
 const root = new URL("../", import.meta.url);
 const target = new URL("dist/", root);
 const files = [
-  "index.html", "_headers", "docs/project-service.md", "docs/workspace.md", "docs/grade.md", "docs/quest.md", "docs/quest-previews", "tour", "workspace.css", "field-camera.css", "field-model-batch.css", "field-ar.css", "docs/layer-legends.md", "docs/field-ar.md", "docs/field-ar-phone.md", "docs/field-ar-xr.md", "docs/field-ar-layers.md", "groundwater.css", "docs/groundwater.md", "docs/groundwater-aquifers.md", "docs/groundwater-wells.md", "property-atlas.css", "landscape/atlas-catalog.json", "docs/property-atlas.md", "docs/atlas-import.md", "docs/atlas-vectors.md", "docs/atlas-crops.md", "docs/atlas-life.md", "scripts/atlas-embeddings.py", "landscape.css", "subsurface.css", "subsurface-water.css", "docs/subsurface.md", "docs/subsurface-transcript.md", "docs/soil-data.md", "docs/subsurface-3d.md", "docs/subsurface-water.md", "docs/contact-model.md", "styles.css", "atlas-shell.js", "atlas-shell.css", "scenario-timeline.js", "scenario-timeline.css", "terrain.js", "graphics.js", "planning.js", "terrain-detail.js", "engineering-scene.js", "terrain3d.js",
+  "index.html", "_headers", "site-model.css", "capture-view.css", "docs/site-model.md", "docs/landmarks.md", "docs/gaussian.md", "docs/property-foundation.md", "docs/layer-legends.md", "docs/project-service.md", "docs/workspace.md", "docs/grade.md", "docs/quest.md", "docs/quest-previews", "tour", "workspace.css", "field-camera.css", "field-model-batch.css", "field-ar.css", "docs/field-ar.md", "docs/field-ar-phone.md", "docs/field-ar-xr.md", "docs/field-ar-layers.md", "groundwater.css", "docs/groundwater.md", "docs/groundwater-aquifers.md", "docs/groundwater-wells.md", "property-atlas.css", "landscape/atlas-catalog.json", "docs/property-atlas.md", "docs/atlas-import.md", "docs/atlas-vectors.md", "docs/atlas-crops.md", "docs/atlas-life.md", "scripts/atlas-embeddings.py", "landscape.css", "subsurface.css", "subsurface-water.css", "docs/subsurface.md", "docs/subsurface-transcript.md", "docs/soil-data.md", "docs/subsurface-3d.md", "docs/subsurface-water.md", "docs/contact-model.md", "styles.css", "atlas-shell.js", "atlas-shell.css", "scenario-timeline.js", "scenario-timeline.css", "terrain.js", "graphics.js", "planning.js", "terrain-detail.js", "engineering-scene.js", "terrain3d.js",
   "field-core.js", "field-vertices.js", "field-units.js", "earthworks.js", "earthworks.css", "grades-report.js", "grades-report.css", "field-workspace.js", "irrigation-tools.js", "irrigation-tools.css", "field-tools.js", "field-tools.css", "field-data.mjs", "dem-import.js", "keyline-research.js", "app.js", "explorer.js", "explorer.css", "address-results.mjs", "docs/csrx-review.md", "docs/csrx-parity-2026-12-15.md", "docs/field-verification-2026-12-15.md", "docs/map-workspace.md", "docs/landscape.md", "docs/intelligence.md", "docs/geology.md", "docs/imagery-fusion.md", "docs/terrain-model.md", "assets"
 ];
 
@@ -30,6 +31,10 @@ const bundles = await Promise.all([
   browserBundle("field-io.mjs", "field-io.js", "LandformIO", { tsconfigRaw: {} }),
   browserBundle("landscape/index.ts", "landscape.js", "LandformLandscape", { target: "es2022" })
 ]);
+for (const name of ["assets/vendor-field/landscape.js", "assets/vendor-field/field-io.js"]) {
+  if ((await stat(new URL(name, root))).size > offlineAssetLimit(name))
+    throw Error(name + " exceeds the offline study application budget.");
+}
 // Some upstream license blocks indent blank lines. Preserve all license text.
 for (const { metafile } of bundles) {
   for (const name of Object.keys(metafile.outputs).filter(name => name.endsWith(".LEGAL.txt"))) {

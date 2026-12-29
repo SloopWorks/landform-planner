@@ -59,7 +59,8 @@ def movie(stream):
                     sharpness,
                     Image.fromarray(upright),
                     {
-                        "pts": frame.pts,
+                        # Preserve every tick across the JSON/JavaScript boundary.
+                        "pts": str(frame.pts),
                         "timeBase": str(frame.time_base),
                         "seconds": float(pts),
                         "tag": location,

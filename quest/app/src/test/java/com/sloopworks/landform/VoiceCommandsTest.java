@@ -22,9 +22,16 @@ public class VoiceCommandsTest {
         assertEquals("keylines", VoiceCommands.parse("Please show me the key lines"));
         assertEquals("contours", VoiceCommands.parse("Show contour lines"));
         assertEquals("flow", VoiceCommands.parse("Turn on water flow"));
+        assertEquals("pauseFlow", VoiceCommands.parse("Pause the water flow"));
+        assertEquals("playFlow", VoiceCommands.parse("Resume runoff"));
+        assertEquals("playFlow", VoiceCommands.parse("Play flow, please"));
+        assertEquals("unknown", VoiceCommands.parse("Don't pause flow"));
+        assertEquals("unknown", VoiceCommands.parse("Show pause flow"));
         assertEquals("trees", VoiceCommands.parse("Display the tree canopy."));
         assertEquals("buildings", VoiceCommands.parse("Show buildings for this property"));
         assertEquals("layers", VoiceCommands.parse("Map layers"));
+        assertEquals("site", VoiceCommands.parse("Open the site model"));
+        assertEquals("site", VoiceCommands.parse("Show private 3 D view"));
         assertEquals("help", VoiceCommands.parse("Start the tour"));
     }
 

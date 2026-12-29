@@ -155,7 +155,7 @@ export function gradeForm(
   const display = (n: number) => Number((n * u.factor("ft")).toFixed(6));
   const unit = u.symbol("ft");
   return `<div class="ed-row"><h3>Grade proposal</h3>${!ready && info.count ? button("back", "Done", "quiet") : cancel}</div>
-    <p>Raise or lower the ground with a soft edge. Each pass adds to the last. Applying updates the terrain for planning. You can undo each stroke or restore the original survey.</p>
+    <p>Raise or lower the ground with a soft edge. Each pass adds to the last. Applying changes the property model and closes private Site model imports. Original files stay intact.</p>
     ${
       info.available && info.count < info.limit
         ? `<form data-edit-form="grade" data-factor="${u.factor("ft")}">

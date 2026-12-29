@@ -11,7 +11,7 @@ export interface WorkspaceBridge {
   enablePlanner?(userId?: string): void;
   hosted: boolean;
   localDrawings?: import("../shared/schema.ts").ProjectDraft;
-  localDrawingFiles?: Record<string, string>;
+  localDrawingFiles?: Record<string,string>;
   name(): string;
   gradeInfo(): GradeInfo;
   grade(action: GradeStroke | "undo" | "clear"): GradeInfo;
@@ -34,6 +34,7 @@ export interface WorkspaceBridge {
   showRoom(value: Room | null, local?: boolean): void;
   checkPoint(point: [number, number]): Point | undefined;
   reviewPath(points: Point[]): Point[] | undefined;
+  outlinePoints(path: [number, number][]): Point[] | undefined;
   draw(
     kind: MarkTool,
     options: {

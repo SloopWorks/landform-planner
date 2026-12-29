@@ -8,6 +8,8 @@
 namespace land {
 enum Section { View, Layers, Edit, Team, Details, Ask, Guide, LegendView };
 inline constexpr const char* tabs[] = {"View", "Layers", "Edit", "Team", "Details", "Ask"};
+inline constexpr int sitePage = 4;
+inline constexpr int flowPage = 1;
 inline constexpr int editHerePage = 1;
 inline constexpr int shapesPage = 2;
 inline constexpr int projectLayerPage = 3;
@@ -45,6 +47,10 @@ inline constexpr Card guideCards[] = {
      "Choose Legend on the strip to keep the key above the map. Use the arrows to page through visible "
      "symbols. Hold Move to place it beside the study.",
      "Explore layers", Layers},
+    {"Follow the runoff",
+     "Choose Water only in Layers. Select a blue line for its profile. Use Pick reach at crossings. "
+     "White pulses show modeled direction only.",
+     "Flow controls", Layers, flowPage},
     {"Inspect a point",
      "Point at a line, flag or ground. Pinch or press a trigger to open Details. Keep it open as you "
      "move the table or select another point. Use arrows for notes.",
@@ -69,6 +75,10 @@ inline constexpr Card guideCards[] = {
      "All project layers start visible. Use Hide to compare them. Editors choose Use for marks before "
      "sharing a pin or path. Viewers can read notes in Details.",
      "Project layers", Edit, projectLayerPage},
+    {"Bring a site model",
+     "Open private JSON or .lfgauss files from Local demo. Move the table while reading Details or try "
+     "stationary VR cameras. The survey stays separate.",
+     "Site model", View, sitePage},
     {"Use the field view carefully",
      "Proposed grades disable alignment. On a survey use known marks and passthrough. Stay still. Check a "
      "third mark. Never stake from this estimate.",

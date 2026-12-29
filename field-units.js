@@ -27,8 +27,12 @@ window.LandformFieldUnits = (() => {
   const clean = (n) => String(Number(n.toPrecision(12)));
   const digits = (value, unit, precision = 1) =>
     Number.isFinite(value) ? (value * factor(unit)).toLocaleString("en-US", { maximumFractionDigits: precision }) : "—";
-  const format = (value, unit, precision = 1) =>
-    Number.isFinite(value) ? digits(value, unit, precision) + " " + symbol(unit) : "—";
+  function format(value, unit, precision = 1) {
+    if (!Number.isFinite(value)) return "—";
+    const amount = digits(value, unit, precision);
+    const label = symbol(unit);
+    return amount + " " + (amount === "1" && label === "acres" ? "acre" : label);
+  }
   function read(input) {
     if (input.tagName === "SELECT") return Number(input.value);
     const entry = inputs.get(input);

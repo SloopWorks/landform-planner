@@ -2,6 +2,8 @@
 
 Keep two questions separate. Where did the camera stand relative to an earlier reconstruction? Can we place both reconstructions in the same measured site frame? A good answer to the first question does not establish the second. In particular a small pixel residual can coexist with a large distance error along the viewing ray.
 
+For target placement, camera baselines and a proposed way to correct drift before training, see [Aligning property photos and Gaussian splats](anchor-networks.md) and the [synthetic comparisons](anchor-experiments.md).
+
 ## Choose an alignment method
 
 | Evidence | Method | Release boundary |

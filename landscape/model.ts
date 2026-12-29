@@ -7,10 +7,14 @@ export interface Dataset {
   height: number;
   spacing: number;
   crs?: string;
+  units?: string;
+  verticalDatum?: string | null;
+  aerialDate?: string | null;
+  aerialCredit?: string | null;
   live?: boolean;
   planningAllowed?: boolean;
   aerial?: string;
-  source?: { name?: string; class?: string; nativeSpacing?:number|null; effectiveSpacing?:number|null };
+  source?: { date?: string | null; verticalDatum?: string | null; name?: string; class?: string; nativeSpacing?:number|null; effectiveSpacing?:number|null };
   referenceFrame?: number[];
   extent?: number[];
   address?: XY;

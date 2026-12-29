@@ -44,7 +44,7 @@ class InspectionCoverage {
 };
 
 struct MapFeature {
-    enum Kind { Ground, Path, Marker, Annotation } kind = Ground;
+    enum Kind { Ground, Path, Marker, Annotation, Reach } kind = Ground;
     size_t layer{}, record{};
     bool operator==(const MapFeature&) const = default;
 };

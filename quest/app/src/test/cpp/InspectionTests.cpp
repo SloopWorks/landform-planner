@@ -211,6 +211,18 @@ static void panelShieldsTerrain() {
     assert(w.hud["headAim"] == true && w.hud["headline"] == "Roads · Gate" && w.outbox.empty());
 }
 
+static void overlappingMarks() {
+    World w(true, true);
+    auto data = scene();
+    data["layers"][0]["pins"][0]["point"] = {16, 14, 37};
+    start(w, data);
+    auto mark = w.placement.world({16, 37, 14});
+    w.step(aim(mark, RightTouch, true), .014f);
+    assert(w.hud["headline"] == "Pin · Bench");
+    button(w, 27);
+    assert(w.hud["story"] == "Marked by Sam");
+}
+
 static void snappedLocation() {
     World w(true, true);
     auto data = scene();
@@ -569,6 +581,7 @@ int main() {
     switchSelections(true);
     switchSelections(false);
     panelShieldsTerrain();
+    overlappingMarks();
     snappedLocation();
     roomChanges();
     layerInspection();

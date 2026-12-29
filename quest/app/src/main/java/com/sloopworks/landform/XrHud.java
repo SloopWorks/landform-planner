@@ -141,6 +141,40 @@ final class XrHud {
         return "Hold and drag · Release to save";
     }
 
+    // Horizontal distance and signed ground elevation come from the saved reach,
+    // independent of the display mesh or the tabletop exaggeration.
+    private void profile(JSONArray samples, double station) throws JSONException {
+        int last = samples.length() - 1;
+        double length = samples.getJSONArray(last).getDouble(0);
+        double low = Double.POSITIVE_INFINITY, high = Double.NEGATIVE_INFINITY;
+        for (int i = 0; i <= last; ++i) {
+            double height = samples.getJSONArray(i).getDouble(1);
+            low = Math.min(low, height);
+            high = Math.max(high, height);
+        }
+        long start = Math.round(samples.getJSONArray(0).getDouble(1));
+        long end = Math.round(samples.getJSONArray(last).getDouble(1));
+        text("Start  " + start + " ft", 40, 319, 280, 28, FG, false);
+        text("Ground elevation   →   downstream", 338, 319, 500, 28, MUTED, false);
+        text("End  " + end + " ft", 873, 319, 238, 28, FG, false);
+        fill(37, 331, 1078, 108, 10, DARK);
+        float at = (float)(47 + 1058 * station / length);
+        fill(at - 2, 333, 4, 104, 2, GOLD);
+        brush.setColor(0xff54d9ff);
+        brush.setStrokeWidth(5);
+        float px = 0, py = 0;
+        double middle = .5 * (low + high);
+        for (int i = 0; i <= last; ++i) {
+            JSONArray sample = samples.getJSONArray(i);
+            float x = (float)(47 + 1058 * sample.getDouble(0) / length);
+            float y = (float)(385 - 84 * (sample.getDouble(1) - middle) / Math.max(1, high - low));
+            if (i > 0) pen.drawLine(px, py, x, y, brush);
+            px = x;
+            py = y;
+        }
+        brush.setStrokeWidth(0);
+    }
+
     Bitmap paint(String json) {
         try {
             JSONObject data = new JSONObject(json);
@@ -169,7 +203,8 @@ final class XrHud {
                 button(1, "Home", false, true, 0);
                 String mode = data.optString("switch");
                 if (!mode.isEmpty()) button(2, mode, false, true, 0);
-                button(TOGGLE_LEGEND, "Legend", data.optBoolean("pinned"), !aligning, 0);
+                if (!data.optBoolean("site"))
+                    button(TOGGLE_LEGEND, "Legend", data.optBoolean("pinned"), !aligning, 0);
                 button(MOVE, "Move", false, true, 0);
                 button(SIZE, "Size", false, true, 0);
                 int width = mode.isEmpty() ? 844 : 718;
@@ -188,7 +223,7 @@ final class XrHud {
                     : "LANDFORM   /   " + data.optString("mode");
             text(aim, 34, 51, 606, 26, ACQUA, true);
             text(data.optString("title"), 32, 107, 606, 41, FG, true);
-            button(28, "Guide", data.optInt("tab") == 6, true, 0);
+            button(28, data.optBoolean("site") ? "Details" : "Guide", data.optInt("tab") == 6, true, 0);
             button(29, "Home", false, true, 0);
             button(30, "Close", false, true, 0);
             JSONArray tabs = data.getJSONArray("tabs");
@@ -197,7 +232,8 @@ final class XrHud {
             if (!data.optString("headline").isEmpty()) {
                 text(data.optString("headline"), 37, 281, 1072, 41, GOLD, true);
                 JSONArray legend = data.optJSONArray("legend");
-                if (legend == null) paragraph(data.optString("story"));
+                if (data.has("profile")) profile(data.getJSONArray("profile"), data.getDouble("station"));
+                else if (legend == null) paragraph(data.optString("story"));
                 else drawLegend(legend, 320, 36, 1010);
             }
             JSONArray cells = data.getJSONArray("cells");

@@ -18,6 +18,16 @@ dist/
 *.zip
 *.gpkg
 *.sqlite*
+*.lfgauss
+*.lfplace
+*.lflandmarks
+*.lfdates
+*.lflenses
+*.lfanchors
+*.survey.csv
+*.ply
+*.splat
+*.spz
 *.pem
 *.p8
 client_secret*.json

@@ -72,7 +72,7 @@ const icons: Record<string, string> = {
   model: "M12 3 15 10 21 12 15 15 12 21 9 15 3 12 9 10ZM4 3V7M2 5H6",
 };
 function nav(a: AtlasState) {
-  return `<div class="pa-head"><button type="button" data-do="mode:land">‹ Landscape</button>${action("lens:sources", "42 sources ↗", `aria-pressed="${a.lens === "sources"}"`)}</div><div class="pa-title"><h2>Property atlas</h2>${a.lens === "sources" ? "" : action("layers", "Layers · " + a.visible.filter((id) => isSpatial(a.layers[id])).length)}</div>
+  return `<div class="pa-head"><button type="button" data-do="mode:land">‹ Landscape</button>${btn("model", "Site model")}${action("lens:sources", "42 sources ↗", `aria-pressed="${a.lens === "sources"}"`)}</div><div class="pa-title"><h2>Property atlas</h2>${a.lens === "sources" ? "" : action("layers", "Layers · " + a.visible.filter((id) => isSpatial(a.layers[id])).length)}</div>
  <nav aria-label="Explore the study" class="pa-nav">${Object.entries(lensNames)
    .slice(0, -1)
    .map(([k, t]) =>

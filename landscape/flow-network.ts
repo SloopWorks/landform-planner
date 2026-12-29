@@ -8,6 +8,7 @@ export interface FlowPath {
   start: number;
   /** Relative stroke weight from the largest contributing area on this reach. */
   width: number;
+  acres: number;
   partial: boolean;
 }
 
@@ -101,7 +102,13 @@ export function buildFlowNetwork(links: readonly FlowLink[]): FlowNetwork {
       points.push(v.point);
       if (beginsReach(v)) break;
     }
-    paths.push({ points, start: head.distance, width: Math.log1p(area) / scale, partial: head.partial });
+    paths.push({
+      points,
+      start: head.distance,
+      width: Math.log1p(area) / scale,
+      acres: area,
+      partial: head.partial,
+    });
   }
   // Paint larger channels last. Stable tie breaks also make the output
   // independent of the order in which the model emitted links.

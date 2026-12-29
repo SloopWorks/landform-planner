@@ -14,6 +14,38 @@ The browser is the authoring surface for surveys, detailed designs, layer select
 
 Avoid reimplementing hydrology in C++ or putting WebViews in the stereo loop. Only move a measured, performance-critical algorithm into a portable C++/Wasm library if both platforms need local recomputation. Keep fixtures crossing the actual language boundary. Future schema versions need explicit readers and migrations. Preserve the original survey when reducing display resolution.
 
+## Rendering and model review
+
+The [property foundation](property-foundation.md) describes the study frame, per-sample columns, registration gates and cost limits. [Private Gaussian scenes](gaussian.md) use an independent bounded appearance format. A browser-only placement file binds an exact scene digest to a survey transform and fit hull. Camera stops and survey data never enter a project through this path.
+
+[Site model](site-model.md) gives a visit and a study a common inspection workflow. A study has ground support, source labels and a map frame. Photo reconstruction estimates visible surfaces, including plants and structures. The two need different evidence rules even when drawn by the same renderer.
+
+[Explore](gaussian.md#explore-a-generated-view) holds a bounded displacement relative to one Gaussian camera in the browser. It shares the view matrix with confirmed overlays. A repaint of the same scene can restore that displacement. Original-photo inspection, alignment and XR use saved cameras. No navigation offsets enter a file, request, survey transform or headset pose.
+
+| Area reviewed | Decision and verification |
+| --- | --- |
+| Map, 3D terrain, water, soil and field design | Keep computations, grades and simulation state in the existing planning engines. Site model reads the same survey sampler, surface catalog and clipped AR groups. Test missing elevations, concave outlines, overlay colors and the return to Field AR. |
+| Browser tabletop and WebXR | `study-table.ts` samples at most 448 × 448 locations. It bins boundary edges by row to bound repeat work. `study-layers.ts` paints color only. `capture-view.ts` renders the same positions, colors and camera stops on screen and in both eyes. Changing a layer preserves the viewpoint. Confirmed comparisons use a smaller terrain window and cap the combined display at 240,000 points. |
+| Physical placement | Keep the existing hit-test and flag flow in Field AR. The quick viewer resets its room-relative miniature when tracking drops. End a field session before opening a capture. Test missing hardware, lost tracking, reset and session teardown. |
+| Native OpenXR | Build area-weighted normals from valid terrain faces. Use bounds on 12 × 12 cell patches to reject ray misses, then intersect the same triangles the GPU draws. Parse centered imports off the render loop, clear pending requests on departure and keep field and team controls separate. Compare ray results and exercise production shaders in the host harness. |
+| Reconstruction and guide | The local lab owns frame selection, camera matching, registration, held-out checks and optional Gaussian training. The planner owns handoff, bounded validation and presentation. The desktop guide can select existing lessons from an approved summary. It cannot provide geometry, elevations or field registration. |
+
+The centered point view contains little-endian float32 triples in centered east, up, south metres followed by RGB8 triples. `landscape/capture-model.ts` and native `SiteModel.hpp` validate the centered shape. Only the browser reads the additional `landform-study-view-1` file defined in `shared/study-view.ts`. Its double precision center restores coordinates in the declared survey frame for an explicit local comparison. Neither file changes the project wire format. `landscape/site-model.ts` owns the tab's private state and cancels obsolete imports. `site-model-panel.ts` owns the controls and guidance.
+
+Review changes in a loop. Start with the study and capture journeys on desktop and a narrow phone. Reproduce failures with synthetic fixtures, fix the responsible boundary and rerun the full journey. Exercise the [lab round trip](../explorations/site-reconstruction/README.md#verify), [Quest host checks](quest.md#build-and-verify), saved study reopening and project role tests before testing real devices. Keep physical tracking, comfort, frame timing and independent survey checks separate from browser and host results.
+
+### Site model verification
+
+During integration, Chromium retained the selected viewpoint across 20 bundled surfaces and 18 overlay choices. The synthetic mixed-media journey registered 16 views from an MP4 and five stills, returned a centered model and reopened a separate comparison on a synthetic elevation grid. Saving and reopening an offline study excluded the imported view. The native host parser also opened a synthetic lab export with 175,417 points and 16 cameras. The standalone GPU training check produced an offline Gaussian viewer.
+
+These checks used synthetic visits and the published example. The AI consent journey used a simulated response. Physical headset tracking, document picker behavior, field placement and real-world accuracy remain unverified for this change.
+
+### Water analysis and rendering
+
+The browser keeps model results separate from presentation. `analysis.ts` checks the filled field graph against source elevation support, stops at gaps and indexes upstream cells in memory. `flow-network.ts` joins exact directed endpoints. `flow-trace.ts` uses that topology for projected picks, profile stations and contributing areas. Gaps, conflicts and cycles cannot create a downstream route. Width indicates relative area and the animation clock carries no velocity units.
+
+The map and 3D atlas share the study or active design frame. `water-table.ts` intersects the study or field mesh triangles with those lines and reuses the atlas stroke shader in perspective. `flow-inspector.ts` owns the study controls and `flow-scenario.ts` reads a paused field result, including dry frames. The separate Field AR renderer uses the clipped and budgeted reach metadata from `ar-flow.ts`. Quest reads directed paths and labels from the existing scene format. Its display mesh and profile are for inspection. Catchment computations and storm simulation remain in the browser. A saved scene needs another browser save to include updated reach labels.
+
 ## Editing a property
 
 The original project ID identifies a saved property. It owns a single survey, membership list, scene and map revision. Named project layers live inside this boundary. The server never groups properties by name, location or survey digest. Layer visibility and the selected destination belong to each user's current view.

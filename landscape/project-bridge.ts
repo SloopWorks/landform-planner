@@ -2,8 +2,9 @@ import { fieldAngle, fieldPosition } from "./field-observation.ts";
 import { fineSurvey } from "../shared/survey.ts";
 import { editGrade, gradeInfo, gradeStrokes, replayGrade, surveyDataset } from "./grade.ts";
 import { mountWorkspace } from "./workspace.ts";
-import { inRing } from "./model.ts";
+import { outlinePoints } from "./workspace-paint.ts";
 import { sampleDrawing } from "./edit-tools.ts";
+import { tracePointOnStudy } from "./flow-inspector.ts";
 import type { WorkspaceBridge } from "./workspace-client.ts";
 import type { Dataset, Site, Transform } from "./model.ts";
 import type { ViewState } from "./view.ts";
@@ -35,6 +36,7 @@ interface Host extends Omit<
   | "restore"
   | "name"
   | "showRoom"
+  | "outlinePoints"
   | "reviewPath"
 > {
   site(): ProjectSite;
@@ -172,7 +174,7 @@ export function plotRoom(map: SVGSVGElement, team: ReturnType<typeof routes>, sc
 
 export function connectWorkspace(host: Host) {
   const checkPoint = (point: [number, number]) => {
-    if (point.every(Number.isFinite) && inRing(point, host.site().boundary)) return host.checkPoint(point);
+    if (tracePointOnStudy(point, host.site().boundary)) return host.checkPoint(point);
   };
   return mountWorkspace({
     ...host,
@@ -199,6 +201,7 @@ export function connectWorkspace(host: Host) {
         checkPoint,
       );
     },
+    outlinePoints: (path) => outlinePoints(path, host.site(), (p) => host.checkPoint(p)),
     name: () => host.site().name,
     showRoom: (room, local) => host.display(routes(room), !!room && !local),
     finerImage: () => canRefine(surveyDataset(host.site().dataset)),

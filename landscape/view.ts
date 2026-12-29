@@ -1,3 +1,4 @@
+import { probeReport, thresholdChoices } from "./flow-inspector.ts";
 import { groundPanel } from "./groundwater-view.ts";
 import { atlasPanel } from "./atlas-view.ts";
 import { subPanel } from "./subsurface-view.ts";
@@ -237,18 +238,13 @@ export function rainfall(patches: Patch[], site: Site, rain: number, u: Units) {
   const gallons = (size * rain * 48) / 77;
   return `<p>${escape(a?.p.name ?? "Study area")} · ${u.format(size / 43560, "acres", 2)}</p><div class="ls-volume"><strong>${u.isMetric() ? fmt(gallons * 0.003785411784, 1) + " m³" : fmt(gallons, 0) + " gal"}</strong> gross rainfall</div><p>Depth × outline area before losses. This includes any islands. Discharge and infiltration remain unknown.</p>`;
 }
-function flowGuide({ water: w, u }: ViewState) {
+function flowGuide(v: ViewState) {
+  const w = v.water;
   return `<div class="ls-flow-guide">
- ${select(
-   "threshold",
-   "Upstream threshold",
-   [0.25, 1, 5, 10, 25, 100, 500].map((n) => [
-     String(n),
-     n === 1 && !u.isMetric() ? "1 acre" : u.format(n, "acres", 2),
-   ]),
-   String(w.threshold),
- )}
- ${w.links.length ? "<p>White pulses move downstream. Wider paths collect water from more land. Speed is illustrative.</p>" : "<p>No paths reach this threshold. Lower it to see smaller catchments.</p>"}
+ ${select("threshold", "Upstream threshold", thresholdChoices(v), String(w.threshold))}
+ ${w.links.length ? `<p>White pulses move downstream. Wider paths drain more land. Pale blue marks incomplete catchments. Speed is illustrative.</p>
+ <div class="ls-actions">${btn("flow-model:longest", "Follow water in 3D")}${btn("flow-model:probe", "Trace from probe")}</div>
+ ${probeReport(v)}` : "<p>No paths reach this threshold. Lower it to see smaller catchments.</p>"}
  </div>`;
 }
 function hydrology(v: ViewState) {
@@ -405,7 +401,7 @@ export function markup(v: ViewState, shares: { code: number; pct: number }[]) {
   if (l.mode === "groundwater") return groundPanel(v);
   if (l.mode === "atlas") return atlasPanel(v,places);
   if (l.mode === "subsurface") return subPanel(v, places, detail);
-  return `<div class="ls-head"><h2>Landscape</h2>${btn("address", "Find address")}</div>
+  return `<div class="ls-head"><h2>Landscape</h2>${btn("model", "Site model")}${btn("address", "Find address")}</div>
  <div class="ls-modes" data-count="${presetsList.length}">${presetsScreen}</div>
  <div class="ls-status" role="status">${escape(v.status)}</div>
  ${isPass ? guideCheck(v) : ""}

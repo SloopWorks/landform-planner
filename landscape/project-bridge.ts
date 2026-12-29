@@ -106,10 +106,11 @@ function routes(room: Room | null) {
   });
   return room
     ? [
-        ...room.annotations.map((a) => feature(a.id, a.label, a.color, a.points)),
-        ...room.participants.flatMap((p) =>
-          p.point ? [{ ...feature(p.id, p.name, p.color, [p.point]), transient: true }] : [],
-        ),
+        ...room.annotations.map((a) => ({ ...feature(a.id, a.label, a.color, a.points), version:a.version })),
+        ...room.participants.flatMap((p) => [
+          ...(p.point ? [{ ...feature(p.id, p.name, p.color, [p.point]), transient: true }] : []),
+          ...(p.sketch?.length ? [{...feature("preview-"+p.id,p.name+" · Preview",p.color,p.sketch),transient:true}]:[])
+        ]),
       ]
     : [];
 }
@@ -146,6 +147,13 @@ export function plotRoom(map: SVGSVGElement, team: ReturnType<typeof routes>, sc
       mark.setAttribute("cy", String(y));
       mark.setAttribute("r", String((transient ? 7 : 5) * scale));
     } else mark.setAttribute("points", points.join(" "));
+    if(transient){
+      item.setAttribute("data-live-mark",marker?"pointer":"preview");
+      if(!marker){
+        mark.setAttribute("stroke-dasharray",8*scale+" "+5*scale);
+        mark.setAttribute("stroke-opacity",".8");
+      }
+    }
     mark.setAttribute("fill", marker ? color : "none");
     mark.setAttribute("stroke", marker ? "white" : color);
     mark.setAttribute("stroke-width", String((marker ? 2 : 4) * scale));

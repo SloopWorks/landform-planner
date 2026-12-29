@@ -825,6 +825,17 @@ export function mountEditPanel(bridge: WorkspaceBridge, confirm: Confirm) {
     !context && (room.annotations.length || room.layers?.length) ? drafts(room) : undefined;
   render();
   return {
+    hidden:()=>[...hidden],
+    setHidden(ids:string[]){
+      const allowed=new Set(ui.layers(room).map(l=>l.id));
+      hidden=new Set(ids.filter(id=>allowed.has(id)));
+      if(screen==="inspect" && selected && hidden.has(layerKey(selected))) resetScreen();
+      display();
+      if(screen==="home"||screen==="inspect")render();
+    },
+    motion(participants:Room["participants"]){
+      if(context)bridge.showRoom({...room,participants,annotations:visible()});
+    },
     reset: () => reset(),
     update,
     preview,

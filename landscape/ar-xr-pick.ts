@@ -1,3 +1,5 @@
+import { sharedMarkId } from "./ar-layers.ts";
+import { liveTable } from "./live-table.ts";
 import type { ARLayer, ARPath, ARPin } from "./ar-contract.ts";
 import { clamp, lineMeasurements } from "./ar-math.ts";
 import { finite } from "./ar-xr-fit.ts";
@@ -30,6 +32,15 @@ function describe(feature: PickFeature, format: (ft: number) => string): PickRes
   const title = name && !longMark && name !== layer.title ? layer.title + " · " + name : layer.title;
   const details: string[] = [];
   if (longMark) details.push(name);
+  if(layer.id==="shared-marks" && (pin||path)){
+    const id=sharedMarkId((pin||path)!);
+    const mark=id&&liveTable.detail(id);
+    if(mark){
+      details.push(mark.layer+" · "+mark.author);
+      if(mark.note)details.push(mark.note.replace(/https?:\/\/\S+/gi,"[link]").replace(/[*_]/g,"").slice(0,160));
+      if(mark.resources)details.push(mark.resources+" · Open this mark in Edit on the web.");
+    }
+  }
   let summary = "";
   if (pin && finite(pin.point)) {
     const [east, south, elevation] = pin.point;

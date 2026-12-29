@@ -135,8 +135,15 @@ public final class MainActivity extends Activity {
     private byte[] snapshotXR(long version) { return bytes(sync.snapshot(version)); }
     private byte[] sceneXR(long version) { return bytes(sync.scene(version)); }
     private Bitmap imageXR() { return sync.image(); }
-    private void commandXR(byte[] command) { sync.command(new String(command, StandardCharsets.UTF_8)); }
-    private Bitmap labelXR(byte[] data) { return hud.paint(new String(data, StandardCharsets.UTF_8)); }
+    private void interruptPhotoXR() { sync.interruptPhoto(); }
+    private boolean commandXR(byte[] command, int fields) {
+        return sync.command(new String(command, StandardCharsets.UTF_8), fields);
+    }
+    private Bitmap labelXR(byte[] data) {
+        var preview = sync.preview();
+        String panel = new String(data, StandardCharsets.UTF_8);
+        return preview == null ? hud.paint(panel) : hud.paint(panel, preview.bitmap(), preview.key());
+    }
     private static byte[] bytes(String text) {
         return text == null ? null : text.getBytes(StandardCharsets.UTF_8);
     }

@@ -13,6 +13,16 @@ Open **Sources & accuracy** to check the provider date, grid spacing, height dat
 
 With a shared property open, choose **Lines and points → Shared marks** to inspect saved pins and paths. Filter to one note, or choose **Drainage** first and then pick a mark to view with the flow. Add notes and paint paths in the [workspace](workspace.md). Participant pointers are temporary. The [grade brush](grade.md) creates a proposed surface. Restore original terrain for a surveyed comparison.
 
+## Share a tabletop
+
+On a saved property, confirm **Projects → Join session** and choose **Open tabletop**. A team member can choose **Present**. Choose **Follow** to adopt the presenter's focus, grid heading, relative zoom and relief. Your tilt stays local. **Match project layers** temporarily uses their hidden layers. **Explore freely**, orbit, zoom or change the focus to resume independent control and restore your previous layer visibility. When the presenter stops, another device can present. Choose Follow again for the new presentation.
+
+- Choose **Focus** and tap covered terrain to center the table. Choose **Point** to show others a ring at a tap or along a drag. On a keyboard, use the arrows and Enter after selecting either tool. Choose Point again or press Escape on the view to clear it. When several people point at the same place, follow the colored rings to each device label. A dashed **Preview** is a temporary sketch.
+- Open **Project layers** to show or hide a layer. Choose a pin or path in **Shared marks** to read its formatted note, author, layer and resource counts. Reading a saved mark also works outside a live session.
+- Choose **View photo** or **View video** to open one uploaded original beside the tabletop, or below it on a phone. Press Play to start a clip. Your selection and playback stay on your device. **Close** or Escape returns to the note. Changing marks, hiding the layer, leaving the tab or disconnecting clears the preview. Select the file again to reopen it.
+- **Open resources in Edit** closes the tabletop and opens the selected mark. Use Edit to follow an external link, or **Edit mark** to change notes and attachments if you have editing permission. The tabletop never contacts external media sites.
+- The browser shares the Study tabletop on screen. Opening a private view, a first-person stop or a browser headset experience ends presenting and following. Native Quest has its own [Team controls](quest.md#work-together). Temporary pointers and sketch previews disappear if the connection is interrupted.
+
 ## Compare a local orthophoto
 
 On a referenced study choose **Compare orthophoto or relief**. Select **Orthophoto** for an orthorectified photograph or **Shaded relief** for a rendered surface or bare-earth image. Use one north-up, uncompressed classic GeoTIFF in the exact study CRS and horizontal units. Use PixelIsArea, 8-bit RGB with optional unassociated alpha, no overviews or separate mask. Limits are 24 MiB, 4096 pixels per side and 6 million source pixels. A camera photo without a map transform needs processing first.

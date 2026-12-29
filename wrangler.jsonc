@@ -6,6 +6,10 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "preview_urls": false,
+  "durable_objects": {
+    "bindings": [{ "name": "LIVE", "class_name": "LiveTabletop" }]
+  },
+  "migrations": [{ "tag": "live-tabletop-v1", "new_sqlite_classes": ["LiveTabletop"] }],
   "triggers": { "crons": ["*/15 * * * *"] },
   "upload_source_maps": true,
   "assets": {

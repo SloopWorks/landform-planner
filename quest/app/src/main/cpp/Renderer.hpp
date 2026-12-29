@@ -689,15 +689,23 @@ class Renderer {
         glDeleteBuffers(std::size(buffers), buffers);
         glDeleteVertexArrays(std::size(arrays), arrays);
     }
+    void interrupt() {
+        visible = false;
+        world.interruptPanel(lastHUD, [&] { bridge.interruptPhoto(); }, [&] {
+            glBindTexture(GL_TEXTURE_2D, textures[1]);
+            const uint32_t empty = 0;
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &empty);
+        });
+        if (askOpen) {
+            bridge.cancelVoice();
+            askOpen = false;
+        }
+    }
     void step(const Inputs& input, float dt, float elapsed) {
         refresh();
         visible = bridge.canDisplay(world);
         if (!visible) {
-            if (askOpen) {
-                bridge.cancelVoice();
-                askOpen = false;
-            }
-            world.interrupt();
+            interrupt();
             return;
         }
         if (intro && world.canShowGuide()) {
@@ -713,7 +721,7 @@ class Renderer {
             world.receiveVoice(event);
         }
         updateSite();
-        world.step(input, dt);
+        names = world.step(input, dt);
         orderGaussians(input, dt, elapsed);
         if (world.guideDismissed) {
             bridge.guideDone(guideEdition);
@@ -727,7 +735,8 @@ class Renderer {
             bridge.cancelVoice();
         askOpen = world.asking();
         for (const auto& c : world.outbox)
-            bridge.send(c);
+            if (!bridge.send(c))
+                world.commandRejected(c);
         world.outbox.clear();
         if (world.vectorsDirty) {
             Lines all;
@@ -761,7 +770,6 @@ class Renderer {
             bridge.texture(textures[legendTexture], &data);
             lastLegend = world.legendHud;
         }
-        names = world.labels();
         for (size_t i = 0; i < names.size(); i++) {
             auto& p = names[i];
             string key = to_string(p.color) + p.text;

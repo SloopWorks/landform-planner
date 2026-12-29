@@ -23,7 +23,7 @@ export async function uploadFiles(
     const known = staged.get(blob);
     if (known?.key === key && known.until > Date.now()) continue;
     progress(`Uploading file ${index + 1} of ${entries.length} · ${fileSize(blob.size)}…`);
-    const headers = new Headers({ "content-type": blob.type });
+    const headers = new Headers({ "content-type": blob.type, "X-Landform-Profile": account });
     if (project) {
       headers.set("X-Project-Id", project.id);
       headers.set("X-Project-Revision", String(project.revision));

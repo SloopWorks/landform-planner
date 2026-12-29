@@ -453,7 +453,8 @@ struct Runtime {
         pause(camera);
         cameraActive = false;
     }
-    void events(World& world, Bridge& bridge) {
+    void events(Renderer& renderer, Bridge& bridge) {
+        auto& world = renderer.world;
         XrEventDataBuffer data{XR_TYPE_EVENT_DATA_BUFFER};
         while (xrPollEvent(instance, &data) == XR_SUCCESS) {
             switch (data.type) {
@@ -463,7 +464,7 @@ struct Runtime {
                 if (focused && state != XR_SESSION_STATE_FOCUSED) {
                     bridge.cancelVoice();
                     controls.cancelGestures();
-                    world.interrupt();
+                    renderer.interrupt();
                 }
                 focused = state == XR_SESSION_STATE_FOCUSED;
                 if (state == XR_SESSION_STATE_READY && !running) {
@@ -475,7 +476,7 @@ struct Runtime {
                     pauseCamera();
                     CHECK(xrEndSession(session));
                     running = false;
-                    world.interrupt();
+                    renderer.interrupt();
                 } else if (state == XR_SESSION_STATE_EXITING || state == XR_SESSION_STATE_LOSS_PENDING)
                     exiting = true;
                 break;
@@ -586,12 +587,12 @@ struct Runtime {
                 stack[count++] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&projection);
             } else {
                 controls.cancelGestures();
-                world.interrupt();
+                renderer.interrupt();
             }
         } else {
             controls.cancelGestures();
             pauseCamera();
-            world.interrupt();
+            renderer.interrupt();
         }
         XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
         end.displayTime = time;
@@ -612,7 +613,7 @@ struct Runtime {
         init(bridge);
         Renderer renderer(bridge, layer != nullptr, stage, srgb);
         while (!exiting) {
-            events(renderer.world, bridge);
+            events(renderer, bridge);
             int lifecycle = bridge.lifecycle();
             if (exiting || lifecycle < 0)
                 break;

@@ -71,7 +71,7 @@ The supported formats are JPEG, PNG, WebP, MP4 and WebM. Each file can be up to 
 
 **Add a link** is optional. Choose Image or Video for a direct HTTPS file, or Website for a page. Select **Load image** or **Load video** to contact the external host for a preview. Websites open separately. Members can see the entire URL, including query parameters. Avoid signed or private access links.
 
-[Quest](quest.md#edit-a-project-layer) displays the author, notes and attachment types. Open the property in a desktop or phone browser to view the media or attach files.
+On [Quest](quest.md#edit-a-project-layer), select a saved mark and open **Details**. Read its formatted note and choose **View photo** to inspect an uploaded image. Keep the table in VR or switch to passthrough. For videos, web links or adding attachments, open the same property in a browser.
 
 ### Keeping local work
 
@@ -110,6 +110,16 @@ The owner opens **Projects → Share**, enters a registered Landform handle, cho
 
 The owner can change a role in **People with access**, remove someone with the adjacent ×, or delete the stored project under **Save changes**. Removing access prevents future requests. It cannot recall copies someone already made. Current limits are 12 owned projects per account and 24 additional members per project.
 
+## Present a tabletop
+
+1. Open a saved property in **Projects**, choose **Join session** and confirm pointer sharing. On Quest, [pair the headset](#connect-a-quest) and open the same property from **Team**. Two devices using one account appear separately while live.
+2. Choose **Open tabletop**. Select **Present** on one device. The other device can follow by name. Each person starts with independent controls. If you join during a presentation, look for **Follow** on the tabletop.
+3. Turn and zoom the study, or choose **Focus** and select the ground. The other device follows the study center, compass heading, relative zoom and relief. Tilt and physical placement stay local. To point, choose **Point** and select or drag on covered ground. Choose it again to clear. Keyboard users can aim with the arrows and press Enter.
+4. To compare a proposal, expand **Project layers** and switch individual layers. Followers can choose **Match project layers**. Stop matching or leave Follow to restore local choices. Choose **Explore freely** or move the view yourself to break away. To hand off, choose **Stop presenting**, let the next person choose **Present**, then opt in to follow again.
+5. In **Study**, choose **Shared marks** under **Lines and points**. Select a pin or path to read its formatted note, author and layer. Choose **View photo** or **View video** to open an uploaded item beside the study. Press Play for a clip. Your selection stays on this device. Close the item to return to the note. Choose **Open resources in Edit** for external links. Owners and eligible editors can add notes, photos, videos or links using **Edit mark**.
+
+These controls apply to the study tabletop. First person, immersive browser views and private camera views do not broadcast their viewpoints. A lost connection ends the presentation on that device. **Periodic updates** shows the older account-level session. Changes may take several seconds. Rejoin Follow after the live connection returns. A new saved map revision still needs to be reopened. A room supports up to twelve live connections.
+
 ## Plan together
 
 Opening a property reads its layers and marks without broadcasting your location. Each property also has one optional live session. Choose **Join session** and confirm that you want to share your display name and map pointer. Close the panel to keep working. The green bar above the map shows who is connected. Reopen it to see people, locate a participant who has a current pointer, or jump to a mark. Leave with **Leave** in the bar or **Leave session** in the panel.
@@ -120,9 +130,9 @@ The live session retains quick tools for **General**. Owners and editors can ent
 - **Draw line** lets you place two or more points and adjust the vertices. The arrow keys move the map cursor and Enter places a point. **Place my location** reveals that point to the project when the mark is shared.
 - **Paint ground** lets you drag a finger, pen or mouse across covered terrain. Release to preview the stroke in your profile color. Drag again to replace it, or use **Clear**. A second finger, lost pointer or stroke across missing terrain cancels the current drag and restores the previous preview. Use **Draw line** for keyboard input.
 
-Choose **Finish** to share a line or painted stroke. Escape or **Cancel** discards the draft. Only your regular session pointer is visible to others while drawing. Sharing uses the same terrain coordinates and note format across the map, 3D, Field AR and Quest. A stroke is a line on the terrain, with no physical width or change to the surface. The current limit is 100 marks, each with at most 256 points. At the point limit the preview stops growing and still needs **Finish**. Shared marks persist when you leave.
+Choose **Finish** to share a line or painted stroke. Escape or **Cancel** discards the draft. By default only the regular pointer is visible while drawing. Turn on **Show sketch live** before starting a line or painted stroke to share a temporary preview of up to 32 recent points. Cancel clears it. Previews disappear on interruption and are never saved as marks. Sharing uses the same terrain coordinates and note format across the map, 3D, Field AR and Quest. A stroke is a line on the terrain, with no physical width or change to the surface. The current limit is 100 marks, each with at most 256 points. At the point limit the preview stops growing and still needs **Finish**. Shared marks persist when you leave.
 
-In **Site model → Study**, choose **Shared marks** under **Lines and points** to see the whole set or isolate a pin or path by note. Choose **Drainage** and use **Shared marks** below it to see a proposal beside the moving water. Live changes to a mark reset that selection. Only saved pins and paths appear here. Leaving stops live pointer sharing. The visible saved marks remain available while you have access to the property.
+In **Site model → Study**, choose **Shared marks** under **Lines and points** to see the whole set or isolate a pin or path by note. Choose **Drainage** and use **Shared marks** below it to see a proposal beside the moving water. When someone saves a different mark, your selection and playback continue. Editing, deleting or hiding the selected mark clears the selection. A disconnect stops private playback in both Tabletop and First person. The picker lists saved pins and paths. Live pointers and sketch previews appear separately on the table. Leaving stops live pointer sharing. The visible saved marks remain available while you have access to the property.
 
 In **Site model → Water → Trace**, drag the profile to a crossing and choose **Prepare check pin**. Read the east and south offsets from the grid origin. Write what to check, for example “Does water enter the culvert here after rain?” **Share pin** posts the note at the exact profile stop. Moving the profile keeps your map probe in place. Choose **Show on map** to move it.
 

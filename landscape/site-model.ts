@@ -43,7 +43,11 @@ import { renderLegend } from "./legend.ts";
 import { rows } from "./markup.ts";
 import { attachFlowPlayback, flowInspector, type TraceStart, type FlowActions } from "./flow-inspector.ts";
 import { flowClock } from "./ar-flow.ts";
-import { arLayers } from "./ar-layers.ts";
+import { arLayers, sharedMarkId } from "./ar-layers.ts";
+import { liveStudy } from "./live-study.ts";
+import { liveTable } from "./live-table.ts";
+import { markdown } from "./edit-view.ts";
+import { dispose, fileSize, player } from "./mark-attachments.ts";
 import { paintStudyLayer } from "./study-layers.ts";
 import {
   modelShell,
@@ -124,8 +128,9 @@ export function siteModel(options: Options) {
     selected = overlay = "";
   }
   window.addEventListener("pagehide", reset);
-  function open(start?: TraceStart) {
+  function open(start?: TraceStart, forceStudy = false) {
     if (dialog) return;
+    if (forceStudy) display = "study";
     if (start) {
       display = "study";
       selected = "relief";
@@ -138,8 +143,12 @@ export function siteModel(options: Options) {
     const { sample, width, height } = surveyFrame(v, inputs);
     const label = surveyLabel(dataset);
     let vectors = arLayers(v, inputs);
-    // A within-view filter only. Indices are discarded when room data changes.
+    const joined = liveTable.active();
+    if (joined && !overlay) overlay = "shared-marks";
+    // Picker indices are local. A selected Study mark can remap its index
+    // on a room refresh without detaching a playing clip or resetting focus.
     let markChoice = "";
+    let refreshMark: (() => boolean) | undefined;
     const direct = !options.offline && canConnect();
     const aerial = imageAsset(v, "aerial");
     const root = document.createElement("dialog");
@@ -152,6 +161,9 @@ export function siteModel(options: Options) {
       stage = q(".sm-stage"),
       caption = q(".sm-caption"),
       message = q(".sm-message");
+    let dismissFile: ((focus?: boolean) => void) | undefined;
+    let pendingLayers = false;
+    const live = joined ? liveStudy(panel, sample, () => dismissFile?.()) : undefined;
     let file = q<HTMLInputElement>('input[type="file"]');
     let pickerGeneration = 0;
     let tab: Panel = display === "study" ? "study" : "capture";
@@ -229,6 +241,7 @@ export function siteModel(options: Options) {
     }
     function close() {
       if (dialog !== root) return;
+      dismissFile?.();
       endPlot?.();
       endPlot = undefined;
       endOrtho?.();
@@ -243,6 +256,7 @@ export function siteModel(options: Options) {
       if (display === "compare") display = "capture";
       refresh = () => {};
       paint++;
+      live?.enable(false);
       cancel();
       viewer?.destroy();
       water.destroy();
@@ -251,8 +265,17 @@ export function siteModel(options: Options) {
       root.remove();
     }
     release = close;
+    // Repeated native dialog cancellations can be non-cancelable. When a
+    // file is open, Escape belongs to its inspector before the study itself.
+    root.onkeydown = (event) => {
+      if (dismissFile && event.key === "Escape" && !event.defaultPrevented && !document.fullscreenElement) {
+        event.preventDefault();
+        dismissFile(true);
+      }
+    };
     root.oncancel = (e) => {
       e.preventDefault();
+      if (dismissFile) return dismissFile(true);
       if (!viewer?.returnToCamera()) close();
     };
     root.onclose = close;
@@ -301,7 +324,9 @@ export function siteModel(options: Options) {
             ]
           : vectors;
       const vector = listVectors.find((l) => l.id === overlay);
-      if (!vector) overlay = "";
+      // Keep the chosen overlay while every project layer is hidden.
+      // Showing a layer again must restore its marks without a second action.
+      if (!vector && !(joined && overlay === "shared-marks")) overlay = "";
       return layerControls(
         state,
         document.getElementById("map-credit")?.textContent,
@@ -432,6 +457,8 @@ export function siteModel(options: Options) {
           : undefined;
         viewer = mountCaptureView(stage, model, {
           study: true,
+          live:
+            live && display === "study" && !comparison ? { controls: live, frame: model.frame } : undefined,
           pose,
           layer,
           flow,
@@ -462,10 +489,115 @@ export function siteModel(options: Options) {
           .filter(Boolean)
           .join(" · ");
       } catch (error) {
-        if (ticket === paint) caption.textContent = (error as Error).message;
+        if (ticket === paint) {
+          live?.suspend();
+          caption.textContent = (error as Error).message;
+        }
       }
     }
+    function fileActions(
+      text: HTMLElement,
+      id: string,
+      mark: NonNullable<ReturnType<typeof liveTable.detail>>,
+    ) {
+      if (!mark.files.length || options.offline) return;
+      const buttons = document.createElement("div");
+      buttons.className = "sm-file-actions";
+      text.append(buttons);
+      mark.files.forEach(({ kind, bytes }, index) => {
+        const matches = mark.files.slice(0, index + 1).filter((f) => f.kind === kind).length;
+        const name = (kind === "image" ? "photo" : "video") + (matches > 1 ? " " + matches : "");
+        const open = document.createElement("button");
+        open.type = "button";
+        open.className = "button";
+        open.dataset.studyFile = kind;
+        open.textContent = "View " + name;
+        const size = document.createElement("small");
+        size.textContent = fileSize(bytes);
+        open.append(size);
+        buttons.append(open);
+        open.onclick = async () => {
+          if (!text.isConnected || document.hidden) return;
+          const selected = liveTable.detail(id);
+          if (!selected) return;
+          dismissFile?.();
+          const preview = document.createElement("div");
+          preview.className = "sm-resource";
+          preview.innerHTML =
+            '<div><span role="status"></span><button class="button" type="button" data-study-close>Close</button></div><div></div>';
+          const status = preview.querySelector("span")!;
+          const close = preview.querySelector("button")!;
+          const slot = preview.lastElementChild!;
+          const media = player(kind, text.querySelector("strong")!.textContent || name);
+          const request = new AbortController();
+          // First person detaches the tabletop renderer. The inspector still
+          // needs to stop a pending read or playback if its connection ends.
+          const offDisconnect = liveTable.onDisconnect(() => clear());
+          const unwatch = options.flowActions?.checks?.()?.onCheckAccess(() => {
+            if (!selected.current()) clear();
+          });
+          function clear(focus = false) {
+            if (dismissFile !== clear) return;
+            dismissFile = undefined;
+            offDisconnect();
+            unwatch?.();
+            document.removeEventListener("visibilitychange", hidden);
+            request.abort();
+            dispose(media);
+            preview.remove();
+            open.removeAttribute("aria-pressed");
+            if (focus) open.focus();
+            if (pendingLayers)
+              queueMicrotask(() => {
+                if (dialog !== root || !pendingLayers || dismissFile) return;
+                refresh();
+                if (focus)
+                  panel.querySelectorAll<HTMLButtonElement>("[data-study-file]")[index]?.focus();
+              });
+          }
+          function hidden() {
+            if (document.hidden) clear();
+          }
+          function failed() {
+            if (dismissFile !== clear) return;
+            dispose(media);
+            status.textContent = "Preview unavailable. Choose View " + name + " to try again.";
+          }
+          dismissFile = clear;
+          document.addEventListener("visibilitychange", hidden);
+          open.setAttribute("aria-pressed", "true");
+          status.textContent = "Loading " + name + "…";
+          buttons.after(preview);
+          close.onclick = () => clear(true);
+          close.focus({ preventScroll: true });
+          preview.scrollIntoView({ block: "nearest" });
+          try {
+            const timeout = AbortSignal.timeout(25000);
+            const blob = await selected.readFile(
+              index,
+              AbortSignal.any ? AbortSignal.any([request.signal, timeout]) : request.signal,
+            );
+            if (request.signal.aborted) return;
+            if (!blob) return failed();
+            const ready = () => {
+              if (dismissFile === clear) status.textContent = "Private " + name;
+            };
+            if (media instanceof HTMLVideoElement) media.onloadedmetadata = ready;
+            else media.onload = ready;
+            media.onerror = failed;
+            slot.append(media);
+            media.src = URL.createObjectURL(blob);
+          } catch {
+            failed();
+          }
+        };
+      });
+    }
     function render() {
+      pendingLayers = false;
+      dismissFile?.();
+      refreshMark = undefined;
+      live?.enable(display === "study" && tab === "study");
       q("header p").textContent = display === "capture" ? "Private view · No map placement" : site.name;
       const expanded = panel.querySelector<HTMLDetailsElement>(".sm-source")?.open;
       const changeOpen = panel.querySelector<HTMLDetailsElement>(".sm-change")?.open;
@@ -639,18 +771,74 @@ export function siteModel(options: Options) {
         label.textContent = "Shared marks";
         const picker = document.createElement("select");
         picker.id = "sm-mark";
-        if (sceneControls || overlay === "flow") picker.add(new Option("Hide marks", ""));
-        picker.add(new Option("All pins and paths", "all"));
-        shared.pins.forEach((p, i) => picker.add(new Option("Pin · " + p.label, "pin-" + i)));
-        shared.paths.forEach((p, i) =>
-          picker.add(new Option("Path · " + (p.label || "Untitled"), "line-" + i)),
-        );
-        picker.value = markChoice || (sceneControls || overlay === "flow" ? "" : "all");
-        const text = document.createElement("p");
+        const setChoices = (layer: typeof shared) => {
+          picker.replaceChildren();
+          if (sceneControls || overlay === "flow") picker.add(new Option("Hide marks", ""));
+          picker.add(new Option("All pins and paths", "all"));
+          layer.pins.forEach((p, i) => picker.add(new Option("Pin · " + p.label, "pin-" + i)));
+          layer.paths.forEach((p, i) =>
+            picker.add(new Option("Path · " + (p.label || "Untitled"), "line-" + i)),
+          );
+          picker.value = markChoice || (sceneControls || overlay === "flow" ? "" : "all");
+        };
+        setChoices(shared);
+        const text = document.createElement("div");
+        text.className = "sm-mark-summary";
         text.setAttribute("role", "status");
         const describe = () => {
+          dismissFile?.();
+          refreshMark = undefined;
           text.textContent =
             picker.value && picker.value !== "all" ? picker.selectedOptions[0]?.textContent : "";
+          if (!text.textContent || tab !== "study" || display !== "study") return;
+          const chosen = chosenMarks(picker.value);
+          const feature = chosen?.pins[0] ?? chosen?.paths[0];
+          const id = feature && sharedMarkId(feature);
+          const mark = id && liveTable.detail(id);
+          if (!mark || !id) return;
+          const title = document.createElement("strong"),
+            source = document.createElement("p");
+          title.textContent = text.textContent;
+          source.textContent = mark.layer + " · " + mark.author;
+          text.replaceChildren(title, source);
+          refreshMark = () => {
+            const layer = vectors.find((l) => l.id === "shared-marks");
+            if (!layer || !mark.current()) return false;
+            // A saved path may have several clipped pieces. Retain the
+            // selected piece as well as the annotation that owns it.
+            const pin = "point" in feature;
+            const index = pin
+              ? layer.pins.findIndex((p) => sharedMarkId(p) === id)
+              : layer.paths.findIndex((p) => sharedMarkId(p) === id && p.id === feature.id);
+            if (index < 0) return false;
+            markChoice = (pin ? "pin-" : "line-") + index;
+            setChoices(layer);
+            const next = liveTable.detail(id);
+            if (next) source.textContent = next.layer + " · " + next.author;
+            return true;
+          };
+          if (mark.note) {
+            const note = document.createElement("div");
+            note.className = "sm-note";
+            note.innerHTML = markdown(mark.note);
+            text.append(note);
+          }
+          if (mark.resources) {
+            const media = document.createElement("p");
+            media.textContent = mark.resources;
+            text.append(media);
+            fileActions(text, id, mark);
+          }
+          const inspect = document.createElement("button");
+          inspect.type = "button";
+          inspect.className = "button";
+          inspect.textContent = mark.resources ? "Open resources in Edit" : "Open mark in Edit";
+          inspect.onclick = () => {
+            if (!liveTable.detail(id)) return;
+            close();
+            liveTable.inspect(id);
+          };
+          text.append(inspect);
         };
         picker.onchange = () => {
           markChoice = picker.value;
@@ -692,6 +880,7 @@ export function siteModel(options: Options) {
       if (tab !== "study" && (local || gaussian)) display = "capture";
       render();
       if (last !== display) void draw();
+      else if (tab === "study") viewer?.screen();
       q(".sm-tools").scrollTop = 0;
       const body = q(".sm-body");
       body.scrollTop =
@@ -700,6 +889,12 @@ export function siteModel(options: Options) {
           : 0;
     }
     refresh = (marks) => {
+      // Terrain analysis may finish while a file is loading or playing.
+      // Defer rebuilding the controls, never a mark or permission update.
+      if (!marks && dismissFile) {
+        pendingLayers = true;
+        return;
+      }
       inputs = options.inputs();
       const comparingScene = !!(display === "compare" && gaussian);
       const update =
@@ -709,6 +904,7 @@ export function siteModel(options: Options) {
       const hadMarks = vectors.some((l) => l.id === "shared-marks");
       vectors = arLayers(options.state(), inputs);
       if (marks) {
+        if (update && refreshMark?.()) return;
         if (comparingScene && markChoice) viewer?.clearMarks();
         markChoice = "";
       }
@@ -724,7 +920,8 @@ export function siteModel(options: Options) {
         if (id) panel.querySelector<HTMLElement>("#" + CSS.escape(id))?.focus({ preventScroll: true });
       }
       if (update) {
-        if (overlay === "shared-marks" && !vectors.some((l) => l.id === "shared-marks")) overlay = "";
+        if (!joined && overlay === "shared-marks" && !vectors.some((l) => l.id === "shared-marks"))
+          overlay = "";
         void draw(true);
       }
     };

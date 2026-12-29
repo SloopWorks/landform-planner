@@ -26,7 +26,7 @@ dependencies {
 // The transport stub and test identities never enter the Android package.
 def hostClasses = layout.buildDirectory.dir('host/room')
 def client = tasks.register('compileRoomProbe', JavaCompile) {
-    source fileTree('src/main/java') { include '**/LandformApi.java', '**/LandformRoom.java', '**/LandformScene.java' }
+    source fileTree('src/main/java') { include '**/LandformApi.java', '**/LandformRoom.java', '**/LandformScene.java', '**/LandformLive.java', '**/LandformPhotos.java' }
     source new File(repo, 'tests/integration/RoomProbe.java')
     classpath = configurations.hostJson
     destinationDirectory = hostClasses
@@ -38,5 +38,6 @@ tasks.register('verifyCollaboration', Exec) {
     def cp = files(hostClasses, configurations.hostJson)
     doFirst { environment 'LANDFORM_PROBE_CLASSPATH', cp.asPath }
     environment 'LANDFORM_JAVA', new File(System.getProperty('java.home'), 'bin/java').absolutePath
-    commandLine 'node', '--test', 'tests/integration/collaboration.mjs'
+    commandLine 'node', '--test', '--test-concurrency=1', 'tests/integration/collaboration.mjs',
+        'tests/integration/live-quest.mjs'
 }

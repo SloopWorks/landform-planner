@@ -45,10 +45,12 @@ export interface WorkspaceBridge {
       review?: boolean;
       manualOnly?: boolean;
       radius?: number;
+      progress?: (points: Point[]) => void;
     },
   ): Promise<Point[]>;
   focus(point: Point, mapOnly?: boolean): void;
   cursor(): Point | undefined;
+  tabletop():void;
 }
 
 export type Member = Pick<Profile, "id" | "handle" | "name"> & Pick<ProjectSummary, "role">;
@@ -68,6 +70,7 @@ export async function request<T>(
   method = "GET",
   body?: unknown,
   signal?: AbortSignal,
+  profile?: string,
 ): Promise<T> {
   const timeout = AbortSignal.timeout(25000);
   const response = await fetch("/api/v1" + path, {
@@ -77,7 +80,10 @@ export async function request<T>(
     redirect: "error",
     cache: "no-store",
     signal: signal && AbortSignal.any ? AbortSignal.any([signal, timeout]) : (signal ?? timeout),
-    headers: body === undefined ? {} : { "content-type": "application/json" },
+    headers: {
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+      ...(profile ? { "X-Landform-Profile": profile } : {}),
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (response.status === 204) return undefined as T;
@@ -95,6 +101,8 @@ export async function request<T>(
 }
 
 export const projectPath = (id: string) => "/projects/" + encodeURIComponent(id);
+export const mediaUrl = (project: string, fileId: string) =>
+  "/api/v1" + projectPath(project) + "/media/" + encodeURIComponent(fileId);
 
 /** One bounded request at a time. Leave invalidates in-flight reads and scheduled heartbeats. */
 export function roomLink(
@@ -103,6 +111,7 @@ export function roomLink(
   update: (room: Room) => void,
   failed: (error: unknown) => void,
   presence: boolean,
+  profile: string,
 ) {
   const path = projectPath(id) + "/room";
   let generation = 0,
@@ -127,6 +136,7 @@ export function roomLink(
         send ? "POST" : "GET",
         send ? { point: bridge.cursor() } : undefined,
         controller.signal,
+        profile,
       );
       if (current !== generation) return;
       if (send) heartbeat = Date.now();
@@ -149,7 +159,7 @@ export function roomLink(
       pause();
       document.removeEventListener("visibilitychange", visibility);
       if (notify && presence)
-        void request(path, "DELETE", {}).catch(() => {
+        void request(path, "DELETE", {}, undefined, profile).catch(() => {
           /* Presence expires server-side. */
         });
     },

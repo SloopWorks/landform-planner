@@ -39,7 +39,7 @@ const lessons: Lesson[] = [
       count +
       " groups for this study. Compare one ground surface with any number of lines. Read its color key under Layers or open Legend on the tabletop. Missing data stays unknown. In Edit, Capture opens a separate camera for photos or short clips. GPS and direction are optional. Review the flag before sharing." +
       (shared
-        ? " Shared marks shows project pins and strokes. Use Edit on the map to choose project layers, read notes and view photos or videos. Check positions against independent ground references."
+        ? " Shared marks shows visible project pins and strokes. Pick one on the immersive table to read its note and resource summary. Use Edit on the map to choose project layers and open photos or videos. Check positions against independent ground references."
         : ""),
     action: ["layers", "Choose layers"],
   },

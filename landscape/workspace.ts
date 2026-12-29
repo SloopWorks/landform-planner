@@ -1,4 +1,6 @@
 import { mountEditPanel } from "./edit-panel.ts";
+import { liveTable, peerName } from "./live-table.ts";
+import { escape as e } from "./markup.ts";
 import { uploadFiles } from "./mark-upload.ts";
 import type { Point, Profile, ProjectSummary, Room } from "../shared/project.ts";
 import { projectPath, request, roomLink, WorkspaceError } from "./workspace-client.ts";
@@ -176,7 +178,37 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     button.setAttribute("aria-label", demo ? "Sign in" : "Projects and account");
     button.hidden = false;
   }
+  liveTable.mount({
+    room: () => room,
+    mediaScope: () =>
+      me.user && active && !offline && room && room.revision === active.project.revision && room.role === active.project.role
+        ? { project: active.project.id, profile: me.user.id }
+        : undefined,
+    hidden: editor.hidden,
+    setHidden: editor.setHidden,
+    cursor: () => bridge.cursor(),
+    inspect(id) {
+      const mark = room?.annotations.find((a) => a.id === id);
+      if (mark && active && !editor.pending()) {
+        const [x, y] = mark.points[0];
+        bridge.focus(mark.points[0], true);
+        editor.pick([x, y], 0, false, id);
+      }
+    },
+    refresh: () => {
+      void channel?.poll();
+    },
+    denied: (code) => expired(new WorkspaceError(code === 4401 ? 401 : 403, "Access changed.")),
+    update(full) {
+      if (!joined || !room) return;
+      if (full) {
+        syncEditor();
+        live();
+      } else editor.motion(liveTable.peers());
+    },
+  });
   function leave(notify = true) {
+    liveTable.leave();
     drawing?.abort();
     channel?.leave(notify);
     bridge.presence(false);
@@ -273,7 +305,13 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     check(current);
     try {
       const signal = loading && screen === "loading" && method === "GET" ? loading.signal : undefined;
-      const result = await request<T>(path, method, data, signal);
+      const result = await request<T>(
+        path,
+        method,
+        data,
+        signal,
+        path === "/projects" || path.startsWith("/projects/") ? me.user?.id : undefined,
+      );
       check(current);
       return result;
     } catch (error) {
@@ -347,6 +385,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
         if (room) room = { ...room, role: existing.role, revision: existing.revision };
         if (existing.role === "viewer" || existing.revision !== active.project.revision) drawing?.abort();
         active.project.role = existing.role;
+        liveTable.leave();
         updateCheckAccess(true);
         syncEditor();
         void channel?.poll();
@@ -464,7 +503,15 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
   function live() {
     if (!joined || !channel || !active || !me.user) return;
     bar.hidden = false;
-    bar.firstElementChild!.innerHTML = ui.liveBar(room, offline);
+    const roster = liveTable.roster();
+    const peers = liveTable.peers();
+    const participants = roster?.peers.map((p) => ({
+      ...p,
+      name: peerName(roster, p) + (roster.presenter === p.id ? " · Presenting" : ""),
+      point: peers.find((peer) => peer.id === p.id)?.point,
+    }));
+    const display = room && participants ? { ...room, participants } : room;
+    bar.firstElementChild!.innerHTML = ui.liveBar(display, offline);
     if (screen !== "session") return;
     const text = offline
       ? "Connection interrupted. Retrying…"
@@ -488,7 +535,19 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
           ?.focus({ preventScroll: true });
       }
     };
-    update("[data-room-people]", ui.people(room, me.user));
+    const state = liveTable.status();
+    update(
+      "[data-room-live]",
+      state
+        ? `<div class="lt-head"><span>${e(state)}</span>${roster ? ui.action("tabletop", "Open tabletop", "wp-primary") : ""}</div>`
+        : "",
+    );
+    const consent = body.querySelector<HTMLElement>(".lt-consent");
+    if (consent) {
+      consent.hidden = !roster;
+      if (!roster) consent.querySelector("input")!.checked = false;
+    }
+    update("[data-room-people]", ui.people(display!, me.user));
     update("[data-room-marks]", ui.marks(room, me.user));
   }
   function session() {
@@ -504,7 +563,10 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     editor.update({
       project,
       user: me.user,
-      room: room && !joined ? { ...room, participants: [] } : room,
+      room:
+        room && (!joined || liveTable.connected())
+          ? { ...room, participants: joined ? liveTable.peers() : [] }
+          : room,
       offline,
       async send({ path, method, body }, upload) {
         if (
@@ -541,7 +603,8 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     });
   }
   function observe(presence: boolean) {
-    if (!active) return;
+    if (!active || !me.user) return;
+    const profile = me.user.id;
     if (!channel || joined !== presence) {
       channel?.leave();
       joined = presence;
@@ -557,6 +620,10 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
           room = next;
           if (next.role === "viewer" || next.revision !== active.project.revision) drawing?.abort();
           offline = false;
+          if (changed) liveTable.leave();
+          if (joined && next.revision === active.project.revision)
+            liveTable.join(active.project.id, active.project.revision, profile);
+          else liveTable.leave();
           updateCheckAccess(changed);
           syncEditor();
           if (changed && (panel.open || drawing?.signal.aborted) && screen === "session") session();
@@ -568,11 +635,14 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
             return;
           }
           offline = true;
+          if (room) room = { ...room, participants: [] };
+          liveTable.leave();
           syncEditor();
           updateCheckAccess();
           live();
         },
         presence,
+        profile,
       );
       void channel.poll();
     }
@@ -591,7 +661,16 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     const { signal } = drawing;
     panel.close();
     try {
-      const points = await bridge.draw(kind, { color, signal, coveredStroke });
+      // A local stroke can outlive the connection that was allowed to preview it.
+      const visit = liveTable.roster()?.self;
+      const progress =
+        kind !== "pin" && visit && form.querySelector<HTMLInputElement>("[name=preview]")?.checked
+          ? (points: Point[]) => {
+              if (!signal.aborted && liveTable.roster()?.self === visit) liveTable.sketch(points);
+            }
+          : undefined;
+      const points = await bridge.draw(kind, { color, signal, coveredStroke, progress });
+      liveTable.sketch(null);
       check(current);
       if (signal.aborted || !channel || !points.length) return;
       await api(current, path, "POST", { id: crypto.randomUUID(), revision, label, color, points });
@@ -599,6 +678,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
       void channel.poll();
       notice("Mark shared with the project.");
     } finally {
+      liveTable.sketch(null);
       drawing = undefined;
       if (current === generation && joined && channel && !panel.open) panel.showModal();
     }
@@ -858,7 +938,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
         if (
           !(await confirmAction(
             "Join live session?",
-            "People in this project can see your name and map pointer while connected. Choosing Place my location when drawing shares that point.",
+            "People in this project can see your name and map pointer while connected. You choose when to present your tabletop or preview a sketch. Place my location shares that point.",
             "Join session",
           ))
         )
@@ -867,15 +947,23 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
         observe(true);
         return;
       }
+      case "tabletop":
+        if (joined && liveTable.connected()) {
+          panel.close();
+          bridge.tabletop();
+        }
+        return;
       case "participant":
       case "mark": {
         const point =
           key === "participant"
-            ? room?.participants.find((p) => p.id === id)?.point
+            ? (liveTable.connected() ? liveTable.peers() : room?.participants)?.find((p) => p.id === id)
+                ?.point
             : room?.annotations.find((a) => a.id === id)?.points[0];
         if (point) {
           panel.close();
-          bridge.focus(point);
+          if (key === "mark" && liveTable.detail(id)) liveTable.inspect(id);
+          else bridge.focus(point);
         }
         return;
       }

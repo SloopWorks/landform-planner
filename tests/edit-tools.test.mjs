@@ -161,6 +161,7 @@ test("local drawings round-trip to the scoped property draft without a client id
 });
 
 test("notes support inline Markdown and never introduce user HTML or automatic media requests", () => {
+  assert.equal(markdown("* Check *depth*"), "• Check <em>depth</em>");
   const rendered = markdown("# Visit\n- **Bank** *edge*\n<img src=x> ![hidden](https://example.org/a)");
   assert.match(rendered, /<b>Visit<\/b><br>• <strong>Bank<\/strong> <em>edge<\/em>/);
   assert.match(rendered, /&lt;img/);

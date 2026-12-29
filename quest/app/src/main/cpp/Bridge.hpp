@@ -12,7 +12,7 @@ struct Bridge {
     JNIEnv* env;
     jobject activity;
     JavaVM* vm;
-    jmethodID state, display, snapshot, scene, image, label, command;
+    jmethodID state, display, snapshot, scene, image, label, command, revokePhoto;
     jmethodID listenAction, cancelAction, voiceEvent, seenGuide, doneGuide, getLayout, setLayout;
     jmethodID openSiteAction, siteData;
     void check() {
@@ -30,7 +30,8 @@ struct Bridge {
         scene = env->GetMethodID(c, "sceneXR", "(J)[B");
         image = env->GetMethodID(c, "imageXR", "()Landroid/graphics/Bitmap;");
         label = env->GetMethodID(c, "labelXR", "([B)Landroid/graphics/Bitmap;");
-        command = env->GetMethodID(c, "commandXR", "([B)V");
+        revokePhoto = env->GetMethodID(c, "interruptPhotoXR", "()V");
+        command = env->GetMethodID(c, "commandXR", "([BI)Z");
         openSiteAction = env->GetMethodID(c, "openSiteXR", "()V");
         siteData = env->GetMethodID(c, "siteXR", "()[B");
         listenAction = env->GetMethodID(c, "listenXR", "()V");
@@ -132,11 +133,22 @@ struct Bridge {
         check();
         return raw;
     }
-    void send(const Json& data) {
+    void interruptPhoto() {
+        env->CallVoidMethod(activity, revokePhoto);
+        check();
+    }
+    bool send(const Json& data) {
+        // Classify before serialization. The Android UI and XR threads never parse commands.
+        int fields = 0;
+        if (data.at("op") == "cursor")
+            fields = 1;
+        else if (data.at("op") == "live" && data.at("type") == "motion")
+            fields = (data.contains("view") ? 2 : 0) | (data.contains("sketch") ? 4 : 0);
         auto raw = bytes(data);
-        env->CallVoidMethod(activity, command, raw);
+        bool accepted = env->CallBooleanMethod(activity, command, raw, jint(fields));
         env->DeleteLocalRef(raw);
         check();
+        return accepted;
     }
     bool texture(GLuint id, const Json* info = nullptr) {
         jobject bmp;

@@ -104,6 +104,143 @@ static void button(World& w, int key) {
     V p = q.center + q.right * (float(x) / panelPixels.w - .5f) + q.top * (.5f - float(y) / panelPixels.h);
     aim(w, p);
 }
+static void liveTable() {
+    World w(true, true);
+    w.load(sample());
+    auto next = session();
+    next["projectSession"] = 1;
+    next["live"] = Json::parse(R"({"self":"watch","presenter":"lead","epoch":"one","name":"You · Web",
+        "view":{"x":4,"y":7,"yaw":90,"zoom":2,"relief":1,"hidden":[""]}})");
+    w.snapshot(next);
+    w.step(home(), .01f);
+    auto local = w.placement;
+    menu(w);
+    button(w, 13);
+    assert(w.hud["cells"][0]["text"] == "Follow");
+    button(w, 20);
+    button(w, 21);
+    for (int i = 0; i < 50; ++i) w.step(home(), .02f);
+    assert((w.placement.anchor - local.anchor).length() < .0001f);
+    assert((w.placement.origin - V{4,101,7}).length() < .001f);
+    assert(std::abs(w.placement.yaw + pi / 2) < .001f);
+    assert(std::abs(w.placement.scale / local.scale - 2) < .001f);
+    assert(std::abs(w.placement.exaggeration - 1) < .001f);
+    assert(w.layerChoices().hidden.empty()); // matching never persists
+    assert(w.hud["cells"][0]["text"] == "Explore freely");
+    menu(w);
+    auto manual = home();
+    manual.turn = 1.f;
+    w.step(manual, .02f);
+    auto yaw = w.placement.yaw;
+    w.step(home(), .1f);
+    assert(w.placement.yaw == yaw && yaw > -pi / 2);
+    menu(w);
+    button(w, 13);
+    assert(w.hud["cells"][0]["text"] == "Follow");
+    button(w, 20);
+    next["live"]["epoch"] = "two";
+    w.snapshot(next);
+    w.step(home(), .02f);
+    assert(w.hud["cells"][0]["text"] == "Follow");
+    next["live"]["presenter"] = "watch";
+    next["live"].erase("view");
+    w.snapshot(next);
+    w.step(home(), .1f);
+    assert(w.outbox.back()["type"] == "motion");
+    assert(w.outbox.back()["view"].size() == 6);
+    assert(!w.outbox.back()["view"].contains("anchor"));
+    auto n = w.outbox.size();
+    w.step(home(), .2f);
+    assert(w.outbox.size() == n);
+    button(w, 20);
+    assert(w.outbox.back()["type"] == "stop");
+    next.erase("live");
+    w.snapshot(next);
+    w.step(home(), .1f);
+    assert(!w.hud["cells"][0]["enabled"].get<bool>());
+}
+static void liveDrawings() {
+    World w(true, true);
+    auto next = session();
+    next["projectSession"] = 1;
+    next["live"] = Json::parse(R"({"self":"mine","presenter":"","epoch":"","name":""})");
+    w.load(sample());
+    w.snapshot(next);
+    w.step(home(), .02f);
+    auto point = [&](V target, bool click) {
+        auto in = home();
+        in.pointers[RightTouch] = {Ray{in.head, (w.placement.world(target) - in.head).unit()}, click};
+        w.step(in, .06f);
+    };
+    point({6,101,7}, true);
+    assert(w.hud["tab"] == Details);
+    button(w, 13);
+    auto anchor = w.placement.anchor;
+    button(w, 22);
+    assert(std::abs(w.placement.origin.x - 6) < .001f && std::abs(w.placement.origin.z - 7) < .001f);
+    assert((w.placement.anchor - anchor).length() < .001f);
+    assert(w.outbox.empty());
+    menu(w);
+    button(w, 13);
+    button(w, 23); // Explicitly start pointing.
+    point({9,101,9}, false);
+    assert(w.outbox.size() == 1 && w.outbox.back()["op"] == "cursor");
+    assert(w.outbox.back()["self"] == "mine");
+    assert(w.outbox.back()["point"].size() == 3);
+    w.step(home(), .06f);
+    assert(w.outbox.back()["point"].is_null());
+    auto back = home();
+    back.back = true;
+    w.step(back, .05f);
+    w.outbox.clear();
+
+    menu(w);
+    button(w, 12);
+    button(w, 21); // No preview without explicit opt-in.
+    point({6,101,7}, true);
+    point({8,101,9}, false);
+    assert(w.outbox.empty());
+    menu(w);
+    button(w, 13);
+    button(w, 24);
+    menu(w);
+    point({8,101,9}, false);
+    assert(w.outbox.back()["sketch"].size() == 2);
+    w.interrupt();
+    assert(w.outbox.back()["sketch"].is_null());
+    w.outbox.clear();
+    point({9,101,9}, false);
+    assert(w.outbox.empty()); // no automatic preview after lost tracking
+    point({9,101,9}, true);
+    auto save = home();
+    save.finish = true;
+    w.step(save, .06f);
+    assert(w.outbox.size() == 1 && w.outbox.back()["op"] == "line");
+
+    // The motion-only bridge must neither replace durable marks nor turn a preview into a pick target.
+    w.snapshot(Json::parse(R"({"version":2,"sceneVersion":1,"live":{"self":"mine"},
+        "people":[{"name":"You · Web","color":"#fab060","sketch":[[6,7,101],[8,7,101]]}]})"));
+    w.step(home(), .02f);
+    assert(w.labels()[0].text == "Preview · You · Web");
+    w.snapshot(Json::parse(R"({"version":3,"sceneVersion":1,"live":{"self":"mine"},
+        "people":[{"name":"You · Web","color":"#fab060","point":[8,7,101]},
+                  {"name":"Sam · Web","color":"#1accfa","point":[8,7,101]},
+                  {"name":"Jo · Quest","color":"#fa5caa","point":[8,7,101]}]})"));
+    auto labels = w.step(home(), .02f);
+    assert(labels.size() == 3);
+    for (int i = 1; i < 3; ++i) {
+        const auto& previous = labels[i - 1].surface;
+        const auto& current = labels[i].surface;
+        assert(current.center.y - previous.center.y >= previous.top.length());
+        assert(labels[i].color != labels[i - 1].color);
+    }
+    point({8,101,7}, true);
+    assert(w.hud["headline"] == "Terrain");
+    button(w, 30);
+    point({7,101,3}, true);
+    assert(w.hud["headline"] != "Terrain");
+}
+
 static void transitions() {
     World w(true, true);
     w.step(home(), .01f);
@@ -1372,6 +1509,8 @@ int main(int argc, char** argv) {
     assert(argc == 2);
     geometry();
     terrainPatches();
+    liveTable();
+    liveDrawings();
     transitions();
     reach();
     panelLayout();

@@ -4,7 +4,7 @@
 #include "Inspection.hpp"
 #include "FlowModel.hpp"
 #include "FieldGuide.hpp"
-#include "ProjectLayers.hpp"
+#include "LiveTable.hpp"
 #include "MarkGeometry.hpp"
 #include "SiteModel.hpp"
 #include <nlohmann/json.hpp>
@@ -78,11 +78,13 @@ struct Person {
     string name;
     uint32_t color;
     optional<V> point;
+    vector<V> preview;
 };
 struct Label {
     string text;
     uint32_t color;
     Quad surface;
+    optional<V> leader;
 };
 enum class Mode { Table, Studio, Walk, AlignA, AlignB, Field };
 enum class Tool { Look, Pin, Path, Teleport, MarkA, MarkB, ConfirmFlags, Point, Runoff };
@@ -93,6 +95,7 @@ class World {
                                                  "Discuss with team", "Measure before work"};
     size_t quickNote = 0;
     ProjectLayers projectLayers;
+    LiveTable live;
     MarkGeometry markGeometry;
     Sketch sketch = Sketch::Path;
     vector<V> outline;
@@ -158,9 +161,65 @@ class World {
     }
     bool shared() const { return !state.value("projectId", "").empty(); }
     bool marking() const { return tool == Tool::Path || tool == Tool::Pin; }
-    bool canMark() const { return writable() && projectLayers.target().visible; }
+    bool targetVisible() const {
+        // Starting an edit releases Follow. Its destination must remain visible after that.
+        const auto& target = projectLayers.target();
+        const auto& saved = live.localHidden;
+        return target.visible && (!saved || std::find(saved->begin(), saved->end(), target.id) == saved->end());
+    }
+    bool canMark() const { return writable() && targetVisible(); }
     bool selectedRecord() const {
         return selection && page >= 1 && size_t(page) <= inspectionCount;
+    }
+    // Only a temporary request key and an ordinal travel to the Android picker.
+    // The room resolves the current project, mark version and uploaded file.
+    string photoKey, photoStatus;
+    int photoIndex = 0;
+    uint64_t nextPhoto = 0;
+    const Json* selectedMark() const {
+        if (!menuOpen || tab != Details || !selectedRecord() || tool != Tool::Look ||
+            selection->feature.kind != MapFeature::Annotation)
+            return nullptr;
+        const auto& mark = pins.at(selection->feature.record);
+        return projectLayers.visible(mark) ? &mark : nullptr;
+    }
+    int photoCount() const {
+        auto mark = selectedMark();
+        return mark && shared() ? std::clamp(mark->value("photos", 0), 0, 3) : 0;
+    }
+    void closePhoto() {
+        if (photoKey.empty())
+            return;
+        issue({{"op", "closePhoto"}, {"key", photoKey}});
+        photoKey.clear();
+        photoStatus.clear();
+    }
+    void openPhoto(int index) {
+        if (index < 0 || index >= photoCount())
+            return;
+        const auto& mark = *selectedMark();
+        photoKey = to_string(sceneVersion) + "-" + to_string(++nextPhoto);
+        photoIndex = index;
+        photoStatus = "loading";
+        issue({{"op", "photo"}, {"key", photoKey}, {"index", index}, {"id", mark.at("id")},
+               {"version", mark.at("version")}, {"role", state.at("role")},
+               {"photoVisit", state.value("photoVisit", int64_t{})}});
+    }
+    static string resources(const Json& pin) {
+        string result;
+        if (!pin.contains("attachments"))
+            return result;
+        const auto& files = pin.at("attachments");
+        for (const auto& kind : {"image", "video", "link"}) {
+            auto count = std::count(files.begin(), files.end(), kind);
+            if (count == 0)
+                continue;
+            if (!result.empty())
+                result += " · ";
+            result += to_string(count) + " " + (string(kind) == "image" ? "photo" : kind) +
+                      (count == 1 ? "" : "s");
+        }
+        return result;
     }
     bool ready() const {
         return sceneVersion > 0 && sceneVersion == state.value("sceneVersion", int64_t{0}) &&
@@ -210,14 +269,196 @@ class World {
         message["projectId"] = state.value("projectId", "");
         outbox.push_back(std::move(message));
     }
+    bool liveTable() const {
+        return shared() && ready() && table() && !site && tool != Tool::ConfirmFlags &&
+               tool != Tool::MarkA && tool != Tool::MarkB && tool != Tool::Teleport;
+    }
+    void applyVisibility(const vector<string>& hidden) {
+        if (!projectLayers.applyHidden(hidden))
+            return;
+        legendDirty = true;
+        indexAnnotations();
+        aimed.reset();
+        if (selection && selection->feature.kind == MapFeature::Annotation &&
+            !projectLayers.visible(pins.at(selection->feature.record)))
+            clearInspection();
+    }
+    void stopMatching() {
+        if (live.localHidden) {
+            applyVisibility(*live.localHidden);
+            live.localHidden.reset();
+        }
+    }
+    void independent() {
+        stopMatching();
+        live.following = false;
+    }
+    void stopPresenting() {
+        if (live.presenting()) {
+            issue(live.command("stop"));
+            live.stopping = true;
+        }
+    }
+    void teamAction(int i) {
+        switch (i) {
+        case 0:
+            if (live.presenting())
+                stopPresenting();
+            else if (live.following)
+                independent();
+            else if (live.presenter.empty())
+                issue(live.command("present"));
+            else
+                live.following = true;
+            break;
+        case 1:
+            if (live.localHidden)
+                stopMatching();
+            else if (live.following && !marking()) {
+                live.localHidden = projectLayers.hidden();
+                if (live.target)
+                    applyVisibility(live.target->hidden);
+            }
+            break;
+        case 2:
+            if (selection) {
+                // Restoring local layers can clear the selected mark.
+                const V focus = selection->nearest;
+                independent();
+                placement.origin.x = focus.x;
+                placement.origin.z = focus.z;
+                if (auto ground = terrain.ground(placement.origin.x, placement.origin.z))
+                    placement.origin.y = ground->y;
+                panel();
+            }
+            break;
+        case 3:
+            select(tool == Tool::Point ? Tool::Look : Tool::Point);
+            break;
+        case 4:
+            live.preview = !live.preview;
+            live.wait = 0;
+            break;
+        case 5:
+            section(Team, 1);
+            break;
+        }
+    }
+    void readLive(const Json& data) {
+        const auto oldSelf = live.self;
+        live.update(data.value("live", Json::object()));
+        if (oldSelf != live.self && tool == Tool::Point)
+            tool = Tool::Look;
+        if (!writable())
+            live.preview = false;
+        if (!live.following)
+            stopMatching();
+        else if (live.localHidden && live.target)
+            applyVisibility(live.target->hidden);
+        auto previous = std::move(people);
+        people.clear();
+        for (const auto& peer : data.at("people")) {
+            if (people.size() >= 12)
+                break;
+            Person p{peer.value("name", "Guest"), argb(peer.value("color", ""))};
+            if (peer.contains("point") && peer.at("point").is_array() && peer.at("point").size() >= 3) {
+                auto point = fromWire(peer.at("point"));
+                if (!live.connected())
+                    p.point = point;
+                else if (markGeometry.inside(point))
+                    p.point = terrain.ground(point.x, point.z);
+            }
+            if (peer.contains("sketch")) {
+                const auto& path = peer.at("sketch");
+                for (const auto& pt : path) {
+                    auto v = fromWire(pt);
+                    if (auto ground = terrain.ground(v.x, v.z); ground && markGeometry.inside(v)) {
+                        if (!p.preview.empty() && !markGeometry.edge(p.preview.back(), *ground, coverage)) {
+                            p.preview.clear();
+                            break;
+                        }
+                        p.preview.push_back(*ground);
+                    } else {
+                        p.preview.clear();
+                        break;
+                    }
+                }
+            }
+            size_t i = people.size();
+            if (i >= previous.size() || previous[i].color != p.color || previous[i].name != p.name ||
+                previous[i].point.has_value() != p.point.has_value())
+                legendDirty = true;
+            people.push_back(std::move(p));
+        }
+        if (previous.size() != people.size())
+            legendDirty = true;
+    }
+    void liveMotion(float dt, optional<V> aim) {
+        if (!live.connected())
+            return;
+        if (!liveTable()) {
+            independent();
+            stopPresenting();
+            live.preview = false;
+            if (tool == Tool::Point)
+                clearTool();
+        }
+        live.wait -= dt;
+        live.keepSketch -= dt;
+        if (live.wait > 0)
+            return;
+        live.wait = .05f;
+        if (tool == Tool::Point) {
+            Json point = aim && markGeometry.inside(*aim) ? onWire(*aim) : Json{};
+            if (live.resendPoint || point != live.lastPoint) {
+                issue({{"op", "cursor"}, {"point", point}, {"self", live.self}});
+                live.lastPoint = point;
+                live.resendPoint = false;
+            }
+        }
+        Json motion;
+        if (live.presenting()) {
+            auto view = live.view(placement, terrain, projectLayers);
+            if (view != live.lastView)
+                motion["view"] = live.lastView = view;
+        }
+        Json stroke;
+        if (live.preview && tool == Tool::Path && writable() && aim && !draft.empty()) {
+            // Keep a contiguous tail, never bridge a gap when decimating a long draft.
+            const auto& points = sketch == Sketch::Path ? draft : outline;
+            bool tip = sketch == Sketch::Path && markGeometry.inside(*aim) &&
+                       markGeometry.edge(draft.back(), *aim, coverage);
+            size_t limit = tip ? 31 : 32;
+            for (size_t i = points.size() > limit ? points.size() - limit : 0; i < points.size(); ++i)
+                stroke.push_back(onWire(points[i]));
+            if (tip)
+                stroke.push_back(onWire(*aim));
+        }
+        if (stroke != live.lastSketch || (!stroke.is_null() && live.keepSketch <= 0)) {
+            motion["sketch"] = live.lastSketch = stroke;
+            live.keepSketch = 2;
+        }
+        if (!motion.is_null()) {
+            motion.update(live.command("motion"));
+            issue(std::move(motion));
+        }
+    }
     void notify(string s) {
         notice = std::move(s);
         noticeDuration = 3;
     }
     void clearTool() {
         legendDirty = true;
-        if (tool == Tool::Point && shared())
-            issue({{"op", "cursor"}});
+        if (tool == Tool::Point && shared()) {
+            issue({{"op", "cursor"}, {"self", live.self}});
+            live.lastPoint = nullptr;
+        }
+        if (!live.lastSketch.is_null()) {
+            auto end = live.command("motion");
+            end["sketch"] = nullptr;
+            issue(std::move(end));
+            live.lastSketch = nullptr;
+        }
         tool = Tool::Look;
         pendingDelete.clear();
         draft.clear();
@@ -227,12 +468,15 @@ class World {
         candidate.reset();
     }
     void select(Tool t) {
+        if (t == Tool::Pin || t == Tool::Path)
+            independent();
         clearTool();
         tool = t;
         menuOpen = false;
         noticeDuration = 0;
     }
     void recenter() {
+        independent();
         tabletopGesture.stop();
         inspectOnRelease.reset();
         if (tool != Tool::Path)
@@ -252,6 +496,7 @@ class World {
         const float drop = hasStage ? std::clamp(head.y - .25f, 0.f, .90f) : .90f;
         placement = {site ? V{} : terrain.center, head + forward * 1.2f - up * drop, 1.35f / span(),
                      std::atan2(forward.x, -forward.z), site ? 1.f : 2.f};
+        live.north = placement.yaw;
         menuOpen = false;
         needsReset = false;
         centerPanels();
@@ -535,6 +780,7 @@ class World {
         readings.insert(readings.begin() + 1, cards.begin(), cards.end());
     }
     void showInspection(V sample) {
+        closePhoto();
         selection = aimed && (aimed->sample - sample).length() < .0001f ? *aimed : inspect(sample);
         const auto& f = selection->feature;
         if (f.kind == MapFeature::Reach) {
@@ -602,19 +848,15 @@ class World {
                     paragraphs(cards, "Project layer",
                                layer->name +
                                    (layer->author.empty() ? "" : "\nCreated by " + layer->author));
-            auto note = pin.value("note", "");
-            std::replace(note.begin(), note.end(), '\n', ' ');
-            paragraphs(cards, "Mark note", note);
-            if (pin.contains("attachments")) {
-                string types;
-                for (const auto& kind : pin.at("attachments")) {
-                    if (!types.empty())
-                        types += ", ";
-                    types += kind.get<string>();
-                }
-                if (!types.empty())
-                    paragraphs(cards, "Attachments", types + "\nOpen the mark in the browser to view.");
+            auto notes = notePages(pin.value("note", ""), name);
+            if (!notes.empty()) {
+                // Keep the measurement, including a proposed grade warning, one page away.
+                cards.front().title = "Location";
+                cards.insert(cards.begin(), notes.begin(), notes.end());
             }
+            auto files = resources(pin);
+            if (!files.empty())
+                paragraphs(cards, "Resources", files + "\nOpen this mark in Edit on the web.");
         }
         paragraphs(cards, "Terrain source", terrainNote);
         replaceInspection(std::move(cards));
@@ -640,6 +882,7 @@ class World {
         clearInspection();
     }
     void clearInspection() {
+        closePhoto();
         selection.reset();
         if (tab == Details && page > 0)
             page = size_t(page) <= inspectionCount ? 1 : page - int(inspectionCount) + 1;
@@ -734,6 +977,8 @@ class World {
             }
             break;
         case Tool::Point:
+            if (live.connected())
+                break;
             issue({{"op", "cursor"}, {"point", onWire(p)}});
             notify("Pointer queued · B stops sharing");
             break;
@@ -922,7 +1167,7 @@ class World {
         if (tab == Guide)
             return int(std::size(guideCards));
         if (tab == Team)
-            return std::max(1, (int(projects.size()) + 2) / 3);
+            return (shared() ? 1 : 0) + std::max(1, (int(projects.size()) + 2) / 3);
         return 1;
     }
     void toggle(int index) {
@@ -1117,15 +1362,19 @@ class World {
             section(Edit);
             return;
         }
-        if (i == 4)
+        if (i == 4) {
+            stopMatching();
             projectLayers.showAll();
-        else {
+        } else {
             const size_t row = 2 * (page - projectStart()) + i / 2;
             if (row >= projectLayers.rows.size() || (marking() && row == projectLayers.active))
                 return;
             auto& layer = projectLayers.rows[row];
+            // Toggle the state shown on the button, even when it came from the presenter.
+            bool visible = layer.visible;
+            stopMatching();
             if (i % 2 == 0)
-                layer.visible = !layer.visible;
+                layer.visible = !visible;
             else {
                 if (!writable() || marking())
                     return;
@@ -1182,7 +1431,7 @@ class World {
         if (!menuOpen)
             return (key == 0 && !aligning()) || key == 1 || (key == 2 && table() && hasMR && ready());
         if (key == 26 || key == 27)
-            return pages() > 1;
+            return photoKey.empty() ? pages() > 1 : photoCount() > 1;
         if (site && key >= 10 && key < 16)
             return key - 10 < pages();
         if (key >= 20 && key <= 25) {
@@ -1253,6 +1502,12 @@ class World {
             return;
         }
         if (key == 26 || key == 27) {
+            if (!photoKey.empty()) {
+                const int count = photoCount();
+                if (count > 1)
+                    openPhoto((photoIndex + count + (key == 26 ? -1 : 1)) % count);
+                return;
+            }
             pendingDelete.clear();
             page = (page + pages() + (key == 26 ? -1 : 1)) % pages();
             return;
@@ -1280,6 +1535,17 @@ class World {
             else if (i == 5)
                 section(Details);
         } else if (tab == Details) {
+            if (!photoKey.empty()) {
+                if (i == 4)
+                    closePhoto();
+                else if (i == 5 && photoStatus == "failed")
+                    openPhoto(photoIndex);
+                return;
+            }
+            if (i == 5 && photoCount() > 0) {
+                openPhoto(0);
+                return;
+            }
             int layer = readings.at(page).layer;
             if (i == 4 && selectedRecord() && tool == Tool::Look)
                 section(Edit, writable() ? editHerePage : projectLayerPage);
@@ -1322,14 +1588,17 @@ class World {
                     switchTable(true);
                 return;
             }
+            if (table() && (page == 2 || page == 1 || (page == 0 && i == 5)))
+                independent();
             if (page == 2 && table()) {
                 if (i < 4) {
                     const V right = cross(forward, up);
                     placement.anchor =
                         placement.anchor + (i < 2 ? right : forward) * (i % 2 == 0 ? -.15f : .15f);
-                } else if (i == 4)
+                } else if (i == 4) {
                     placement.yaw = std::atan2(forward.x, -forward.z);
-                else
+                    live.north = placement.yaw;
+                } else
                     recenter();
                 return;
             }
@@ -1376,7 +1645,7 @@ class World {
                 aerial = !aerial;
                 break;
             case 5:
-                placement.exaggeration = placement.exaggeration == 4 ? 1 : placement.exaggeration * 2;
+                placement.exaggeration = placement.exaggeration >= 4 ? 1 : placement.exaggeration >= 2 ? 4 : 2;
                 break;
             }
         } else if (projectPage()) {
@@ -1434,7 +1703,10 @@ class World {
                 removeMark(false);
                 break;
             }
+        } else if (shared() && page == 0) {
+            teamAction(i);
         } else {
+            const int row = (page - (shared() ? 1 : 0)) * 3 + i - 3;
             if (i == 0)
                 issue({{"op", state.value("connected", false)       ? "logout"
                               : state.value("pairCode", "").empty() ? "pair"
@@ -1443,8 +1715,8 @@ class World {
                 issue({{"op", "refresh"}});
             else if (i == 2)
                 issue({{"op", "demo"}});
-            else if (size_t(page * 3 + i - 3) < projects.size())
-                issue({{"op", "open"}, {"id", projects.at(page * 3 + i - 3).at("id")}});
+            else if (size_t(row) < projects.size())
+                issue({{"op", "open"}, {"id", projects.at(row).at("id")}});
         }
     }
     Json pins = Json::array(), projects = Json::array();
@@ -1606,7 +1878,7 @@ class World {
             bool team = shared() || !state.value("pairCode", "").empty();
             cell("Open 3D view", false, siteAllowed() && !siteBusy);
             cell(team ? "Open Team" : "View controls");
-            note = shared()             ? "Team → Local demo leaves the project"
+            note = shared()             ? "Team → Projects → Local demo to leave"
                    : team               ? "Finish or cancel pairing first"
                    : !siteAllowed()     ? "Finish your current tool or use Back first"
                    : siteStatus.empty() ? "Local only · JSON ≤6 MB · ≤500k splats"
@@ -1645,7 +1917,14 @@ class World {
             cell("Walk here in VR", mode == Mode::Walk, ready() && mode != Mode::Field);
             cell("Field · review A + B", mode == Mode::Field, canAlign() && table());
             cell("Aerial", aerial && mode != Mode::Field, image && mode != Mode::Field);
-            cell("Relief   ×" + to_string(int(placement.exaggeration)), false, table());
+            const long hundredths = std::lround(100 * placement.exaggeration);
+            string relief = to_string(hundredths / 100);
+            if (hundredths % 100) {
+                relief += "." + to_string(hundredths / 10 % 10);
+                if (hundredths % 10)
+                    relief += to_string(hundredths % 10);
+            }
+            cell("Relief   ×" + relief, false, table());
             note = table() ? "‹  Site model     ·     View   " + position + "     ·     Move  ›"
                            : "Home · return to tabletop";
             sub = !fieldEligible ? terrainNote
@@ -1666,9 +1945,9 @@ class World {
                 cell((layer.visible ? "Hide · " : "Show · ") + layer.name, layer.visible,
                      !marking() || !target);
                 cell(!writable()               ? "View only"
-                     : target && layer.visible ? "Current target"
+                     : target && targetVisible() ? "Current target"
                                                : "Use for marks",
-                     target && layer.visible, writable() && !marking());
+                     target && targetVisible(), writable() && !marking());
                 if (hover == 20 + int((index - first) * 2) || hover == 21 + int((index - first) * 2))
                     sub = layer.name + (layer.author.empty() ? "" : " · " + layer.author);
             }
@@ -1678,7 +1957,9 @@ class World {
                    to_string(projectLayers.pages());
             if (sub.empty())
                 sub = marking() ? "Finish or cancel drawing to switch targets"
-                                : "Visibility changes on this headset only";
+                    : live.presenting() ? "Followers can match the layers you show"
+                    : live.localHidden ? "Changing a layer ends matching"
+                    : "Visibility changes on this headset only";
         } else if (tab == Layers) {
             int total = 0;
             for (auto& l : layers)
@@ -1761,7 +2042,7 @@ class World {
             cell("Label & note");
             cell("Edit tools");
             note = !writable()                       ? "Ask the owner for edit access"
-                   : !projectLayers.target().visible ? "Show your target before editing"
+                   : !targetVisible()                ? "Projects → Use for marks before editing"
                    : !available                      ? "Finish or cancel your current tool"
                                                      : "Choose center and edge, or opposite corners";
             sub = shared() ? "Target · " + projectLayers.target().name + " · Projects ›"
@@ -1785,7 +2066,7 @@ class World {
             } else {
                 cell("Set flags A + B", false, fieldEligible && hasMR && hasStage && table() && ready());
                 cell(tool == Tool::Point ? "Stop pointing" : "Share pointer", tool == Tool::Point,
-                     shared());
+                     shared() && (!live.connected() || liveTable()));
             }
             auto mark = removable(here);
             cell(!pendingDelete.empty() ? "Confirm delete"
@@ -1802,20 +2083,51 @@ class World {
             sub = shared() ? (here ? "Target · " + layer.name + " · Shapes ›"
                                    : "‹ Projects · " + layer.name + " · Notes ›")
                            : "Demo · changes stay on this headset · Notes ›";
-            if (!layer.visible)
+            if (hover == 24 && !here && live.connected() && tool != Tool::Point)
+                sub = "Everyone here sees where you aim";
+            else if (layer.visible && !targetVisible())
+                sub = "‹ Projects → Use for marks before drawing";
+            else if (!layer.visible)
                 sub = here ? "Show your target before editing · Shapes ›"
                            : "‹ Projects · show your target before editing";
             else if (!here && quickNote)
                 sub = string(quickNotes[quickNote]) + " · " + layer.name;
             else if (here && !shared())
                 sub = "Cycle Note for your next mark · Shapes ›";
+        } else if (shared() && page == 0) {
+            bool canShare = live.connected() && liveTable();
+            cell(live.stopping ? "Stopping…" : live.presenting() ? "Stop presenting"
+                 : live.following ? "Explore freely" : live.presenter.empty() ? "Present" : "Follow",
+                 live.presenting() || live.following,
+                 canShare && !live.stopping && (live.presenting() || !marking()));
+            cell(live.localHidden ? "Use my layers" : "Match project layers", live.localHidden.has_value(),
+                 live.following && !marking());
+            cell("Focus selection", false, liveTable() && selection && tool == Tool::Look);
+            cell(tool == Tool::Point ? "Stop pointing" : "Share pointer", tool == Tool::Point,
+                 !marking() && liveTable());
+            cell(live.preview ? "Hide live sketch" : "Show sketch live", live.preview, canShare && writable());
+            cell("Projects ›");
+            note = state.value("connecting", false) && !live.connected() ? "Connecting…"
+                 : !live.connected() ? "Periodic updates · retrying live session"
+                 : !liveTable() ? "Return to the table for live views"
+                 : live.presenting() ? "Presenting · You · Quest"
+                 : live.following ? "Following " + live.name
+                 : !live.name.empty() ? live.name + " is presenting"
+                 : people.empty() ? "Only you here" : "Independent · " + to_string(people.size()) + " others";
+            sub = hover == 23 && live.connected() && tool != Tool::Point ? "Everyone here sees where you aim"
+                : hover == 24 && canShare && writable() && !live.preview ? "Everyone here will see your draft"
+                : live.preview ? "Everyone here sees your draft · save to keep it"
+                : live.following ? "Move the table to explore freely"
+                : selection ? "Focus brings the selection to the center"
+                : "Select a feature to focus · sketches private";
         } else {
             auto code = state.value("pairCode", "");
             bool connected = state.value("connected", false);
             cell(connected ? "Sign out" : code.empty() ? "Pair with phone" : "Cancel pairing");
             cell("Refresh list", false, connected);
             cell("Local demo", !shared());
-            for (size_t i = page * 3; i < projects.size() && i < size_t(page * 3 + 3); i++) {
+            size_t start = (page - (shared() ? 1 : 0)) * 3;
+            for (size_t i = start; i < projects.size() && i < start + 3; i++) {
                 auto& p = projects[i];
                 cell(p.value("name", "Project"), p.at("id") == state["projectId"]);
             }
@@ -1837,6 +2149,43 @@ class World {
                {"title", title},     {"hover", hover},     {"cells", cells},       {"pages", pages() > 1},
                {"note", note},       {"sub", sub},         {"headline", headline}, {"story", story},
                {"page", page},       {"total", pages()}};
+        if (auto pin = selectedMark()) {
+            auto& entry = readings.at(page);
+            hud["title"] = pin->value("label", "Shared mark");
+            auto project = projectLayers.layer(*pin);
+            const string source = (project ? project->name : "General") + " · " + pin->value("author", "");
+            const auto& lines = photoKey.empty() ? entry.noteLines : readings.at(1).noteLines;
+            if (!lines.empty()) {
+                hud["noteLines"] = lines;
+                hud["markSource"] = source;
+            }
+            string files = resources(*pin);
+            if (!files.empty()) {
+                hud["note"] = files;
+                hud["sub"] = "Open videos and links in Edit on the web";
+            }
+            if (photoCount() > 0) {
+                auto action = [](const string& text) {
+                    return Json{{"text", text}, {"on", true}, {"enabled", true}};
+                };
+                hud["cells"][5] = action("View photo");
+                if (!photoKey.empty()) {
+                    const bool failed = photoStatus == "failed";
+                    hud["photoKey"] = photoKey;
+                    hud["photoStatus"] = photoStatus;
+                    hud["markSource"] = source;
+                    hud["cells"][4] = action("Close photo");
+                    hud["cells"][5] = failed ? action("Try again") : Json{};
+                    hud["pages"] = photoCount() > 1;
+                    hud["page"] = photoIndex;
+                    hud["total"] = photoCount();
+                    hud["note"] = "Photo " + to_string(photoIndex + 1) + " / " + to_string(photoCount()) +
+                                  "   ·   " + files;
+                    hud["sub"] = failed ? "Photo unavailable · check access or try again"
+                                        : "Close photo to read the full note";
+                }
+            }
+        }
         if (tab == Details && page == profilePage && flow.pick) {
             hud["profileFor"] = flow.pick->reach;
             hud["station"] = flow.pick->station;
@@ -1996,6 +2345,16 @@ class World {
         }
         if (aimed && !holdingTable() && mode != Mode::Field && noticeDuration <= 0)
             help = useHands ? "Pinch index for details · Middle for menu" : "Trigger for details · A for menu";
+        if (live.connected() && tool == Tool::Point)
+            info = "Aim to share · " + string(useHands ? "Ring pinch" : "B") + " stops";
+        if (live.preview && tool == Tool::Path)
+            help = "Live preview · everyone here sees this sketch";
+        if (liveTable() && tool == Tool::Look && !holdingTable() && noticeDuration <= 0) {
+            if (live.following)
+                help = "Following " + live.name + " · Team to leave";
+            else if (live.presenting())
+                help = "Presenting · stop in Team";
+        }
         const string switchLabel = table() && hasMR && ready() ? (mode == Mode::Table ? "VR" : "AR") : "";
         if (hud.value("hint", "") != info || hud.value("help", "") != help ||
             hud.value("dock", -1) != dockHover || hud.value("switch", "") != switchLabel)
@@ -2055,14 +2414,46 @@ class World {
     const PanelLayout& layout() const { return panels.layout; }
     void restoreLayout(PanelLayout saved) { panels.layout = saved; }
     vector<Json> outbox;
+    void commandRejected(const Json& cmd) {
+        if (cmd.at("op") == "photo") {
+            photoStatus = "failed";
+        } else if (cmd.value("type", "") == "stop") {
+            live.stopping = false;
+            notify("Stop unconfirmed · check Team");
+        } else if (cmd.at("op") == "line" || cmd.at("op") == "pin")
+            notify("Not saved · busy, try again");
+        else
+            notify("Action not sent · try again");
+    }
     explicit World(bool mr, bool stage)
         : mode(mr ? Mode::Table : Mode::Studio), hasMR(mr), hasStage(stage) {}
     bool passthrough() const { return mode == Mode::Table || aligning() || mode == Mode::Field; }
     bool showTerrain() const { return !site && !aligning() && mode != Mode::Field && ready(); }
     bool showVectors() const { return !site && !aligning() && ready(); }
+    // OpenXR may stop requesting frames indefinitely. Revoke the Android
+    // preview and the last uploaded HUD synchronously, without waiting for step.
+    template <class Cancel, class Wipe>
+    void interruptPanel(Json& cached, Cancel cancel, Wipe wipe) {
+        bool photo = !photoKey.empty() || hud.contains("photoKey") || cached.contains("photoKey");
+        interrupt();
+        if (photo) {
+            hud.clear();
+            cached.clear();
+            wipe();
+            cancel();
+        }
+    }
     // A compositor interruption invalidates field placement. Do not throw away
     // a tabletop, edit or guide just because a permission dialog appeared.
     void interrupt() {
+        closePhoto();
+        independent();
+        stopPresenting();
+        live.preview = false;
+        if (live.connected() && tool == Tool::Point)
+            clearTool();
+        live.wait = 0;
+        liveMotion(0, {});
         panels.cancel();
         tabletopGesture.stop();
         inspectOnRelease.reset();
@@ -2179,13 +2570,37 @@ class World {
         reset();
     }
     ProjectLayers::Choices layerChoices() const {
-        return ready() && shared() ? projectLayers.choices(state) : ProjectLayers::Choices{};
+        if (!ready() || !shared()) return {};
+        auto choices = projectLayers.choices(state);
+        if (live.localHidden) choices.hidden = *live.localHidden;
+        return choices;
     }
     void snapshot(Json next, const ProjectLayers::Choices& previous = {}) {
-        legendDirty = true;
         version = next.at("version");
+        if (!next.contains("pins") && next.contains("live")) {
+            if (ready() && shared() && sceneVersion == next.value("sceneVersion", int64_t{})) {
+                readLive(next);
+                if (tab == LegendView && legendDirty) {
+                    refreshContext();
+                    page = std::min(page, pages() - 1);
+                }
+            }
+            return;
+        }
+        legendDirty = true;
         const bool switched = next.value("projectId", "") != state.value("projectId", "") ||
                               next.value("projectSession", int64_t{}) != state.value("projectSession", int64_t{});
+        if (!photoKey.empty()) {
+            if (switched || next.value("role", "") != state.value("role", "") ||
+                (live.connected() && !next.contains("live")) ||
+                state.value("photoVisit", int64_t{}) != next.value("photoVisit", int64_t{}) ||
+                next.value("closedPhoto", "") == photoKey)
+                closePhoto();
+            else if (next.contains("photo") && next["photo"].value("key", "") == photoKey)
+                photoStatus = next["photo"].value("status", "failed");
+            else if (state.contains("photo") && state["photo"].value("key", "") == photoKey)
+                closePhoto();
+        }
         state = std::move(next);
         if ((site || siteBusy) && !localDemo()) {
             cancelSiteRequest();
@@ -2194,6 +2609,7 @@ class World {
         }
         projects = state.value("projects", Json::array());
         if (!ready() || switched) {
+            live = {};
             projectLayers = {};
             quickNote = 0;
             pendingDelete.clear();
@@ -2224,14 +2640,7 @@ class World {
         auto mark = removable(tab == Edit && page == editHerePage);
         if (!mark || deleteKey(*mark) != pendingDelete)
             pendingDelete.clear();
-        for (const auto& peer : state.at("people")) {
-            if (people.size() >= 12)
-                break;
-            Person p{peer.value("name", "Guest"), argb(peer.value("color", ""))};
-            if (peer.contains("point") && peer.at("point").is_array() && peer.at("point").size() >= 3)
-                p.point = fromWire(peer.at("point"));
-            people.push_back(std::move(p));
-        }
+        readLive(state);
         if (!writable() || projectLayers.target().id != target) {
             quickNote = 0;
             if (marking()) {
@@ -2257,7 +2666,9 @@ class World {
         int i = 0;
         for (const auto& p : people) {
             V center;
-            if (p.point)
+            if (!p.preview.empty())
+                center = placement.world(p.preview.back()) + up * (table() ? .08f : .9f);
+            else if (p.point)
                 center = placement.world(*p.point) + up * (table() ? .16f : 1.6f);
             else {
                 if (!table())
@@ -2270,17 +2681,48 @@ class World {
             if (dot(dir, forward) < .08f)
                 continue;
             float size = std::clamp(dir.length() * .18f, .125f, 3.f);
-            list.push_back({p.name, p.color, {center, cross(dir.flat(), up) * size, up * (size * .22f)}});
+            // Stack overlapping badges in head-relative projection. Pointers and strokes
+            // remain at their actual ground positions, even when everyone picks one mark.
+            const float depth = dot(dir, forward);
+            const V right = cross(forward, up);
+            const float x = dot(dir, right) / depth, width = size / depth;
+            if (live.connected()) {
+                for (size_t attempt = 0; attempt < list.size(); ++attempt) {
+                    float lift = 0;
+                    for (const auto& label : list) {
+                        const auto other = label.surface.center - head;
+                        const float z = dot(other, forward);
+                        const float reach = (width + label.surface.right.length() / z) * .53f;
+                        const float dy = (center.y - head.y) / depth - other.y / z;
+                        if (std::abs(x - dot(other, right) / z) < reach && std::abs(dy) < reach * .24f)
+                            lift = std::max(lift, (reach * .26f - dy) * depth);
+                    }
+                    if (lift == 0)
+                        break;
+                    center.y += lift;
+                }
+            }
+            optional<V> leader;
+            if (live.connected()) {
+                if (!p.preview.empty())
+                    leader = placement.world(p.preview.back());
+                else if (p.point)
+                    leader = placement.world(*p.point);
+            }
+            list.push_back({(p.preview.empty() ? "" : "Preview · ") + p.name, p.color,
+                            {center, cross(dir.flat(), up) * size, up * (size * .22f)}, leader});
         }
         return list;
     }
-    void step(const Inputs& in, float dt) {
+    vector<Label> step(const Inputs& in, float dt) {
         handControlPressed = false;
         head = in.head;
         if (in.forward.planar() > .04f)
             forward = in.forward.flat();
         if (needsReset || in.reset)
             recenter();
+        if (liveTable() && live.following)
+            live.smooth(placement, dt, terrain);
         if (guideRequested && canShowGuide()) {
             guideRequested = false;
             panel();
@@ -2296,6 +2738,8 @@ class World {
             legendDirty = true;
             if (panels.adjusting())
                 panels.cancel();
+            else if (!photoKey.empty())
+                closePhoto();
             else if (menuOpen && tab == LegendView)
                 section(Layers);
             else if (menuOpen)
@@ -2379,13 +2823,18 @@ class World {
                                   !in.pointers[LeftTouch].click && !in.pointers[RightTouch].click &&
                                   !adjusting && !panelPress;
         const bool moving = tabletopGesture.update(in, allowGesture, dt, span(), placement);
+        if (moving)
+            independent();
         if (!allowGesture || tabletopGesture.untilRelease() || !in.pointers[inspectionHand].ray)
             inspectOnRelease.reset();
         if (table() && !modal && !moving && !adjusting && !panelPress) {
             auto axis = [](float s) { return std::abs(s) < .16f ? 0.f : s; };
+            if (axis(in.turn) || axis(in.zoom) || axis(in.east) || axis(in.north))
+                independent();
             placement.yaw += axis(in.turn) * dt;
-            placement.scale =
-                std::clamp(placement.scale * std::exp(axis(in.zoom) * dt), .3f / span(), 7.5f / span());
+            if (axis(in.zoom))
+                placement.scale = std::clamp(placement.scale * std::exp(axis(in.zoom) * dt),
+                                             .3f / span(), 7.5f / span());
             placement.anchor = placement.anchor +
                                (cross(forward, up) * axis(in.east) + forward * axis(in.north)) * dt * .58f;
         }
@@ -2394,6 +2843,7 @@ class World {
             if (offset.planar() > 3.0f)
                 placement.anchor = head + offset.flat() * 3.0f + up * offset.y;
         }
+        optional<V> liveAim;
         if (pointer) {
             Ray ray = *pointer;
             click = click && !(allowGesture && hand && tabletopGesture.untilRelease());
@@ -2462,6 +2912,7 @@ class World {
             } else if (ready() && !site) {
                 if (auto p = terrain.intersect(placement.local(ray))) {
                     end = placement.world(*p);
+                    liveAim = *p;
                     hit = true;
                     if (!adjusting && !tabletopGesture.untilRelease())
                         aimInspection(*p);
@@ -2525,6 +2976,7 @@ class World {
             hover = dockHover = legendHover = -1;
             noticeDuration = 0;
         }
+        liveMotion(dt, liveAim);
         if (mode == Mode::AlignB)
             flag(dynamic, realA, gold, .3f);
         if (showVectors() && panelMode() != PanelMode::Modal) {
@@ -2544,10 +2996,27 @@ class World {
                 flag(dynamic, placement.world(p), gold, size);
             for (const auto& [a, b] : draftLines)
                 dynamic.push_back({placement.world(a), placement.world(b), gold, 4});
-            for (const auto& peer : people)
-                if (peer.point)
-                    flag(dynamic, placement.world(*peer.point), rgb(peer.color), table() ? .14f : 1.55f);
+            for (const auto& peer : people) {
+                if (peer.point) {
+                    V at = placement.world(*peer.point);
+                    if (live.connected())
+                        cursor(dynamic, at, cross(forward, up), up, table() ? .014f : .18f, rgb(peer.color));
+                    else
+                        flag(dynamic, at, rgb(peer.color), table() ? .14f : 1.55f);
+                }
+                const auto& path = peer.preview;
+                auto tint = rgb(peer.color) * .6f + white * .4f;
+                if (!path.empty()) {
+                    cursor(dynamic, placement.world(path.back()), cross(forward, up), up, size * .1f, tint);
+                    for (size_t i = 1; i < path.size(); ++i)
+                        dynamic.push_back({placement.world(path[i-1]), placement.world(path[i]), tint, 2});
+                }
+            }
         }
+        auto badges = labels();
+        for (const auto& label : badges)
+            if (label.leader)
+                dynamic.push_back({*label.leader, label.surface.center, rgb(label.color), 1.5f});
         drawInspection();
         if (showFlow())
             flow.tick(dt);
@@ -2561,6 +3030,8 @@ class World {
         // leaves the page open and must not cancel a valid result.
         if (siteBusy && !sitePageOpen())
             cancelSiteRequest();
+        if (!photoKey.empty() && !photoCount())
+            closePhoto();
         if (menuOpen)
             menu();
         else {
@@ -2572,6 +3043,7 @@ class World {
             speechPending = false;
             startVoice = false;
         }
+        return badges;
     }
 };
 } // namespace land

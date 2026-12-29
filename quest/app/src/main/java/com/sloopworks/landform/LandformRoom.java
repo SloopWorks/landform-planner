@@ -18,10 +18,21 @@ final class LandformRoom {
             throws IOException, JSONException;
     }
 
+    interface PhotoFinished {
+        void complete(int status) throws JSONException;
+    }
+
     interface Sink {
         void publish(String state, long version, LandformScene scene, long sceneVersion)
             throws JSONException;
         void saveDemo(String pins);
+        default void loadPhoto(String key, LandformPhotos.File file, String token, PhotoFinished done)
+                throws JSONException { done.complete(503); }
+        default void clearPhoto() {}
+        default LandformLive.Socket openLive(String path, String bearer, LandformLive.Receiver sink) {
+            return null; // offline transports and HTTP-only compatibility probe
+        }
+        default boolean publishMotion(String delta, long version) { return false; }
     }
 
     private static final long POLL_MS = 4000L, HEARTBEAT_MS = 12000L;
@@ -38,6 +49,16 @@ final class LandformRoom {
     private JSONArray projects = new JSONArray(), people = new JSONArray(), pins, cursor;
     private JSONArray layers = new JSONArray();
     private int failures;
+    private LandformLive live;
+    private long nextConnect;
+    private int reconnects;
+    private boolean suspended;
+    private LandformPhotos photos = new LandformPhotos();
+    private LandformPhotos.File selected;
+    private int photoIndex;
+    private String photoKey = "", photoStatus = "";
+    private long photoGeneration, photoVisit;
+    private String closedPhoto = "";
 
     LandformRoom(Gateway gateway, LongSupplier clock, Sink sink, LandformScene demo, JSONArray saved)
             throws JSONException {
@@ -56,8 +77,158 @@ final class LandformRoom {
             .put("status", status).put("user", user).put("connected", !token.isEmpty())
             .put("pairCode", pairCode).put("pairURL", pairURL)
             .put("role", role).put("projectId", projectId).put("projects", projects)
-            .put("pins", pins).put("people", people).put("layers", layers);
+            .put("pins", pins).put("layers", layers).put("photoVisit", photoVisit);
+        // Only the newest full frame reaches the renderer. Retain a terminal key
+        // even when the intermediate loading and cancellation frames are skipped.
+        if (!closedPhoto.isEmpty()) state.put("closedPhoto", closedPhoto);
+        if (selected != null)
+            state.put("photo", new JSONObject().put("key", photoKey).put("status", photoStatus));
+        putPresence(state);
         sink.publish(state.toString(), version, scene, sceneVersion);
+    }
+
+    private boolean realtime() { return live != null && live.joined(); }
+
+    private void putPresence(JSONObject state) throws JSONException {
+        if (realtime()) state.put("people", live.people()).put("live", live.state());
+        else state.put("people", people).put("connecting", live != null);
+    }
+
+    // Skip re-encoding and re-parsing a potentially large catalog of durable annotations
+    // on every pointer event. A transport without delta support receives a full frame.
+    private void motion() throws JSONException {
+        JSONObject delta = new JSONObject().put("version", version + 1).put("sceneVersion", sceneVersion);
+        putPresence(delta);
+        if (sink.publishMotion(delta.toString(), version + 1)) version++;
+        else publish();
+    }
+
+    void pause() {
+        suspended = true;
+        disconnect();
+    }
+
+    private void clearPhoto() {
+        photoGeneration++;
+        if (selected != null) {
+            closedPhoto = photoKey;
+            sink.clearPhoto();
+        }
+        selected = null;
+        photoKey = photoStatus = "";
+    }
+
+    void interruptPhoto() throws JSONException {
+        if (selected == null) return;
+        clearPhoto();
+        publish();
+    }
+
+    private void photo(JSONObject command, long expectedSceneVersion) throws JSONException {
+        String key = command.optString("key");
+        if (!key.matches("[A-Za-z0-9-]{1,64}")) return;
+        if (suspended || sceneVersion != expectedSceneVersion ||
+                command.optLong("photoVisit", -1) != photoVisit ||
+                command.optLong("sceneVersion") != sceneVersion || projectId.isEmpty() ||
+                !projectId.equals(command.optString("projectId")) || !role.equals(command.optString("role"))) {
+            closedPhoto = key;
+            return;
+        }
+        clearPhoto();
+        int index = command.optInt("index", -1);
+        var file = photos.resolve(command.optString("id"), command.optLong("version"), index);
+        if (file == null || !projectId.equals(file.project())) {
+            closedPhoto = key;
+            return;
+        }
+        long request = photoGeneration;
+        selected = file;
+        photoIndex = index;
+        photoKey = key;
+        photoStatus = "loading";
+        sink.loadPhoto(key, file, token, code -> {
+            if (suspended || request != photoGeneration) return;
+            if (hasExpired()) { publish(); return; }
+            if (code == 401 || code == 403) handleError(new LandformApi.HttpError(code), false);
+            else {
+                // The user may have lost membership or the mark may have changed during
+                // download. Confirm current authority again before exposing the result.
+                if (code == 200 || code == 404) {
+                    try {
+                        var fresh = room(projectId, false);
+                        if (fresh.getLong("revision") != revision) {
+                            disconnect();
+                            nextPoll = 0;
+                        } else updateRoom(projectId, fresh);
+                    } catch (IOException | JSONException unavailable) {
+                        handleError(unavailable, false);
+                    }
+                }
+                if (request == photoGeneration && !hasExpired())
+                    photoStatus = code == 200 ? "ready" : "failed";
+            }
+            publish();
+        });
+    }
+
+    private void disconnect() {
+        photoVisit++;
+        clearPhoto();
+        var old = live;
+        live = null;
+        if (old != null) {
+            // A live pointer must never be replayed by a later periodic HTTP heartbeat.
+            cursor = null;
+            if (old.socket != null) old.socket.close();
+        }
+    }
+
+    private void lost(int code) throws JSONException {
+        disconnect();
+        people = new JSONArray();
+        cursor = null;
+        nextConnect = time.getAsLong() + (3000L << Math.min(4, reconnects++));
+        nextPoll = nextHeartbeat = nextCursor = 0;
+        if (code == 4401 || code == 4403) {
+            handleError(new LandformApi.HttpError(code - 4000), false);
+        } else if (code == 4409 || code == 4410) {
+            // Do not keep showing editing tools under a stale role or revision.
+            role = "viewer";
+            status = "Access or map changed · checking…";
+        } else status = "Periodic updates · retrying live session";
+        publish();
+    }
+
+    private void connect() {
+        if (suspended || live != null || failures > 0 || projectId.isEmpty() ||
+                time.getAsLong() < nextConnect) return;
+        var visit = new LandformLive(scene, account, time.getAsLong());
+        visit.socket = sink.openLive("/api/v1/projects/" + projectId + "/live?revision=" + revision,
+            token, new LandformLive.Receiver() {
+                @Override public void message(String text) throws JSONException {
+                    if (live != visit) return;
+                    if (hasExpired()) { publish(); return; }
+                    try {
+                        if (text.length() > 16384) { lost(4400); return; }
+                        JSONObject message = new JSONObject(text);
+                        if (message.getString("type").equals("refresh")) {
+                            nextPoll = 0;
+                            return;
+                        }
+                        if (visit.receive(message, time.getAsLong())) {
+                            reconnects = 0;
+                            motion();
+                        }
+                    } catch (JSONException invalid) {
+                        lost(4400);
+                    }
+                }
+                @Override public void ended(int code) throws JSONException {
+                    if (live == visit) lost(code);
+                }
+            });
+        if (visit.socket != null) live = visit;
+        else nextConnect = time.getAsLong() + 30000;
     }
 
     private static String safeId(String id) throws JSONException {
@@ -71,8 +242,10 @@ final class LandformRoom {
     }
 
     private void showDemo() {
+        disconnect();
         if (scene != demo) sceneVersion++;
         projectId = "";
+        photos = new LandformPhotos();
         projectSession = 0;
         revision = 0;
         role = "demo";
@@ -156,7 +329,7 @@ final class LandformRoom {
         return false;
     }
 
-    private void updateRoom(JSONObject room) throws JSONException {
+    private void updateRoom(String project, JSONObject room) throws JSONException {
         String access = room.getString("role");
         if (!access.equals("viewer") && !access.equals("owner") && !access.equals("editor"))
             throw new JSONException("Unknown role");
@@ -167,29 +340,24 @@ final class LandformRoom {
         }
         JSONArray catalog = room.has("layers") ? room.getJSONArray("layers") : new JSONArray();
         JSONArray marks = room.getJSONArray("annotations");
+        var next = new LandformPhotos();
         for (int i = 0; i < marks.length(); i++) {
             JSONObject mark = marks.getJSONObject(i);
             if (!hasLayer(catalog, mark.optString("layerId")))
                 throw new JSONException("Unknown project layer");
-            // The headset only needs attachment types. Never pass remote URLs to
-            // graphics, open links or fetch someone else's media automatically.
-            JSONArray media = mark.optJSONArray("media");
-            mark.remove("media");
-            if (media != null) {
-                JSONArray kinds = new JSONArray();
-                for (int j = 0; j < media.length(); j++)
-                    kinds.put(media.getJSONObject(j).getString("kind"));
-                mark.put("attachments", kinds);
-            }
+            next.extract(project, mark);
             mark.put("canDelete", access.equals("owner")
                 || (access.equals("editor") && account.equals(mark.optString("authorId"))));
         }
+        if (selected != null && (!role.equals(access) ||
+                !selected.equals(next.resolve(selected.mark(), selected.version(), photoIndex)))) clearPhoto();
+        photos = next;
         layers = catalog;
         pins = marks;
         people = others;
         role = access;
-        nextPoll = time.getAsLong() + POLL_MS;
-        status = "viewer".equals(role) ? "Live · view only" : "Live · shared edits";
+        nextPoll = time.getAsLong() + (realtime() ? 20000 : POLL_MS);
+        status = "viewer".equals(role) ? "View only" : "Shared edits";
         failures = 0;
     }
 
@@ -213,7 +381,8 @@ final class LandformRoom {
             status = "Project changed while loading · open it again";
             return;
         }
-        updateRoom(after);
+        disconnect();
+        updateRoom(safe, after);
         cursor = null;
         nextHeartbeat = nextCursor = 0;
         nextPoll = time.getAsLong();
@@ -229,20 +398,23 @@ final class LandformRoom {
             projectSession = sceneVersion;
             leave(previous);
         }
+        nextConnect = reconnects = 0;
+        connect();
     }
 
     private void refreshRoom() throws IOException, JSONException {
         long now = time.getAsLong();
-        boolean send = now >= nextHeartbeat;
+        boolean send = !realtime() && now >= nextHeartbeat;
         JSONObject room = room(projectId, send);
         if (send) {
             nextHeartbeat = now + HEARTBEAT_MS;
             nextCursor = now + 2000L;
         }
         if (room.getLong("revision") != revision) {
+            disconnect();
             loadProject(projectId, room);
         } else {
-            updateRoom(room);
+            updateRoom(projectId, room);
         }
     }
 
@@ -270,6 +442,8 @@ final class LandformRoom {
                 api.send("DELETE", path + "/" + id, token,
                     new JSONObject().put("revision", revision).put("version", version));
             }
+            if (selected != null && selected.mark().equals(id)) clearPhoto();
+            photos.remove(id);
             pins.remove(index);
         } else {
             JSONArray points = event.getJSONArray("points");
@@ -322,6 +496,7 @@ final class LandformRoom {
     }
 
     private void handleError(Exception issue, boolean saving) {
+        disconnect();
         int http = issue instanceof LandformApi.HttpError ? ((LandformApi.HttpError) issue).status : 0;
         if (http == 401 && !token.isEmpty()) {
             signOut();
@@ -353,6 +528,9 @@ final class LandformRoom {
 
     /** The GL thread hides the prior frame until this check publishes a fresh version. */
     void resume() throws JSONException {
+        disconnect();
+        suspended = false;
+        nextConnect = 0;
         cursor = null;
         nextHeartbeat = nextCursor = 0;
         if (hasExpired() || token.isEmpty()) {
@@ -362,6 +540,7 @@ final class LandformRoom {
         try {
             listProjects();
             if (!projectId.isEmpty()) refreshRoom();
+            connect();
         } catch (IOException | JSONException unavailable) {
             showDemo();
             projects = new JSONArray();
@@ -372,7 +551,14 @@ final class LandformRoom {
 
     void tick() throws JSONException {
         if (hasExpired()) { publish(); return; }
-        if (time.getAsLong() < nextPoll) return;
+        long now = time.getAsLong();
+        if (suspended) return;
+        if (live != null) {
+            if (!live.flush(now)) { lost(1006); return; }
+            if (live.expirePreviews(now)) motion();
+        }
+        connect();
+        if (now < nextPoll) return;
         try {
             if (!deviceCode.isEmpty()) pollPair();
             else if (!projectId.isEmpty()) refreshRoom();
@@ -421,10 +607,24 @@ final class LandformRoom {
                 case "open":
                     if (token.isEmpty()) { status = "Pair to open saved projects"; break; }
                     String id = safeId(cmd.getString("id"));
+                    clearPhoto();
                     status = "Loading terrain…";
                     publish();
                     loadProject(id, room(id, false));
                     break;
+                case "photo":
+                    photo(cmd, expectedSceneVersion);
+                    break;
+                case "closePhoto":
+                    if (!photoKey.equals(cmd.optString("key"))) return;
+                    clearPhoto();
+                    break;
+                case "live":
+                    if (realtime() && expectedSceneVersion == sceneVersion &&
+                            cmd.optLong("sceneVersion", sceneVersion) == sceneVersion &&
+                            projectId.equals(cmd.optString("projectId", projectId)) &&
+                            !live.send(cmd, !role.equals("viewer"), time.getAsLong())) lost(1006);
+                    return;
                 case "cursor": case "pin": case "line": case "delete":
                     if (sceneVersion != expectedSceneVersion ||
                         cmd.optLong("sceneVersion", sceneVersion) != sceneVersion ||
@@ -434,8 +634,16 @@ final class LandformRoom {
                         break;
                     }
                     if (op.equals("cursor")) {
+                        // Never replay a deferred instant pointer into the slower HTTP fallback.
+                        String sender = cmd.optString("self");
+                        if (!sender.isEmpty() && (!realtime() || !live.current(sender))) return;
                         JSONArray point = cmd.optJSONArray("point");
-                        cursor = scene.validPoint(point, 3) ? point : null;
+                        if (!scene.validPoint(point, 3)) point = null;
+                        if (realtime()) {
+                            if (!live.cursor(point, time.getAsLong())) lost(1006);
+                            return;
+                        }
+                        cursor = point;
                         // Explicit controller picks only. Coalesce rapid changes to one per two seconds.
                         if (failures == 0) {
                             nextHeartbeat = Math.max(time.getAsLong(), nextCursor);

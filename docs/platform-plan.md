@@ -8,7 +8,7 @@ The browser is the authoring surface for surveys, detailed designs, layer select
 | --- | --- | --- |
 | Survey and planning | Existing terrain sampling, planning, AR layer extraction and scene builder for web saves and the native demo | Browser imports and analysis UI, native mesh generation |
 | Spatial model | Versioned grid, local feet east and south, absolute elevation, nullable gaps, paths, pins, defaults, optional reference flags and JPEG | SVG, WebGL, WebXR or OpenXR. Convert feet to meters at the physical boundary |
-| Collaboration | One HTTP API and ACL, immutable annotation IDs, named color markers, room revision | Cookie sign-in on web, explicitly approved short headset session, native polling outside the render loop |
+| Collaboration | One HTTP API and ACL, immutable annotation IDs, named color markers, room revision | Cookie sign-in on web, explicitly approved short headset session, a per-property WebSocket off the render loop with HTTP fallback |
 | Interaction | The same point and polyline semantics and permissions | Pointer and touch, tracked controllers, locally calibrated placement |
 | Evidence | Source identifiers, user edits and uncertainty separate from display geometry | Each device may simplify or hide layers within its budget |
 
@@ -100,13 +100,13 @@ flowchart LR
     Queue --> Cleanup[Scheduled R2 cleanup]
 ```
 
-A file can belong to only one mark. Switching accounts or properties clears previews and pending file handles. Closing or hiding the panel stops playback. The mark editor checks permissions again after upload. A stale item requires fresh review. Shared files stay outside the survey snapshot, portable scene, offline exports, room presence, AI and capture workflows. The Quest rendering bridge sees only attachment types. External links still require explicit loading.
+A file can belong to only one mark. Switching accounts or properties clears previews and pending file handles. Closing or hiding the panel stops playback. The mark editor checks permissions again after upload. A stale item requires fresh review. Shared files stay outside the survey snapshot, portable scene, offline exports, room presence, AI and capture workflows. On Quest, Java keeps file references out of the graphics bridge. An explicit request in Details can load one authenticated photo on a background thread. Android renders a bounded preview in the panel. Study can open an uploaded photo or play a video alongside the terrain. Each selection and its playback stay local. External links still require explicit loading in Edit.
 
 ## Ownership and safety
 
 - The account owns an immutable identity, Landform handle, display name, marker color and preferred units. Keep OAuth grants separate from property rights. Signing in never uploads the open study.
 - The owner creates a private property, grants read or edit access to an existing handle, revokes access and deletes the property. Editors can update shared plans. Viewers can explore, point and inspect. A second save based on an older revision must preserve the local draft and report a conflict.
-- Property scope includes the survey frame, outline, plan inputs, layer choices, notes and shared annotations. Session scope includes a cursor in model coordinates. Physical room transforms, precise device position, camera frames and credentials stay on the device. Joining a project does not align two physical rooms.
+- Property scope includes the survey frame, outline, plan inputs, layer choices, notes and shared annotations. Session scope includes a cursor, optional preview and presenter view in model coordinates. See [Live tabletop](workspace.md#present-a-tabletop). Physical room transforms, precise device position, camera frames and credentials stay on the device. Joining a project does not align two physical rooms.
 - Use name and color for an interoperable avatar. A future [Meta avatar integration](https://developers.meta.com/vr/documentation/unity/meta-avatars-config-project/) needs a supported runtime, permissions and a fallback for non-Meta participants. Revisit co-located shared spatial anchors separately. A current-session flag alignment is approximate and must be checked in the field.
 
 ## Release sequence
@@ -114,5 +114,5 @@ A file can belong to only one mark. Switching accounts or properties clears prev
 1. Define source review, coordinate contracts and fixtures. Exercise gaps, changes of site and disconnected use.
 2. Deploy an additive D1 schema, invitation-based email, GitHub, Google and Apple sign-in and private projects. Keep anonymous exploration available. Use a single Worker and bounded storage, with no paid model dependency.
 3. Pair a Quest by a short-lived code. Check that a web edit and a headset edit meet in the same place. Exercise rejection, conflicts, token expiry, headset unpair and removal during a session.
-4. Profile on both Quest models and real mobile networks. Measure frame timing, scene parse and upload time, polling volume, D1 writes, cold start and storage before raising limits. Move large immutable payloads to object storage if needed. Consider WebSocket rooms only when polling latency or traffic warrants it. Keep authorization on every reconnect.
+4. Profile on both Quest models and real mobile networks. Measure frame timing, scene parse and upload time, polling volume, D1 writes, cold start and storage before raising limits. Move large immutable payloads to object storage if needed. Measure WebSocket room traffic separately from HTTP fallback. Keep authorization on every reconnect.
 5. Before wider release add recovery history, export and account erasure flows, abuse monitoring with no location logs, quota alerts, signed headset distribution and field trials across known control points. Validate a second region and sparse coverage with the land steward before adding a new data source.

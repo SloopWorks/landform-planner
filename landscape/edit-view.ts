@@ -96,7 +96,7 @@ export function markdown(note: string) {
   return e(note)
     .split("\n")
     .map((line) => {
-      const text = line.replace(/\*\*([^*]+)\*\*|\*([^*]+)\*|\x60([^\x60]+)\x60/g, (_, bold, italic, code) =>
+      const text = line.replace(/^[-*] /, "• ").replace(/\*\*([^*]+)\*\*|\*([^*]+)\*|\x60([^\x60]+)\x60/g, (_, bold, italic, code) =>
         bold
           ? "<strong>" + bold + "</strong>"
           : italic
@@ -104,7 +104,7 @@ export function markdown(note: string) {
             : "<code>" + code + "</code>",
       );
       if (/^#{1,3} /.test(text)) return "<b>" + text.replace(/^#+ /, "") + "</b>";
-      return text.replace(/^[-*] /, "• ");
+      return text;
     })
     .join("<br>");
 }

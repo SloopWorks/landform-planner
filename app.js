@@ -223,7 +223,7 @@
       destination:state.trace?.target, checks:state.trace?.events?.length,
       reference:state.grade !== 0 && state.reference?.points?.length,
       flow:print ? (studyFlow ? "print" : undefined) : flowSource,
-      team:print || slice || state.setup ? [] : teamRoutes
+      team:print || slice || state.setup ? [] : teamRoutes.filter(r=>!r.transient||r.marker)
     });
     const view = flat ? "map" : slice ? "surface" : "terrain";
     const design = soilOnly ? [] : fieldWorkspace?.getLegend(view, !print && animatedFlow, render?.scene) ?? [];
@@ -2048,9 +2048,11 @@
       const p = mapPointFromEvent(map,event);
       teamCursor = p && terrain.inside(p.x,p.y,state.site.boundary) ? pointAt([p.x,p.y]) : undefined;
     });
+    map.addEventListener("pointerleave", () => { teamCursor = undefined; });
     let teamSession = false, sharingPointer = false;
     projectWorkspace = window.LandformLandscape.connectWorkspace({
       enablePlanner, hosted, measure: U, localDrawings: offline?.drawings, localDrawingFiles: offline?.drawingFiles,
+      tabletop: () => landscape.tabletop(),
       presence(enabled) {
         sharingPointer = enabled;
         teamCursor = undefined;
@@ -2136,16 +2138,19 @@
         }
         if (!active) teamCursor = undefined;
         if (JSON.stringify(teamRoutes) === JSON.stringify(routes)) return;
+        const liveOnly = active && !leaving && state.view === "map" &&
+          teamRoutes.length === routes.length && routes.every((r,i) => r.id === teamRoutes[i].id &&
+            r.color === teamRoutes[i].color && (r.transient || r.version === teamRoutes[i].version));
         teamRoutes = routes;
         cachedSceneLines = undefined;
         window.LandformLandscape.plotRoom(map,teamRoutes,state.magnification);
-        updateTerrainView();
+        if (!liveOnly) updateTerrainView();
       },
-      draw(kind,{color,signal,coveredStroke,start,review,manualOnly,radius}){
+      draw(kind,{color,signal,coveredStroke,start,review,manualOnly,radius,progress}){
         return new Promise((resolve,reject) => {
           const cancel = () => fieldWorkspace.cancelDraw();
           signal.addEventListener("abort",cancel,{once:true});
-          const { editTools, editOutline, sampleDrawing } = window.LandformLandscape;
+          const { editTools, editOutline, sampleDrawing, maxLiveSketch } = window.LandformLandscape;
           const tool = editTools[kind];
           const freehand = tool.kind === "stroke" || tool.kind === "surface";
           const point = tool.kind === "point";
@@ -2155,6 +2160,8 @@
             initialPoints:start && !freehand && !point ? [start] : [],
             preview:review && !point && !freehand ? points => editOutline(kind, points) : undefined,
             radius, review, manualOnly, freehand, explicitFinish:!point, color,
+            progress: progress && (pts => progress(pts.length > 1 ?
+              sampleDrawing(kind, pts.slice(-maxLiveSketch), state.site, pointAt) || [] : [])),
             accepts:(a,b) => a && tool.kind !== "shape" ? coveredStroke(a,b,state.site,pointAt) : !!pointAt(b),
             onDone(points){
               signal.removeEventListener("abort",cancel);

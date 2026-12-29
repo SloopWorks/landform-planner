@@ -76,3 +76,7 @@ Camera and motion start from a gesture. Location requires its own action. Landfo
 - [Android and Quest spatial placement and field trials](field-ar-xr.md)
 
 For browser verification run `LANDFORM_OFFLINE_BROWSER=1 node --test tests/ar-*.test.mjs` and `node --test tests/browser/field-ar.test.mjs` after the build. Set `LANDFORM_URL` to exercise a hosted copy. The automated suite uses simulated device inputs and does not measure placement error on real hardware.
+
+## Inspect shared marks
+
+Open a saved property. Use **Edit → Project layers** on the map to choose which marks are visible, then open AR and enable **Shared marks** under Layers. On the immersive tabletop, select a visible mark to read its layer, author, note excerpt and attachment counts. Return to **Edit** on the web to open the original files. Physical alignment and AR panels stay local. For shared view control, use the [Study tabletop](workspace.md#present-a-tabletop) or the native Quest app.

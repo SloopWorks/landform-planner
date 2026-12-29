@@ -1,5 +1,5 @@
 import symbols from "../shared/legend-symbols.json" with { type: "json" };
-import type { ARLayer, ARPoint } from "./ar-contract.ts";
+import type { ARLayer, ARPoint, ARPath, ARPin } from "./ar-contract.ts";
 import type { ViewState } from "./view.ts";
 import type { Dataset, Route } from "./model.ts";
 import type { Ring, XY } from "./types.ts";
@@ -10,6 +10,10 @@ import { bounds, inRing, patchColors } from "./model.ts";
 import { clipRoad } from "./cover-vectors.ts";
 import { frameFor, proposed, short, sources } from "./atlas.ts";
 import { selectedReading, tag } from "./groundwater.ts";
+
+// Local picking metadata never becomes a property of a serialized scene.
+const sharedIds = new WeakMap<ARPin | ARPath, string>();
+export function sharedMarkId(item:ARPin | ARPath){ return sharedIds.get(item); }
 
 type Local = XY | { x: number; y: number };
 interface Design {
@@ -134,6 +138,7 @@ function group(
       label: text(label, labelLimit),
       color: color(ink),
     });
+    return layer.pins.at(-1);
   }
   function path(points: Local[], key: string, label?: string, ink?: string, closed = false) {
     const before = layer.paths.length;
@@ -302,7 +307,7 @@ function group(
         break;
       }
     }
-    if (id === "flow") return layer.paths.slice(before);
+    if (id === "flow" || id === "shared-marks") return layer.paths.slice(before);
   }
   function publish(out: ARLayer[], partial = false) {
     if (!layer.paths.length && !layer.pins.length) return;
@@ -493,8 +498,8 @@ export function sharedLayer(v: ViewState, e: ARExtras): ARLayer | undefined {
     6,
   );
   for (const { id, label, color, points } of e.sharedMarks) {
-    if (points.length === 1) layer.pin(points[0], label, color);
-    else layer.path(points, "shared-" + id, label, color);
+    const features = points.length===1 ? [layer.pin(points[0],label,color)] : layer.path(points, "shared-" + id, label, color);
+    for(const f of features??[]) if(f) sharedIds.set(f,id);
   }
   const out: ARLayer[] = [];
   layer.publish(out);

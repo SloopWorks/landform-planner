@@ -1,147 +1,10 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { readFile, readdir } from "node:fs/promises";
-import { createInterface } from "node:readline";
+import { headset } from "../fixtures/room-headset.mjs";
 import test from "node:test";
-import { build } from "esbuild";
 import { chromium } from "playwright";
-import { Miniflare, Response, convertV4MiniflareOptions } from "miniflare";
-import { unstable_splitSqlQuery } from "wrangler";
 import { fieldFiles } from "../fixtures/mark-media.mjs";
 
-// Every request is in-process, including requests bearing the native client's
-// trusted origin. Never send test identities, device codes or cookies to a site.
-const origin = "https://planner.test";
-const api = "/api/v1";
-async function worker(t) {
-  const entry = await build({
-    stdin: {
-      contents: `import {handlePlatform} from "./worker/platform/api.ts";
-      export default {fetch(request,env){return handlePlatform(request,env)}}`,
-      resolveDir: process.cwd(),
-    },
-    bundle: true,
-    format: "esm",
-    write: false,
-  });
-  const mf = new Miniflare(
-    convertV4MiniflareOptions({
-      script: entry.outputFiles[0].text,
-      modules: true,
-      compatibilityDate: "2026-12-11",
-      bindings: {
-        GITHUB_CLIENT_ID: "fixture",
-        GITHUB_CLIENT_SECRET: "fixture",
-        LANDFORM_INVITES: JSON.stringify([
-          { subject: "1", emails: [] },
-          { subject: "2", emails: [] },
-        ]),
-      },
-      d1Databases: ["DB"],
-      r2Buckets: ["MEDIA"],
-      outboundService: async (req) => {
-        if (req.url === "https://github.com/login/oauth/access_token") {
-          const params = new URLSearchParams(await req.text());
-          assert.ok(params.get("code_verifier"));
-          return Response.json({ access_token: params.get("code") });
-        }
-        assert.equal(req.url, "https://api.github.com/user");
-        const owner = req.headers.get("Authorization") === "Bearer alice";
-        return Response.json({ id: owner ? 1 : 2, login: owner ? "alice" : "fern" });
-      },
-    }),
-  );
-  t.after(() => mf.dispose());
-  const db = await mf.getD1Database("DB");
-  for (const file of (await readdir("migrations")).filter((s) => s.endsWith(".sql")).sort()) {
-    const statements = unstable_splitSqlQuery(await readFile("migrations/" + file, "utf8"));
-    await db.batch(statements.map((sql) => db.prepare(sql)));
-  }
-  return mf;
-}
-
-async function planner(browser, mf, identity) {
-  const context = await browser.newContext({
-    viewport: identity === "fern" ? { width: 390, height: 844 } : { width: 1280, height: 840 },
-    serviceWorkers: "block",
-  });
-  // Drive the actual Worker state-cookie exchange with an in-memory identity provider.
-  const start = await mf.dispatchFetch(origin + api + "/login", { redirect: "manual" });
-  assert.equal(start.status, 303);
-  const state = new URL(start.headers.get("location")).searchParams.get("state");
-  const callback = await mf.dispatchFetch(origin + api + "/callback?code=" + identity + "&state=" + state, {
-    headers: { cookie: start.headers.get("set-cookie").split(";")[0] },
-    redirect: "manual",
-  });
-  assert.equal(callback.status, 303);
-  const session = callback.headers.getSetCookie().find((value) => value.startsWith("__Host-lf="));
-  assert.ok(session, "Missing browser session");
-  await context.addCookies([
-    {
-      name: "__Host-lf",
-      value: session.split(";")[0].split("=")[1],
-      secure: true,
-      httpOnly: true,
-      url: origin,
-    },
-  ]);
-  const uploads = [],
-    mediaReads = [];
-  await context.route("**/*", async (route) => {
-    const request = route.request(),
-      url = new URL(request.url());
-    if (url.origin !== origin) {
-      if (url.hostname === "example.org") mediaReads.push(url.pathname);
-      return route.abort();
-    }
-    if (url.pathname.startsWith(api + "/")) {
-      const headers = await request.allHeaders();
-      const body = request.postDataBuffer();
-      if (request.method() === "POST" && url.pathname.startsWith(api + "/media/")) {
-        uploads.push({
-          fileId: url.pathname.split("/").at(-1),
-          project: headers["x-project-id"],
-          revision: headers["x-project-revision"],
-          mime: headers["content-type"],
-          body,
-        });
-      }
-      if (request.method() === "GET" && url.pathname.includes("/media/")) mediaReads.push(url.pathname);
-      const response = await mf.dispatchFetch(url.href, {
-        method: request.method(),
-        headers,
-        body,
-      });
-      return route.fulfill({
-        status: response.status,
-        headers: Object.fromEntries(response.headers),
-        body: Buffer.from(await response.arrayBuffer()),
-      });
-    }
-    const file = url.pathname.slice(1) || "index.html";
-    if (!/^(?:assets\/(?:vendor-field\/)?)?[a-zA-Z0-9_.-]+$/.test(file)) return route.abort();
-    return route.fulfill({ path: "dist/" + file });
-  });
-  const page = await context.newPage();
-  page.setDefaultTimeout(30000);
-  await page.goto(origin + (identity === "fern" ? "/#pair" : "/#workspace"));
-  const panel = page.locator(".wp-drawer");
-  return {
-    page,
-    panel,
-    uploads,
-    mediaReads,
-    click: (action) =>
-      panel
-        .locator('[data-wp="' + action + '"]')
-        .first()
-        .click(),
-    fill: (key, value) => panel.locator('[name="' + key + '"]').fill(value),
-    submit: () => panel.locator('[type="submit"]').first().click(),
-    wait: (value) => panel.getByText(value).first().waitFor(),
-    confirm: () => page.locator('.wp-confirm [data-wp="confirm"]').click(),
-  };
-}
+import { worker, planner, api } from "../fixtures/room-browser.mjs";
 
 async function attachFiles(owner, project, marker) {
   await owner.page.bringToFront();
@@ -237,40 +100,6 @@ async function inspectFiles(phone, project, marker, video) {
   return { url, player: await expanded.elementHandle() };
 }
 
-// The JVM runs LandformRoom and LandformScene unchanged. Only the gateway uses
-// pipes in place of HTTPS, and the clock moves on demand for polling tests.
-function headset(t, mf) {
-  const child = spawn(
-    process.env.LANDFORM_JAVA,
-    [
-      "-cp",
-      process.env.LANDFORM_PROBE_CLASSPATH,
-      "com.sloopworks.landform.RoomProbe",
-      "quest/app/build/generated/landformAssets/demo.json",
-    ],
-    { stdio: ["pipe", "pipe", "inherit"] },
-  );
-  t.after(() => child.kill());
-  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-  const send = (value) => child.stdin.write(JSON.stringify(value) + "\n");
-  return async (cmd) => {
-    send(cmd);
-    for (;;) {
-      const line = await lines.next();
-      assert.ok(!line.done, "Headset client exited early");
-      const call = JSON.parse(line.value);
-      if (call.state) return call.state;
-      const headers = { "Content-Type": "application/json" };
-      if (call.token) headers.Authorization = "Bearer " + call.token;
-      const response = await mf.dispatchFetch(
-        "https://landform-planner-explorer.patjackson52.workers.dev" + api + call.path,
-        { method: call.method, headers, body: JSON.stringify(call.body) },
-      );
-      send({ status: response.status, body: await response.json() });
-    }
-  };
-}
-
 test(
   "desktop owner, mobile viewer and Quest client share the same ACL, aerial, project layers, marks and media",
   { timeout: 120000 },
@@ -364,6 +193,7 @@ test(
     assert.equal(marker.note, "Check **after rain**");
     assert.deepEqual(marker.attachments, ["image"]);
     assert.equal(marker.media, undefined);
+    assert.equal(marker.photos ?? 0, 0, "External images must never offer a native file preview");
     const saved = await quest({ op: "pin", points: [path[0]], layerId, label: "Path start" });
     const pin = saved.pins.find((item) => item.label === "Path start");
     assert.equal(pin.layerId, layerId);
@@ -383,7 +213,9 @@ test(
     const updated = viewer.pins.find((item) => item.id === marker.id);
     assert.deepEqual(updated.attachments.sort(), ["image", "image", "video"]);
     assert.equal(updated.media, undefined);
-    assert.ok(!JSON.stringify(updated).includes(video.fileId));
+    assert.equal(updated.photos, 1, "Only the uploaded photo can open on the Quest tabletop");
+    for (const file of owner.uploads) assert.ok(!JSON.stringify(updated).includes(file.fileId));
+    assert.ok(!JSON.stringify(updated).includes("example.org"));
     const { url, player } = await inspectFiles(phone, project, marker, video);
     assert.ok(!owner.mediaReads.includes("/marker.jpg"));
     await owner.click("remove");

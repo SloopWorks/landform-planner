@@ -990,13 +990,13 @@ export function mount(api: Bridge) {
   function openModel() {
     showModel();
   }
-  function showModel(start?: TraceStart) {
+  function showModel(start?: TraceStart,forceStudy=false) {
     if (!site || !plan || fieldAR) return;
     // Only hydrate packaged evidence here. Live layers are loaded by their
     // existing surfaces and never as a side effect of opening a capture.
     if (site.dataset && surveyDataset(site.dataset) === api.bundled) load();
     initialize(atlas, siteFrame(state()));
-    models.open(start);
+    models.open(start,forceStudy);
   }
   id("open-site-model").onclick = openModel;
   id("open-atlas").onclick = () => {
@@ -1060,6 +1060,7 @@ export function mount(api: Bridge) {
       models.refresh(true);
     },
     model: openModel,
+    tabletop: () => showModel(undefined,true),
     ar: openField,
     config,
     pick,
@@ -1129,4 +1130,5 @@ export function mount(api: Bridge) {
 
 export {connectWorkspace,plotRoom} from "./project-bridge.ts";
 
+export { maxLiveSketch } from "../shared/live.ts";
 export { editTools, outline as editOutline, sampleDrawing } from "./edit-tools.ts";

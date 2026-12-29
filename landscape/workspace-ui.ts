@@ -271,9 +271,10 @@ export function liveBar(room: Room | null, offline: boolean) {
 export function session(project: ProjectSummary, role: ProjectSummary["role"]) {
   return `<div class="wp-stack">
     <h3>${e(project.name)}</h3>
-    <p>Your name and map pointer are visible here while connected. Shared marks stay with the project. Save other map edits from Projects.</p>
+    <p>People here can see your name and map pointer. On the tabletop, choose Present or follow someone else. Drag to explore freely. Shared marks stay with the project.</p>
     <div class="wp-row">${action("close", "View map", "wp-primary")}${action("leave", "Leave session")}</div>
     <div data-room-status role="status"></div>
+    <div data-room-live></div>
   </div>
   ${section("Participants", action("share", "Share link", "wp-link", "link"))}
   <div data-room-people></div>
@@ -283,6 +284,7 @@ export function session(project: ProjectSummary, role: ProjectSummary["role"]) {
       ? `<p>Only editors and the owner can add marks.</p>`
       : `<form class="wp-stack" data-form="mark">
     <label>Label or note<input required name="label" maxlength="160" placeholder="e.g. Check drainage" autocomplete="off"></label>
+    <label class="lt-consent" hidden><input type="checkbox" name="preview"> Show sketch live to people here</label>
     <div class="wp-row"><button type="submit" value="pin">${icon("pin")}Place pin</button><button type="submit" value="line">${icon("draw")}Draw line</button></div>
     <button type="submit" value="paint">${icon("brush")}Paint ground</button>
     <p>Pins share on placement. Drag to paint one stroke, or use Draw line with arrow keys and Enter. Choose Finish to share a line or stroke.</p>
@@ -311,7 +313,7 @@ export function marks(room: Room, user: Profile) {
       .map(
         (a) => `<div class="wp-entry">
     <button type="button" class="wp-link" data-wp="mark" data-id="${e(a.id)}">
-      ${icon(a.points.length === 1 ? "pin" : "draw")}<span><b>${e(a.label)}</b><small>${e(a.author)}</small></span>
+      ${icon(a.points.length === 1 ? "pin" : "draw")}<span><b>${e(a.label)}</b><small>${e(a.author)} · ${e(room.layers?.find(l=>l.id===a.layerId)?.name??"General")}${a.note?" · Note":""}${a.media?.length?" · "+a.media.length+" attached":""}</small></span>
     </button>
     ${room.role === "owner" || (room.role === "editor" && a.authorId === user.id) ? `<button type="button" class="wp-icon wp-danger" data-wp="erase" data-id="${e(a.id)}" aria-label="Remove ${e(a.label)}">${icon("close")}</button>` : ""}
   </div>`,

@@ -34,6 +34,10 @@ The [native Quest 3 and 3S app](docs/quest.md) uses OpenXR, Touch or hand input 
 
 Read the [platform plan](docs/platform-plan.md) for code sharing, [service and privacy guide](docs/project-service.md) for setup, and [AGENTS.md](AGENTS.md) for development conventions. The [land steward](.codex/agents/land-steward.toml) reviews sources, uncertainty and land-use decisions.
 
+### Review a property together
+
+Open a saved property, choose **Projects → Join session → Open tabletop** and select **Present**. A [paired Quest](docs/quest.md#work-together) or another browser can follow the view, point to a feature or take the next turn. Use **Project layers** to compare proposals. Select a shared mark to read the formatted note and open an uploaded photo on either table. Study also plays attached video. On the native Quest app, **View → VR · studio** switches to VR without leaving the session. [Live tabletop guide](docs/workspace.md#present-a-tabletop)
+
 ## Field AR
 
 [Try Field AR](https://landform-planner-explorer.patjackson52.workers.dev/#ar) or open **AR** beside Map and 3D on your own study. Preview the terrain and passes without a camera, align the rear camera to two known flags, or try a tabletop or full-scale model on a compatible WebXR device. See [the field guide](docs/field-ar.md) for placement, layers, privacy and accuracy limits.

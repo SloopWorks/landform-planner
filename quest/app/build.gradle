@@ -3,7 +3,7 @@ plugins {
 }
 android {
     namespace 'com.sloopworks.landform'
-    compileSdk 35
+    compileSdk 36
     ndkVersion '27.2.12479018'
     defaultConfig {
         applicationId 'com.sloopworks.landform'
@@ -32,5 +32,6 @@ android {
 }
 dependencies {
     implementation 'org.khronos.openxr:openxr_loader_for_android:1.1.53'
+    implementation "com.squareup.okhttp3:okhttp:5.4.0"
 }
 apply from: rootProject.file('scene.gradle')

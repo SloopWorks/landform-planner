@@ -236,6 +236,7 @@ window.LandformFieldWorkspace = (() => {
     };
     function refreshDraw() {
       if (!drawing) return;
+      drawing.progress?.(drawing.points);
       if (drawing.review && drawing.freehand) {
         status.textContent = drawing.pen ? "Drawing…" : drawing.points.length >= 2 ?
           (drawing.points.length >= drawing.max ? "Point limit reached. " : "Drag to redraw. ") + "Finish to review." : drawing.label + " · Drag on the map.";

@@ -1,3 +1,5 @@
+import type { liveStudy } from "./live-study.ts";
+import type { StudyFrame } from "./study-table.ts";
 import type { photoReview } from "./photo-review.ts";
 import { axes, clamp, rad, wrap } from "./ar-math.ts";
 import { size } from "./ar-render.ts";
@@ -16,6 +18,8 @@ export type { PointView } from "./capture-model.ts";
 
 type Mode = "table" | "camera";
 export interface Orbit {
+  focus?: [number, number];
+  relief?: number;
   overhead?: boolean;
   // Temporary screen pose for a repaint of this scene only. Never a camera observation.
   offset?: ExploreOffset;
@@ -355,6 +359,7 @@ export function mountCaptureView(
   model: PointView | GaussianView,
   options?: {
     study?: boolean;
+    live?: { controls: ReturnType<typeof liveStudy>; frame: StudyFrame };
     pose?: Orbit;
     layer?: TableLayer;
     flow?: ComparisonFlow;
@@ -424,6 +429,16 @@ export function mountCaptureView(
     pitch: 0,
     distance: 0,
   };
+  const live = options?.study && !options.recovered && !scene ? options.live : undefined;
+  const fit = model.span * (layer ? 1.19 : options?.study ? 1.11 : scene ? 0.9 : 1.21);
+  const output = live && {
+    canvas,
+    orbit: view,
+    fit,
+    frame: live.frame,
+    redraw: screen,
+    points: new Float32Array(model.bytes.buffer, model.bytes.byteOffset, model.count * 3),
+  };
   const pointers = new Map<number, [number, number]>();
   let tap: [number, number] | undefined;
   let motion: ReturnType<typeof exploreInput> | undefined;
@@ -445,6 +460,7 @@ export function mountCaptureView(
   // Fold the crop center into the final view projection. Keep the original
   // scene, camera stops and room anchor untouched, including between eyes.
   function frameTable(clip: Float32Array) {
+    if (output && view.mode === "table" && !active) live!.controls.frame(output, clip);
     const c = inspection?.center;
     if (!c || view.mode !== "table") return;
     for (let i = 0; i < 4; i++) clip[12 + i] -= clip[i] * c[0] + clip[4 + i] * c[1] + clip[8 + i] * c[2];
@@ -465,6 +481,7 @@ export function mountCaptureView(
     const { width, height } = canvas;
     if (scene && motion && view.offset && !document.hidden)
       view.offset = motion.advance(view.offset, view.heading, view.pitch, scene.stations[view.station].depth);
+    if (output && view.mode === "table") live!.controls.prepare(output);
     const { clip, f } = flatCamera(model, view, width / height, !!layer, scene);
     frameTable(clip);
     gpu.clear(null, false);
@@ -494,6 +511,7 @@ export function mountCaptureView(
   function controls() {
     const table = view.mode === "table";
     const exploring = !!view.offset;
+    if (!table || active) live?.controls.suspend();
     root.classList.toggle("is-exploring", exploring);
     if (scene) {
       button("explore").hidden = table || exploring;
@@ -554,6 +572,12 @@ export function mountCaptureView(
     motion = exploreInput(root, canvas, requestDraw, cancelLook, returnToCamera);
   }
   function reset(target: Mode, top = false) {
+    if (gpu) {
+      live?.controls.explore();
+      live?.controls.cancel();
+    }
+    delete view.focus;
+    delete view.relief;
     leaveExplore();
     overhead = top;
     view.mode = target;
@@ -561,7 +585,7 @@ export function mountCaptureView(
     view.heading = target === "camera" ? Math.atan2(x, -z) / rad : top ? 0 : scene ? -10 : -22;
     view.pitch =
       target === "camera" ? Math.asin(clamp(y, -1, 1)) / rad : top ? -90 : options?.study ? -41 : -30;
-    view.distance = model.span * (layer ? 1.19 : options?.study ? 1.11 : scene ? 0.9 : 1.21);
+    view.distance = fit;
     controls();
     screen();
   }
@@ -577,8 +601,13 @@ export function mountCaptureView(
   }
   function zoom(factor: number) {
     if (view.mode !== "table") return;
-    view.distance = clamp(view.distance * factor, model.span * 0.25, model.span * 5);
+    view.distance = clamp(
+      view.distance * factor,
+      live ? fit / 8 : model.span * 0.25,
+      live ? fit * 4 : model.span * 5,
+    );
     screen();
+    live?.controls.explore();
   }
   function turn(dx: number, dy: number) {
     if (overhead) {
@@ -589,6 +618,7 @@ export function mountCaptureView(
     view.pitch = clamp(view.pitch + dy, -89, 89);
     if (motion) requestDraw();
     else screen();
+    live?.controls.explore();
   }
   button("table").onclick = () => mode("table");
   button("camera").onclick = () => mode("camera");
@@ -611,6 +641,11 @@ export function mountCaptureView(
   button("plus").onclick = () => zoom(0.8);
   canvas.onkeydown = (e) => {
     if (active || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (live?.controls.keyboard(e.key)) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     switch (e.key) {
       case "Home":
         reset(view.mode, overhead);
@@ -655,26 +690,37 @@ export function mountCaptureView(
       tap = undefined;
       return;
     }
+    if (live?.controls.pointer(e, false)) {
+      tap = undefined;
+      return;
+    }
     if (!layer || view.mode !== "table") return;
     tap = undefined;
     const { left, top, width, height } = canvas.getBoundingClientRect();
     const { clip } = flatCamera(model, view, width / height, !!layer);
+    frameTable(clip);
     layer.pick(clip, e.clientX - left, e.clientY - top, width, height);
   };
   canvas.onpointerdown = (e) => {
     if (active || e.button !== 0 || pointers.size >= 2) return;
-    tap = (layer || (inspection && !motion)) && pointers.size === 0 ? [e.clientX, e.clientY] : undefined;
+    if (pointers.size) live?.controls.cancel();
+    tap =
+      (layer || live?.controls.armed() || (inspection && !motion)) && pointers.size === 0
+        ? [e.clientX, e.clientY]
+        : undefined;
     canvas.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, [e.clientX, e.clientY]);
   };
   canvas.onlostpointercapture = (e) => pointers.delete(e.pointerId);
   canvas.onpointercancel = () => {
+    live?.controls.cancel();
     cancelLook();
     motion?.stop();
   };
   canvas.onpointermove = (e) => {
     const old = pointers.get(e.pointerId);
     if (active || !old) return;
+    if (live?.controls.pointer(e, true)) return;
     if (tap) {
       if (Math.hypot(tap[0] - e.clientX, tap[1] - e.clientY) < 5) return;
       tap = undefined;
@@ -831,6 +877,7 @@ export function mountCaptureView(
         : renderer(gl, model, options?.flow, () => view.mode === "table", marks, inspection?.center);
       note.textContent = "";
     } catch {
+      live?.controls.suspend();
       note.textContent = "3D is unavailable. Enable WebGL or try another browser.";
     }
     controls();
@@ -840,6 +887,7 @@ export function mountCaptureView(
     if (closed) return;
     e.preventDefault();
     gpu = undefined;
+    live?.controls.suspend();
     active?.abort();
     active = undefined;
     if (view.offset) reset("camera");

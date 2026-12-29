@@ -1117,6 +1117,9 @@ export function mount(api: Bridge) {
       if (enabled) refresh();
       if (resumeModel) openModel();
     },
+    projectSaved() {
+      if (active() && maps.mode === "atlas" && atlas.id === "gridmet") refresh();
+    },
     projectInput() {
       const view = state();
       // Room annotations are authorized separately and must never enter a saved scene.

@@ -41,6 +41,7 @@ interface Host extends Omit<
   | "reviewPath"
 > {
   site(): ProjectSite;
+  saved?(): void;
   ground: ViewState["ground"];
   applyGradeSurface(dataset: Dataset): void;
   transform(site: Site): Transform | null;
@@ -290,6 +291,13 @@ export function connectWorkspace(host: Host) {
       if (inputs.layers.design) preferred.push("edits", "marks");
       return {
         snapshot: result.data,
+        onSaved() {
+          // Compare against the bytes accepted by the server, even if the
+          // live weather refreshed again while the request was in flight.
+          if (host.site() !== view.site) return;
+          view.site.savedEvidence = result.data.evidence;
+          host.saved?.();
+        },
         scene: buildScene(source, extras, image, preferred),
         imageNote: finer
           ? refined

@@ -43,7 +43,12 @@ function study() {
         elevations: new Float32Array(200).fill(12),
         elevationOffset: 0,
         elevationScale: 1,
-        source: { name: "Synthetic", accuracy: "Unverified", url: "https://private.invalid/" },
+        source: {
+          name: "Synthetic",
+          accuracy: "Unverified",
+          fallbackNote: "An elevation service was unavailable. Coverage from that source is unknown.",
+          url: "https://private.invalid/",
+        },
         planningAllowed: false,
         minimumInterval: 10,
         localImport: true,
@@ -175,6 +180,7 @@ test("project bridge retains a bounded rainfall citation and imagery contributio
   assert.deepEqual(view.site.dataset.imageryContributions, imageryContributions);
   assert.equal(view.site.dataset.imageryCoverage, "75%");
   assert.equal(view.site.dataset.source.accuracy, "Unverified");
+  assert.match(view.site.dataset.source.fallbackNote, /Coverage from that source is unknown/);
   assert.equal(view.atlas.layers.gridmet, undefined);
   assert.deepEqual((await bridge.capture()).snapshot.evidence, snapshot.evidence);
   const status = () => evidenceStatus(view.atlas, "gridmet", view.site.savedEvidence);
@@ -183,7 +189,9 @@ test("project bridge retains a bounded rainfall citation and imagery contributio
   assert.match(status(), /match/i);
   refresh(view.atlas, true);
   assert.match(status(), /changed/i);
-  const updated = (await bridge.capture()).snapshot;
+  const { snapshot: updated, onSaved } = await bridge.capture();
+  // A rejected or abandoned write must leave the previous comparison intact.
+  assert.match(status(), /changed/i);
   assert.deepEqual(updated.evidence.gridmet, {
     ...snapshot.evidence.gridmet,
     complete: 11,
@@ -191,6 +199,14 @@ test("project bridge retains a bounded rainfall citation and imagery contributio
     retrieved: "2026-02-02",
   });
   assert.equal(snapshot.evidence.gridmet.total, 120);
+  onSaved();
+  assert.deepEqual(view.site.savedEvidence, updated.evidence);
+  assert.match(status(), /Both totals are unavailable/);
+  view.atlas = defaultsAtlas(false);
+  assert.deepEqual((await bridge.capture()).snapshot.evidence, updated.evidence);
+  await bridge.restore(snapshot);
+  onSaved();
+  assert.deepEqual(view.site.savedEvidence, snapshot.evidence, "a late response cannot affect another study");
   await bridge.restore(updated);
   assert.deepEqual(view.site.savedEvidence, updated.evidence);
   refresh(view.atlas, true, 2);

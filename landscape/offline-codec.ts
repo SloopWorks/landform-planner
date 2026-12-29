@@ -152,7 +152,9 @@ export function studyParts(state: OfflineState): string[] {
 /** Freeze the selected generation before reading assets or attachments.
  * Only the checked image and the exact selected file bodies may arrive later. */
 export function prepareStudy(state: OfflineState) {
-  const { drawingFiles: _, site, ...rest } = state;
+  // Project comparison receipts are private to the saved property. The
+  // offline Atlas independently selects and credits permitted local layers.
+  const { drawingFiles: _, site: { savedEvidence: _receipt, ...site }, ...rest } = state;
   const drawings = structuredClone(state.drawings);
   const token = site.dataset?.aerial ? crypto.randomUUID() : undefined;
   const frozen = token ? { ...site, dataset: { ...site.dataset, aerial: token } } : site;
@@ -186,6 +188,7 @@ export function decodeStudy(json: string): OfflineState {
   if (!json || json.length > maxPayloadChars) throw invalid();
   try {
     const state: OfflineState = JSON.parse(json, decodeValue);
+    delete state.site.savedEvidence;
     const d = state.site.dataset;
     if (
       state.version !== 1 ||

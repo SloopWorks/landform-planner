@@ -253,6 +253,7 @@ const source = z.object({
   date: text().nullish(),
   credit: text(1024).nullish(),
   seamNote: text(1024).nullish(),
+  fallbackNote: text(160).optional(),
   surveys: z.array(text(400)).max(100).optional(),
 });
 const grid = z

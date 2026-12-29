@@ -111,7 +111,8 @@ async function save(req: Request, db: DB, user: Session, previous?: Row) {
         (!protect || snapshot.evidence?.gridmet) &&
           (saved.grid?.imageryCoverage == null || snapshot.grid?.imageryCoverage != null) &&
           (!saved.grid?.imageryContributions?.length || snapshot.grid?.imageryContributions?.length) &&
-          (saved.grid?.source?.accuracy == null || snapshot.grid?.source?.accuracy != null),
+          (saved.grid?.source?.accuracy == null || snapshot.grid?.source?.accuracy != null) &&
+          (!saved.grid?.source?.fallbackNote || saved.grid.source.fallbackNote === snapshot.grid?.source?.fallbackNote),
         409,
         "This save would remove source information. Save a copy or reload the planner and reopen the property.",
       );
@@ -336,6 +337,7 @@ export async function projects(req: Request, db: DB, user: Session, parts: strin
     delete payload.grid?.imageryCoverage;
     delete payload.grid?.imageryContributions;
     delete payload.grid?.source?.accuracy;
+    delete payload.grid?.source?.fallbackNote;
   }
   const { name, revision: version, role, updatedAt, notes } = row;
   return reply(

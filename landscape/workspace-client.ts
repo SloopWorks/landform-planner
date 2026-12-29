@@ -26,8 +26,12 @@ export interface WorkspaceBridge {
     subscribe(change: () => void): void;
   };
   finerImage?(): boolean;
-  capture(finer?: boolean): Promise<{ snapshot: unknown; scene: unknown; imageNote?: string }>;
-  saved?(): void;
+  capture(finer?: boolean): Promise<{
+    snapshot: unknown;
+    scene: unknown;
+    imageNote?: string;
+    onSaved(): void;
+  }>;
   restore(snapshot: unknown): Promise<void>;
   units(value: Profile["units"]): void;
   reset(): void;

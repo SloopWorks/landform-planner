@@ -80,6 +80,17 @@ function sample(dataset) {
   };
 }
 
+test("the offline codec excludes project citations even without an active weather layer", () => {
+  const state = sample();
+  const gridmet = { route: "thredds-precipitation", period: "2025", retrieved: "2026-02-01", unit: "mm", total: 120, complete: 12 };
+  state.site = { ...state.site, savedEvidence: { version: 1, gridmet } };
+  const output = encodeStudy(state);
+  assert.doesNotMatch(output, /savedEvidence|thredds-precipitation/);
+  assert.equal(state.site.savedEvidence.gridmet, gridmet);
+  const older = JSON.stringify({ ...JSON.parse(output), site: state.site });
+  assert.equal(decodeStudy(older).site.savedEvidence, undefined);
+});
+
 test("interactive offline snapshot keeps typed DEM, class subarray, unknown cells, points, controls and HTML-like notes", () => {
   for (const dataset of [
     {

@@ -2143,6 +2143,7 @@
       saved(){
         state.site.privateProject = true;
         farmSession = null;
+        landscape.projectSaved();
       },
       apply(site,saved){
         cancelRestore();

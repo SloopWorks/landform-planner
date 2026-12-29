@@ -741,6 +741,7 @@ async function verifySnapshotReaders(api, owner) {
   modern.snapshot.evidence = citation;
   const grid = modern.snapshot.grid;
   grid.source.accuracy = 0;
+  grid.source.fallbackNote = "An elevation service was unavailable. Coverage from that source is unknown.";
   grid.imageryCoverage = "60%";
   grid.imageryContributions = [{ date: "2025-04-12", percent: 60 }];
   const path = "projects/" + (await api("POST projects", owner, modern, 201)).project.id;
@@ -754,6 +755,7 @@ async function verifySnapshotReaders(api, owner) {
     (s) => delete s.evidence,
     (s) => delete s.grid.imageryCoverage,
     (s) => delete s.grid.source.accuracy,
+    (s) => delete s.grid.source.fallbackNote,
     (s) => {
       s.grid.imageryContributions = [];
     },

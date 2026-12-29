@@ -438,7 +438,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
       return;
     check(current);
     notice(finer ? "Checking for finer imagery…" : "Preparing terrain and layers…");
-    const { imageNote, ...capture } = await bridge.capture(finer);
+    const { imageNote, onSaved, ...capture } = await bridge.capture(finer);
     check(current);
     if (drafts) {
       staging = new AbortController();
@@ -468,7 +468,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
       // Opening a different study or saving a copy still clears private files.
       if (!previous && active) clearProject();
       active = { project, notes };
-      bridge.saved?.();
+      onSaved();
       if (!previous) observe(false);
       else void channel?.poll();
       projects = [project, ...projects.filter((p) => p.id !== project.id)];

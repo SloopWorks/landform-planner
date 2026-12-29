@@ -218,7 +218,7 @@ test("a fallback grid requests imagery once on the final terrain frame", async t
   let available = false, satelliteQueries = 0;
   t.mock.method(globalThis, "fetch", async address => {
     const url = new URL(address, "https://test.invalid");
-    if (url.pathname === "/api/us/elevation") return new Response(null, { status: 404 });
+    if (url.pathname === "/api/us/elevation") return new Response(null, { status: available ? 404 : 502 });
     if (url.pathname === "/api/us/imagery") {
       const p = url.searchParams;
       photos.push(["west", "south", "east", "north"].map(key => Number(p.get(key))));
@@ -238,11 +238,13 @@ test("a fallback grid requests imagery once on the final terrain frame", async t
   });
   const fallback = await loadLiveProperty(point);
   assert.equal(fallback.dataset.aerial, undefined);
+  assert.match(fallback.dataset.source.fallbackNote, /Coverage from that source is unknown/);
   assert.equal(photos.length, 1);
   assert.equal(satelliteQueries, 1);
   available = true;
   photos.length = 0;
   const aligned = await loadLiveProperty(point);
+  assert.equal(aligned.dataset.source.fallbackNote, undefined);
   assert.deepEqual(photos, [aligned.dataset.referenceFrame]);
   assert.equal(aligned.dataset.aerialType, "Aerial imagery");
   URL.revokeObjectURL(aligned.dataset.aerial);

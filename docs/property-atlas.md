@@ -48,6 +48,8 @@ Use **Map** for the overhead view and **3D** for the same layers on the terrain 
 
 ## Access and provenance
 
+See [live evidence and recovery](data-foundation.md) for **Load year**, **Load history**, **Cancel** and **Retry subwatersheds**. A live layer can be usable on the map and excluded from a file. Check the exclusions beside Export data. The gridMET chart leaves incomplete months blank and shows the earlier saved summary on reopening an eligible project.
+
 The [source inventory](../landscape/atlas-catalog.json) lists 42 products. Each has an entry in **42 sources** with coverage, use, caveats and a provider link. The Transou example has 33 prepared products, including a regional plant reference and a local embedding model. Prepared results are accepted only for the registered study geometry. They remain available if a refresh fails. A completed empty lookup differs from a failed lookup.
 
 - **31 sources offer live queries** through the planner’s Worker. These comprise [10 vector and conservation sources](atlas-vectors.md), [eight field and satellite products](atlas-crops.md), [seven wildlife and vegetation services](atlas-life.md), and the six climate, monitoring and disturbance services below. The initial water view requests channels, wetlands and barriers when a registered site lacks saved layers. Other lookups use **Load** or **Source & access → Refresh**. Workers send a bounded study box, center or reporting region to a fixed provider. Network errors, size limits and throttling can restrict coverage.
@@ -55,7 +57,7 @@ The [source inventory](../landscape/atlas-catalog.json) lists 42 products. Each 
 - **Two reference workflows require review**. Use the [NC Natural Heritage Program](https://www.ncnhp.org/request-information) and [USFWS IPaC](https://ipac.ecosphere.fws.gov/) for official project checks. Only the local review stage and date enter the study. Project clearances and sensitive locations stay in the official reports.
 - **Two additional products** are the [NC Extension plant reference](atlas-life.md) and the AlphaEarth model below.
 
-**Export data** saves the results, geometry, date comparison, probe, available source records, proposal and analysis as JSON. Local positions are in feet east and south from the dataset’s northwest corner. The geographic study boundary provides a registration reference. **Export checks** includes user observations separately. **Save offline** packages the current study, private imports, notes and model in a self-contained HTML file. Treat these downloads as private. A public site deployment does not publish anyone’s working study.
+**Export data** saves the permitted results, geometry, date comparison, probe, available source records, proposal and analysis as JSON. Local positions are in feet east and south from the dataset’s northwest corner. The geographic study boundary provides a registration reference. **Export checks** includes user observations separately. **Save offline** packages the current study, private imports, notes and model in a self-contained HTML file. Treat these downloads as private. A public site deployment does not publish anyone’s working study.
 
 ### Climate, monitoring and disturbance
 

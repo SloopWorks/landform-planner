@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import test from "node:test";
 import { writeArrayBuffer } from "geotiff";
 import { handleSoils } from "../worker/soils.ts";
-import { loadSoils } from "../landscape/soils.ts";
+import { soilReader, loadSoils } from "../landscape/soils.ts";
 import { riverSource, riverWindows } from "../landscape/soils-river.ts";
 import { area, contains } from "../landscape/model.ts";
 
@@ -137,8 +137,7 @@ test("Worker uses supported redirect handling and identifies itself to NFHL", as
     });
     assert.equal(calls.length, 1);
     assert.equal(calls[0].redirect, "manual");
-    if (service === "fema")
-      assert.match(new Headers(calls[0].headers).get("user-agent"), /LandformPlanner/);
+    if (service === "fema") assert.match(new Headers(calls[0].headers).get("user-agent"), /LandformPlanner/);
     assert.equal(result.status, 502);
     assert.equal(result.headers.get("cache-control"), "no-store");
   }
@@ -160,7 +159,7 @@ test("USDA representative horizons preserve zero separately from missing observa
     u.horizons.map((h) => h.ksat),
     [0, null, 12.5],
   );
-  assert.match(r.headers.get("cache-control"), /max-age/);
+  assert.equal(r.headers.get("cache-control"), "no-store");
 });
 test("SDA horizon outage still returns the map with a non-cacheable partial profile", async () => {
   const r = await handleSoils(request(), sda({ interrupt: true }));
@@ -249,12 +248,16 @@ test("outside the US the 250 m fallback reports regional groups and texture, nev
   const sites = new Set();
   t.mock.method(globalThis, "fetch", async (url, opts) => {
     if (url.startsWith("/api/soils/river/")) return new Response(null, { status: 404 });
-    const u = new URL(url);
-    sites.add(u.hostname);
-    if (u.hostname === "maps.isric.org") {
-      const id = u.searchParams.get("COVERAGEID");
+    const u = new URL(url, "https://planner.example");
+    assert.equal(u.origin, "https://planner.example");
+    sites.add(u.pathname);
+    if (u.pathname === "/api/remote/soilgrids") {
+      assert.equal(opts.credentials, "same-origin");
+      const id = ["property", "depth", "statistic"].map((k) => u.searchParams.get(k)).join("_");
       const v = id.startsWith("sand") ? 0 : id.includes("30-60cm") ? 337 : 182;
-      return new Response(tiff(new Uint16Array(16).fill(v)), { headers: { "Content-Type": "image/tiff" } });
+      return new Response(tiff(new Uint16Array(16).fill(v)), {
+        headers: { "Content-Type": "image/tiff" },
+      });
     }
     assert.match(opts.headers.Range, /^bytes=0-/);
     const bytes = tiff(new Uint8Array(16).fill(4));
@@ -267,7 +270,7 @@ test("outside the US the 250 m fallback reports regional groups and texture, nev
     });
   });
   const d = await loadSoils(f, new AbortController().signal);
-  assert.deepEqual([...sites].sort(), ["data.naturalcapitalalliance.stanford.edu", "maps.isric.org"]);
+  assert.deepEqual([...sites].sort(), ["/api/remote/hihydro", "/api/remote/soilgrids"]);
   assert.ok(d.units.length > 0);
   assert.ok(
     d.units.every(
@@ -362,3 +365,117 @@ test("large U.S. study regions avoid fine-scale requests and explain unavailable
   assert.deepEqual(d.units, []);
   assert.equal(d.context, undefined);
 });
+
+test("publish survey before flood results and target the failed screening on retry", async (t) => {
+  const deferred = Promise.withResolvers();
+  let failed = true;
+  const urls = [];
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    urls.push(url);
+    if (url.includes("/river/")) return new Response(null, { status: 503 });
+    if (url.includes("/fema") && failed) return deferred.promise;
+    return handleSoils(
+      new Request(root + url, opts),
+      url.includes("/fema") ? async () => Response.json({ features: [hazard] }) : sda(),
+    );
+  });
+  const read = soilReader(frame());
+  const jobs = read(new AbortController().signal);
+  const early = await Promise.race(jobs);
+  assert.equal(early.units.length, 2);
+  assert.equal(early.zones.length, 0);
+  deferred.resolve(new Response(null, { status: 503 }));
+  await Promise.all(jobs);
+  failed = false;
+  urls.length = 0;
+  const retries = read(new AbortController().signal);
+  assert.equal(retries.length, 1);
+  const filled = await retries[0];
+  assert.equal(filled.zones.length, 1);
+  assert.equal(filled.units, early.units);
+  assert.equal(urls.length, 1);
+  assert.match(urls[0], /fema/);
+  assert.deepEqual(read(new AbortController().signal), []);
+});
+
+for (const failed of ["hihydro", "soilgrids", "interval"]) {
+  test("regional soil recovery keeps completed results after failure of " + failed, async (t) => {
+    const read = soilReader(frame(10, 51));
+    let now = Date.now(),
+      failing = true;
+    t.mock.method(Date, "now", () => now);
+    const calls = [];
+    t.mock.method(globalThis, "fetch", async (url) => {
+      const u = new URL(url, root);
+      const path = u.pathname.split("/").at(-1);
+      calls.push(path);
+      const interval =
+        path === "soilgrids" &&
+        u.searchParams.get("statistic") === "Q0.95" &&
+        u.searchParams.get("depth") === "5-15cm" &&
+        u.searchParams.get("property") === "clay";
+      if (failing && path === failed)
+        return new Response(null, { status: 429, headers: { "Retry-After": "90" } });
+      if (failing && failed === "interval" && interval) return new Response(null, { status: 503 });
+      if (path === "soilgrids")
+        return new Response(
+          tiff(new Uint16Array(16).fill(u.searchParams.get("depth") === "30-60cm" ? 0 : 200)),
+          {
+            headers: { "Content-Type": "image/tiff" },
+          },
+        );
+      const bytes = tiff(new Uint8Array(16).fill(4));
+      return new Response(bytes, {
+        status: 206,
+        headers: {
+          "Content-Length": bytes.byteLength,
+          "Content-Range": "bytes 0-" + (bytes.byteLength - 1) + "/" + bytes.byteLength,
+        },
+      });
+    });
+    const signal = new AbortController().signal;
+    let initial;
+    await Promise.all(
+      read(signal).map((job) =>
+        job.then((data) => {
+          initial = data;
+        }),
+      ),
+    );
+    assert.equal(!!initial.units.length, failed !== "hihydro");
+    assert.equal(!!initial.centerProfile, failed !== "soilgrids");
+    if (failed === "interval") assert.equal(initial.centerProfile[1].ranges.clayPct, undefined);
+    calls.length = 0;
+    failing = false;
+    if (failed !== "interval") {
+      now += 89_000;
+      const delays = [];
+      assert.deepEqual(
+        read(signal, (until) => delays.push(until)),
+        [],
+      );
+      assert.deepEqual(delays, [now + 1000]);
+      assert.equal(calls.length, 0);
+      now += 1_001;
+    }
+    const interrupted = new AbortController();
+    const [pending] = read(interrupted.signal);
+    interrupted.abort();
+    await assert.rejects(pending, { name: "AbortError" });
+    calls.length = 0;
+    const retries = read(signal);
+    assert.equal(retries.length, 1);
+    const updated = await retries[0];
+    assert.ok(updated.units.length > 0);
+    assert.deepEqual(updated.centerProfile[1].ranges.clayPct, [20, 20]);
+    assert.equal(
+      updated.centerProfile.some((h) => h.topCm === 30),
+      false,
+    );
+    assert.deepEqual([...new Set(calls)], [failed === "hihydro" ? "hihydro" : "soilgrids"]);
+    if (failed === "interval") assert.equal(calls.length, 1);
+    if (failed === "hihydro") assert.equal(updated.centerProfile, initial.centerProfile);
+    else assert.equal(updated.units, initial.units);
+    assert.deepEqual(read(signal), []);
+  });
+}

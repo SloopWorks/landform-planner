@@ -1,3 +1,4 @@
+import { atlasFor } from "./evidence.ts";
 import { offlineAssetLimit } from "./offline-limits.ts";
 import { gradeStrokes, replayGrade, surveyDataset } from "./grade.ts";
 import type { Dataset, Site, Transform } from "./model.ts";
@@ -8,7 +9,7 @@ import {
   decodeStudy,
   encodeDrawingFiles,
   restoreProjection,
-  studyParts,
+  prepareStudy,
   validateImage,
 } from "./offline-codec.ts";
 
@@ -181,8 +182,9 @@ export async function saveOffline(
   v: ViewState,
   drawings?: OfflineState["drawings"],
   files?: Record<string, Blob>,
+  current: () => boolean = () => true,
 ): Promise<void> {
-  if (v.pending) throw new Error("Wait for the site layers to finish loading.");
+  if (v.pending || v.atlas?.pending.length) throw new Error("Wait for the site layers to finish loading.");
   const signal = AbortSignal.timeout(30000);
   const base = surveyDataset(v.site.dataset);
   const dataset = base && { ...base };
@@ -201,7 +203,7 @@ export async function saveOffline(
     rain: v.rain,
     sub: v.sub,
     gw: v.gw?.initialized ? { ...v.gw, offline: true, pending: false } : undefined,
-    atlas: v.atlas?.initialized ? { ...v.atlas, playing: false, pending: [], offline: true } : undefined,
+    atlas: v.atlas?.initialized ? atlasFor(v.atlas, "offline") : undefined,
     threshold: v.water.threshold,
     settings: v.plan.settings,
     bundled: !!dataset && base === host().LandformTransou,
@@ -211,13 +213,14 @@ export async function saveOffline(
     interval: input("plan-interval").value,
     exaggeration: input("exaggeration").value,
   };
+  const finish = prepareStudy(state);
   const [shell, aerial, drawingFiles] = await Promise.all([
     planner(!dataset, signal),
     dataset?.aerial ? overview(dataset.aerial, signal) : undefined,
     encodeDrawingFiles(drawings, files),
   ]);
-  if (dataset) dataset.aerial = aerial;
-  state.drawingFiles = drawingFiles;
+  if (!current() || base?.aerial !== dataset?.aerial || v.atlas?.pending.length)
+    throw Error("The active study changed. Review it and save again.");
   // Serialize only the clean shell. Put the inert study parts directly in
   // the download Blob to avoid copying large videos through the HTML parser.
   const payload = shell.querySelector("#" + payloadId)!;
@@ -226,7 +229,7 @@ export async function saveOffline(
   const parts = shell.outerHTML.split(marker);
   payload.textContent = "";
   if (parts.length !== 2) throw unavailable();
-  const html = new Blob(["<!doctype html>\n", parts[0], ...studyParts(state), parts[1]]);
+  const html = new Blob(["<!doctype html>\n", parts[0], ...finish(aerial, drawingFiles), parts[1]]);
   const label = state.site.name.replace(/[^a-z0-9_-]+/gi, "-").slice(0, 64);
   host().LandformIO.download("landform-" + label + "-offline.html", html, "text/html;charset=utf-8");
 }

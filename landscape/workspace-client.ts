@@ -83,6 +83,7 @@ export async function request<T>(
     headers: {
       ...(body === undefined ? {} : { "content-type": "application/json" }),
       ...(profile ? { "X-Landform-Profile": profile } : {}),
+      ...(method === "GET" && /^\/projects\/[a-f0-9-]{36}$/.test(path) ? { "X-Landform-Evidence": "1" } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });

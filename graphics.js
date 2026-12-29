@@ -24,6 +24,22 @@ window.LandformGraphics = (() => {
     svg.landformMetric = undefined;
   }
 
+  function addAerial(svg, dataset) {
+    // A future print or remount needs the new base. Keep overlays, drawing
+    // handles and the current viewBox intact on the already mounted map.
+    terrainBases.delete(dataset);
+    const shade = svg.querySelector('[data-layer="hillshade"]');
+    const layer = document.createElementNS(svg.namespaceURI, "g");
+    layer.dataset.layer = "aerial";
+    const image = document.createElementNS(svg.namespaceURI, "image");
+    image.setAttribute("width", dataset.width);
+    image.setAttribute("height", dataset.height);
+    image.setAttribute("preserveAspectRatio", "none");
+    image.setAttribute("href", dataset.aerial);
+    layer.append(image);
+    shade.after(layer);
+  }
+
   function mapLayers(svg, layers) {
     svg.classList.toggle("map-uses-aerial", Boolean(layers.aerial));
     svg.classList.toggle("map-no-base", !layers.aerial && !layers.hillshade);
@@ -213,5 +229,5 @@ window.LandformGraphics = (() => {
       + '<g fill="#223832" font-family="system-ui, sans-serif" font-size="16" font-weight="700" paint-order="stroke" stroke="#e1ead5" stroke-width="3"><text x="112" y="79">Valley</text><text x="39" y="244">Reference line</text><text x="362" y="275">Example cultivation pattern</text></g>';
   }
 
-  return { feet, signed, mountMap, mapLayers, mapContours, planMarks, mapContents, mapFocus, plot, profileFocus, keylineIllustration };
+  return { feet, signed, mountMap, addAerial, mapLayers, mapContours, planMarks, mapContents, mapFocus, plot, profileFocus, keylineIllustration };
 })();

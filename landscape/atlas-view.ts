@@ -1,3 +1,4 @@
+import { provenance, evidenceStatus, regionalAvailability, excluded } from "./evidence.ts";
 import { btn, rows, toggle, select, escape as e, fmt } from "./markup.ts";
 import {
   current,
@@ -20,6 +21,7 @@ import { atlasSections } from "./legend-study-atlas.ts";
 import { envelope } from "./atlas-crops-raster.ts";
 import { importIds, importGuide } from "./atlas-import.ts";
 import { cropHistory } from "./atlas-crops.ts";
+import { landCoverYears } from "./atlas-annual.ts";
 import { plantPanel } from "./atlas-life-plants.ts";
 import type { AtlasLayer } from "./atlas-contract.ts";
 import type { ViewState } from "./view.ts";
@@ -72,7 +74,7 @@ const icons: Record<string, string> = {
   model: "M12 3 15 10 21 12 15 15 12 21 9 15 3 12 9 10ZM4 3V7M2 5H6",
 };
 function nav(a: AtlasState) {
-  return `<div class="pa-head"><button type="button" data-do="mode:land">‹ Landscape</button>${btn("model", "Site model")}${action("lens:sources", "42 sources ↗", `aria-pressed="${a.lens === "sources"}"`)}</div><div class="pa-title"><h2>Property atlas</h2>${a.lens === "sources" ? "" : action("layers", "Layers · " + a.visible.filter((id) => isSpatial(a.layers[id])).length)}</div>
+  return `<div class="pa-head"><button type="button" data-do="mode:land">‹ Landscape</button>${btn("model", "Site model")}${action("lens:sources", Object.keys(sources).length + " sources ↗", `aria-pressed="${a.lens === "sources"}"`)}</div><div class="pa-title"><h2>Property atlas</h2>${a.lens === "sources" ? "" : action("layers", "Layers · " + a.visible.filter((id) => isSpatial(a.layers[id])).length)}</div>
  <nav aria-label="Explore the study" class="pa-nav">${Object.entries(lensNames)
    .slice(0, -1)
    .map(([k, t]) =>
@@ -103,7 +105,7 @@ function directory(a: AtlasState) {
         return true;
     }
   });
-  return `<div class="pa-book"><h3>Source directory</h3><p>Saved layers belong to this outline. Live lookups use the study area or its regional cell. Imports stay on this device.</p>${pick("group", "Topic", ["All", ...topics], a.group)}${pick("filter", "Access", options, a.filter)}<p>${ids.length} of 42 sources · ${Object.keys(a.layers).length} loaded</p>${ids.map((id) => `<button type="button" data-atlas="open:${id}"><span>${e(sources[id].name)}<small>${e(sources[id].scale)}</small></span><b>${badge(a, id)} ›</b></button>`).join("")}</div>`;
+  return `<div class="pa-book"><h3>Source directory</h3><p>Saved layers belong to this outline. Live lookups use the study area or its regional cell. Imports stay on this device.</p>${pick("group", "Topic", ["All", ...topics], a.group)}${pick("filter", "Access", options, a.filter)}<p>${ids.length} of ${Object.keys(sources).length} sources · ${Object.keys(a.layers).length} loaded</p>${ids.map((id) => `<button type="button" data-atlas="open:${id}"><span>${e(sources[id].name)}<small>${e(sources[id].scale)}</small></span><b>${badge(a, id)} ›</b></button>`).join("")}</div>`;
 }
 function preparePack(v: ViewState) {
   const frame = siteFrame(v);
@@ -119,6 +121,61 @@ function preparePack(v: ViewState) {
     : "scripts/atlas-embeddings.py";
   return `For a new site, download the <a href="${script}" download>Python helper</a> and Google’s <a href="https://storage.googleapis.com/alphaearth_foundations/satellite_embedding/v1/annual/aef_index.parquet" download>tile index (70 MB)</a>. With GDAL and Parquet support installed, run this command in the download folder. Load the resulting JSON here.<code>python3 atlas-embeddings.py study.json --index aef_index.parquet --bbox ${e(box)}</code>`;
 }
+function availability(v: ViewState) {
+  const frame = siteFrame(v);
+  return frame
+    ? regionalAvailability(
+        v.atlas.id,
+        frame.toGeo(frame.left + frame.width / 2, frame.top + frame.height / 2),
+      )
+    : "";
+}
+function supplement(v: ViewState) {
+  const { atlas: a } = v;
+  const wbd = a.layers[a.id]?.basin?.wbd;
+  if (!wbd || wbd.state !== "failed") return "";
+  const wait =
+    wbd.retryAt && wbd.retryAt > Date.now()
+      ? " Retry after " + new Date(wbd.retryAt).toLocaleTimeString() + "."
+      : "";
+  return `<div class="pa-annual"><p role="status">${a.layers[a.id].basin?.records.length ? "Basin available." : "No matching basin."} US subwatersheds unavailable (${e(wbd.reason)}).${e(wait)}</p>
+ ${!a.offline && !v.demo ? action("watershed", "Retry subwatersheds", a.pending.includes(a.id) ? "disabled" : "") : ""}</div>`;
+}
+function annualControls(v: ViewState) {
+  const a = v.atlas;
+  if (
+    a.id !== "nlcd" ||
+    v.demo ||
+    a.offline ||
+    !v.transform ||
+    !/^https?:$/.test(location.protocol) ||
+    !provider(a.id) ||
+    availability(v)
+  )
+    return "";
+  const busy = a.pending.includes(a.id);
+  const available = a.origin.nlcd === "live" ? frames(a).filter((f) => f.annual?.verifiedYear).length : 0;
+  const missing = landCoverYears.length - available;
+  const selected = current(a)?.annual;
+  const count = selected ? selected.valid + " of " + selected.total + " classified samples" : "";
+  const support = selected
+    ? selected.verifiedYear
+      ? selected.verifiedYear +
+        " · " +
+        count +
+        " · " +
+        (selected.release ? "Release " + selected.release : "Release unknown")
+      : "Requested " +
+        selected.requestedYear +
+        " · Year unverified. This preview is excluded from comparisons and exports."
+    : "";
+  return `<div class="pa-annual">
+  ${pick("nlcdYear", "Year", landCoverYears.map(String), a.nlcdYear ?? landCoverYears[0])}
+  <div class="pa-buttons">${action("load:nlcd", "Load year", 'class="pa-main"' + (busy ? ' aria-disabled="true"' : ""))}
+  ${available && missing ? action("history", "Load history", busy ? 'aria-disabled="true"' : "") : ""}</div>
+  ${selected ? "<p>" + e(support) + " · Retrieved " + e(selected.retrieved.slice(0, 10)) + "</p>" : ""}
+  ${available && missing ? "<p>History requests " + missing + " missing " + (missing === 1 ? "year." : "years.") + "</p>" : ""}</div>`;
+}
 function access(v: ViewState) {
   const a = v.atlas,
     id = a.id,
@@ -131,11 +188,15 @@ function access(v: ViewState) {
   const file = importIds.includes(id) || id === "alphaearth";
   const online = !a.offline && /^https?:$/.test(location.protocol);
   const guide = id === "alphaearth" ? preparePack(v) : e(importGuide(id));
-  const canRead = id === "plants" || online;
+  const region = availability(v);
+  const canRead = id === "plants" || (online && !region);
   const reports = `${pick("report", "Review", ["", "Follow-up required", "Report requested", "Reviewed with specialist"], a.report)}${action("report", "Save review", a.report ? "" : "disabled")}<p>Record the review stage only. Keep sensitive locations in the official service.</p>`;
   return `<div class="pa-access"><p>${e(s.use)} ${e(s.caveat)}</p><p>${e(s.scale)} · ${e(s.access)} ${url(id)}</p>
  ${l ? `<p>${e(l.credit)} · ${e(l.date)}</p>` : ""}
- ${!v.transform ? "<p>This study needs geographic coordinates for provider lookups.</p>" : file ? `${provider(id) && canRead ? action("load:" + id, pending ? "Loading…" : l ? "Refresh live layer" : "Load live layer", pending ? "disabled" : 'class="pa-main"') : ""}<p>${guide} <a href="${id === "alphaearth" ? "docs/property-atlas.md" : "docs/atlas-import.md"}" target="_blank" rel="noreferrer">Preparation guide ↗</a></p><label>Load locally<input type="file" data-atlas="file" accept="${id === "alphaearth" ? ".json" : ".tif,.tiff,.geojson,.json,.csv"}" ${pending ? "disabled" : ""}></label>` : provider(id) ? (canRead ? action("load:" + id, pending ? "Loading…" : l ? "Refresh this source" : "Load " + name(id), pending ? "disabled" : 'class="pa-main"') : "<p>Open the hosted planner for new live lookups.</p>") : reports}</div>`;
+ ${provenance(a, id)
+   .map((line) => "<p>" + e(line) + "</p>")
+   .join("")}
+ ${region ? "<p>" + e(region) + "</p>" : !v.transform ? "<p>This study needs geographic coordinates for provider lookups.</p>" : file ? `${provider(id) && canRead ? action("load:" + id, pending ? "Loading…" : l ? "Refresh live layer" : "Load live layer", pending ? "disabled" : 'class="pa-main"') : ""}<p>${guide} <a href="${id === "alphaearth" ? "docs/property-atlas.md" : "docs/atlas-import.md"}" target="_blank" rel="noreferrer">Preparation guide ↗</a></p><label>Load locally<input type="file" data-atlas="file" accept="${id === "alphaearth" ? ".json" : ".tif,.tiff,.geojson,.json,.csv"}" ${pending ? "disabled" : ""}></label>` : provider(id) ? (canRead ? (id === "nlcd" ? "" : action("load:" + id, pending ? "Loading…" : l ? "Refresh this source" : "Load " + name(id), pending ? "disabled" : 'class="pa-main"')) : "<p>Open the hosted planner for new live lookups.</p>") : reports}</div>`;
 }
 function timeline(a: AtlasState) {
   const list = frames(a),
@@ -248,8 +309,7 @@ function symbol(color: string, label: string, dashed = false) {
 function legend(a: AtlasState, compact = false) {
   const list = new Set<string>();
   for (const section of atlasSections(a))
-    for (const item of section.items ?? [])
-      list.add(symbol(item.color, item.label, item.symbol === "dash"));
+    for (const item of section.items ?? []) list.add(symbol(item.color, item.label, item.symbol === "dash"));
   if (!list.size) return "";
   const limit = compact ? 5 : 50;
   const more = list.size > limit ? `<span>+${list.size - limit} in legend</span>` : "";
@@ -269,7 +329,10 @@ export function atlasCaption(v: ViewState) {
         : !dates && active.includes("usgs3dhp") && active.includes("nwi")
           ? "Channels & wetlands"
           : name(primary);
-  const probe = panes.map(({ frame }) => readAt(frame, v.probe)).filter(Boolean).join(" / ");
+  const probe = panes
+    .map(({ frame }) => readAt(frame, v.probe))
+    .filter(Boolean)
+    .join(" / ");
   return `<div><strong>${e(label)}</strong>${dates ? "<b>" + e(dates) + "</b>" : ""}</div>${probe ? `<small>Probe · ${e(probe)}</small>` : ""}${legend(a, true)}`;
 }
 function layers(v: ViewState) {
@@ -319,7 +382,7 @@ function water(v: ViewState) {
   const a = v.atlas;
   return `<div class="pa-water">${["usgs3dhp", "nwi", "barriers"].map((id) => `<button type="button" data-atlas="open:${id}"><b>${name(id)}</b><span>${e(a.layers[id]?.summary ?? a.errors[id] ?? badge(a, id))}</span></button>`).join("")}</div>
  <div class="pa-toggles">${toggle("flow", "Modeled flow", v.maps.flow) + toggle("flood", "Flood areas", v.maps.flood)}</div>
- <p>Dashed lines connect water bodies. Check where the animated runoff meets mapped channels.</p>${btn("mode:groundwater","Groundwater · wells & aquifers →")}`;
+ <p>Dashed lines connect water bodies. Check where the animated runoff meets mapped channels.</p>${btn("mode:groundwater", "Groundwater · wells & aquifers →")}`;
 }
 export function atlasPanel(v: ViewState, places: [string, string][]) {
   const a = v.atlas,
@@ -345,7 +408,10 @@ export function atlasPanel(v: ViewState, places: [string, string][]) {
    id,
  )}</div>
  ${a.errors[id] ? `<p role="alert">${e(a.errors[id])} ${l ? "Keeping the previous result." : ""}</p>` : ""}
- ${a.pending.length ? `<p role="status">Reading ${a.pending.map((k) => e(name(k))).join(", ")}… ${action("cancel", "Cancel")}</p>` : ""}
+ ${a.pending.length ? `<p role="status">Reading ${a.pending.map((k) => e(name(k))).join(", ")}… ${e(a.nlcdProgress ?? "")} ${action("cancel", "Cancel")}</p>` : ""}
+ ${annualControls(v)}
+ ${supplement(v)}
+ ${id === "gridmet" && v.site.savedEvidence?.gridmet ? "<p>" + e(evidenceStatus(a, id, v.site.savedEvidence)) + "</p>" : ""}
  ${
    l
      ? `<div class="pa-kicker">${e(l.evidence)} · ${e(l.scope)} · ${badge(a, id)}</div>
@@ -368,5 +434,12 @@ export function atlasPanel(v: ViewState, places: [string, string][]) {
  ${btn("note", "Pin note") + btn("export", "Export checks")}
  ${v.edits.marks.map((m, i) => `<div>${btn("go:mark:" + i, m.label) + btn("forget:" + i, "Remove")}</div>`).join("")}</details>`;
   return `<div class="pa" style="--tone:${accents[a.lens]}">${nav(a)}<div role="status" class="ls-status" ${v.pending || a.notice ? "" : "hidden"}>${e(a.notice || (v.pending ? v.status : ""))}</div>${body}
- <div class="pa-buttons pa-footer">${action("export", "Export data") + btn("save", "Save offline", 'id="ls-save"') + btn("clear", "Hide")}</div></div>`;
+ ${
+   excluded(a, "export").length
+     ? `<p>Not included in downloads · ${excluded(a, "export")
+         .map((k) => e(name(k)))
+         .join(", ")}</p>`
+     : ""
+ }
+ <div class="pa-buttons pa-footer">${action("export", "Export data", a.pending.length ? "disabled" : "") + btn("save", "Save offline", 'id="ls-save"') + btn("clear", "Hide")}</div></div>`;
 }

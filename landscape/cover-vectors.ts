@@ -5,9 +5,10 @@ import { workSlice } from "./cover-work.ts";
 import { intersection } from "./analysis.ts";
 import { bounds, contains } from "./model.ts";
 import { webMercatorUnit } from "./cover-raster.ts";
+import { providerError, ProviderError } from "../shared/evidence/transport.ts";
 import type { Building, Frame, Ring, Road, Source, XY } from "./types.ts";
 
-const address = "https://tiles.openfreemap.org/planet";
+const address = "/api/remote/planet";
 const tilesWide = 2 ** 14;
 const maxTiles = 12;
 const maxFeatures = 900;
@@ -50,36 +51,43 @@ interface Vectors {
 }
 interface Budget {
   bytes: number;
+  pieces: number;
   features: number;
   vertices: number;
   comparisons: number;
 }
-function atLimit(out: Vectors, budget: Budget) {
+function atLimit(budget: Budget) {
   return (
     budget.bytes < 0 ||
     budget.features < 0 ||
     budget.comparisons < 0 ||
     budget.vertices <= 0 ||
-    out.buildings.length + out.roads.length + out.water.length + out.parking.length >= maxFeatures
+    budget.pieces <= 0
   );
 }
 
-function reserveFeature(out: Vectors, budget: Budget, vertices: number) {
-  if (atLimit(out, budget)) throw new Error("Vector limit reached.");
+function reserveFeature(budget: Budget, vertices: number) {
+  if (atLimit(budget)) throw new Error("Vector limit reached.");
+  budget.pieces--;
   budget.vertices -= vertices;
   if (budget.vertices < 0) throw new Error("Vertex limit reached.");
 }
 
+class MissingTile extends Error {}
+
 /** Enforce a decompressed limit too. OpenFreeMap normally serves gzipped PBF. */
 async function readBytes(url: string, budget: Budget, limit: number, signal: AbortSignal) {
+  signal.throwIfAborted();
   const response = await fetch(url, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(9000)]),
     redirect: "error",
-    credentials: "omit",
+    credentials: "same-origin",
     referrerPolicy: "no-referrer",
   });
   if (!response.ok || !response.body || Number(response.headers.get("Content-Length")) > limit) {
     void response.body?.cancel().catch(() => {});
+    if (response.status === 404) throw new MissingTile("Tile unavailable.");
+    if (!response.ok) throw providerError(response);
     throw new Error("Vector data unavailable.");
   }
   const reader = response.body.getReader();
@@ -238,13 +246,12 @@ async function addFeature(
       if (id === "transportation") {
         const surface = String(f.properties.surface);
         for (const points of clipRoad(rings[0], poly)) {
-          reserveFeature(out, budget, points.length);
+          reserveFeature(budget, points.length);
           out.roads.push({ points, surface: surfaceCodes.has(surface) ? surface : undefined });
         }
       } else {
         for (const shape of clipping.intersection(poly, rings)) {
           reserveFeature(
-            out,
             budget,
             shape.reduce((n, r) => n + r.length, 0),
           );
@@ -279,9 +286,7 @@ async function decodeTile(
   }
 }
 
-export async function readVectors(frame: Frame, signal: AbortSignal): Promise<Vectors> {
-  const tiles = planTiles(frame);
-  const budget = { bytes: 8 * 1024 * 1024, features: 30_000, vertices: 40_000, comparisons: 3_000_000 };
+async function readVersion(budget: Budget, signal: AbortSignal) {
   const metadata = await readBytes(address, budget, 512 * 1024, signal);
   const template: unknown = JSON.parse(new TextDecoder().decode(metadata))?.tiles?.[0];
   // Only consume the planet set on this host, never arbitrary URLs in TileJSON.
@@ -291,6 +296,36 @@ export async function readVectors(frame: Frame, signal: AbortSignal): Promise<Ve
       template,
     )?.[1];
   if (!version || version.startsWith(".")) throw new Error("Unsupported map catalog.");
+  return version;
+}
+
+interface PartialVectors {
+  frame: Frame;
+  version: string;
+  completed: Map<number, Vectors | null>;
+  budget: Budget;
+  retryAt?: number;
+}
+
+export async function readVectors(
+  frame: Frame,
+  signal: AbortSignal,
+  previous?: PartialVectors,
+): Promise<Vectors & { retry?: PartialVectors }> {
+  signal.throwIfAborted();
+  if (previous && previous.frame !== frame) throw Error("Map study changed.");
+  const tiles = planTiles(frame);
+  const budget = previous
+    ? { ...previous.budget }
+    : {
+        bytes: 8 * 1024 * 1024,
+        pieces: maxFeatures,
+        features: 30_000,
+        vertices: 40_000,
+        comparisons: 3_000_000,
+      };
+  const version = previous?.version ?? (await readVersion(budget, signal));
+  const completed = new Map(previous?.completed);
   const date = /^(\d{4})(\d{2})(\d{2})_/.exec(version);
   const out: Vectors = {
     buildings: [],
@@ -319,24 +354,47 @@ export async function readVectors(frame: Frame, signal: AbortSignal): Promise<Ve
       },
     ],
   };
-  let loaded = 0;
-  for (const tile of tiles) {
-    signal.throwIfAborted();
+  let retryAt: number | undefined;
+  for (const [index, tile] of tiles.entries()) {
+    if (completed.has(index)) continue;
+    if (signal.aborted || atLimit(budget)) break;
     try {
-      const path = address + "/" + version + "/14/" + tile.x + "/" + tile.y + ".pbf";
+      const path = address + "?" + new URLSearchParams({ version, x: String(tile.x), y: String(tile.y) });
       const bytes = await readBytes(path, budget, 3 * 1024 * 1024, signal);
-      await decodeTile(bytes, frame, tile, out, budget, signal);
-      loaded++;
-    } catch {
+      // Commit only completely decoded, clipped tiles. Never append fragments
+      // from an interrupted decode or mix tiles across catalog editions.
+      const part: Vectors = { buildings: [], roads: [], water: [], parking: [], notes: [], sources: [] };
+      await decodeTile(bytes, frame, tile, part, budget, signal);
       signal.throwIfAborted();
-      if (atLimit(out, budget)) break;
+      completed.set(index, part);
+    } catch (error) {
+      if (error instanceof MissingTile) completed.set(index, null);
+      if (error instanceof ProviderError && (error.retryAt != null || error.reason !== "unavailable")) {
+        retryAt = error.retryAt;
+        break;
+      }
     }
   }
-  if (!loaded && !out.buildings.length && !out.roads.length && !out.water.length && !out.parking.length)
-    throw new Error("No detailed vector tiles.");
-  if (loaded < tiles.length)
+  if (signal.aborted && signal.reason?.name !== "TimeoutError") signal.throwIfAborted();
+  let loaded = 0;
+  for (let i = 0; i < tiles.length; i++) {
+    const part = completed.get(i);
+    if (!part) continue;
+    loaded++;
+    out.roads.push(...part.roads);
+    out.buildings.push(...part.buildings);
+    out.water.push(...part.water);
+    out.parking.push(...part.parking);
+  }
+  if (!loaded) out.sources = [];
+  const retry =
+    completed.size < tiles.length && !atLimit(budget)
+      ? { frame, version, completed, budget, retryAt }
+      : undefined;
+  if (retry) out.notes.push("OpenFreeMap is incomplete. Retry to load missing tiles.");
+  else if (loaded < tiles.length)
     out.notes.push("Some map features could not be loaded. Select a smaller area for more detail.");
   if (out.buildings.some((b) => b.heightFt !== null))
     out.notes.push("Building heights are illustrative OpenMapTiles estimates and may use defaults.");
-  return out;
+  return { ...out, retry };
 }

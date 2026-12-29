@@ -14,10 +14,22 @@ export type SampleDomain = Readonly<{
   revision: string;
   count: number;
 }>;
+const columnUnits = {
+  elevation: "m",
+  heightDifference: "m",
+  canopyHeight: "m",
+  slope: "%",
+  landCover: "code",
+  opacity: "fraction",
+} as const;
+type ColumnQuantity = keyof typeof columnUnits;
 export interface PropertyColumn {
   domain: SampleDomain;
   name: string;
-  unit: string;
+  unit: (typeof columnUnits)[ColumnQuantity];
+  quantity: ColumnQuantity;
+  datum?: string;
+  parents?: readonly string[];
   source: string;
   evidence: "observed" | "mapped" | "derived" | "appearance" | "proposed";
   values: Float32Array; // NaN is unknown. Zero is a valid sample.
@@ -36,7 +48,8 @@ export function sampleColumn(
     domain.count > maxSamples ||
     !field.name ||
     !field.source ||
-    !field.unit
+    !Object.hasOwn(columnUnits, field.quantity) ||
+    columnUnits[field.quantity] !== field.unit
   )
     throw Error("Invalid property or sample budget.");
   const values = new Float32Array(domain.count);
@@ -53,8 +66,7 @@ export function combineColumns(
   left: PropertyColumn,
   right: PropertyColumn,
   name: string,
-  unit: string,
-  combine: (a: number, b: number) => number,
+  operation: "elevationDifference" | "opacityProduct",
 ) {
   const d = left.domain;
   if (
@@ -65,12 +77,30 @@ export function combineColumns(
     right.values.length !== d.count
   )
     throw Error("Sample revisions or layouts differ.");
+  const elevation = operation === "elevationDifference";
+  if (
+    elevation
+      ? left.quantity !== "elevation" ||
+        right.quantity !== "elevation" ||
+        left.unit !== "m" ||
+        right.unit !== "m" ||
+        !left.datum?.trim() ||
+        left.datum !== right.datum
+      : operation !== "opacityProduct" ||
+        left.quantity !== "opacity" ||
+        right.quantity !== "opacity" ||
+        left.unit !== "fraction" ||
+        right.unit !== "fraction"
+  )
+    throw Error("The measurement types or references are incompatible.");
   const evidence = [left.evidence, right.evidence];
   return sampleColumn(
     d,
     {
       name,
-      unit,
+      unit: elevation ? "m" : "fraction",
+      quantity: elevation ? "heightDifference" : "opacity",
+      parents: [left.source, right.source],
       source: [left.source, right.source].join(" + "),
       evidence: evidence.includes("appearance")
         ? "appearance"
@@ -81,9 +111,17 @@ export function combineColumns(
     (i) => {
       const a = left.values[i],
         b = right.values[i];
-      return Number.isFinite(a) && Number.isFinite(b) ? combine(a, b) : null;
+      return Number.isFinite(a) && Number.isFinite(b) ? (elevation ? a - b : a * b) : null;
     },
   );
+}
+
+export function differenceOfElevations(
+  left: PropertyColumn,
+  right: PropertyColumn,
+  name = "Elevation change",
+) {
+  return combineColumns(left, right, name, "elevationDifference");
 }
 
 export function statistics(column: PropertyColumn) {
@@ -122,6 +160,7 @@ export function opacityColumn(model: GaussianView) {
     domain(model, "gaussian"),
     {
       name: "Opacity",
+      quantity: "opacity",
       unit: "fraction",
       source: "Gaussian fit",
       evidence: "appearance",
@@ -190,6 +229,8 @@ function compareWithTerrain(
     d,
     {
       name: "Ground height",
+      quantity: "elevation",
+      datum: frame.datum,
       unit: "m",
       source: frame.label,
       evidence: "mapped",
@@ -202,6 +243,7 @@ function compareWithTerrain(
       d,
       {
         name: "Ground slope",
+        quantity: "slope",
         unit: "%",
         source: "Terrain fit",
         evidence: "derived",
@@ -214,20 +256,34 @@ function compareWithTerrain(
     classes &&
     sampleColumn(
       d,
-      { name: "Mapped land cover", unit: "code", source: "ESA WorldCover", evidence: "mapped" },
+      {
+        name: "Mapped land cover",
+        quantity: "landCover",
+        unit: "code",
+        source: "ESA WorldCover",
+        evidence: "mapped",
+      },
       () => null,
     );
   const canopy =
     heightsFt &&
     sampleColumn(
       d,
-      { name: "Canopy height", unit: "m", source: "Mapped canopy height", evidence: "mapped" },
+      {
+        name: "Canopy height",
+        quantity: "canopyHeight",
+        unit: "m",
+        source: "Mapped canopy height",
+        evidence: "mapped",
+      },
       () => null,
     );
   const heights = sampleColumn(
     d,
     {
       name: "Reconstructed height",
+      quantity: "elevation",
+      datum: frame.datum,
       unit: "m",
       source: "Local capture",
       evidence: "appearance",
@@ -258,6 +314,6 @@ function compareWithTerrain(
       return p[1];
     },
   );
-  const delta = combineColumns(heights, ground, "Height over terrain", "m", (a, b) => a - b);
+  const delta = differenceOfElevations(heights, ground, "Height over terrain");
   return { delta, grade, landCover, canopy };
 }

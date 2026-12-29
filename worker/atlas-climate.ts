@@ -1,7 +1,16 @@
-import type { AtlasLayer } from "../landscape/atlas-contract.ts";
+import {
+  climateIds,
+  gridCell,
+  months,
+  monthLengths,
+  parseClimate,
+  parseWeather,
+  presentWeather,
+  type ClimateLayer,
+} from "../shared/evidence/climate.ts";
+import { completeRain, decodeMeasurement } from "../shared/evidence/units.ts";
+import { UpstreamStatus } from "./providers/atlas-response.ts";
 import { stations } from "./atlas-stations.ts";
-const months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
-const ids = ["atlas14", "prism", "gridmet", "econet", "mtbs", "wqp"];
 const invalid = (): never => {
   throw Error("Provider did not return a complete result.");
 };
@@ -16,38 +25,85 @@ function csvRow(line: string) {
     (x[1] ?? x[2]).replaceAll('""', '"'),
   );
 }
+async function boundedText(signal: AbortSignal, fetcher: typeof fetch, url: string, body?: string) {
+  signal.throwIfAborted();
+  const response = await fetcher(url, {
+    signal,
+    cache: "no-store",
+    redirect: "manual",
+    headers: {
+      "User-Agent": "LandformPlanner/1.0 (+https://landform-planner-explorer.patjackson52.workers.dev/)",
+    },
+    ...(body ? { method: "POST", body: new URLSearchParams(body) } : {}),
+  });
+  if (response.status !== 200) throw new UpstreamStatus(response);
+  if (!response.body) return invalid();
+  const reader = response.body.getReader(),
+    decoder = new TextDecoder();
+  let n = 0,
+    s = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if ((n += value.byteLength) > 1400000) {
+      void reader.cancel();
+      return invalid();
+    }
+    s += decoder.decode(value, { stream: true });
+  }
+  signal.throwIfAborted();
+  return s + decoder.decode();
+}
+
+// Packed daily tenths of a millimetre. The 2025 DAS describes the scale,
+// offset and fill before conversion. Keep calendar alignment exact.
+const packing = { unit: "mm", scale: 0.1, offset: 0, fill: 32767, min: 0, max: 32766 * 0.1 } as const;
+async function weather(lat: number, lon: number, signal: AbortSignal, fetcher: typeof fetch) {
+  const cell = gridCell(lat, lon);
+  const text = await boundedText(
+    signal,
+    fetcher,
+    `https://thredds.northwestknowledge.net/thredds/dodsC/MET/pr/pr_2025.nc.ascii?precipitation_amount%5B0:1:364%5D%5B${cell.row}%5D%5B${cell.column}%5D`,
+  );
+  const days = Array.from(text.matchAll(/^\[(\d+)\]\[0\], (\d+)\s*$/gm), (m, i) => {
+    if (Number(m[1]) !== i) return invalid();
+    return decodeMeasurement(Number(m[2]), packing, "mm");
+  });
+  if (days.length !== 365) return invalid();
+  const monthly = monthLengths.map((length) => {
+    const samples = days.splice(0, length);
+    const valid = samples.filter((v): v is number => v !== null);
+    const total = completeRain(samples, length);
+    // Quantize only to the exact packed source increment after summation.
+    return {
+      validDays: valid.length,
+      sum: total === null ? null : Math.round(total * 10) / 10,
+      dailyMax: total === null ? null : Math.round(Math.max(...valid) * 10) / 10,
+    };
+  });
+  return parseWeather(
+    {
+      version: 1,
+      id: "gridmet",
+      period: "2025",
+      retrieved: date(),
+      cell,
+      quantity: "precipitationDepth",
+      unit: "mm",
+      months: monthly,
+    },
+    { lat, lon },
+  );
+}
+
 export async function climate(
   id: string,
   lat: number,
   lon: number,
   signal: AbortSignal,
   fetcher = fetch,
-): Promise<AtlasLayer> {
-  async function read(url: string, body?: string) {
-    const response = await fetcher(url, {
-      signal,
-      redirect: "manual",
-      headers: {
-        "User-Agent": "LandformPlanner/1.0 (+https://landform-planner-explorer.patjackson52.workers.dev/)",
-      },
-      ...(body ? { method: "POST", body: new URLSearchParams(body) } : {}),
-    });
-    if (!response.ok || !response.body) return invalid();
-    const reader = response.body.getReader(),
-      decoder = new TextDecoder();
-    let n = 0,
-      s = "";
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if ((n += value.byteLength) > 1400000) {
-        void reader.cancel();
-        return invalid();
-      }
-      s += decoder.decode(value, { stream: true });
-    }
-    return s + decoder.decode();
-  }
+): Promise<ClimateLayer> {
+  const read = (url: string, body?: string) => boundedText(signal, fetcher, url, body);
   const base = { id, scope: "regional", date: date(), evidence: "modeled" } as const;
   const box = (km: number) => {
     const dy = km / 111.2,
@@ -126,36 +182,7 @@ export async function climate(
       series,
     };
   }
-  if (id === "gridmet") {
-    const row = Math.round((49.4 - lat) * 24),
-      col = Math.round((lon + 124.76666663333) * 24);
-    if (row < 0 || col < 0 || row >= 585 || col >= 1386) return invalid();
-    const s = await read(
-      `https://thredds.northwestknowledge.net/thredds/dodsC/MET/pr/pr_2025.nc.ascii?precipitation_amount%5B0:1:364%5D%5B${row}%5D%5B${col}%5D`,
-    );
-    const days = Array.from(s.matchAll(/^\[(\d+)\]\[0\], (\d+)\s*$/gm), (m, i) =>
-      +m[1] === i && +m[2] < 32767 ? +m[2] / 254 : null,
-    );
-    if (days.length !== 365 || days.every((x) => x === null)) return invalid();
-    const groups = months.map((_, i) => days.splice(0, new Date(Date.UTC(2025, i + 1, 0)).getUTCDate()));
-    const values = groups.map((a) =>
-      a.includes(null) ? null : +a.reduce<number>((sum, x) => sum + x!, 0).toFixed(2),
-    );
-    const peak = groups.map((a) => (a.includes(null) ? null : +Math.max(...(a as number[])).toFixed(2)));
-    return {
-      ...base,
-      credit: "gridMET · University of Idaho / Climatology Lab",
-      date: "2025",
-      summary: values.includes(null)
-        ? "Incomplete year"
-        : rain(values.reduce<number>((s, n) => s + n!, 0)) + " estimated precipitation",
-      note: "Daily estimates from a ~4 km cell. A missing day leaves its month blank.",
-      series: [
-        { label: "Monthly rain", unit: "in", dates: months, values },
-        { label: "Wettest day", unit: "in", dates: months, values: peak },
-      ],
-    };
-  }
+  if (id === "gridmet") return presentWeather(await weather(lat, lon, signal, fetcher));
   if (id === "econet") {
     const s = await read("https://econet.climate.ncsu.edu/products/econet-daily-summary/");
     const stamp = s.match(/Daily Summary for ([A-Za-z]+ \d{1,2}, \d{4})/)?.[1];
@@ -241,8 +268,8 @@ export async function climate(
         "&mimeType=csv&zip=no",
     );
     const [header, ...rows] = s.trim().split(/\r?\n/).map(csvRow);
-    const keys = ["Location_Identifier", "Location_Type", "Location_Latitude", "Location_Longitude"].map((k) =>
-      header.indexOf(k),
+    const keys = ["Location_Identifier", "Location_Type", "Location_Latitude", "Location_Longitude"].map(
+      (k) => header.indexOf(k),
     );
     if (keys.includes(-1) || rows.some((r) => r.length !== header.length)) return invalid();
     const points = rows
@@ -273,8 +300,9 @@ export async function handleAtlasClimate(req: Request, fetcher = fetch) {
     id = url.pathname.slice("/api/atlas/climate/".length);
   const lat = numeric(url.searchParams.get("lat")),
     lon = numeric(url.searchParams.get("lon"));
+  const series = id === "gridmet" && url.searchParams.get("format") === "series-v1";
   if (
-    !ids.includes(id) ||
+    !climateIds.includes(id) ||
     req.method !== "GET" ||
     lat === null ||
     lon === null ||
@@ -282,23 +310,24 @@ export async function handleAtlasClimate(req: Request, fetcher = fetch) {
     lat > 50 ||
     lon < -125 ||
     lon > -66 ||
-    Array.from(url.searchParams).length !== 2
+    url.searchParams.size !== (series ? 3 : 2)
   )
     return Response.json({ error: "Choose a study in the contiguous US." }, { status: 400 });
-  const c = new AbortController(),
-    timer = setTimeout(() => c.abort(), 18000),
-    stop = () => c.abort();
-  req.signal.addEventListener("abort", stop);
+  const signal = AbortSignal.any([req.signal, AbortSignal.timeout(18000)]);
+  const center = { lat: +lat.toFixed(4), lon: +lon.toFixed(4) };
   try {
-    const layer = await climate(id, +lat.toFixed(4), +lon.toFixed(4), c.signal, fetcher);
-    return Response.json(layer, { headers: { "cache-control": "private,max-age=3600" } });
-  } catch {
+    const data = series
+      ? await weather(center.lat, center.lon, signal, fetcher)
+      : await climate(id, center.lat, center.lon, signal, fetcher);
+    signal.throwIfAborted();
+    return Response.json(id === "gridmet" ? data : parseClimate(id, data, center), {
+      headers: { "Cache-Control": "private, no-store" },
+    });
+  } catch (error) {
+    if (error instanceof UpstreamStatus) return error.reply();
     return Response.json(
       { error: "No verified provider response for this center. Try later." },
-      { status: 502 },
+      { status: 502, headers: { "Cache-Control": "no-store" } },
     );
-  } finally {
-    clearTimeout(timer);
-    req.signal.removeEventListener("abort", stop);
   }
 }

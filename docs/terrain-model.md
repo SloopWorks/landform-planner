@@ -4,6 +4,16 @@ Use the landform layer to find a contrast within a mapped soil unit. Compare a h
 
 Keep the original survey scale and date with each observation. A fine elevation grid can show small depressions within a broad survey polygon. The soil attributes still apply at their published scale. [USDA NRCS describes how digital soil mapping](https://www.nrcs.usda.gov/conservation-basics/soil/digital-soil-mapping-focus-team) relates environmental data to measured soil observations. This terrain analysis has no site-specific soil calibration. It never assigns a soil type, hydraulic conductivity, depth to rock, water-table depth or flood probability from terrain or imagery.
 
+## Opening live terrain
+
+After **Load property terrain**, use the map, zoom or inspect a point as soon as the elevation grid appears. **Imagery loading** means the overhead view is still pending. Hillshade remains available. An image that arrives later keeps the current viewpoint and layer choices. Switching studies cancels the old request. In **Terrain & data quality**, check the source, spacing, acquisition dates when known, and any report of an unavailable survey. An outage leaves coverage unknown. Coarse and surface models remain suitable only for orientation.
+
+The browser requests imagery for the final projected grid, including when the planner has selected a coarser model. Clear satellite pixels retain their contribution dates. Masked pixels leave the underlying hillshade visible. The image never repairs missing elevations.
+
+Live catalog and tile requests use authenticated Worker routes. The Earth Search and Swiss catalogs receive the extent rounded outward to six decimal places. The Canadian catalog receives the field center to six decimals. Swiss elevation requests select a catalog tile ID. GEM requests select integer degree cells. The Worker chooses the upstream host and collection for each route. Access denial or a service cooldown stops alternate requests. The bundled example and offline studies need none of these lookups.
+
+To exercise the timing and registration checks with synthetic data, run `npm run build`, then `node --test tests/{live-terrain,global-terrain,field-data}.test.mjs tests/browser/terrain-progress.test.mjs`.
+
 ## What the probe measures
 
 | Quantity | How to read it |

@@ -75,16 +75,23 @@ test("an explicit projection pair can convert a point and reject inconsistent ro
 
 test("property computations preserve missing samples, distinguish zeros and reject cross-revision joins", () => {
   const source = { kind: "ground", count: 4, revision: "synthetic-1" };
-  const field = { unit: "m", name: "Elevation", source: "test grid", evidence: "mapped" };
+  const field = {
+    unit: "m",
+    quantity: "elevation",
+    datum: "NAVD88",
+    name: "Elevation",
+    source: "test grid",
+    evidence: "mapped",
+  };
   const observed = sampleColumn(source, field, (i) => [0, 1, null, 3][i]);
   const planned = sampleColumn(source, { ...field, evidence: "proposed" }, (i) => [1, 1, 9, Infinity][i]);
-  const change = combineColumns(planned, observed, "Change", "m", (a, b) => a - b);
+  const change = combineColumns(planned, observed, "Change", "elevationDifference");
   assert.equal(change.evidence, "proposed");
   assert.deepEqual(statistics(change), { valid: 2, missing: 2, mean: 0.5, min: 0, max: 1 });
   assert.throws(() => sampleColumn({ ...source, count: 1_300_001 }, field, () => 1));
   for (const delta of [{ count: 5 }, { revision: "sorted" }, { kind: "point" }])
     assert.throws(() =>
-      combineColumns(change, { ...observed, domain: { ...source, ...delta } }, "d", "m", Math.max),
+      combineColumns(planned, { ...observed, domain: { ...source, ...delta } }, "d", "elevationDifference"),
     );
 });
 
@@ -94,8 +101,8 @@ test("Gaussian appearance properties stay with one decoded ordering", async () =
     b = opacityColumn(await readGaussian(file));
   assert.equal(a.evidence, "appearance");
   assert.ok(statistics(a).mean > 0.99);
-  assert.throws(() => combineColumns(a, b, "average", "fraction", (x, y) => (x + y) / 2));
-  assert.equal(combineColumns(a, a, "product", "fraction", (x, y) => x * y).evidence, "appearance");
+  assert.throws(() => combineColumns(a, b, "product", "opacityProduct"));
+  assert.equal(combineColumns(a, a, "product", "opacityProduct").evidence, "appearance");
 });
 
 test("point to terrain join samples in metres at the verified location, excluding gaps", () => {
@@ -251,4 +258,14 @@ test("plan preview separates missing terrain, zero heights and exterior samples"
   assert.equal(g.pixels[0], 1);
   assert.equal(g.pixels[120], 2);
   assert.equal(g.pixels.at(-1), 0);
+});
+
+import { overviewCoverage } from "../landscape/property-catalog.ts";
+test("overview coverage preserves partial pixels and missing observations", () => {
+  assert.equal(overviewCoverage(0.75), "75.0%");
+  assert.equal(overviewCoverage(1), "100.0%");
+  assert.equal(overviewCoverage(0.99999), ">99.9%");
+  assert.equal(overviewCoverage(0.00001), "<0.1%");
+  assert.equal(overviewCoverage("75%"), "75%");
+  assert.equal(overviewCoverage(null), "Unknown");
 });

@@ -9,7 +9,10 @@ import {
   type Values,
 } from "./atlas-crops-raster.ts";
 import { fields } from "./atlas-crops-fields.ts";
-import type { AtlasFeature, AtlasFrame, AtlasGrid, AtlasLayer, AtlasProvider } from "./atlas-contract.ts";
+import { ProviderError } from "../shared/evidence/transport.ts";
+import { atlasSources } from "../shared/sources/atlas.ts";
+import { landCover, landCoverPlan, type AnnualOptions } from "./atlas-annual.ts";
+import type { AtlasFeature, AtlasFrame, AtlasGrid, AtlasLayer } from "./atlas-contract.ts";
 import type { Frame, XY } from "./types.ts";
 import { contains, bounds } from "./model.ts";
 import study from "./atlas-crops-study.json" with { type: "json" };
@@ -89,20 +92,28 @@ async function batch<T, R>(items: T[], fn: (item: T) => Promise<R>, signal: Abor
   const results: (R | undefined)[] = new Array(items.length);
   let next = 0,
     failed = 0;
+  let stopped: ProviderError | undefined;
   async function run() {
-    while (next < items.length) {
+    while (!stopped && next < items.length) {
       signal.throwIfAborted();
       const i = next++;
       try {
         results[i] = await fn(items[i]);
-      } catch {
+      } catch (cause) {
         signal.throwIfAborted();
+        if (cause instanceof ProviderError && cause.reason === "denied") stopped = cause;
+        if (cause instanceof ProviderError && (cause.reason !== "unavailable" || cause.retryAt))
+          stopped ??= cause;
         failed++;
       }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(4, items.length) }, run));
+  await Promise.all(Array.from({ length: Math.min(2, items.length) }, run));
   signal.throwIfAborted();
+  if (stopped) {
+    if (stopped.reason === "denied" || !results.some((item) => item !== undefined)) throw stopped;
+    failed += items.length - next;
+  }
   if (failed === items.length && failed > 0)
     throw Error("The provider could not return data for this study.");
   return { items: results.filter((r): r is R => r !== undefined), failed };
@@ -117,28 +128,75 @@ function spacing(plan: Layout, res: number) {
   const step = Math.max(plan.grid.width / plan.grid.columns, plan.grid.height / plan.grid.rows) * 0.3048;
   return res + " m source" + (step > res * 1.2 ? " · " + Math.round(step) + " m samples" : "");
 }
-async function annual(id: "cdl" | "nlcd", frame: Frame, signal: AbortSignal): Promise<AtlasLayer> {
-  const cdl = id === "cdl",
-    first = cdl ? 2008 : 1985;
-  const plans = [layout(frame, 30), cdl ? layout(frame, 10) : null];
-  const years = Array.from({ length: 2026 - first }, (_, i) => first + i);
+type MapFrame = AtlasFrame & { grid: AtlasGrid };
+async function annual(
+  id: "cdl" | "nlcd",
+  frame: Frame,
+  signal: AbortSignal,
+  options: AnnualOptions,
+): Promise<AtlasLayer> {
+  const cdl = id === "cdl";
+  const registration = cdl ? undefined : landCoverPlan(frame, signal, options.previous);
+  const coarse = registration?.layout ?? layout(frame, 30);
+  const fine = cdl ? layout(frame, 10) : undefined;
+  async function read(year: number, deadline?: number): Promise<MapFrame> {
+    const plan = year >= 2024 && fine ? fine : coarse;
+    const { values, proof } = await raster(id + "/" + year, plan, signal, deadline);
+    const details = summary(values, cdl ? cropLegend : cover);
+    if (!cdl && details.legend.some((k) => !cover.some((entry) => entry.value === k.value)))
+      throw Error("Unexpected land cover classes. Review the source edition.");
+    const source = spacing(plan, cdl && year >= 2024 ? 10 : 30);
+    return {
+      date: cdl || proof ? String(year) : "Unverified",
+      grid: { ...plan.grid, values, legend: details.legend },
+      summary: source + " · " + (details.description || "No valid classes"),
+      ...(cdl
+        ? {}
+        : {
+            annual: {
+              requestedYear: year,
+              verifiedYear: proof?.year ?? null,
+              retrieved: new Date().toISOString(),
+              asset: proof && String(proof.item),
+              release: proof?.release,
+              valid: available(values).length,
+              total: plan.indices.length,
+            },
+          }),
+    };
+  }
+  if (registration)
+    return landCover(options, signal, read, (frames) => registration.bind(annualLayer(id, frames)));
   const { items, failed } = await batch(
-    years,
-    async (year) => {
-      const plan = year >= 2024 && plans[1] ? plans[1] : plans[0]!;
-      const { values } = await raster(id + "/" + year, plan, signal);
-      const details = summary(values, cdl ? cropLegend : cover);
-      const source = spacing(plan, cdl && year >= 2024 ? 10 : 30);
-      return {
-        date: String(year),
-        grid: { ...plan.grid, values, legend: details.legend },
-        summary: source + " · " + (details.description || "No valid classes"),
-      };
-    },
+    Array.from({ length: 18 }, (_, i) => 2008 + i),
+    (year) => read(year),
     signal,
   );
-  const frames = items.filter((x) => x.grid.legend.length);
-  const dates = frames.map((f) => f.date);
+  return annualLayer(
+    id,
+    items.filter((x) => x.grid.legend.length),
+    failed,
+  );
+}
+
+// Keep the chart linear in the number of loaded years as history arrives.
+const fractions = new WeakMap<AtlasGrid, Map<number, number>>();
+function percent(grid: AtlasGrid, code: number) {
+  let shares = fractions.get(grid);
+  if (!shares) {
+    shares = new Map();
+    const cells = available(grid.values);
+    for (const value of cells) shares.set(value, (shares.get(value) ?? 0) + 1);
+    for (const [id, n] of shares) shares.set(id, Math.round((1000 * n) / cells.length) / 10);
+    fractions.set(grid, shares);
+  }
+  return shares.get(code) ?? 0;
+}
+
+function annualLayer(id: "cdl" | "nlcd", frames: MapFrame[], failed = 0): AtlasLayer {
+  const cdl = id === "cdl";
+  const dated = frames.filter((f) => f.annual?.verifiedYear !== null);
+  const dates = dated.map((f) => f.date);
   const series: [number, string][] = cdl
     ? [
         [176, "Grassland or pasture"],
@@ -153,22 +211,27 @@ async function annual(id: "cdl" | "nlcd", frame: Frame, signal: AbortSignal): Pr
       ];
   return {
     id,
-    date: period(dates),
+    date: dated.length < frames.length ? "Unverified" : period(dates),
     credit: cdl ? "USDA NASS · Cropland Data Layer" : "USGS Annual NLCD · Esri Living Atlas",
     evidence: "mapped",
     scope: "study",
     empty: !frames.length,
     frames,
-    summary: frames.length
-      ? frames.length + " annual maps. Percentages describe classified samples inside the study."
-      : "No classified samples in the study.",
+    summary:
+      dated.length < frames.length
+        ? "Preview only. The provider did not confirm the year."
+        : frames.length
+          ? frames.length +
+            (frames.length === 1 ? " annual map." : " annual maps.") +
+            " Percentages describe classified samples inside the study."
+          : "No classified samples in the study.",
     note:
       (cdl
         ? "30 m through 2023 and 10 m from 2024. A change in resolution can change mapped crop shares. CDL also informs the estimated field edges."
-        : "30 m land cover. Collection 1.0 through 2023, 1.1 for 2024 and 1.2 for 2025. Narrow features can be missed.") +
+        : "30 m land cover. Narrow features can be missed. Check release changes before comparing years.") +
       gap(failed),
     metrics: [
-      ["Years mapped", String(frames.length)],
+      ["Years mapped", String(dated.length)],
       ["Class share", "Sample count"],
     ],
     series: series
@@ -176,10 +239,7 @@ async function annual(id: "cdl" | "nlcd", frame: Frame, signal: AbortSignal): Pr
         label,
         dates,
         unit: "%",
-        values: frames.map((f) => {
-          const cells = available(f.grid.values);
-          return Math.round((1000 * cells.filter((n) => n === code).length) / cells.length) / 10;
-        }),
+        values: dated.map((f) => percent(f.grid, code)),
       }))
       .filter((s) => s.values.some((v) => v > 0)),
   };
@@ -354,15 +414,24 @@ async function production(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
   };
 }
 
-export const loadCrop: AtlasProvider = async (id, frame, signal) => {
+export async function loadCrop(
+  id: string,
+  frame: Frame,
+  signal: AbortSignal,
+  options: AnnualOptions = {},
+): Promise<AtlasLayer> {
   signal.throwIfAborted();
   const [w, s, e, n] = envelope(frame).split(",").map(Number);
-  if (["cdl", "nlcd", "rap", "csb"].includes(id) && (w < -126 || e > -65 || s < 23 || n > 51))
+  if (
+    id === "nlcd"
+      ? !atlasSources.choose(id, [w, s]) || !atlasSources.choose(id, [e, n])
+      : ["cdl", "rap", "csb"].includes(id) && (w < -126 || e > -65 || s < 23 || n > 51)
+  )
     throw Error("This map covers the contiguous United States.");
   switch (id) {
     case "cdl":
     case "nlcd":
-      return annual(id, frame, signal);
+      return annual(id, frame, signal, options);
     case "hls":
       return vegetation(frame, signal);
     case "csb":
@@ -398,7 +467,7 @@ export const loadCrop: AtlasProvider = async (id, frame, signal) => {
     default:
       throw Error("Import a provider extract to use this dataset.");
   }
-};
+}
 
 export function sampleCrops(frame: Frame): AtlasLayer[] {
   const saved = study as { boundary?: number[][]; data?: string };

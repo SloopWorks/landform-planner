@@ -1,7 +1,7 @@
 import type { ARLayer, ARPoint } from "../landscape/ar-contract.ts";
 import type { MediaFile } from "./mark-media.ts";
 
-/** Wire contract v1. Distances in survey feet, x east, y south, absolute z. */
+/** Wire contract v1. Planner feet, x east, y south, absolute z. The packaged survey uses US survey feet. Live and imported grids use international feet. */
 export type Point = ARPoint;
 export type Role = "owner" | "editor" | "viewer";
 export const MAX_PROJECT_LAYERS = 24;

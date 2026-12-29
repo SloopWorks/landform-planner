@@ -1,3 +1,4 @@
+import { evidenceAtSave } from "./evidence.ts";
 import { fieldAngle, fieldPosition } from "./field-observation.ts";
 import { fineSurvey } from "../shared/survey.ts";
 import { editGrade, gradeInfo, gradeStrokes, replayGrade, surveyDataset } from "./grade.ts";
@@ -106,10 +107,15 @@ function routes(room: Room | null) {
   });
   return room
     ? [
-        ...room.annotations.map((a) => ({ ...feature(a.id, a.label, a.color, a.points), version:a.version })),
+        ...room.annotations.map((a) => ({
+          ...feature(a.id, a.label, a.color, a.points),
+          version: a.version,
+        })),
         ...room.participants.flatMap((p) => [
           ...(p.point ? [{ ...feature(p.id, p.name, p.color, [p.point]), transient: true }] : []),
-          ...(p.sketch?.length ? [{...feature("preview-"+p.id,p.name+" · Preview",p.color,p.sketch),transient:true}]:[])
+          ...(p.sketch?.length
+            ? [{ ...feature("preview-" + p.id, p.name + " · Preview", p.color, p.sketch), transient: true }]
+            : []),
         ]),
       ]
     : [];
@@ -147,11 +153,11 @@ export function plotRoom(map: SVGSVGElement, team: ReturnType<typeof routes>, sc
       mark.setAttribute("cy", String(y));
       mark.setAttribute("r", String((transient ? 7 : 5) * scale));
     } else mark.setAttribute("points", points.join(" "));
-    if(transient){
-      item.setAttribute("data-live-mark",marker?"pointer":"preview");
-      if(!marker){
-        mark.setAttribute("stroke-dasharray",8*scale+" "+5*scale);
-        mark.setAttribute("stroke-opacity",".8");
+    if (transient) {
+      item.setAttribute("data-live-mark", marker ? "pointer" : "preview");
+      if (!marker) {
+        mark.setAttribute("stroke-dasharray", 8 * scale + " " + 5 * scale);
+        mark.setAttribute("stroke-opacity", ".8");
       }
     }
     mark.setAttribute("fill", marker ? color : "none");
@@ -214,12 +220,30 @@ export function connectWorkspace(host: Host) {
     showRoom: (room, local) => host.display(routes(room), !!room && !local),
     finerImage: () => canRefine(surveyDataset(host.site().dataset)),
     async capture(finer = false) {
-      const { view, extras, ...inputs } = host.capture();
+      const { view: active, extras, ...inputs } = host.capture();
+      // Freeze the selected controls and completed evidence before any media
+      // work. Large grids stay immutable and are shared by reference.
+      const view = {
+        ...active,
+        maps: { ...active.maps },
+        data: { ...active.data },
+        edits: structuredClone(active.edits),
+        atlas: {
+          ...active.atlas,
+          layers: { ...active.atlas.layers },
+          origin: { ...active.atlas.origin },
+          visible: [...active.atlas.visible],
+        },
+      };
+      const boundaryKey = JSON.stringify(view.site.boundary);
       const { name, boundary, center } = view.site;
+      const evidence = evidenceAtSave(view.atlas, view.site.savedEvidence);
+
       // Persist the immutable grid for the server's survey identity. The
       // portable scene is sampled from the same proposed view as the map.
       const dataset = surveyDataset(view.site.dataset);
       const kind = !dataset ? "sample" : dataset === host.bundled ? "transou" : "grid";
+      const overview = dataset?.aerial;
       // The bundled map can be saved directly from Plan before Landscape has
       // mounted. Reuse its local survey asset without starting remote lookups.
       const [{ image, refined }, study] = await Promise.all([
@@ -228,7 +252,17 @@ export function connectWorkspace(host: Host) {
       ]);
       const source = study ? { ...view, data: { ...view.data, ...study, geology: studyGeology } } : view;
       if (host.site() !== view.site) throw Error("The open study changed before it could be saved.");
+      if (
+        active.atlas.pending.length ||
+        Object.keys(view.atlas.layers).length !== Object.keys(active.atlas.layers).length ||
+        Object.entries(view.atlas.layers).some(([id, layer]) => layer !== active.atlas.layers[id]) ||
+        surveyDataset(view.site.dataset) !== dataset ||
+        dataset?.aerial !== overview ||
+        JSON.stringify(view.site.boundary) !== boundaryKey
+      )
+        throw Error("Map evidence changed. Review it and save again.");
       const result = snapshotSchema.safeParse({
+        evidence,
         schemaVersion: 1,
         kind,
         site: { name, boundary, center, location: host.site().location },
@@ -269,6 +303,7 @@ export function connectWorkspace(host: Host) {
         ...s.site,
         dataset,
         privateProject: true,
+        savedEvidence: s.evidence,
         projectEdits: s.edits,
         projectField: s.field,
       };

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { writeArrayBuffer } from "geotiff";
 import { PbfWriter } from "pbf";
-import { loadCover } from "../landscape/cover.ts";
+import { loadCover, coverReader } from "../landscape/cover.ts";
 import { readCoverRaster } from "../landscape/cover-raster.ts";
 import { clipRoad, readVectors } from "../landscape/cover-vectors.ts";
 import { handleCover } from "../worker/cover.ts";
@@ -11,8 +11,7 @@ const origin = "https://planner.example";
 const worldPath = "/api/cover/worldcover/N36W081";
 const canopyPath = "/api/cover/canopy/0320031013";
 const signal = new AbortController().signal;
-const request = (path, range = "bytes=0-65535") =>
-  new Request(origin + path, { headers: { Range: range } });
+const request = (path, range = "bytes=0-65535") => new Request(origin + path, { headers: { Range: range } });
 
 function partial(data, range) {
   const bytes = new Uint8Array(data);
@@ -58,10 +57,7 @@ test("Worker resolves only catalog tiles and verifies exact partial responses", 
     calls++;
     return new Response(null, { status: 404 });
   };
-  assert.equal(
-    (await handleCover(new Request(origin + canopyPath, { method: "POST" }), refuse)).status,
-    405,
-  );
+  assert.equal((await handleCover(new Request(origin + canopyPath, { method: "POST" }), refuse)).status, 405);
   for (const path of [
     worldPath + "?url=x",
     worldPath + "Z",
@@ -239,8 +235,7 @@ function vectorFixture() {
         layer.writeStringField(3, key);
         layer.writeMessage(
           4,
-          (_, v) =>
-            typeof value === "number" ? v.writeVarintField(4, value) : v.writeStringField(1, value),
+          (_, v) => (typeof value === "number" ? v.writeVarintField(4, value) : v.writeStringField(1, value)),
           null,
         );
         layer.writeMessage(
@@ -281,7 +276,10 @@ test("OpenFreeMap clip uses projected study boundary and labels illustrative hei
       : new Response(vectorFixture());
   });
   const out = await readVectors(tileFrame, signal);
-  assert.deepEqual(calls, ["https://tiles.openfreemap.org/planet", version + "/14/8192/8192.pbf"]);
+  assert.deepEqual(calls, [
+    "/api/remote/planet",
+    "/api/remote/planet?version=20260901_020000_pt&x=8192&y=8192",
+  ]);
   assert.equal(out.buildings.length, 1);
   assert.equal(out.buildings[0].estimated, true);
   assert.equal(out.buildings[0].heightFt, 6 / 0.3048);
@@ -312,4 +310,213 @@ test("TileJSON cannot cause requests to a third party or oversize a map job", as
     /smaller/,
   );
   assert.equal(calls.length, 1);
+});
+
+test("publish usable cover before an optional stall, then retry only failed components", async (t) => {
+  const bytes = wgs84(Array(16).fill(30), -81, 39, 0.1);
+  const frame = square(130, (x, y) => [-80.998 + (x / 130) * 0.002, 38.998 - (y / 130) * 0.002]);
+  frame.toLocal = (lon, lat) => [(lon + 80.998) * 65000, (38.998 - lat) * 65000];
+  const delayed = Promise.withResolvers();
+  let classCount = 0,
+    planetCount = 0;
+  t.mock.method(globalThis, "fetch", async (path, options) => {
+    if (path === worldPath) {
+      classCount++;
+      return partial(bytes, options.headers.Range);
+    }
+    if (path === "/api/remote/planet") {
+      planetCount++;
+      return delayed.promise;
+    }
+    // A temporary canopy outage is retryable. A catalog-confirmed missing
+    // tile is covered separately below.
+    return new Response(null, { status: 503 });
+  });
+  const read = coverReader(frame);
+  const jobs = read(signal);
+  assert.equal(jobs.length, 3);
+  const first = await jobs[0];
+  assert.ok(first.classes);
+  assert.equal(first.classes.values[0], 30);
+  delayed.resolve(new Response(null, { status: 404 }));
+  await Promise.all(jobs);
+  const retry = read(signal);
+  assert.equal(retry.length, 2);
+  const results = await Promise.all(retry);
+  assert.equal(classCount, 1);
+  assert.equal(planetCount, 2);
+  assert.equal(results[1].classes, first.classes);
+  assert.equal(results[1].sources.filter((s) => s.label === "ESA WorldCover").length, 1);
+});
+
+async function finish(read, active = signal) {
+  const snapshots = [];
+  await Promise.all(read(active).map((job) => job.then((cover) => snapshots.push(cover))));
+  return snapshots.at(-1);
+}
+
+test("manual retry fills a failed tile without repeating successful or masked samples", async (t) => {
+  const frame = square(130, (x, y) => [-81.2 + x / 325, 39 - y / 325]);
+  const west = wgs84(Array(4).fill([0, 0, 30, 30]).flat(), -81.4, 39, 0.1);
+  const east = wgs84(Array(4).fill([10, 0, 0, 0]).flat(), -81, 39, 0.1);
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (path, opt) => {
+    if (!path.startsWith("/api/cover/worldcover/")) return new Response(null, { status: 404 });
+    calls.push(path);
+    if (path === worldPath && calls.length === 2) return new Response(null, { status: 503 });
+    return partial(path === worldPath ? east : west, opt.headers.Range);
+  });
+  const read = coverReader(frame);
+  const before = await finish(read);
+  assert.deepEqual([...before.classes.values], Array(4).fill([30, 30, 0, 0]).flat());
+  assert.match(before.notes.join(" "), /WorldCover.*retry/i);
+  const after = await finish(read);
+  assert.deepEqual([...after.classes.values], Array(4).fill([30, 30, 10, 0]).flat());
+  assert.deepEqual([...before.classes.values], Array(4).fill([30, 30, 0, 0]).flat());
+  assert.match(after.notes.join(" "), /WorldCover has gaps/);
+  await finish(read);
+  assert.deepEqual(calls, ["/api/cover/worldcover/N36W084", worldPath, worldPath]);
+});
+
+test("a 404 coastal gap is not a failed read and a soil throttle reaches the caller", async (t) => {
+  const frame = square(130, (x, y) => [-81.2 + x / 325, 39 - y / 325]);
+  const west = wgs84(Array(16).fill(30), -81.4, 39, 0.1);
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (path, opt) => {
+    if (path === "/api/remote/hihydro")
+      return new Response(null, { status: 429, headers: { "Retry-After": "90" } });
+    if (path.startsWith("/api/cover/worldcover/")) {
+      calls++;
+      if (path !== worldPath) return partial(west, opt.headers.Range);
+    }
+    return new Response(null, { status: 404 });
+  });
+  const read = coverReader(frame);
+  await finish(read);
+  await finish(read);
+  assert.equal(calls, 2);
+  await assert.rejects(
+    readCoverRaster("soil", frame, signal),
+    (e) => e.reason === "throttled" && e.retryAt > Date.now(),
+  );
+});
+
+const mapStrip = {
+  ...tileFrame,
+  width: 8450,
+  boundary: [
+    [0, 0],
+    [8450, 0],
+    [8450, 200],
+    [0, 200],
+  ],
+};
+const planet = () =>
+  Response.json({ tiles: ["https://tiles.openfreemap.org/planet/20260901_020000_pt/{z}/{x}/{y}.pbf"] });
+
+test("vector retry reuses the catalog edition, preserves order and pauses on a throttle", async (t) => {
+  const calls = [];
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "fetch", async (path) => {
+    if (!path.startsWith("/api/remote/planet")) return new Response(null, { status: 404 });
+    const x = new URL(path, origin).searchParams.get("x");
+    calls.push(x);
+    if (!x) return planet();
+    if (x === "8193" && calls.length === 3)
+      return new Response(null, { status: 429, headers: { "Retry-After": "60" } });
+    return new Response(vectorFixture());
+  });
+  const read = coverReader(mapStrip);
+  const before = await finish(read);
+  assert.equal(before.roads.length, 1);
+  assert.deepEqual(calls, [null, "8192", "8193"]);
+  const delays = [];
+  await Promise.all(read(signal, (until) => delays.push(until)));
+  assert.deepEqual(delays, [now + 60000]);
+  assert.deepEqual(calls, [null, "8192", "8193"]);
+  now += 61000;
+  const after = await finish(read);
+  assert.deepEqual(calls, [null, "8192", "8193", "8193", "8194"]);
+  assert.equal(after.roads.length, 3);
+  assert.equal(before.roads.length, 1);
+  assert.equal(after.roads[0], before.roads[0]);
+  assert.equal(after.sources.filter((s) => s.label === "OpenFreeMap").length, 1);
+  assert.equal(after.retry, undefined);
+});
+
+test("interrupted vector retry cannot publish a late tile or duplicate earlier successes", async (t) => {
+  const gate = Promise.withResolvers(),
+    started = Promise.withResolvers();
+  const calls = [];
+  let attempt = 0;
+  t.mock.method(globalThis, "fetch", async (path) => {
+    if (!path.startsWith("/api/remote/planet")) return new Response(null, { status: 404 });
+    const x = new URL(path, origin).searchParams.get("x");
+    calls.push(x);
+    if (!x) return planet();
+    if (x === "8193") {
+      attempt++;
+      if (attempt === 1) return new Response(null, { status: 503 });
+      if (attempt === 2) {
+        started.resolve();
+        await gate.promise;
+      }
+    }
+    return new Response(vectorFixture());
+  });
+  const read = coverReader(mapStrip);
+  const first = await finish(read);
+  assert.equal(first.roads.length, 2);
+  assert.match(first.notes.join(" "), /retry/i);
+  const controller = new AbortController();
+  const pending = finish(read, controller.signal);
+  await started.promise;
+  controller.abort();
+  gate.resolve();
+  await assert.rejects(pending, { name: "AbortError" });
+  const after = await finish(read);
+  assert.equal(after.roads.length, 3);
+  assert.equal(first.roads[0], after.roads[0]);
+  assert.equal(first.roads[1], after.roads[2]);
+  assert.deepEqual(calls, [null, "8192", "8193", "8194", "8193", "8193"]);
+});
+
+test("a deadline followed by a raster throttle preserves adjacent values until recovery", async (t) => {
+  const frame = square(130, (x, y) => [-81.2 + x / 325, 39 - y / 325]);
+  const west = wgs84(Array(16).fill(30), -81.4, 39, 0.1);
+  const east = wgs84(Array(16).fill(10), -81, 39, 0.1);
+  const deadline = new AbortController();
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  let now = Date.now(),
+    first = true;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(AbortSignal, "timeout", (ms) => {
+    if (ms !== 28000 || !first) return timeout(ms);
+    first = false;
+    return deadline.signal;
+  });
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (path, opt) => {
+    if (!path.startsWith("/api/cover/worldcover/")) return new Response(null, { status: 404 });
+    calls.push(path);
+    if (path !== worldPath) return partial(west, opt.headers.Range);
+    if (calls.length === 2) {
+      deadline.abort(new DOMException("Deadline reached", "TimeoutError"));
+      opt.signal.throwIfAborted();
+    }
+    if (calls.length === 3) return new Response(null, { status: 429, headers: { "Retry-After": "60" } });
+    return partial(east, opt.headers.Range);
+  });
+  const read = coverReader(frame);
+  const before = await finish(read);
+  assert.deepEqual([...before.classes.values], Array(4).fill([30, 30, 0, 0]).flat());
+  const limited = await finish(read);
+  assert.match(limited.notes.join(" "), /Retry after/);
+  await finish(read);
+  assert.equal(calls.length, 3);
+  now += 61000;
+  const after = await finish(read);
+  assert.deepEqual([...after.classes.values], Array(4).fill([30, 30, 10, 10]).flat());
+  assert.deepEqual(calls, ["/api/cover/worldcover/N36W084", worldPath, worldPath, worldPath]);
 });

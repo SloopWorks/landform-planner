@@ -1,3 +1,4 @@
+import { evidenceSchema } from "./evidence/receipt.ts";
 import { z } from "zod";
 import { drawable } from "./survey.ts";
 import { gradeFits, gradeStrokesSchema } from "./grade.ts";
@@ -243,6 +244,7 @@ const bounds = z.tuple([z.number(), z.number(), z.number(), z.number()]);
 const source = z.object({
   name: text(512),
   class: text(80).optional(),
+  accuracy: z.union([text(160), z.number().nonnegative()]).nullish(),
   nativeSpacing: z.number().nullish(),
   effectiveSpacing: z.number().nullish(),
   verticalDatum: text().nullish(),
@@ -276,6 +278,18 @@ const grid = z
     aerialDate: text().nullish(),
     aerialNativeSpacing: z.number().nullish(),
     aerialType: text().nullish(),
+    imageryCoverage: z
+      .union([
+        z.enum(["partial", "footprint"]),
+        z.string().regex(/^(?:100|[0-9]{1,2})%$/),
+        z.number().min(0).max(1),
+      ])
+      .nullish(),
+    imageryContributions: z
+      .array(z.strictObject({ date: z.iso.date(), percent: z.number().min(0).max(100) }))
+      .max(32)
+      .refine((rows) => rows.reduce((sum, row) => sum + row.percent, 0) <= 100.000001)
+      .optional(),
     aerialPartial: z.boolean().optional(),
     aerial: jpeg.optional(),
   })
@@ -449,6 +463,7 @@ export const snapshotSchema = z
         .optional(),
     }),
     grid: grid.optional(),
+    evidence: evidenceSchema.optional(),
     gradeStrokes: gradeStrokesSchema.optional(),
     edits,
     field: field.optional(),

@@ -37,7 +37,7 @@ flowchart TD
   O -->|Unverified| N
 ```
 
-The study supplies geometry for measurements and hydrology. Aerials and learned appearance supply visual context. The browser reads the existing data through a small number of adapters. No new service or schema migration is required.
+The study supplies geometry for measurements and hydrology. Aerials and learned appearance supply visual context. The browser reads the existing data through a small number of adapters. The [data foundation](data-foundation.md) describes source permissions and the project integrity migration.
 
 | Boundary | Current contract |
 | --- | --- |

@@ -1,3 +1,4 @@
+import { UpstreamStatus } from "./providers/atlas-response.ts";
 // USGS and USDA image services accept an explicit projected bbox and pixel grid. Query the
 // catalog and lock the selected rasters so reported provenance describes the export.
 const elevationService = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer";
@@ -78,14 +79,15 @@ async function fetchService(service, operation, parameters, { signal, deadline, 
   const requestSignal = signal ? AbortSignal.any([signal, timeLimit]) : timeLimit;
   let response;
   try {
-    response = await fetcher(url, { signal: requestSignal, redirect: "manual" });
+    response = await fetcher(url, { signal: requestSignal, cache: "no-store", redirect: "manual" });
   } catch (error) {
     if (signal?.aborted) throw error;
     throw new ProviderFailure(503);
   }
+  if (response.status === 429 || response.status === 503) throw new UpstreamStatus(response);
   if (!response.ok || !response.body) {
     await response.body?.cancel();
-    throw new ProviderFailure(response.status === 429 || response.status === 503 ? 503 : 502);
+    throw new ProviderFailure(502);
   }
   return response;
 }
@@ -281,12 +283,13 @@ async function exportRaster(catalog, frame, sources, render, contentType, header
   const offset = catalog === fpacCatalog ? fpacOffset : 0;
   headers.set("X-Raster-Source-Ids", sources.map(source => offset + source.id).join(","));
   headers.set("Content-Type", contentType);
-  headers.set("Cache-Control", "public, max-age=86400");
+  headers.set("Cache-Control", "no-store");
   headers.set("X-Content-Type-Options", "nosniff");
   return new Response(body, { headers });
 }
 
 function providerError(error, message) {
+  if (error instanceof UpstreamStatus) return error.reply();
   if (error instanceof ProviderFailure) return errorResponse(error.status, message);
   throw error;
 }
@@ -370,15 +373,16 @@ export async function usgsImagery(frame, options = {}) {
   let timer;
   const delay = new Promise(resolve => { timer = setTimeout(() => resolve(null), 1_200); });
   const early = await Promise.race([primary, delay]).finally(() => clearTimeout(timer));
-  if (early?.response.ok || early?.response.status === 404) return early.response;
+  const cooldown = response => response.status === 429 || response.headers.has("Retry-After");
+  if (early && (early.response.ok || early.response.status === 404 || cooldown(early.response))) return early.response;
   options.signal?.throwIfAborted();
   const alternate = start(fpacCatalog, fpac);
   const first = early ?? await Promise.race([primary, alternate]);
-  if (first.response.ok) {
+  if (first.response.ok || cooldown(first.response)) {
     const other = first.controller === usgs ? fpac : usgs;
     other.abort();
     return first.response;
   }
   const [a, b] = await Promise.all([primary, alternate]);
-  return b.response.ok ? b.response : a.response;
+  return b.response.ok || cooldown(b.response) ? b.response : a.response;
 }

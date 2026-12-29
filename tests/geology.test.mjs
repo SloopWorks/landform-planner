@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { PbfWriter } from "pbf";
 import { handleGeology } from "../worker/geology.ts";
-import { loadGeology, geologyAt, geologySummary } from "../landscape/geology.ts";
+import { geologyReader, loadGeology, geologyAt, geologySummary } from "../landscape/geology.ts";
 import { studyGeology } from "../landscape/geology-study.ts";
 import { area, bounds, inRing } from "../landscape/model.ts";
 import { webMercatorUnit } from "../landscape/cover-raster.ts";
@@ -382,3 +382,47 @@ test(
     }
   },
 );
+
+test("retry only the failed tile, keeping the initial map and center while a gap closes", async (t) => {
+  let failed = true;
+  const urls = serve(t, async (url) => {
+    if (!url.includes("carto")) return response();
+    return failed && url.endsWith("/4535/6424") ? new Response(null, { status: 503 }) : fixture();
+  });
+  const read = geologyReader(frame(square(200, 100, 1800, 900)));
+  let last;
+  await Promise.all(
+    read(controller()).map((job) =>
+      job.then((data) => {
+        last = data;
+      }),
+    ),
+  );
+  assert.equal(last.point.records[0].name, "Sandstone");
+  assert.equal(geologyAt(last, [900, 350]).name, "Chalk");
+  assert.equal(geologyAt(last, [1100, 350]), undefined);
+  failed = false;
+  urls.length = 0;
+  const retries = read(controller());
+  assert.equal(retries.length, 1);
+  const filled = await retries[0];
+  assert.deepEqual(urls, ["/api/geology/tile/14/4535/6424"]);
+  assert.equal(filled.units.length, 1);
+  assert.equal(filled.point, last.point);
+  assert.equal(geologyAt(filled, [1100, 350]).name, "Chalk");
+  assert.equal(geologyAt(last, [1100, 350]), undefined);
+  assert.deepEqual(read(controller()), []);
+});
+
+test("center completion publishes before the polygon response and empty maps are not retried", async (t) => {
+  const deferred = Promise.withResolvers();
+  serve(t, async (url) => (url.includes("carto") ? deferred.promise : response()));
+  const read = geologyReader(frame());
+  const jobs = read(controller());
+  const center = await Promise.race(jobs);
+  assert.equal(center.point.records[0].name, "Sandstone");
+  assert.equal(center.units.length, 0);
+  deferred.resolve(binary(new Uint8Array()));
+  await Promise.all(jobs);
+  assert.deepEqual(read(controller()), []);
+});

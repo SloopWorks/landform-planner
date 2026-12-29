@@ -1,3 +1,4 @@
+import { UpstreamStatus } from "./providers/atlas-response.ts";
 const copernicusPath = /^\/api\/global\/copernicus\/(30|90)\/([NS])(\d{2})_00_([EW])(\d{3})_00$/;
 const sentinelPath = /^\/api\/global\/sentinel\/(0?[1-9]|[1-5]\d|60)\/([C-HJ-NP-X])\/([A-HJ-NP-Z]{2})\/(20\d{2})\/(0?[1-9]|1[0-2])\/(S2[A-D]_(\d{2})([C-HJ-NP-X])([A-HJ-NP-Z]{2})_(20\d{2})(\d{2})\d{2}_\d{1,2}_L2A)\/(TCI|SCL)\.tif$/;
 const maxRangeLength = 24 * 1024 * 1024;
@@ -50,6 +51,7 @@ export async function forwardRasterRange(request, source, fetcher) {
     return reply(502, "The public raster service could not be reached.");
   }
 
+  if (upstream.status === 429 || upstream.status === 503) return new UpstreamStatus(upstream).reply();
   if (upstream.status === 404) {
     void upstream.body?.cancel().catch(() => {});
     return reply(404, "This raster is unavailable in the public catalog.");

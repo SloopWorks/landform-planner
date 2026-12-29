@@ -1,3 +1,5 @@
+export { overviewCoverage } from "./property-catalog.ts";
+import { permitted, excluded, atlasFor } from "./evidence.ts";
 import { tracePointOnStudy, type FlowChecks, type TraceStart } from "./flow-inspector.ts";
 import { siteModel } from "./site-model.ts";
 import { openAR, type ARInputs } from "./ar.ts";
@@ -17,13 +19,13 @@ import { drawSection, slicePainter } from "./subsurface-section.ts";
 import { inspectPixels, reviewTexture } from "./vision-inspect.ts";
 import { exportTerrain } from "./terrain-export.ts";
 import { VisionSession } from "./vision.ts";
-import { loadGeology } from "./geology.ts";
+import { geologyReader } from "./geology.ts";
 import { studyGeology } from "./geology-study.ts";
 import { buildTerrainModel } from "./terrain-model.ts";
 import { surveyDataset } from "./grade.ts";
 import { infer } from "./inference.ts";
-import { loadCover } from "./cover.ts";
-import { loadSoils } from "./soils.ts";
+import { coverReader } from "./cover.ts";
+import { soilReader } from "./soils.ts";
 import { loadStudy } from "./study.ts";
 import { evaluate, coverage, routeWater } from "./analysis.ts";
 import type { FieldCore, Water, Assessment } from "./analysis.ts";
@@ -60,6 +62,7 @@ export { mountFlow, flowTime } from "./flow.ts";
 export const offline = readOffline();
 interface Bridge {
   demo?: boolean;
+  expireSession?: () => void;
   localKey: (name: string) => string;
   arInputs: () => ARInputs;
   flowChecks?: () => FlowChecks | undefined;
@@ -112,6 +115,15 @@ export function mount(api: Bridge) {
     },
   });
   const atlasUI = atlasControls({
+    denied: () => {
+      demo = true;
+      loading?.abort();
+      groundUI.reset();
+      clearInference();
+      fieldAR?.close();
+      models.reset();
+      api.expireSession?.();
+    },
     root,
     state,
     visit,
@@ -185,7 +197,7 @@ export function mount(api: Bridge) {
       },
       file,
       Object.values(atlas.layers).filter(
-        (l) => ["sample", "live"].includes(atlas.origin[l.id]) && !(l.id === "alphaearth" && atlas.anchor),
+        (l) => permitted(atlas, l.id, "ai") && !(l.id === "alphaearth" && atlas.anchor),
       ),
     );
     if (maps.mode === "online") input<HTMLElement>(".ls-online")?.scrollIntoView({ block: "start" });
@@ -246,6 +258,9 @@ export function mount(api: Bridge) {
     site = next;
     transform = api.transform(site);
     storage = api.localKey(locationKey(site, transform));
+    coverJobs = undefined;
+    soilJobs = undefined;
+    geologyJobs = undefined;
     started = enabled = false;
     pending = 0;
     water = checks = surface = undefined;
@@ -254,7 +269,11 @@ export function mount(api: Bridge) {
     kind = "parking";
     const saved = offline?.site === site ? offline : null;
     data = saved?.data ?? emptyEvidence();
-    edits = saved?.edits ?? (!storage || site.privateProject ? site.projectEdits ?? emptyEdits() : readEdits(storage, site.boundary));
+    edits =
+      saved?.edits ??
+      (!storage || site.privateProject
+        ? (site.projectEdits ?? emptyEdits())
+        : readEdits(storage, site.boundary));
     maps = saved?.maps ?? defaults();
     rain = saved?.rain ?? 1;
     const address = site.dataset?.address;
@@ -279,7 +298,10 @@ export function mount(api: Bridge) {
     const signal = AbortSignal.any([token.signal, job.signal]);
     return buildTerrainModel(site, ground, signal).then(
       (m) => () => {
-        if (!signal.aborted) data.terrain = m;
+        if (!signal.aborted) {
+          data.terrain = m;
+          data.terrainError = undefined;
+        }
       },
       () => () => {
         if (!signal.aborted)
@@ -301,13 +323,16 @@ export function mount(api: Bridge) {
     if (water) water = routeWater(site, api.core, water.threshold);
     if (started && loading) track(loading, [terrainAnalysis(loading)]);
   }
-  function load() {
+  let coverJobs: ReturnType<typeof coverReader> | undefined;
+  let soilJobs: ReturnType<typeof soilReader> | undefined;
+  let geologyJobs: ReturnType<typeof geologyReader> | undefined;
+  function load(retry = false) {
     if (started || !site) return;
     started = true;
     const token = new AbortController();
     loading = token;
     const jobs: Promise<() => void>[] = [];
-    if (site.dataset) jobs.push(terrainAnalysis(token));
+    if (site.dataset && !data.terrain) jobs.push(terrainAnalysis(token));
     if (offline?.site !== site) {
       if (site.dataset && surveyDataset(site.dataset) === api.bundled) {
         jobs.push(
@@ -317,17 +342,36 @@ export function mount(api: Bridge) {
         );
       } else if (!demo && transform && location.protocol !== "file:") {
         const frame = { ...bounds(site.boundary), boundary: site.boundary, ...transform };
-        jobs.push(
-          loadCover(frame, token.signal).then((c) => () => {
-            data.cover = c;
-          }),
-          loadSoils(frame, AbortSignal.any([token.signal, AbortSignal.timeout(34000)])).then((s) => () => {
-            data.soils = s;
-          }),
-          loadGeology(frame, AbortSignal.any([token.signal, AbortSignal.timeout(24000)])).then((g) => () => {
-            data.geology = g;
-          }),
-        );
+        const delays: number[] = [];
+        const deferred = (until: number) => delays.push(until);
+        coverJobs ??= coverReader(frame);
+        for (const job of coverJobs(token.signal, deferred))
+          jobs.push(
+            job.then((c) => () => {
+              data.cover = c;
+            }),
+          );
+        soilJobs ??= soilReader(frame);
+        geologyJobs ??= geologyReader(frame);
+        for (const job of soilJobs(token.signal, deferred))
+          jobs.push(
+            job.then((next) => () => {
+              data.soils = next;
+            }),
+          );
+        for (const job of geologyJobs(token.signal))
+          jobs.push(
+            job.then((next) => () => {
+              data.geology = next;
+            }),
+          );
+        if (retry && delays.length) {
+          const next = Math.min(...delays);
+          message = Number.isFinite(next)
+            ? "Some sources are limited. Retry after " + new Date(next).toLocaleTimeString() + "."
+            : "Some sources require renewed access.";
+        } else if (retry && !jobs.length) message = "All available site layers have finished loading.";
+        if (retry && jobs.length) clearInference();
       } else
         message = site.dataset
           ? "No online sources for this local grid. Use the terrain and your own outlines."
@@ -342,8 +386,9 @@ export function mount(api: Bridge) {
       job
         .then((apply) => {
           if (token.signal.aborted) return;
+          const previous = data.cover.classes;
           apply();
-          shares = coverage(data.cover.classes, site.boundary);
+          if (data.cover.classes !== previous) shares = coverage(data.cover.classes, site.boundary);
         })
         .catch(() => {
           if (!token.signal.aborted)
@@ -487,12 +532,7 @@ export function mount(api: Bridge) {
     if (gis) gis.disabled = exporting;
     if (save)
       save.disabled =
-        saving ||
-        gw.pending ||
-        (maps.mode === "atlas" && !!atlas.pending.length) ||
-        !!pending ||
-        !!modelJob ||
-        !!vision.controller;
+        saving || gw.pending || !!atlas.pending.length || !!pending || !!modelJob || !!vision.controller;
     if (selector && current)
       input<HTMLElement>("[data-" + selector + '="' + CSS.escape(current.dataset[selector]!) + '"]')?.focus({
         preventScroll: true,
@@ -502,6 +542,13 @@ export function mount(api: Bridge) {
     if (windowCanvas && data.online) inspectPixels(windowCanvas, data.online, probe);
     const slice = input<HTMLCanvasElement>("#ls-section");
     if (slice) section(slice, v);
+  }
+  // The field sheet has a separate SVG and key. Read the same permitted
+  // completed layers for both, without modifying the interactive comparison.
+  function printState() {
+    const v = state();
+    if (maps.mode !== "atlas") return v;
+    return { ...v, atlas: atlasFor({ ...v.atlas, pending: [] }, "export") };
   }
   function refresh(render = true) {
     const caption = id("atlas-caption");
@@ -532,6 +579,7 @@ export function mount(api: Bridge) {
             : maps.mode === "atlas"
               ? atlasPainter(v)
               : undefined,
+        !render && maps.mode === "atlas",
       );
     }
     api.redraw();
@@ -892,13 +940,11 @@ export function mount(api: Bridge) {
       case "resume":
         return config(true);
       case "retry":
-        clearInference();
         loading?.abort();
         started = false;
         message = "";
-        data = emptyEvidence();
         checks = surface = undefined;
-        load();
+        load(true);
         refresh();
         return;
       case "terrain-export":
@@ -917,14 +963,26 @@ export function mount(api: Bridge) {
       case "export":
         return exportReview(state());
       case "save": {
-        if (pending || saving || modelJob || vision.controller || gw.pending) return;
+        if (pending || saving || modelJob || vision.controller || gw.pending || atlas.pending.length) return;
         const prev = site;
         saving = button.disabled = true;
         notice("Preparing the offline study…");
         try {
           initialize(atlas, siteFrame(state()));
           const drawings = api.localDrawings?.();
-          await saveOffline(state(), drawings, drawings && api.localDrawingFiles?.());
+          const generation = atlas,
+            demoAtStart = demo;
+          const missing = excluded(atlas, "offline");
+          await saveOffline(
+            state(),
+            drawings,
+            drawings && api.localDrawingFiles?.(),
+            () => site === prev && atlas === generation && !atlas.pending.length && demoAtStart === demo,
+          );
+          if (site === prev && missing.length) {
+            notice("Study saved. Excluded from this copy · " + missing.join(", ") + ".");
+            return;
+          }
           if (site === prev) notice("Study saved. Open the downloaded file offline.");
         } catch (error) {
           if (site === prev) notice(error instanceof Error ? error.message : "Could not save the study.");
@@ -985,18 +1043,26 @@ export function mount(api: Bridge) {
     if (!site || !plan || fieldAR || (id("view-ar") as HTMLButtonElement).disabled) return;
     if (!site.dataset?.localImport) load();
     initialize(atlas, siteFrame(state()));
-    fieldAR = openAR(state, api.arInputs(), () => { fieldAR = undefined; }, api.localKey("profile") || "guest", { openModel, surface, overlay });
+    fieldAR = openAR(
+      state,
+      api.arInputs(),
+      () => {
+        fieldAR = undefined;
+      },
+      api.localKey("profile") || "guest",
+      { openModel, surface, overlay },
+    );
   }
   function openModel() {
     showModel();
   }
-  function showModel(start?: TraceStart,forceStudy=false) {
+  function showModel(start?: TraceStart, forceStudy = false) {
     if (!site || !plan || fieldAR) return;
     // Only hydrate packaged evidence here. Live layers are loaded by their
     // existing surfaces and never as a side effect of opening a capture.
     if (site.dataset && surveyDataset(site.dataset) === api.bundled) load();
     initialize(atlas, siteFrame(state()));
-    models.open(start,forceStudy);
+    models.open(start, forceStudy);
   }
   id("open-site-model").onclick = openModel;
   id("open-atlas").onclick = () => {
@@ -1032,6 +1098,10 @@ export function mount(api: Bridge) {
   }).observe(root);
   return {
     setSite,
+    imageryChanged() {
+      surface = undefined;
+      if (active()) refresh();
+    },
     regrade,
     enableLive() {
       if (offline || !demo) return;
@@ -1060,7 +1130,7 @@ export function mount(api: Bridge) {
       models.refresh(true);
     },
     model: openModel,
-    tabletop: () => showModel(undefined,true),
+    tabletop: () => showModel(undefined, true),
     ar: openField,
     config,
     pick,
@@ -1089,7 +1159,12 @@ export function mount(api: Bridge) {
     focus: () => (active() ? { x: probe[0], y: probe[1] } : null),
     legend(flat: boolean, print = false, showFlow = true, display: StudyDisplay = {}) {
       if (!enabled || !surface || (panelOnly() && !active())) return [];
-      return studyLegend(state(), flat, true, { ...display, print, showFlow, imageHits: surface.imageHits });
+      return studyLegend(print ? printState() : state(), flat, true, {
+        ...display,
+        print,
+        showFlow,
+        imageHits: surface.imageHits,
+      });
     },
     map(svg: SVGElement, printFlow = false) {
       if (panelOnly() && !active()) {
@@ -1097,6 +1172,11 @@ export function mount(api: Bridge) {
         return;
       }
       if (panelOnly() && svg.hasAttribute("hidden") && enabled) return;
+      if (enabled && surface && maps.mode === "atlas" && svg.id === "sheet-map") {
+        const v = printState();
+        surfaceLayer(site, data, maps, edits, v.water, v.checks, probe, atlasPainter(v)).map(svg, printFlow);
+        return v.atlas.notice;
+      }
       if (enabled && surface) surface.map(svg, printFlow);
       else svg.querySelector("[data-landscape]")?.remove();
     },
@@ -1128,7 +1208,7 @@ export function mount(api: Bridge) {
   };
 }
 
-export {connectWorkspace,plotRoom} from "./project-bridge.ts";
+export { connectWorkspace, plotRoom } from "./project-bridge.ts";
 
 export { maxLiveSketch } from "../shared/live.ts";
 export { editTools, outline as editOutline, sampleDrawing } from "./edit-tools.ts";

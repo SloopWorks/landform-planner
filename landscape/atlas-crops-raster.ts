@@ -1,6 +1,8 @@
 import { fromArrayBuffer } from "geotiff";
 import { boundedRasterWindow, openCrop, pixelIndex } from "../global-terrain.mjs";
-import { inRing } from "./model.ts";
+import { controlledFetch, providerError } from "../shared/evidence/transport.ts";
+import { readAnnualProof } from "../shared/evidence/annual.ts";
+import { scanline } from "./terrain-model.ts";
 import type { Frame } from "./types.ts";
 import type { AtlasGrid } from "./atlas-contract.ts";
 
@@ -23,8 +25,11 @@ export function layout(frame: Frame, metres: number) {
     ![left, top, width, height].every(Number.isFinite) ||
     width <= 0 ||
     height <= 0 ||
+    !Number.isFinite(metres) ||
+    metres <= 0 ||
     boundary.length < 3 ||
-    boundary.length > 4096
+    boundary.length > 4096 ||
+    boundary.some(([x, y]) => !Number.isFinite(x) || !Number.isFinite(y))
   )
     throw Error("Unexpected study bounds.");
   const pitch = Math.max(metres / 0.3048, width / 160, height / 160);
@@ -32,26 +37,34 @@ export function layout(frame: Frame, metres: number) {
     rows = Math.max(1, Math.round(height / pitch));
   const positions = new Float64Array(columns * rows * 2).fill(NaN);
   const indices: number[] = [];
-  for (let i = 0; i < columns * rows; i++) {
-    const x = left + (((i % columns) + 0.5) * width) / columns,
-      y = top + ((Math.floor(i / columns) + 0.5) * height) / rows;
-    if (!inRing([x, y], boundary)) continue;
-    const p = frame.toGeo(x, y);
-    if (!p.every(Number.isFinite)) throw Error("Invalid map projection.");
-    positions.set(p, i * 2);
-    indices.push(i);
+  for (let row = 0; row < rows; row++) {
+    const y = top + ((row + 0.5) * height) / rows;
+    const cuts = scanline(boundary, y);
+    let cursor = 0;
+    for (let col = 0; col < columns; col++) {
+      const x = left + ((col + 0.5) * width) / columns;
+      // Match inRing exactly, counting only intersections strictly east of the center.
+      while (cursor < cuts.length && cuts[cursor] <= x) cursor++;
+      if (!((cuts.length - cursor) % 2)) continue;
+      const p = frame.toGeo(x, y);
+      if (!p.every(Number.isFinite)) throw Error("Invalid map projection.");
+      const i = row * columns + col;
+      positions.set(p, i * 2);
+      indices.push(i);
+    }
   }
   if (!indices.length) throw Error("No cell centres inside this outline.");
   return { positions, indices, bbox: envelope(frame), grid: { left, top, width, height, columns, rows } };
 }
 export type Layout = ReturnType<typeof layout>;
 
-export async function request(path: string, bbox: string, signal: AbortSignal) {
-  const response = await fetch(cropRoot + path + "?bbox=" + bbox, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(24000)]),
-    redirect: "error",
+export async function request(path: string, bbox: string, signal: AbortSignal, deadline?: number) {
+  const timeout = deadline === undefined ? 24000 : Math.min(24000, deadline - Date.now());
+  if (timeout <= 0) throw Error("Request budget expired.");
+  const response = await controlledFetch(cropRoot + path + "?bbox=" + bbox, { signal }, timeout, {
+    priority: deadline !== undefined ? "background" : "visible",
   });
-  if (!response.ok) throw Error("Could not read " + path.split("/")[0] + " data for this study.");
+  if (!response.ok) throw providerError(response);
   return response;
 }
 
@@ -73,9 +86,16 @@ export function radarClass(r: number, g: number, b: number) {
   return null;
 }
 export type Values = AtlasGrid["values"];
-export async function raster(path: string, plan: Layout, signal: AbortSignal) {
+export async function raster(path: string, plan: Layout, signal: AbortSignal, deadline?: number) {
   const { indices, positions, bbox } = plan;
-  const response = await request(path, bbox, signal);
+  const response = await request(path, bbox, signal, deadline);
+  const annual = /^nlcd\/(\d{4})$/.exec(path);
+  if (
+    response.status !== 200 ||
+    (annual && !/^image\/tiff(?:;|$)/i.test(response.headers.get("Content-Type") ?? ""))
+  )
+    throw Error("Unexpected land cover response.");
+  const proof = annual ? readAnnualProof(response.headers, +annual[1]) : undefined;
   const data = await response.arrayBuffer();
   if (data.byteLength > 600000) throw Error("Raster too large.");
   const image = await (await fromArrayBuffer(data)).getImage();
@@ -87,6 +107,8 @@ export async function raster(path: string, plan: Layout, signal: AbortSignal) {
     opera = path.startsWith("opera/"),
     cereal = path === "worldcereal";
   const window = [0, 0, columns, rows];
+  const [dx, dy] = image.getResolution();
+  const transform = image.fileDirectory.getValue("ModelTransformation");
   if (
     columns < 1 ||
     rows < 1 ||
@@ -95,12 +117,22 @@ export async function raster(path: string, plan: Layout, signal: AbortSignal) {
     image.getSamplesPerPixel() !== (hls ? 5 : opera ? 3 : cereal ? 4 : 1) ||
     image.getBitsPerSample() !== (hls ? 16 : 8) ||
     image.getGeoKeys()?.GeographicTypeGeoKey !== 4326 ||
+    !(dx > 0 && dy < 0) ||
+    (transform && (transform[1] || transform[4])) ||
+    image.getGeoKeys()?.GTRasterTypeGeoKey === 2 ||
     !bounds.every((v, i) => Math.abs(v - expected[i]) < 1e-8) ||
     !boundedRasterWindow(image, window)
   )
     throw Error("Unexpected satellite grid.");
+  // A source may reserve a value inside the ordinary classification range.
+  // Decode the TIFF ASCII tag with or without a terminating NUL.
+  const fill = image.fileDirectory.getValue("GDAL_NODATA");
+  const missing = fill == null ? null : Number(String(fill).replace(/\0+$/, "").trim());
+  if (annual && (image.getSampleFormat() !== 1 || (missing !== null && !Number.isInteger(missing))))
+    throw Error("Unexpected annual raster encoding.");
   const [w, s, e, n] = bounds;
   const samples = await image.readRasters({ signal, interleave: false });
+  signal.throwIfAborted();
   const values: Values = Array(positions.length / 2).fill(null),
     moisture: Values = values.slice();
   for (const i of indices) {
@@ -115,9 +147,9 @@ export async function raster(path: string, plan: Layout, signal: AbortSignal) {
     else if (cereal)
       values[i] =
         a === 228 && samples[1][k] === 124 && samples[2][k] === 5 && samples[3][k] === 255 ? 100 : null;
-    else values[i] = a > 0 && a < 255 ? a : null;
+    else values[i] = a !== missing && a > 0 && a < 255 ? a : null;
   }
-  return { values, moisture };
+  return { values, moisture, proof };
 }
 
 export async function occurrence(plan: Layout, signal: AbortSignal) {

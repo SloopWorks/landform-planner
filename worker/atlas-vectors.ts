@@ -1,3 +1,8 @@
+import { allowsWbd } from "./providers/remote.ts";
+import { sourceFor } from "../shared/sources/atlas.ts";
+import { basinRecords, watersheds, type WatershedResult } from "../shared/evidence/basin.ts";
+import { UpstreamStatus } from "./providers/atlas-response.ts";
+import { z } from "zod";
 import {
   GeometryLimit,
   geometryReader,
@@ -68,9 +73,10 @@ const wbd: Source = [national + "wbd/MapServer/6", "objectid,huc12,name,tohuc,ar
 
 const limit = 200;
 const invalid = () => {
-  throw new Error("Invalid response.");
+  throw new Invalid("Invalid response.");
 };
 class TooLarge extends Error {}
+class Invalid extends Error {}
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return invalid();
   return value as Record<string, unknown>;
@@ -80,10 +86,12 @@ async function readService(address: string, signal: AbortSignal, fetcher: typeof
   signal.throwIfAborted();
   const response = await fetcher(address, {
     signal,
+    cache: "no-store",
     redirect: "manual",
     headers: { Accept: "application/geo+json, application/json" },
   });
-  if (response.status !== 200 || !response.body || Number(response.headers.get("content-length")) > bytes) {
+  if (response.status !== 200) throw new UpstreamStatus(response);
+  if (!response.body || Number(response.headers.get("content-length")) > bytes) {
     void response.body?.cancel().catch(() => {});
     if (Number(response.headers.get("content-length")) > bytes) throw new TooLarge();
     return invalid();
@@ -192,18 +200,61 @@ async function identify(
   return [{ point, fields: { rank: Number(rank) } }];
 }
 
+// A child deadline bounds the supplement independently. The primary stays
+// usable if WBD fails or is rate-limited. Caller cancellation still wins.
+async function readWbd(
+  box: Bounds,
+  parent: AbortSignal,
+  fetcher: typeof fetch,
+  retrieved: string,
+  lookup: typeof sourceFor,
+): Promise<WatershedResult> {
+  const base = { version: 1, part: "wbd" } as const;
+  if (!allowsWbd(box, lookup)) {
+    return { ...base, wbd: { state: "failed", reason: "unavailable", retrieved } };
+  }
+  const signal = AbortSignal.any([parent, AbortSignal.timeout(3000)]);
+  try {
+    const rows = await query(wbd, box, signal, fetcher);
+    signal.throwIfAborted();
+    const subwatersheds = watersheds.parse(rows.map((r) => r.fields));
+    return { ...base, subwatersheds, wbd: { state: subwatersheds.length ? "ready" : "empty", retrieved } };
+  } catch (err) {
+    // Keep a finished primary when the parent deadline expires while the
+    // supplement is still in flight. Caller cancellation is checked on reply.
+    if (parent.aborted && parent.reason?.name !== "TimeoutError") throw parent.reason;
+    const reason = signal.aborted
+      ? "timeout"
+      : err instanceof UpstreamStatus && err.status === 429
+        ? "throttled"
+        : err instanceof TooLarge
+          ? "tooLarge"
+          : err instanceof Invalid || err instanceof SyntaxError || err instanceof z.ZodError
+            ? "invalid"
+            : "unavailable";
+    const retryAt =
+      err instanceof UpstreamStatus && err.status === 429 ? (err.retryAt ?? Date.now() + 60000) : undefined;
+    return { ...base, wbd: { state: "failed", reason, retrieved, retryAt } };
+  }
+}
+
 const decimal = /^-?\d{1,3}(?:\.\d{1,8})?$/;
 function error(status: number, message: string) {
   return Response.json({ message }, { status, headers: { "Cache-Control": "no-store" } });
 }
-export async function handleAtlasVectors(request: Request, fetcher = globalThis.fetch): Promise<Response> {
+export async function handleAtlasVectors(
+  request: Request,
+  fetcher = globalThis.fetch,
+  lookup = sourceFor,
+): Promise<Response> {
   if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET" } });
   const { pathname, searchParams } = new URL(request.url);
   const id = /^\/api\/atlas\/vectors\/([a-z0-9]+)$/.exec(pathname)?.[1];
   if (!id || (id !== "nccpt" && !Object.hasOwn(sources, id))) return error(404, "Unknown atlas layer.");
+  const retry = id === "hydrobasins" && searchParams.get("part") === "wbd";
   const bounds = searchParams.get("bbox")?.split(",");
   if (
-    searchParams.size !== (id === "nccpt" ? 2 : 1) ||
+    searchParams.size !== (id === "nccpt" || retry ? 2 : 1) ||
     !bounds ||
     bounds.length !== 4 ||
     !bounds.every((n) => decimal.test(n))
@@ -213,7 +264,14 @@ export async function handleAtlasVectors(request: Request, fetcher = globalThis.
   const coverage = vectorCoverage(id, box);
   if (coverage) return error(400, coverage);
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(14000)]);
-  const result: VectorResult = { retrieved: new Date().toISOString().slice(0, 10), records: [] };
+  const retrieved = new Date().toISOString().slice(0, 10);
+  const result: VectorResult = { retrieved, records: [] };
+  const response = (data: unknown) => {
+    request.signal.throwIfAborted();
+    return Response.json(data, {
+      headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
+    });
+  };
   try {
     if (id === "nccpt") {
       const sample = searchParams.get("point")?.split(",");
@@ -223,21 +281,35 @@ export async function handleAtlasVectors(request: Request, fetcher = globalThis.
       if (x < box[0] || x > box[2] || y < box[1] || y > box[3])
         return error(400, "Sample point outside study.");
       result.records = await identify(box, [x, y], signal, fetcher);
+    } else if (id === "hydrobasins") {
+      const us = usSurveyArea(box);
+      if (retry) {
+        if (!us) return error(400, "WBD only covers US studies.");
+        return response(await readWbd(box, signal, fetcher, retrieved, lookup));
+      }
+      const scope = new AbortController();
+      const child = AbortSignal.any([signal, scope.signal]);
+      try {
+        const [records, detail] = await Promise.all([
+          query(sources[id], box, child, fetcher).then((rows) => basinRecords.parse(rows)),
+          us ? readWbd(box, child, fetcher, retrieved, lookup) : undefined,
+        ]);
+        return response({
+          version: 1,
+          retrieved,
+          records,
+          wbd: detail?.wbd ?? { state: "outside", retrieved },
+          subwatersheds: detail?.subwatersheds,
+        });
+      } finally {
+        scope.abort();
+      }
     } else {
-      const [records, subwatersheds] = await Promise.all([
-        query(sources[id], box, signal, fetcher),
-        id === "hydrobasins" && usSurveyArea(box)
-          ? query(wbd, box, signal, fetcher).catch(() => undefined)
-          : undefined,
-      ]);
-      result.records = records;
-      if (subwatersheds) result.subwatersheds = subwatersheds.map((r) => r.fields);
+      result.records = await query(sources[id], box, signal, fetcher);
     }
-    signal.throwIfAborted();
-    return Response.json(result, {
-      headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
-    });
+    return response(result);
   } catch (err) {
+    if (err instanceof UpstreamStatus) return err.reply();
     if (err instanceof TooLarge || err instanceof GeometryLimit)
       return error(413, "Too many map features. Choose a smaller study.");
     return error(502, "Map service unavailable.");

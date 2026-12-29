@@ -1,3 +1,4 @@
+import { metresPerSurveyFoot } from "../shared/evidence/units.ts";
 import { surveyAxes } from "../shared/survey-axes.js";
 import type { Dataset, Transform } from "./model.ts";
 import { mPerFt } from "./ar-math.ts";
@@ -7,7 +8,7 @@ type Triple = [number, number, number];
 // EPSG:6543 in the packaged survey retains its original US survey feet.
 export const metresPerFoot = (d?: Dataset) =>
   d?.units === "US survey foot" && !d.live && !d.localImport
-    ? 1200 / 3937
+    ? metresPerSurveyFoot
     : mPerFt;
 
 export function propertyFrame(d?: Dataset) {
@@ -26,7 +27,7 @@ export function propertyFrame(d?: Dataset) {
     return;
   const [w, s, e, n] = box;
   if (!(e > w && n > s && d.width > 0 && d.height > 0)) return;
-  const unit = [1, mPerFt, 1200 / 3937].find(
+  const unit = [1, mPerFt, metresPerSurveyFoot].find(
     (u) =>
       Math.abs((e - w) * u - d.width * metresPerFoot(d)) < 1e-7 * d.width &&
       Math.abs((n - s) * u - d.height * metresPerFoot(d)) < 1e-7 * d.height,

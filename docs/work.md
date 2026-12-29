@@ -4,6 +4,10 @@ For new briefs include the decision, evidence and missing data, affected surface
 
 ## Now
 
+### Reliable geographic evidence
+
+Implement the [data foundation plan](data-foundation-plan.md) with annual land cover, gridMET and HydroBASINS. A grower must be able to inspect a path crossing while optional layers load, identify the support and origin of every pilot result, retry a missing source and distinguish saved evidence from a fresh request. Preserve the [platform boundaries](platform-plan.md) and [immersive panel decision](decisions/002-immersive-panel-layouts.md). Acceptance covers the [test matrix](../explorations/data-sources/architecture/evidence.md#acceptance-matrix), including cancellation, storage and regional gaps. No new paid service or retention policy.
+
 ### Review a property together on Quest and desktop
 
 An invited team should be able to point out a feature, show the same part of the terrain and attach evidence while everyone stays in the study. Today's [session](workspace.md#plan-together) polls every few seconds and the [Quest view](quest.md#work-together) stays independent. Extend the [shared project](platform-plan.md#ownership-and-safety) across `landscape/`, `quest/`, `shared/` and `worker/`. This project has no Product Atlas IDs.

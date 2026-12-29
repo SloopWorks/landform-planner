@@ -23,12 +23,23 @@ export interface AtlasGrid {
   unit?: string;
 }
 export interface AtlasFrame {
-  date: string; // sortable ISO date or year
+  date: string; // ISO date or year when known. An unverified preview has no observation date.
+  annual?: {
+    requestedYear: number;
+    verifiedYear: number | null;
+    retrieved: string;
+    asset?: string;
+    release?: string;
+    valid: number;
+    total: number;
+  };
   grid?: AtlasGrid;
   features?: AtlasFeature[];
   summary?: string;
 }
 export interface AtlasLayer {
+  weather?: import("../shared/evidence/climate.ts").GridMet;
+  basin?: import("../shared/evidence/basin.ts").BasinResult;
   id: string; // source slug in docs/atlas-ids.txt
   date: string; // release, data period or retrieval, explicit
   credit: string;

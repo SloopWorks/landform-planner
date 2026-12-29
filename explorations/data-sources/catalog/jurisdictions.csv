@@ -1,0 +1,57 @@
+code,jurisdiction,directory,focus,url,checked
+AL,Alabama,Alabama Open Data Portal,GIS discovery,https://data-algeohub.opendata.arcgis.com/,2026-12-28
+AK,Alaska,Alaska Geoportal,GIS discovery,https://akgeoportal.alaska.gov/,2026-12-28
+AZ,Arizona,AZGeo Data Hub,GIS discovery,https://azgeo-data-hub-agic.hub.arcgis.com/,2026-12-28
+AR,Arkansas,Arkansas GIS Hub,GIS discovery,https://geodata.gis.arkansas.gov/,2026-12-28
+CA,California,California State Geoportal,GIS discovery,https://gis.data.ca.gov/,2026-12-28
+CO,Colorado,Colorado Geospatial Portal,GIS discovery,https://geodata.colorado.gov/,2026-12-28
+CT,Connecticut,CT Geodata Portal,GIS discovery,https://geodata.ct.gov/,2026-12-28
+DE,Delaware,DE FirstMap,GIS discovery,https://de-firstmap-delaware.hub.arcgis.com/,2026-12-28
+DC,District of Columbia,Open Data DC,GIS discovery,https://opendata.dc.gov/,2026-12-28
+FL,Florida,Florida Geospatial Open Data Portal,GIS discovery,https://geodata.floridagio.gov/,2026-12-28
+GA,Georgia,GEMA Mapping and GIS,Public hazard maps and agency links. Skip gated resources.,https://gema.georgia.gov/what-we-do/mapping-and-gis,2026-12-28
+HI,Hawaii,Hawaii Statewide GIS Program,Statewide downloads by theme,https://planning.hawaii.gov/gis/download-gis-data-expanded/,2026-12-28
+ID,Idaho,ITS GIS Hub,GIS discovery,https://gis-idaho.hub.arcgis.com/,2026-12-28
+IL,Illinois,Illinois Geospatial Data Clearinghouse,GIS discovery,https://clearinghouse.isgs.illinois.edu/,2026-12-28
+IN,Indiana,IndianaMap,GIS discovery,https://indianamap-inmap.hub.arcgis.com/,2026-12-28
+IA,Iowa,Iowa Geospatial Data Clearinghouse,GIS discovery,https://geodata.iowa.gov/,2026-12-28
+KS,Kansas,Kansas Geoportal,GIS discovery,https://hub.kansasgis.org/,2026-12-28
+KY,Kentucky,KyGovMaps,GIS discovery,https://opengisdata.ky.gov/,2026-12-28
+LA,Louisiana,LSU Atlas,GIS discovery,https://atlas.ga.lsu.edu/,2026-12-28
+ME,Maine,Maine GeoLibrary,GIS discovery,https://mainegeolibrary-maine.hub.arcgis.com/,2026-12-28
+MD,Maryland,Maryland iMAP,GIS discovery,https://data.imap.maryland.gov/,2026-12-28
+MA,Massachusetts,MassGIS Data Hub,GIS discovery,https://gis.data.mass.gov/,2026-12-28
+MI,Michigan,Michigan GIS Open Data,GIS discovery,https://www.mcgi.state.mi.us/AGOOpenData/about.html,2026-12-28
+MN,Minnesota,Minnesota Geospatial Commons,GIS discovery,https://gis.data.mn.gov/,2026-12-28
+MS,Mississippi,Mississippi GIS,GIS discovery,https://www.gis.ms.gov/,2026-12-28
+MO,Missouri,Missouri Spatial Data Information Service,GIS discovery,https://msdis.missouri.edu/,2026-12-28
+MT,Montana,Montana State Library Data Bundler,Select layers and an area for download,https://mslservices.mt.gov/Geographic_Information/Data/DataBundler/default.aspx,2026-12-28
+NE,Nebraska,NebraskaMap,GIS discovery,https://www.nebraskamap.gov/,2026-12-28
+NV,Nevada,Nevada DEP GIS Downloads,Environmental protection layers,https://www.ndep.nv.gov/land/land-gis-map-resources/gis-downloads,2026-12-28
+NH,New Hampshire,NH GRANIT,GIS discovery,https://granit.unh.edu/,2026-12-28
+NJ,New Jersey,NJ Geographic Information Network,GIS discovery,https://www.nj.gov/njgin/,2026-12-28
+NM,New Mexico,UNM Resource Geographic Information System,GIS discovery,https://edac.unm.edu/rgis/,2026-12-28
+NY,New York,NYS GIS Clearinghouse,GIS discovery,https://data.gis.ny.gov/,2026-12-28
+NC,North Carolina,NC OneMap,GIS discovery,https://www.nconemap.gov/,2026-12-28
+ND,North Dakota,ND GIS,GIS discovery,https://www.gis.nd.gov/,2026-12-28
+OH,Ohio,OGRIP Data Downloads,GIS discovery,https://gis1.oit.ohio.gov/geodatadownload/,2026-12-28
+OK,Oklahoma,CSA GIS Data Warehouse,GIS discovery,https://csagis-uok.opendata.arcgis.com/,2026-12-28
+OR,Oregon,Oregon GEOHub,GIS discovery,https://geohub.oregon.gov/,2026-12-28
+PA,Pennsylvania,Pennsylvania Spatial Data Access,GIS discovery,https://www.pasda.psu.edu/,2026-12-28
+RI,Rhode Island,RIGIS,GIS discovery,https://www.rigis.org/,2026-12-28
+SC,South Carolina,South Carolina DNR GIS,Natural resources maps and data,https://www.dnr.sc.gov/gis.html,2026-12-28
+SD,South Dakota,DANR Data and Mapping,Agriculture and natural resources,https://danr.sd.gov/Press/DataAndMapping.aspx,2026-12-28
+TN,Tennessee,Tennessee Downloadable GIS Data,GIS discovery,https://geodata.tn.gov/,2026-12-28
+TX,Texas,TxGIO Applications and Utilities,Follow DataHub for public downloads,https://geographic.texas.gov/applications-and-utilities,2026-12-28
+UT,Utah,State Geographic Information Datasource,Statewide data and service directory,https://gis.utah.gov/documentation/sgid/,2026-12-28
+VT,Vermont,Vermont Open Geodata Portal,GIS discovery,https://geodata.vermont.gov/,2026-12-28
+VA,Virginia,Virginia GIS Clearinghouse,GIS discovery,https://vgin-vgin.hub.arcgis.com/pages/clearinghouse,2026-12-28
+WA,Washington,Washington Geospatial Open Data,GIS discovery,https://geo.wa.gov/,2026-12-28
+WV,West Virginia,Map WV,GIS discovery,https://mapwv.gov/gis_services.html,2026-12-28
+WI,Wisconsin,State Cartographer’s Office,Guide to statewide and local providers,https://www.sco.wisc.edu/data/,2026-12-28
+WY,Wyoming,Wyoming LiDAR Portal,Lidar and elevation,https://lidar.wygisc.org/,2026-12-28
+PR,Puerto Rico,Mapa Interactivo de PR,Public statistics map,https://www.estadisticas.pr.gov/productos/mapa-interactivo-de-pr,2026-12-28
+GU,Guam,Guam Bureau of Statistics and Plans GIS,"Planning, hazards and conservation maps",https://bsp.guam.gov/gis/,2026-12-28
+AS,American Samoa,American Samoa CMSP Data Portal,Marine and coastal spatial planning,https://www.oc.nps.edu/CMSP/AS/,2026-12-28
+VI,U.S. Virgin Islands,USVI MapGeo,Public basemap viewer only. Avoid identifying records.,https://usvi.mapgeo.io/,2026-12-28
+MP,Northern Mariana Islands,CNMI Data Portal,Marine and coastal spatial planning,https://www.oc.nps.edu/CMSP/CNMI/index.html,2026-12-28

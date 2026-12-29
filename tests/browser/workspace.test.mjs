@@ -406,9 +406,16 @@ test("project lifecycle, headset consent, permissions and shared marks across ph
   const removed = annotations.pop();
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await page.locator("#sm-mark option").filter({ hasText: "Long stroke" }).waitFor({ state: "detached" });
+  assert.equal(removed.label, "Long stroke");
+  assert.equal(await page.locator("#sm-mark option:checked").innerText(), "Path · Proposed border");
+  const selectedMark = annotations.pop();
+  assert.equal(selectedMark.label, "Proposed border");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.locator("#sm-mark option").filter({ hasText: "Proposed border" }).waitFor({ state: "detached" });
   assert.equal(await page.inputValue("#sm-mark"), "");
+  assert.equal(await page.locator(".sm-mark-summary :is(video, img)").count(), 0);
   assert.equal(await page.inputValue("#sm-overlay"), "flow");
-  annotations.push(removed);
+  annotations.push(selectedMark, removed);
   const refreshRoom = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await refreshRoom();
   await page.locator("#sm-mark option").filter({ hasText: "Long stroke" }).waitFor({ state: "attached" });

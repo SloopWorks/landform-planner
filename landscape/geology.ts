@@ -242,17 +242,27 @@ const palette = [
   "#8785a6",
 ];
 
-async function overlay(frame: Frame, signal: AbortSignal) {
+// Keep decoded fragments only while the frame has missing tiles. Retry with
+// the remaining geometry budget, without storing or fetching successful bytes.
+interface PartialMap {
+  pieces: Map<string, Group[]>;
+  remaining: Budget;
+}
+async function overlay(frame: Frame, signal: AbortSignal, previous?: PartialMap) {
   const plan = tiles(frame);
-  const budget: Budget = {
-    features: 2200,
-    vertices: 40000,
-    comparisons: 3000000,
-    pieces: 500,
-    output: 25000,
-  };
+  const budget: Budget = previous
+    ? { ...previous.remaining }
+    : {
+        features: 2200,
+        vertices: 40000,
+        comparisons: 3000000,
+        pieces: 500,
+        output: 25000,
+      };
+  const pieces = new Map(previous?.pieces);
+  const missing = plan.filter((tile) => !pieces.has(tile.path));
   const results = await Promise.allSettled(
-    plan.map(async (tile) => {
+    missing.map(async (tile) => {
       const response = await fetch(tile.path, {
         signal: AbortSignal.any([signal, AbortSignal.timeout(12500)]),
         redirect: "error",
@@ -260,26 +270,29 @@ async function overlay(frame: Frame, signal: AbortSignal) {
       return boundedBytes(response, tileLimit, "application/x-protobuf");
     }),
   );
-  const maps = new Map<string, Group>();
-  let incomplete = false;
   for (const [i, result] of results.entries()) {
     signal.throwIfAborted();
-    if (result.status === "rejected") {
-      incomplete = true;
-      continue;
-    }
+    if (result.status === "rejected") continue;
     try {
-      for (const group of await decode(plan[i], result.value, budget, signal)) {
-        const id = group.record.sourceId + "/" + group.record.mapId;
-        const prior = maps.get(id);
-        if (prior) prior.shapes.push(...group.shapes);
-        else maps.set(id, group);
-      }
+      const tile = missing[i];
+      pieces.set(tile.path, await decode(tile, result.value, budget, signal));
     } catch {
       signal.throwIfAborted();
-      incomplete = true;
     }
   }
+
+  const maps = new Map<string, Group>();
+  for (const tile of plan) {
+    for (const group of pieces.get(tile.path) ?? []) {
+      const id = group.record.sourceId + "/" + group.record.mapId;
+      const prior = maps.get(id);
+      if (prior) prior.shapes.push(...group.shapes);
+      else maps.set(id, { ...group, shapes: [...group.shapes] });
+    }
+  }
+  const incomplete = pieces.size < plan.length;
+  const retry =
+    incomplete && Object.values(budget).every((n) => n > 0) ? { pieces, remaining: budget } : undefined;
 
   const units: GeologicUnit[] = [];
   const colors = new Map<string, string>();
@@ -298,7 +311,11 @@ async function overlay(frame: Frame, signal: AbortSignal) {
     }
   }
   const total = area(frame.boundary);
-  return { units, incomplete: incomplete || Math.abs(mapped - total) > total * 0.001 };
+  return {
+    units,
+    retry,
+    incomplete: incomplete || Math.abs(mapped - total) > total * 0.001,
+  };
 }
 
 function credits(records: GeologicRecord[]): Source[] {
@@ -334,28 +351,87 @@ function credits(records: GeologicRecord[]): Source[] {
   return sources;
 }
 
+export function geologyReader(frame: Frame) {
+  let map: Awaited<ReturnType<typeof overlay>> | undefined;
+  let point: Geology["point"];
+  let pointReady = false,
+    mapAttempted = false,
+    pointAttempted = false;
+
+  function compose(): Geology {
+    const notes: string[] = [];
+    // Never mutate a published map when a later point supplies the source scale.
+    const scaleBySource = new Map(point?.records.map((r) => [r.sourceId, r.scale]));
+    const units = (map?.units ?? []).map((unit) => ({
+      ...unit,
+      scale: unit.scale ?? scaleBySource.get(unit.sourceId) ?? null,
+    }));
+    if (mapAttempted && !units.length) notes.push("No geologic polygons were available at this study scale.");
+    else if (map?.incomplete) notes.push("Geologic map coverage is incomplete. Blank areas are unknown.");
+    if (pointAttempted && !point) notes.push("No geologic map records were available near the study center.");
+    else if (point)
+      notes.push(
+        "Center records describe the geology at different map scales. The list has no vertical order.",
+      );
+    if (units.length || point)
+      notes.push("Map boundaries are approximate. Verify depth, strength and permeability on site.");
+    return {
+      units,
+      point,
+      notes,
+      sources: credits([...units, ...(point?.records ?? [])]),
+    };
+  }
+
+  return (signal: AbortSignal) => {
+    signal.throwIfAborted();
+    const jobs: Promise<Geology>[] = [];
+    if (frame.boundary.length < 3 || frame.boundary.length > 4096 || !(area(frame.boundary) > 0)) {
+      if (!mapAttempted)
+        jobs.push(
+          Promise.resolve({
+            units: [],
+            sources: [],
+            notes: ["A supported outline is required for geologic mapping."],
+          }),
+        );
+      mapAttempted = true;
+      return jobs;
+    }
+    const timeout = AbortSignal.any([signal, AbortSignal.timeout(24000)]);
+    if (!map || map.retry)
+      jobs.push(
+        overlay(frame, timeout, map?.retry)
+          .catch(() => undefined)
+          .then((next) => {
+            signal.throwIfAborted();
+            if (next) map = next;
+            mapAttempted = true;
+            return compose();
+          }),
+      );
+    if (!pointReady)
+      jobs.push(
+        loadGeologyPoint(frame, timeout)
+          .then(
+            (value) => ({ value }),
+            () => undefined,
+          )
+          .then((result) => {
+            signal.throwIfAborted();
+            point = result?.value;
+            pointReady = !!result;
+            pointAttempted = true;
+            return compose();
+          }),
+      );
+    return jobs;
+  };
+}
+
 export async function loadGeology(frame: Frame, signal: AbortSignal): Promise<Geology> {
+  let result: Geology | undefined;
+  await Promise.all(geologyReader(frame)(signal).map((job) => job.then((data) => (result = data))));
   signal.throwIfAborted();
-  if (frame.boundary.length < 3 || frame.boundary.length > 4096 || !(area(frame.boundary) > 0))
-    return { units: [], sources: [], notes: ["A supported outline is required for geologic mapping."] };
-  const [map, point] = await Promise.all([
-    overlay(frame, signal).catch(() => undefined),
-    loadGeologyPoint(frame, signal).catch(() => undefined),
-  ]);
-  signal.throwIfAborted();
-  const units = map?.units ?? [],
-    notes: string[] = [];
-  // Scale is a property of the cited map. Never copy rock observations from the center onto polygons.
-  const scaleBySource = new Map(point?.records.map((r) => [r.sourceId, r.scale]));
-  for (const unit of units) unit.scale ??= scaleBySource.get(unit.sourceId) ?? null;
-  if (!units.length) notes.push("No geologic polygons were available at this study scale.");
-  else if (map?.incomplete) notes.push("Geologic map coverage is incomplete. Blank areas are unknown.");
-  if (!point) notes.push("No geologic map records were available near the study center.");
-  else
-    notes.push(
-      "Center records describe the geology at different map scales. The list has no vertical order.",
-    );
-  if (units.length || point)
-    notes.push("Map boundaries are approximate. Verify depth, strength and permeability on site.");
-  return { units, point, notes, sources: credits([...units, ...(point?.records ?? [])]) };
+  return result!;
 }

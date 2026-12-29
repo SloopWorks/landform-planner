@@ -81,32 +81,31 @@ test("decoded regional samples are placed on the requested field and preserve mi
   assert.equal(dem.source.id, "fr");
 });
 
-test("GEM paths address the official v1.1 DTM for negative and positive degree cells", () => {
-  const path = decodeURIComponent(new URL(gemAsset(-34, 150)).pathname);
-  assert.match(path, /gem-15_v1\.1\.0\/m40_p150\/w150sm34\/dtm\/zall\/mosaic\.tif$/);
+test("GEM requests send only integer degree cells to the Worker", () => {
+  assert.equal(gemAsset(-34, 150), "/api/remote/gem?lat=-34&lon=150");
 });
 
-test("reference exports canonicalize cache keys and return the field-to-Mercator warp", async () => {
-  const hits = new Map();
-  const cache = { match: async (key) => hits.get(key)?.clone(), put: async (key, response) => hits.set(key, response) };
+test("precise reference exports bypass shared caches and return the field-to-Mercator warp", async () => {
   const base = "https://landform.example/api/reference/roads?";
   const params = { epsg: "6543", bbox: "1596259,881787,1600259,884187", width: "160", height: "96" };
   let calls = 0;
-  const fetcher = async (url) => {
+  const fetcher = async (url, options) => {
+    assert.equal(options.cache, "no-store");
     calls++;
     assert.equal(url.hostname, "ows.terrestris.de");
     assert.equal(url.searchParams.get("CRS"), "EPSG:3857");
     return pngResponse(160, 96);
   };
-  const first = await handleFieldData(new Request(base + new URLSearchParams(params)), fetcher, cache);
+  const first = await handleFieldData(new Request(base + new URLSearchParams(params)), fetcher);
   assert.equal(first.status, 200);
   const points = JSON.parse(first.headers.get("X-Landform-Warp"));
   assert.equal(points.length, 49);
   assert.ok(points.flat().every((v) => v >= 0 && v <= 1));
-  const again = await handleFieldData(new Request(base + new URLSearchParams({ ...params, extra: "ignored" })), fetcher, cache);
+  const again = await handleFieldData(new Request(base + new URLSearchParams({ ...params, extra: "ignored" })), fetcher);
   assert.equal(again.status, 200);
-  assert.equal(calls, 1);
-  const mismatch = await handleFieldData(new Request(base + new URLSearchParams({ ...params, width: "161" })), fetcher, cache);
+  assert.equal(calls, 2);
+  assert.equal(again.headers.get("Cache-Control"), "no-store");
+  const mismatch = await handleFieldData(new Request(base + new URLSearchParams({ ...params, width: "161" })), fetcher);
   assert.equal(mismatch.status, 502);
 });
 
@@ -115,4 +114,53 @@ test("TIFF decompression budgets include entire intersecting tiles, even for tin
   assert.ok(boundedRasterWindow(img(256, 256, 4), [3, 4, 1700, 1500]));
   assert.equal(boundedRasterWindow(img(65536, 65536, 4), [0, 0, 1, 1]), false);
   assert.equal(boundedRasterWindow(img(1024, 1024, 8), [0, 0, 4096, 4096]), false);
+});
+
+test("Swiss catalog and tile use only fixed Worker routes with outward-rounded bounds", async t => {
+  const frame = makeFrame(makeArea({ lat: 46.9524, lon: 7.4396 }), 10);
+  const id = "swissalti3d_2025_2600-1200", file = id + "_2_2056_5728.tif";
+  const paths = [];
+  t.mock.method(globalThis, "fetch", async (raw, init) => {
+    const url = new URL(raw, "https://landform.example");
+    paths.push(url);
+    if (url.pathname === "/api/remote/swiss") {
+      return Response.json({ features: [{ id, assets: { [file]: {
+        href: "https://data.geo.admin.ch/ch.swisstopo.swissalti3d/" + id + "/" + file
+      } } }] });
+    }
+    assert.ok(new Headers(init.headers).has("Range"));
+    return new Response(null, { status: 404 });
+  });
+  assert.equal(await loadRegionalTerrain(frame), null);
+  assert.deepEqual(paths.map(url => url.pathname), ["/api/remote/swiss", "/api/remote/swiss-tile"]);
+  assert.equal(paths[1].search, "?id=" + id);
+  const bbox = paths[0].searchParams.get("bbox").split(",");
+  assert.ok(bbox.every(component => /^\d+(?:\.\d{1,6})?$/.test(component)));
+  const [west, south, east, north] = bbox.map(Number);
+  for (const x of [frame.west, frame.east]) for (const y of [frame.south, frame.north]) {
+    const [lon, lat] = frame.toGeographic(x, y);
+    assert.ok(west <= lon && east >= lon && south <= lat && north >= lat);
+  }
+});
+
+test("Canadian project metadata uses only the rounded center point at the Worker", async t => {
+  const frame = makeFrame(makeArea({ lat: 55, lon: -110 }), 10);
+  const paths = [];
+  t.mock.method(globalThis, "fetch", async raw => {
+    const url = new URL(raw, "https://landform.example");
+    paths.push(url);
+    if (url.pathname === "/api/regional/ca") {
+      return new Response(new Float32Array(+url.searchParams.get("width") * +url.searchParams.get("height")).fill(25), {
+        headers: { "Content-Type": "application/octet-stream" }
+      });
+    }
+    return Response.json({ features: [{ id: "Synthetic_25", properties: { datetime: "2024-01-02" } }] });
+  });
+  const result = await loadRegionalTerrain(frame, undefined, undefined, [
+    { id: "ca", protocol: "bil", epsg: 3857, name: "Test DTM" }
+  ]);
+  assert.deepEqual(result.source.surveys, ["Synthetic 25 (2024-01-02)"]);
+  assert.deepEqual(paths.map(url => url.pathname), ["/api/regional/ca", "/api/remote/canada"]);
+  const [lon, lat] = frame.toGeographic((frame.west + frame.east) / 2, (frame.north + frame.south) / 2);
+  assert.deepEqual([...paths[1].searchParams], [["lon", lon.toFixed(6)], ["lat", lat.toFixed(6)]]);
 });

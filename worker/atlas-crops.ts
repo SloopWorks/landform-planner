@@ -1,3 +1,6 @@
+import { annualYears } from "../shared/sources/atlas.ts";
+import { annualHeaders, readAnnualProof } from "../shared/evidence/annual.ts";
+import { UpstreamStatus } from "./providers/atlas-response.ts";
 import { forwardRasterRange } from "./global-media.mjs";
 
 const cdl = "https://pdi.scinet.usda.gov/image/rest/services/CDL_WM/ImageServer";
@@ -10,10 +13,11 @@ const jrc =
 const rap = "https://us-central1-rap-data-365417.cloudfunctions.net/production16dayV3";
 const scene = /^HLS\.S30\.T(?:0[1-9]|[1-5]\d|60)[C-HJ-NP-X][A-HJ-NP-Z]{2}\.20\d{5}T\d{6}\.v2\.0$/;
 const reject = (status = 400) => new Response(null, { status, headers: { "Cache-Control": "no-store" } });
-const headers = { "Cache-Control": "private, max-age=43200", "X-Content-Type-Options": "nosniff" };
+const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
 
 async function bounded(response: Response, limit: number) {
-  if (response.status !== 200 || !response.body || Number(response.headers.get("Content-Length")) > limit) {
+  if (response.status !== 200) throw new UpstreamStatus(response);
+  if (!response.body || Number(response.headers.get("Content-Length")) > limit) {
     void response.body?.cancel().catch(() => {});
     throw Error("Atlas source unavailable.");
   }
@@ -74,12 +78,17 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
   const year = /^\d{4}$/.test(key) ? +key : 0;
   const bbox = box.join(",");
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(20000)]);
-  const load = async (url: string, init?: RequestInit, limit = 600000) =>
-    bounded(await fetcher(url, { ...init, signal, redirect: "manual" }), limit);
+  const load = async (url: string, init?: RequestInit, limit = 600000) => {
+    signal.throwIfAborted();
+    const bytes = await bounded(await fetcher(url, { ...init, signal, cache: "no-store", redirect: "manual" }), limit);
+    signal.throwIfAborted();
+    return bytes;
+  };
   const read = async (url: string, init?: RequestInit) =>
     JSON.parse(new TextDecoder().decode(await load(url, init, 256000)));
   try {
     let source: string;
+    let identity: Record<string, string> = {};
     if (kind === "radar" && !key) {
       const q = new URLSearchParams({
         short_name: "OPERA_L3_DSWX-S1_V1",
@@ -129,7 +138,7 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
       });
       source = "https://titiler.terrascope.be/wms?" + q;
     } else if (kind === "cdl" || kind === "nlcd") {
-      if (year < (kind === "cdl" ? 2008 : 1985) || year > 2025) return reject();
+      if (year < (kind === "cdl" ? 2008 : annualYears.first) || year > annualYears.last) return reject();
       const size = dimensions(box, kind === "cdl" && year >= 2024 ? 10 : 30);
       const q = new URLSearchParams({
         bbox,
@@ -143,6 +152,28 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
         f: "image",
         format: "tiff",
       });
+      if (kind === "nlcd") {
+        // Keep geometry out of the catalog request. Export only one TIFF.
+        const metadata = new URLSearchParams({
+          where: "Year=" + year + " AND Category=1",
+          outFields: "OBJECTID,Year,Version",
+          returnGeometry: "false",
+          resultRecordCount: "2",
+          f: "json",
+        });
+        const catalog = await load(nlcd + "/query?" + metadata, undefined, 16384);
+        identity = annualHeaders(JSON.parse(new TextDecoder().decode(catalog)), year);
+        const proof = readAnnualProof(new Headers(identity), year);
+        if (proof)
+          q.set(
+            "mosaicRule",
+            JSON.stringify({
+              mosaicMethod: "esriMosaicLockRaster",
+              lockRasterIds: [proof.item],
+              where: "Year=" + year,
+            }),
+          );
+      }
       source = (kind === "cdl" ? cdl : nlcd) + "/exportImage?" + q;
     } else if (kind === "rap") {
       if (key) return reject();
@@ -224,8 +255,9 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
     } else return reject(404);
     const bytes = await load(source);
     if (bytes[0] !== 73 || bytes[1] !== 73 || bytes[2] !== 42 || bytes[3] !== 0) return reject(502);
-    return new Response(bytes, { headers: { ...headers, "Content-Type": "image/tiff" } });
-  } catch {
+    return new Response(bytes, { headers: { ...headers, ...identity, "Content-Type": "image/tiff" } });
+  } catch (error) {
+    if (error instanceof UpstreamStatus) return error.reply();
     return reject(502);
   }
 }

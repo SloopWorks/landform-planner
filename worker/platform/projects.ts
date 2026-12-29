@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { permissions, sourceFor } from "../../shared/sources/atlas.ts";
 import { fineSurvey } from "../../shared/survey.ts";
 import {
   snapshotSchema,
@@ -12,6 +13,7 @@ import type { Bindings, Session } from "./http.ts";
 import { read, parse, reply, check, handlePattern, idPattern, digest } from "./http.ts";
 import { draftInserts, editLayer, editMark, inFrame } from "./project-edits.ts";
 import { attachmentGuard } from "./project-media.ts";
+import { encodePayloads, readPayload, saveLimit } from "./payloads.ts";
 
 type DB = Bindings["DB"];
 type Row = ProjectSummary & {
@@ -41,11 +43,16 @@ const saveSchema = z.strictObject({
   drafts: projectDraftSchema.optional(),
 });
 
+function permitsSummary(route: string) {
+  const source = sourceFor("gridmet");
+  return source?.family === "climate" && source.route === route && permissions("gridmet", "live", "summary");
+}
+
 async function save(req: Request, db: DB, user: Session, previous?: Row) {
   check(user.kind === "web" && previous?.role !== "viewer", 403, "Only editors can save from the planner.");
   const { revision, name, notes, snapshot, scene, drafts } = parse(
     saveSchema,
-    await read(req, 16 * 1024 * 1024),
+    await read(req, saveLimit),
   );
   check(revision === previous?.revision, 409, stale);
   check(!drafts || !previous, 400, "Include local drawings when creating a property.");
@@ -55,6 +62,12 @@ async function save(req: Request, db: DB, user: Session, previous?: Row) {
     updated = Date.now();
   let frame = previous?.frame;
   if (snapshot && scene) {
+    const citation = snapshot.evidence?.gridmet;
+    check(
+      !citation || permitsSummary(citation.route),
+      409,
+      "This weather summary can no longer be saved. Reload the planner and reopen the property.",
+    );
     const g = snapshot.grid;
     const survey = snapshot.kind === "transou" || (g && fineSurvey(g));
     const proposed = !!snapshot.gradeStrokes?.length;
@@ -83,19 +96,43 @@ async function save(req: Request, db: DB, user: Session, previous?: Row) {
       "This is a different survey. Save it as a new property.",
     );
   }
+  // Check both stored representations before replacing them. A damaged survey
+  // requires recovery, never an automatic overwrite from another client's copy.
+  if (previous && snapshot && scene) {
+    const saved = await readPayload(db, user.id, previous, "snapshot");
+    // Older editors strip optional fields they cannot display. Never merge a
+    // prior citation into another capture or silently replace it with a gap.
+    if ("kind" in saved) {
+      const citation = saved.evidence?.gridmet;
+      const protect = citation && permitsSummary(citation.route);
+      check(
+        (!protect || snapshot.evidence?.gridmet) &&
+          (saved.grid?.imageryCoverage == null || snapshot.grid?.imageryCoverage != null) &&
+          (!saved.grid?.imageryContributions?.length || snapshot.grid?.imageryContributions?.length) &&
+          (saved.grid?.source?.accuracy == null || snapshot.grid?.source?.accuracy != null),
+        409,
+        "This save would remove source information. Save a copy or reload the planner and reopen the property.",
+      );
+    }
+    await readPayload(db, user.id, previous, "scene");
+  }
+  const pair = snapshot && scene
+    ? await encodePayloads(db, id, (previous?.revision ?? 0) + 1, nonce, snapshot, scene)
+    : undefined;
   const files = attachmentGuard(drafts?.annotations ?? [], user);
   const batch = [
     previous
       ? db
           .prepare(
             `UPDATE projects SET name=?,notes=?,updated=?,nonce=?,revision=revision+1
+      ${pair ? ",payload_revision=revision+1,payload_manifest=?" : ""}
       WHERE id=? AND revision=? AND ${writable}`,
           )
-          .bind(name, notes, updated, nonce, id, revision, id, user.id)
+          .bind(name, notes, updated, nonce, ...(pair ? [pair.manifest] : []), id, revision, id, user.id)
       : db
           .prepare(
-            `INSERT INTO projects(id,owner,name,notes,updated,nonce,frame,width,height)
-      SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM projects WHERE owner=?)<12 AND ${files.sql}`,
+            `INSERT INTO projects(id,owner,name,notes,updated,nonce,frame,width,height,payload_revision,payload_manifest)
+      SELECT ?,?,?,?,?,?,?,?,?,1,? WHERE (SELECT count(*) FROM projects WHERE owner=?)<12 AND ${files.sql}`,
           )
           .bind(
             id,
@@ -107,40 +144,12 @@ async function save(req: Request, db: DB, user: Session, previous?: Row) {
             frame,
             scene!.width,
             scene!.height,
+            pair!.manifest,
             user.id,
             ...files.args,
           ),
   ];
-  if (snapshot && scene) {
-    // D1 batch is transactional. The unique write nonce fences every chunk on a lost CAS.
-    batch.push(
-      db
-        .prepare(
-          "DELETE FROM payloads WHERE project=? AND EXISTS(SELECT 1 FROM projects WHERE id=? AND nonce=?)",
-        )
-        .bind(id, id, nonce),
-    );
-    for (const [kind, value] of Object.entries({ snapshot, scene })) {
-      const json = JSON.stringify(value);
-      if (kind === "scene")
-        check(
-          new TextEncoder().encode(json).length <= 6 * 1024 * 1024,
-          413,
-          "The headset scene is too large. Reduce layer detail.",
-        );
-      // Stay below the D1 row limit even with non-ASCII notes. Never split a surrogate pair.
-      for (let start = 0, part = 0; start < json.length; part++) {
-        let end = Math.min(json.length, start + 480000);
-        if (/[\uD800-\uDBFF]/.test(json.charAt(end - 1))) end--;
-        batch.push(
-          db
-            .prepare("INSERT INTO payloads SELECT id,?,?,? FROM projects WHERE id=? AND nonce=?")
-            .bind(kind, part, json.slice(start, end), id, nonce),
-        );
-        start = end;
-      }
-    }
-  }
+  if (pair) batch.push(...pair.writes);
   if (drafts && scene) batch.push(...draftInserts(db, drafts, scene, id, user.id, nonce, updated));
   batch.push(db.prepare(`SELECT ${summary} ${accessible} AND p.id=? AND p.nonce=?`).bind(user.id, id, nonce));
   const result = await db.batch(batch);
@@ -311,15 +320,15 @@ export async function projects(req: Request, db: DB, user: Session, parts: strin
     return reply({ ok: true });
   }
   check(req.method === "GET", 405);
-  const chunks = await db
-    .prepare(
-      `SELECT body FROM payloads WHERE project=? AND kind=? AND ${allowed}
-    AND EXISTS(SELECT 1 FROM projects WHERE id=? AND revision=?) ORDER BY part`,
-    )
-    .bind(id, sub ? "scene" : "snapshot", id, user.id, id, row.revision)
-    .all<{ body: string }>();
-  check(chunks.results.length, 409, stale);
-  const payload = JSON.parse(chunks.results.map((p) => p.body).join(""));
+  const payload = await readPayload(db, user.id, row, sub ? "scene" : "snapshot");
+  // Verify the complete saved bytes first. Only this response is projected
+  // to the original strict v1 shape for clients without the evidence reader.
+  if (!sub && "kind" in payload && req.headers.get("X-Landform-Evidence") !== "1") {
+    delete payload.evidence;
+    delete payload.grid?.imageryCoverage;
+    delete payload.grid?.imageryContributions;
+    delete payload.grid?.source?.accuracy;
+  }
   const { name, revision: version, role, updatedAt, notes } = row;
   return reply(
     sub

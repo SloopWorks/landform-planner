@@ -1,3 +1,4 @@
+import { permitted } from "./evidence.ts";
 import { drawable } from "../shared/survey.ts";
 import { enrichSceneNotes } from "./project-notes.ts";
 import { buildCover } from "./project-cover.ts";
@@ -121,9 +122,7 @@ export function buildScene(
   // Hiding a layer is insufficient because the headset can enable it independently.
   const atlas = view.atlas;
   const published = Object.fromEntries(
-    Object.entries(atlas.layers).filter(
-      ([id]) => atlas.origin[id] === "live" || atlas.origin[id] === "sample",
-    ),
+    Object.entries(atlas.layers).filter(([id]) => permitted(atlas, id, "scene")),
   );
   const all = arLayers(
     {

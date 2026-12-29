@@ -1,0 +1,262 @@
+// A scope is one authorized study generation. Keep precise URLs in flight only.
+export type Reason = "throttled" | "denied" | "oversize" | "invalid" | "unavailable" | "retired";
+export class ProviderError extends Error {
+  reason: Reason;
+  retryAt?: number;
+  constructor(reason: Reason, message: string, retryAt?: number) {
+    super(message);
+    this.reason = reason;
+    this.retryAt = retryAt;
+  }
+}
+
+export function retryAfter(value: string | null, now = Date.now()) {
+  if (!value) return;
+  const raw = value.trim();
+  const time = /^\d+$/.test(raw)
+    ? now + Number(raw) * 1000
+    : /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d\d:\d\d:\d\d GMT$/.test(raw)
+      ? Date.parse(raw)
+      : NaN;
+  if (Number.isSafeInteger(time) && time <= 8640000000000000) return Math.max(now, time);
+}
+export function providerError(response: Response) {
+  const retry = retryAfter(response.headers.get("Retry-After"));
+  switch (response.status) {
+    case 401:
+    case 403:
+      return new ProviderError("denied", "Live access changed. Sign in again.");
+    case 429:
+      return new ProviderError(
+        "throttled",
+        "Requests are temporarily limited. Try again later.",
+        Math.max(Date.now() + 1000, retry ?? Date.now() + 60000),
+      );
+    case 413:
+      return new ProviderError("oversize", "Choose a smaller study for this source.");
+    case 400:
+    case 422:
+      return new ProviderError("invalid", "Check the study extent and selected period.");
+    case 410:
+      return new ProviderError("retired", "This source is no longer available.");
+    default:
+      return new ProviderError("unavailable", "The data service is unavailable. Try again later.", retry);
+  }
+}
+
+const responseBytes = 2 * 1024 * 1024;
+const studyBytesPerMinute = 32 * 1024 * 1024;
+interface Work {
+  path: string;
+  service: string;
+  controller: AbortController;
+  init: RequestInit;
+  visible: boolean;
+  waiting: Set<{ accept: (response: Response) => void; fail: (reason: unknown) => void }>;
+}
+class Queue {
+  active = new Map<string, number>();
+  pending = new Map<string, Work>();
+  cooldown = new Map<string, number>();
+  keyUntil = 0;
+  operations = 0;
+  bytes = 0;
+
+  schedule() {
+    const now = Date.now();
+    for (const job of [...this.pending.values()].sort((a, b) => Number(b.visible) - Number(a.visible))) {
+      const { service, path } = job;
+      const after = this.cooldown.get(service) ?? 0;
+      if (this.running.has(job)) continue;
+      if (after > now) {
+        this.finish(
+          job,
+          undefined,
+          new ProviderError("throttled", "Requests are temporarily limited. Try again later.", after),
+        );
+        continue;
+      }
+      if (this.pending.get(path) !== job || !job.waiting.size || job.controller.signal.aborted) continue;
+      const count = this.active.get(service) ?? 0;
+      if (count >= 2 || this.running.size >= 4) continue;
+      if (now >= this.keyUntil) {
+        this.keyUntil = now + 60000;
+        this.operations = 0;
+        this.bytes = 0;
+      }
+      if (++this.operations > 80 || this.bytes >= studyBytesPerMinute) {
+        this.finish(
+          job,
+          undefined,
+          new ProviderError("throttled", "Study request limit reached. Retry later.", this.keyUntil),
+        );
+        continue;
+      }
+      this.active.set(service, count + 1);
+      this.running.add(job);
+      void this.run(job)
+        .then(
+          (result) => this.finish(job, result),
+          (error) => this.finish(job, undefined, error),
+        )
+        .finally(() => {
+          this.running.delete(job);
+          this.active.set(service, (this.active.get(service) ?? 1) - 1);
+          this.schedule();
+        });
+    }
+  }
+  running = new Set<Work>();
+
+  finish(job: Work, result?: Response, error?: unknown) {
+    if (this.pending.get(job.path) === job) this.pending.delete(job.path);
+    for (const subscriber of job.waiting) {
+      if (result) subscriber.accept(job.waiting.size === 1 ? result : result.clone());
+      else subscriber.fail(error);
+    }
+    job.waiting.clear();
+  }
+
+  async run(job: Work) {
+    const { controller, path, service } = job;
+    const response = await fetch(path, {
+      ...job.init,
+      signal: controller.signal,
+      redirect: "error",
+      credentials: "same-origin",
+      referrerPolicy: "no-referrer",
+      cache: "no-store",
+    });
+    const after = response.ok ? undefined : providerError(response).retryAt;
+    if (after != null) this.cooldown.set(service, Math.max(after, this.cooldown.get(service) ?? 0));
+    if (response.status === 304) throw new ProviderError("invalid", "No retained copy for this response.");
+    const reader = response.body?.getReader();
+    if (!reader) return response;
+    const body: Uint8Array<ArrayBuffer>[] = [];
+    let size = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        this.bytes += value.length;
+        if (size > responseBytes || this.bytes > studyBytesPerMinute)
+          throw providerError(new Response(null, { status: 413 }));
+        body.push(value.slice());
+      }
+    } catch (error) {
+      void reader.cancel().catch(() => {});
+      throw error;
+    }
+    return new Response(new Blob(body), { status: response.status, headers: response.headers });
+  }
+}
+const scopes = new WeakMap<AbortSignal, Queue>();
+function queue(signal: AbortSignal) {
+  const scope = scopes.get(signal) ?? new Queue();
+  scopes.set(signal, scope);
+  return scope;
+}
+// WBD can return a rate limit inside a successful primary response. Both
+// the combined query and the focused retry would contact that same service.
+export function watershedCooldown(signal: AbortSignal, until: number) {
+  const scope = queue(signal);
+  const key = "vectors/hydrobasins";
+  scope.cooldown.set(key, Math.max(until, scope.cooldown.get(key) ?? 0));
+}
+export function requestScope(parent: AbortSignal) {
+  const controller = new AbortController();
+  const signal = AbortSignal.any([parent, controller.signal]);
+  scopes.set(signal, queue(parent));
+  return { signal, abort: () => controller.abort() };
+}
+
+// Only idempotent bounded Atlas GETs. A subscriber's deadline includes queueing.
+// A limit applies to the service, including work already waiting for a slot.
+export async function controlledFetch(
+  path: string,
+  init: RequestInit & { signal: AbortSignal },
+  timeout = 24000,
+  options: { priority?: "visible" | "background" } = {},
+): Promise<Response> {
+  const match = /^\/api\/atlas\/(crops|vectors|climate|life)\/([a-z0-9-]+)(?:[/?]|$)/.exec(path);
+  if (
+    !match ||
+    path.length > 4096 ||
+    path.includes("..") ||
+    path.includes("\\") ||
+    (init.method && init.method !== "GET") ||
+    init.headers ||
+    init.body
+  )
+    throw new Error("Invalid Atlas request.");
+  const signal = AbortSignal.any([init.signal, AbortSignal.timeout(timeout)]);
+  signal.throwIfAborted();
+  const scope = queue(init.signal);
+  const visible = options.priority !== "background";
+  const job: Work = scope.pending.get(path) ?? {
+    path,
+    service: match[1] + "/" + match[2],
+    controller: new AbortController(),
+    init,
+    visible,
+    waiting: new Set(),
+  };
+  job.visible ||= visible;
+  scope.pending.set(path, job);
+  return new Promise<Response>((resolve, reject) => {
+    const subscriber = {
+      accept: (response: Response) => {
+        signal.removeEventListener("abort", stop);
+        resolve(response);
+      },
+      fail: (error: unknown) => {
+        signal.removeEventListener("abort", stop);
+        reject(error);
+      },
+    };
+    function stop() {
+      job.waiting.delete(subscriber);
+      if (!job.waiting.size) {
+        if (scope.pending.get(path) === job) scope.pending.delete(path);
+        job.controller.abort();
+      }
+      reject(signal.reason);
+    }
+    signal.addEventListener("abort", stop, { once: true });
+    job.waiting.add(subscriber);
+    scope.schedule();
+  });
+}
+
+// A single bounded retry is appropriate for the one-cell weather read.
+// Never multiply historical fan-out, retry a denied request or ignore an
+// upstream Retry-After. Each start passes through the same study queue.
+export async function readCell(path: string, signal: AbortSignal) {
+  const end = Date.now() + 24000;
+  let response: Response;
+  try {
+    response = await controlledFetch(path, { signal });
+    if (![502, 503, 504].includes(response.status) || response.headers.has("Retry-After")) return response;
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+  }
+  signal.throwIfAborted();
+  const pause = 200 + Math.floor(Math.random() * 200);
+  const expired = () => new DOMException("Weather request timed out.", "TimeoutError");
+  if (Date.now() + pause >= end) throw expired();
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", cancel);
+      resolve();
+    }, pause);
+    function cancel() {
+      clearTimeout(timer);
+      reject(signal.reason);
+    }
+    signal.addEventListener("abort", cancel, { once: true });
+  });
+  const remaining = end - Date.now();
+  if (remaining <= 0) throw expired();
+  return controlledFetch(path, { signal }, remaining);
+}

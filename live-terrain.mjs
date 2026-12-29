@@ -1,8 +1,8 @@
 import proj4 from "proj4";
 import { fromArrayBuffer } from "geotiff";
-import { loadGlobalTerrain, loadGlobalImagery } from "./global-terrain.mjs";
+import { boundedRasterWindow, loadGlobalTerrain, loadGlobalImagery, rasterRequest, stopFallback } from "./global-terrain.mjs";
 
-import { sourcesForArea, loadRegionalTerrain, loadRegionalDetail, loadGemTerrain } from "./regional-terrain.mjs";
+import { canadianSurveyProjects, sourcesForArea, loadRegionalTerrain, loadRegionalDetail, loadGemTerrain } from "./regional-terrain.mjs";
 
 const feetPerMeter = 1 / .3048;
 const noData = -32768;
@@ -121,7 +121,7 @@ function supportsUS({ lat, lon, epsg }) {
 
 function endpoint(path, frame) {
   const fields = ["epsg", "west", "south", "east", "north", "columns", "rows", "lat", "lon"];
-  const params = new URLSearchParams(fields.map(key => [key, String(frame[key])]));
+  const params = new URLSearchParams(fields.map(key => [key, ["lat", "lon"].includes(key) ? frame[key].toFixed(6) : String(frame[key])]));
   if (frame.sourceIds) params.set("sourceIds", frame.sourceIds.join(","));
   return path + "?" + params;
 }
@@ -141,27 +141,30 @@ function responseSignal(signal, duration) {
   return signal ? AbortSignal.any([signal, AbortSignal.timeout(duration)]) : AbortSignal.timeout(duration);
 }
 
-async function loadUSElevation(frame, signal) {
-  const response = await fetch(endpoint("/api/us/elevation", frame), { signal: responseSignal(signal, 27_000) });
-  if (response.status === 404) {
-    await response.body?.cancel();
-    return null;
-  }
-  if (!response.ok || !response.headers.get("Content-Type")?.startsWith("image/tiff")) {
-    await response.body?.cancel();
-    throw new Error("USGS elevation is temporarily unavailable.");
+function invalidGrid(message) {
+  return Object.assign(new Error(message), { code: "raster-grid" });
+}
+
+async function loadUSElevation(frame, signal, budget) {
+  const response = await rasterRequest(endpoint("/api/us/elevation", frame), responseSignal(signal, 27_000), budget, 8 * 1024 * 1024);
+  if (!response) return null;
+  if (!response.headers.get("Content-Type")?.startsWith("image/tiff")) {
+    await response.body.cancel();
+    throw invalidGrid("USGS returned an unexpected elevation format.");
   }
   const file = await fromArrayBuffer(await response.arrayBuffer());
   const image = await file.getImage();
-  if (image.getWidth() !== frame.columns || image.getHeight() !== frame.rows) {
-    throw new Error("USGS returned an unexpected elevation grid.");
+  if (image.getWidth() !== frame.columns || image.getHeight() !== frame.rows ||
+      image.getSamplesPerPixel() !== 1 || Number(image.getGeoKeys()?.ProjectedCSTypeGeoKey) !== frame.epsg ||
+      !boundedRasterWindow(image, [0, 0, frame.columns, frame.rows])) {
+    throw invalidGrid("USGS returned an unexpected elevation grid.");
   }
   const [left, top] = image.getOrigin();
   const [dx, dy] = image.getResolution();
   const tolerance = .01;
-  if (Math.abs(left - frame.west) > tolerance || Math.abs(top - frame.north) > tolerance ||
+  if (![left, top, dx, dy].every(Number.isFinite) || Math.abs(left - frame.west) > tolerance || Math.abs(top - frame.north) > tolerance ||
       Math.abs(dx - frame.spacing) > tolerance || Math.abs(dy + frame.spacing) > tolerance) {
-    throw new Error("USGS returned elevation outside the requested grid.");
+    throw invalidGrid("USGS returned elevation outside the requested grid.");
   }
   const elevations = await image.readRasters({ samples: [0], interleave: true, signal });
   const headers = response.headers;
@@ -199,21 +202,22 @@ async function imageryDimensions(blob) {
   return null;
 }
 
-async function loadUSImagery(frame, signal, refine = false) {
+async function loadUSImagery(frame, signal, refine = false, budget) {
   const imageFrame = { ...frame };
   const divisor = !refine && frame.columns % 2 === 0 && frame.rows % 2 === 0 && Math.max(frame.columns, frame.rows) > 820 ? 2 : 1;
   imageFrame.columns /= divisor;
   imageFrame.rows /= divisor;
-  const response = await fetch(endpoint("/api/us/imagery", imageFrame), { signal: responseSignal(signal, refine ? 27_000 : 10_000) });
-  if (!response.ok || !/^image\/(?:jpeg|png)\b/.test(response.headers.get("Content-Type") || "")) {
-    await response.body?.cancel();
-    return null;
+  const response = await rasterRequest(endpoint("/api/us/imagery", imageFrame), responseSignal(signal, refine ? 27_000 : 10_000), budget, 8 * 1024 * 1024);
+  if (!response) return null;
+  if (!/^image\/(?:jpeg|png)\b/.test(response.headers.get("Content-Type") || "")) {
+    await response.body.cancel();
+    throw invalidGrid("Unexpected aerial image format.");
   }
   const bytes = await response.blob();
-  if (!bytes.size) return null;
   const dimensions = await imageryDimensions(bytes);
-  if (refine && (!dimensions || dimensions[0] !== imageFrame.columns || dimensions[1] !== imageFrame.rows)) return null;
-  const sampleSpacing = dimensions ? Math.max((frame.east - frame.west) / dimensions[0], (frame.north - frame.south) / dimensions[1]) : null;
+  if (!dimensions || dimensions[0] !== imageFrame.columns || dimensions[1] !== imageFrame.rows)
+    throw invalidGrid("The aerial image does not match the requested frame.");
+  const sampleSpacing = Math.max((frame.east - frame.west) / dimensions[0], (frame.north - frame.south) / dimensions[1]);
   return { blob: bytes, type: "Aerial imagery", sourceIds: sourceIds(response.headers), sampleSpacing, credit: response.headers.get("X-Imagery-Credit") || "USDA NAIP · USGS The National Map",
     date: response.headers.get("X-Acquisition-Date"), nativeSpacing: headerMeters(response.headers, "X-Imagery-Native-Meters"),
     coverage: response.headers.get("X-Imagery-Coverage") };
@@ -241,18 +245,20 @@ function normalizeElevation(data, frame) {
   return { feet, coverage: valid / feet.length, range: high - low };
 }
 
-async function findImagery(frame, initialFrame, earlyImagery, signal) {
-  const direct = await earlyImagery;
-  signal?.throwIfAborted();
-  if (direct) {
-    // Coarser fallback grids can shift the extent. Re-export only a successful
-    // lookup whose crop no longer fits, never repeat a failed NAIP request.
-    if (["west", "south", "east", "north"].every(key => frame[key] === initialFrame[key])) return direct;
-    const aligned = await loadUSImagery(frame, signal).catch(() => null);
-    if (aligned) return aligned;
-    signal?.throwIfAborted();
+async function findImagery(frame, useUS, signal, budget) {
+  let outage = false;
+  if (useUS) {
+    try {
+      const direct = await loadUSImagery(frame, signal, false, budget);
+      if (direct) return direct;
+    } catch (error) {
+      signal.throwIfAborted();
+      if (stopFallback(error)) throw error;
+      outage = true;
+    }
   }
-  const image = await loadGlobalImagery({ frame, signal: responseSignal(signal, 29_000) }).catch(() => null);
+  const image = await loadGlobalImagery({ frame, signal, budget });
+  if (!image && outage) throw new Error("Aerial imagery is temporarily unavailable.");
   return image ? { ...image, type: "Satellite imagery" } : null;
 }
 
@@ -349,75 +355,91 @@ export async function surveyAtPoint({ lat, lon, signal }) {
   const candidates = await sourcesForArea(area);
   const ca = candidates.find(source => source.id === "ca");
   const useUS = supportsUS(area) && (!ca || ca.crossesBorder);
-  const surfaces = await Promise.all([
-    useUS ? loadUSElevation(frame, signal).catch(() => null) : null,
-    candidates.length ? loadRegionalTerrain(frame, signal, () => {}, candidates).catch(() => null) : null
+  const results = await Promise.allSettled([
+    useUS ? loadUSElevation(frame, signal) : null,
+    candidates.length ? loadRegionalTerrain(frame, signal, undefined, candidates, { deferSurveys: true }) : null
   ]);
   signal?.throwIfAborted();
+  const failure = results.find(result => result.status === "rejected");
+  for (const result of results) if (result.status === "rejected" && stopFallback(result.reason)) throw result.reason;
+  const surfaces = results.flatMap(result => result.status === "fulfilled" && result.value ? [result.value] : []);
   const i = Math.floor((frame.north - y) / frame.spacing) * frame.columns + Math.floor((x - frame.west) / frame.spacing);
   // Each result is a point measurement in its own published datum, with no averaging.
   const surface = surfaces.filter(t => t && validElevation(t, t.elevations[i])).sort((a, b) => surveyQuality(b) - surveyQuality(a))[0];
+  if (!surface && failure) throw failure.reason;
   return surface ? { meters: surface.elevations[i], source: surface.source } : null;
 }
 
-export async function loadLiveProperty({ lat, lon, name, boundary, signal, onProgress = () => {} }) {
+// Await both stages for existing callers. Interactive callers publish the
+// validated survey first and provide a generation check for the optional stage.
+export async function loadLiveProperty(input) {
+  const { site, loadImagery } = await loadLiveTerrain(input);
+  input.onProgress?.("Aligning overhead imagery to the terrain…");
+  await loadImagery();
+  return site;
+}
+
+export async function loadLiveTerrain({ lat, lon, name, boundary, signal: parent, onProgress = () => {} }) {
+  const signal = responseSignal(parent, 65_000);
+  signal.throwIfAborted();
+  const budget = { remaining: 48 * 1024 * 1024, requests: 48 };
   const area = makeArea({ lat, lon, boundary });
-  const regional = await sourcesForArea(area).catch(() => []);
-  signal?.throwIfAborted();
-  const canada=regional.find(source=>source.id==="ca");
-  const border=Boolean(canada?.crossesBorder && supportsUS(area));
+  const regional = await sourcesForArea(area);
+  signal.throwIfAborted();
+  const canada = regional.find(source => source.id === "ca");
+  const border = Boolean(canada?.crossesBorder && supportsUS(area));
   const useUS = supportsUS(area) && (!canada || border);
   let frame = makeFrame(area, useUS || regional.length ? 2 : 15);
-  let terrain;
-  let values;
-  let earlyImagery;
-  const initialFrame = frame;
+  let terrain, values, outage = false;
+  async function candidate(read) {
+    signal.throwIfAborted();
+    try {
+      return await read();
+    } catch (error) {
+      signal.throwIfAborted();
+      if (stopFallback(error)) throw error;
+      outage = true;
+      return null;
+    }
+  }
   if (useUS) {
     onProgress("Checking USGS elevation coverage…");
-    earlyImagery = loadUSImagery(frame, signal).catch(() => null);
-    try {
-      terrain = await loadUSElevation(frame, signal);
-    } catch {
-      signal?.throwIfAborted();
-      onProgress("Retrying the U.S. elevation provider…");
-      terrain = await loadUSElevation(frame, signal).catch(() => null);
-    }
-    signal?.throwIfAborted();
+    terrain = await candidate(() => loadUSElevation(frame, signal, budget));
     if (!border) values = normalizeElevation(terrain, frame);
   }
-  if (border) {
-    onProgress("Checking both U.S. and Canadian terrain at the border…");
-    const canadian=await loadRegionalTerrain(frame,signal,onProgress,[canada]);
-    signal?.throwIfAborted();
-    terrain = borderElevation(terrain, canadian, frame);
-    values=normalizeElevation(terrain,frame);
-  }
-  if (!border && !values && regional.length) {
-    terrain = await loadRegionalTerrain(frame, signal, onProgress, regional);
+  if (!values && regional.length) {
+    if (border) onProgress("Checking both U.S. and Canadian terrain at the border…");
+    const local = await candidate(() => loadRegionalTerrain(frame, signal, onProgress,
+      border ? [canada] : regional, { budget, deferSurveys: true }));
+    terrain = border ? borderElevation(terrain, local, frame) : local;
     values = normalizeElevation(terrain, frame);
   }
   if (!values) {
     onProgress("Checking Google GEM-15 terrain coverage…");
     frame = makeFrame(area, 15);
-    terrain = await loadGemTerrain(frame, responseSignal(signal, 32_000)).catch(() => null);
-    signal?.throwIfAborted();
+    terrain = await candidate(() => loadGemTerrain(frame, responseSignal(signal, 32_000), budget));
     values = normalizeElevation(terrain, frame);
   }
   if (!values) {
-    onProgress("Checking Copernicus elevation coverage…");
+    signal.throwIfAborted();
     frame = makeFrame(area, 30);
-    terrain = await loadGlobalTerrain({ frame, signal: responseSignal(signal, 42_000), onProgress });
+    try {
+      terrain = await loadGlobalTerrain({ frame, signal: responseSignal(signal, 42_000), onProgress, budget });
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!outage || error.code !== "raster-missing") throw error;
+      terrain = null;
+    }
     values = normalizeElevation(terrain, frame);
   }
-  signal?.throwIfAborted();
+  signal.throwIfAborted();
+  if (!values && outage) throw new Error("An elevation service is temporarily unavailable. Try again later.");
   if (!values) throw new Error("No usable elevation covers this area. Move the pin inland or import a local elevation grid.");
-  if (border && !terrain.source.seamNote) {
+  if (outage) {
+    terrain.source.fallbackNote = "An elevation service was unavailable. Coverage from that source is unknown.";
+  } else if (border && !terrain.source.seamNote) {
     terrain.source.seamNote = "Local U.S. and Canadian surveys did not cover this field. Showing the regional elevation model.";
   }
-  onProgress("Aligning overhead imagery to the terrain…");
-  const imagery = await findImagery(frame, initialFrame, earlyImagery, signal);
-  signal?.throwIfAborted();
-
   const width = (frame.east - frame.west) * feetPerMeter;
   const height = (frame.north - frame.south) * feetPerMeter;
   const outline = frame.outline.map(([x, y]) => [(x - frame.west) * feetPerMeter, (frame.north - y) * feetPerMeter]);
@@ -436,19 +458,60 @@ export async function loadLiveProperty({ lat, lon, name, boundary, signal, onPro
     columns: frame.columns, rows: frame.rows, spacing: frame.spacing * feetPerMeter,
     width, height, coverage, elevations: values.feet, elevationOffset: 0, elevationScale: 1, noData,
     dataPercent: values.coverage * 100, minimumInterval, crs: "EPSG:" + frame.epsg,
-    aerial: imagery?.blob ? URL.createObjectURL(imagery.blob) : imagery?.url,
-    aerialCredit: imagery?.credit, aerialDate: imagery?.date, aerialNativeSpacing: imagery?.nativeSpacing, aerialType: imagery?.type,
-    imageryCoverage: imagery?.coverage, aerialPartial: true,
-    imageryContributions: imagery?.contributions?.map(({date, pixels}) => ({
-      date, percent: 100 * pixels / imagery.totalPixels
-    }))
+    aerialPartial: true
   };
-  registerDetail(dataset, frame, terrain, imagery);
-  return {
+  registerDetail(dataset, frame, terrain);
+  const site = {
     name: name || "Selected property",
     location: lat.toFixed(5) + "°, " + lon.toFixed(5) + "°",
     center: { lat, lon, name }, boundary: outline, dataset
   };
+  async function loadImagery(isCurrent = () => true) {
+    const active = responseSignal(parent, 35_000);
+    const matches = () => isCurrent() && site.dataset === dataset && !dataset.aerial &&
+      dataset.crs === "EPSG:" + frame.epsg && dataset.columns === frame.columns && dataset.rows === frame.rows &&
+      [frame.west, frame.south, frame.east, frame.north].every((v, i) => dataset.referenceFrame[i] === v);
+    const optional = { remaining: 40 * 1024 * 1024, requests: 32 };
+    try {
+      active.throwIfAborted();
+      if (!matches()) return;
+      if (source.id === "ca") {
+        const surveys = await canadianSurveyProjects(frame, active, optional).catch(error => {
+          if (stopFallback(error)) throw error;
+          return [];
+        });
+        active.throwIfAborted();
+        if (!matches()) return;
+        source.surveys = surveys;
+      }
+      const imagery = await findImagery(frame, useUS, active, optional);
+      active.throwIfAborted();
+      if (!matches()) return;
+      if (!imagery) return "No usable overhead imagery was available.";
+      if (imagery.blob && typeof createImageBitmap === "function") {
+        const bitmap = await createImageBitmap(imagery.blob);
+        bitmap.close();
+        active.throwIfAborted();
+        if (!matches()) return;
+      }
+      Object.assign(dataset, {
+        aerial: imagery.blob ? URL.createObjectURL(imagery.blob) : imagery.url,
+        aerialCredit: imagery.credit, aerialDate: imagery.date, aerialNativeSpacing: imagery.nativeSpacing,
+        aerialType: imagery.type, imageryCoverage: imagery.coverage,
+        imageryContributions: imagery.contributions?.map(({ date, pixels }) => ({
+          date, percent: 100 * pixels / imagery.totalPixels
+        }))
+      });
+      registerDetail(dataset, frame, terrain, imagery);
+    } catch (error) {
+      parent?.throwIfAborted();
+      if (error.reason === "denied") throw error;
+      if (error.retryAt) return "Imagery requests are limited. Retry after " + new Date(error.retryAt).toLocaleTimeString() + ".";
+      if (error.code === "raster-grid") return "Imagery did not match the requested grid.";
+      return "Imagery is temporarily unavailable.";
+    }
+  }
+  return { site, loadImagery };
 }
 
 export { makeArea, makeFrame, normalizeElevation };

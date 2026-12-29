@@ -66,6 +66,7 @@ async function refine(library:StudyImages, index:number, grid:ImageryFrame, pixe
     const [lon,lat] = context.frame.toGeographic((grid.west+grid.east)/2,(grid.south+grid.north)/2);
     const image = await loadGlobalImagery({
       frame:{...context.frame,...grid,lon,lat}, pixels, scenes:[scene], nativeZoom:true, signal, budget:context.zoom,
+      overview:{ grid:library.grid, observations:[item] },
     });
     const data = image?.inspection;
     if (data?.observations[0]?.id === item.id)
@@ -193,7 +194,7 @@ export function zoomRead(library: StudyImages, choice: ImageryChoice, preference
           if (context.denied) throw error;
         }
         signal.throwIfAborted();
-        if (!plane) unavailable = failed = true;
+        if (!plane || plane.overview) unavailable = failed = true;
       }
       // A fresh plane's NoData is authoritative. On outage, recheck each
       // cached center against the actual footprint and exposure seam.
@@ -235,7 +236,7 @@ export function zoomRead(library: StudyImages, choice: ImageryChoice, preference
       used[key]=1;
       if (fallback[i]) provenance[i] = alternatives[key];
     }
-    if (failed && !context.zoom.stopped) context.onLimit?.(Error("Detail unavailable here."));
+    if (failed) context.onLimit?.(context.zoom.stopped ?? Error("Detail unavailable here."));
     const degraded = failed || used.some((present,key) => present && coarser[key]);
     const visible = [...new Set(credits.filter((_,key) => used[key]))];
     return cropResult(bounds,window,rgba,provenance,labels,degraded,visible);

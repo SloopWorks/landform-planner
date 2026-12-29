@@ -1,15 +1,10 @@
 // @ts-check
-import { z } from "zod";
+import { sentinelDay, sentinelRetirement } from "./providers/remote.ts";
+export { sentinelDay };
 import { UpstreamStatus } from "./providers/atlas-response.ts";
 const copernicusPath = /^\/api\/global\/copernicus\/(30|90)\/([NS])(\d{2})_00_([EW])(\d{3})_00$/;
 const sentinelPath = /^\/api\/global\/sentinel\/(0?[1-9]|[1-5]\d|60)\/([C-HJ-NP-X])\/([A-HJ-NP-Z]{2})\/(20\d{2})\/(0?[1-9]|1[0-2])\/(S2[A-D]_(\d{2})([C-HJ-NP-X])([A-HJ-NP-Z]{2})_(20\d{2})(\d{2})(\d{2})_\d{1,2}_L2A)\/(TCI|SCL)\.tif$/;
 const maxRangeLength = 24 * 1024 * 1024;
-
-const day = z.iso.date();
-/** @param {string} value */
-export function sentinelDay(value) {
-  return day.safeParse(value).success && value >= "2015-06-23" && value <= new Date().toISOString().slice(0, 10);
-}
 
 /** @param {string} path */
 function upstreamUrl(path) {
@@ -40,6 +35,8 @@ function reply(status, message, headers = {}) {
 export async function handleGlobalMedia(request, fetcher = (url, init) => globalThis.fetch(url, init)) {
   if (request.method !== "GET") return reply(405, "Raster requests use GET.", { Allow: "GET" });
   const url = new URL(request.url);
+  const retired = sentinelRetirement(url.pathname);
+  if (retired) return retired;
   const source = url.search ? null : upstreamUrl(url.pathname);
   if (!source) return reply(404, "Unknown public raster.");
   return forwardRasterRange(request, source, fetcher);

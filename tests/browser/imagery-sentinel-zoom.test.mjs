@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
@@ -46,7 +47,7 @@ function scene(date, scenario) {
     if (scenario === "capped" || (scenario === "cloudy" && Math.abs(x) < 1600)) return 9;
     // The west edge pins the older day, beyond the eventual zoom window.
     // Its only clear sample near the probe is the stripe the overview missed.
-    const water = x === 0 || x < -1700;
+    const water = x === 0 || x < -1700 || (scenario === "outage" && x === 60);
     if (date === older) return water ? 6 : 9;
     return water ? 9 : 5;
   });
@@ -67,7 +68,7 @@ function range(route, bytes) {
 
 async function openStudy(t, scenario, width = 1280) {
   const page = await browser.newPage({ viewport: { width, height: 820 }, offline: true, serviceWorkers: "block" });
-  const errors = [], reads = [];
+  const errors = [], reads = [], unavailable = new Set();
   page.on("pageerror", error => errors.push(error.message));
   t.after(async () => {
     await page.close();
@@ -102,6 +103,7 @@ async function openStudy(t, scenario, width = 1280) {
         for (const kind of ["SCL", "TCI"]) {
           if (file === "api/global/sentinel/" + s.path + "/" + kind + ".tif") {
             reads.push(s.feature.properties.datetime.slice(0, 10) + " " + kind);
+            if (unavailable.has(reads.at(-1))) return route.fulfill({ status: 503 });
             return range(route, kind === "SCL" ? s.scl : s.tci);
           }
         }
@@ -118,20 +120,25 @@ async function openStudy(t, scenario, width = 1280) {
   await page.waitForFunction(() => document.querySelector("#site-title").textContent === "Strip field" &&
     !document.querySelector("#map-mode-label").textContent.includes("Imagery loading"));
   await page.click("#atlas-info-tab");
-  return { page, reads };
+  return { page, reads, unavailable };
 }
 
-async function zoom(page, mode, count) {
+async function capture(page, name) {
+  if (process.env.LANDFORM_GEOGRAPHY_SHOTS)
+    await page.screenshot({ path: join(process.env.LANDFORM_GEOGRAPHY_SHOTS, "sentinel-" + name + ".png") });
+}
+
+async function zoom(page, mode, count, status = "ready") {
   await page.locator("#zoom-in").evaluate((button, n) => {
     for (let i = 0; i < n; i++) button.click();
   }, count);
   if (mode === "Map")
     await page.locator('#map [data-aerial-detail][aria-busy="false"]').waitFor({ state: "attached" });
   else
-    await page.waitForFunction(() => {
+    await page.waitForFunction(expected => {
       const data = document.querySelector("#terrain-3d").dataset;
-      return data.lodImageWidth > 0 && data.lodStatus === "ready";
-    });
+      return data.lodImageWidth > 0 && data.lodStatus === expected;
+    }, status);
 }
 
 // Read the composited screen, including any overview leaking through a gap.
@@ -242,4 +249,74 @@ test("Why this image reports an all-cloud catalog cap without requesting any col
   assert.equal(reads.length, 13);
   assert.ok(reads.slice(1).every(row => row.endsWith(" SCL")));
   assert.ok(await page.isDisabled("#layer-aerial"));
+  await capture(page, "cap-375");
 });
+
+for (const mode of ["Map", "3D"]) {
+  test(mode + " preserves newly detected clouds if only the pinned colour read fails", async t => {
+    const { page, reads, unavailable } = await openStudy(t, "outage");
+    const start = reads.length;
+    await page.selectOption("#satellite-date", newer);
+    if (mode === "3D") {
+      await page.click("#view-terrain");
+      await page.locator('#terrain-3d[data-aerial-status="ready"]').waitFor();
+    }
+    await page.click("#imagery-center");
+    unavailable.add(newer + " TCI");
+    await zoom(page, mode, mode === "Map" ? 7 : 11, "partial");
+    assert.deepEqual(reads.slice(start), [newer + " SCL", newer + " TCI"]);
+    assert.equal(await centerColor(page, mode), "terrain");
+    assert.match(await page.textContent("#satellite-probe"), /No clear sample.*2026-06-02.*Cloud/);
+    await capture(page, "gap-" + mode.toLowerCase() + "-1280");
+    await page.click("#imagery-original");
+    await zoom(page, mode, 1, "partial");
+    assert.equal(await centerColor(page, mode), "older");
+    assert.match(await page.textContent("#satellite-probe"), /2025-12-31.*Water.*Fallback/);
+    await capture(page, "recovery-" + mode.toLowerCase() + "-1280");
+    const surface = page.locator(mode === "Map" ? "#map" : "#terrain-3d");
+    assert.match(await surface.evaluate(el => el.imageCredits.join(" ")), /Copernicus Sentinel data 2025, 2026/);
+  });
+}
+
+for (const failed of [older + " SCL", newer + " TCI"]) {
+  test("original zoom preserves cached neighbours during the " + failed + " outage", async t => {
+    const { page, unavailable } = await openStudy(t, "outage");
+    unavailable.add(failed);
+    await page.click("#imagery-center");
+    await zoom(page, "Map", 7);
+    const {line, left, width, overviewColumns} = await page.locator("#map [data-aerial-detail]").evaluate(async element => {
+      const image = new Image();
+      image.src = element.getAttribute("href");
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(image, 0, 0);
+      const data = ctx.getImageData(0, image.height >> 1, image.width, 1).data;
+      const overview = new Image();
+      overview.src = element.parentElement.querySelector("image:not([data-aerial-detail])").getAttribute("href");
+      await overview.decode();
+      const line = Array.from({length:image.width}, (_, i) => !data[4*i+3] ? "." :
+        data[4*i] > data[4*i+2] ? "R" : "B").join("");
+      return {line, left:+element.getAttribute("x"), width:+element.getAttribute("width"), overviewColumns:overview.width};
+    });
+    // The center is known cloudy on the recent day. Only a *new* earlier
+    // sample can fill this gap. At 60 m, earlier clear coverage is on file.
+    // Compare the screen to the two original grid supports independently.
+    // Their edges differ, so an unavailable read can leave a one-cell gap.
+    const pitch = (frame.east - frame.west) / overviewColumns;
+    const water = x => Math.abs(x) < 10 || (x >= 50 && x < 70) || x < -1710;
+    const expected = Array.from(line, (_, i) => {
+      const offset = (left + (i + .5) * width / line.length) * .3048;
+      const x = frame.west + offset - centerX;
+      const cached = frame.west + (Math.floor(offset / pitch) + .5) * pitch - centerX;
+      if (water(x)) return failed === older + " SCL" && !water(cached) ? "." : "B";
+      return failed === newer + " TCI" && water(cached) ? "." : "R";
+    }).join("");
+    assert.match(expected, /B/);
+    assert.equal(line, expected);
+    assert.match(await page.locator("#map").evaluate(el => el.imageCredits.join(" ")),
+      /Copernicus Sentinel data 2025, 2026/);
+  });
+}

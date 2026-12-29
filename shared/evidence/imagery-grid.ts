@@ -404,6 +404,10 @@ export function coversImageryFrame(frame: ImageryFrame, footprints: Footprint[])
 /** North-up PixelIsArea frame. dx and dy are signed, cx and cy locate the first sample centre. */
 export function imageryAffine(frame: ImageryFrame) {
   if (!validFrame(frame)) throw Error("Unsupported projected imagery frame.");
+  return affine(frame);
+}
+
+function affine(frame: ImageryFrame) {
   const { west, north, east, south, columns, rows } = frame;
   const dx = (east - west) / columns, dy = (south - north) / rows;
   return { west, north, dx, dy, cx: west + dx / 2, cy: north + dy / 2 };
@@ -416,7 +420,7 @@ type GridOptions = {
   allowMatrix?: boolean;
 };
 
-// A projected EPSG code already identifies its datum and metre unit. Reject
+// An EPSG code already identifies the datum and horizontal units. Reject
 // contradictory supplemental keys, duplicate entries and custom projections.
 // Read the raw directory because geotiff.js does not name epoch key 5120.
 function gridReference(image: GeoTIFFImage, epsg: number, options: GridOptions) {
@@ -426,21 +430,27 @@ function gridReference(image: GeoTIFFImage, epsg: number, options: GridOptions) 
       keys[3] > 128 || keys.length !== 4 * (1 + keys[3])) return;
   const seen = new Set<number>();
   let epoch = options.epoch;
+  const geographic = epsg === 4326;
   const codes = new Map([
-    [1024, 1], [1025, 1], [2048, 4326], [2050, 6326], [2051, 8901],
-    [2052, 9001], [2056, 7030], [3072, epsg], [3076, 9001],
+    [1024, geographic ? 2 : 1], [1025, 1], [2048, 4326], [2050, 6326], [2051, 8901],
+    [2052, 9001], [2056, 7030],
   ]);
   const wgs84 = new Map([
     [2053, 1], [2055, Math.PI / 180], [2057, 6378137], [2058, 6356752.314245],
-    [2059, 298.257223563], [2061, 0], [3077, 1],
+    [2059, 298.257223563], [2061, 0],
   ]);
+  if (!geographic) {
+    codes.set(3072, epsg);
+    codes.set(3076, 9001);
+    wgs84.set(3077, 1);
+  }
   for (let i = 4; i < keys.length; i += 4) {
     const id = keys[i], source = keys[i + 1], count = keys[i + 2], offset = keys[i + 3];
     if (seen.has(id)) return;
     seen.add(id);
     if (codes.has(id)) {
       if (source !== 0 || count !== 1 || offset !== codes.get(id)) return;
-    } else if (id === 2054) {
+    } else if (id === 2054 || (geographic && id === 2060)) {
       if (source !== 0 || count !== 1 || (offset !== 9102 && offset !== 9122)) return;
     } else if (id === 5120 || wgs84.has(id)) {
       const values = tags.getValue("GeoDoubleParams");
@@ -454,9 +464,15 @@ function gridReference(image: GeoTIFFImage, epsg: number, options: GridOptions) 
         const standard = wgs84.get(id)!;
         if (Math.abs(value - standard) > Math.abs(standard) * 1e-11) return;
       }
+    } else if (geographic) {
+      // Geographic exports have no projected axes, custom transformation or
+      // vertical CRS. Only the model and geographic citations may supplement them.
+      if (id !== 1026 && id !== 2049) return;
+      const text = tags.getValue("GeoAsciiParams");
+      if (source !== 34737 || !count || typeof text !== "string" || offset + count > text.length) return;
     } else if ((id >= 3074 && id <= 3095) || id === 2062) return;
   }
-  if (![1024, 1025, 3072].every((k) => seen.has(k)) ||
+  if (![1024, 1025, geographic ? 2048 : 3072].every((k) => seen.has(k)) ||
       (epoch !== undefined && (!Number.isFinite(epoch) || epoch < 1900 || epoch > 2100)) ||
       (options.expectedEpoch !== undefined && options.expectedEpoch !== epoch)) return;
   return { epoch: epoch ?? null };
@@ -481,31 +497,61 @@ function northUp(image: GeoTIFFImage, allowMatrix: boolean) {
   return { west: tie[3], north: tie[4], dx: scale[0], dy: -scale[1] };
 }
 
+// Check both edges and accumulated drift over the full window. The absolute
+// tolerance is in the model's units, capped at 1% of the finer pixel spacing.
+function checkedGrid(image: GeoTIFFImage, frame: ImageryFrame, options: GridOptions) {
+  const reference = gridReference(image, frame.epsg, options);
+  const actual = northUp(image, options.allowMatrix === true);
+  if (!reference || !actual) return;
+  const expected = affine(frame);
+  const { west, north, dx, dy } = actual;
+  const geographic = frame.epsg === 4326;
+  const tolerance = Math.min(geographic ? 1e-8 : 0.001, Math.min(expected.dx, -expected.dy) / 100);
+  if (Math.max(
+    Math.abs(west - frame.west), Math.abs(north - frame.north),
+    Math.abs(west + dx * frame.columns - frame.east), Math.abs(north + dy * frame.rows - frame.south),
+    Math.abs(dx - expected.dx) * frame.columns, Math.abs(dy - expected.dy) * frame.rows,
+  ) > tolerance) return;
+  // Legacy geographic exports can omit the ASCII terminator. Do not truncate
+  // the last digit, accept an empty string as zero or parse a non-decimal token.
+  const raw = image.fileDirectory.getValue("GDAL_NODATA");
+  let noData: number | null = null;
+  if (raw !== undefined) {
+    if (typeof raw !== "string" || (!geographic && !raw.endsWith("\0"))) return;
+    const token = raw.replace(/\0$/, "").trim();
+    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(token)) return;
+    noData = Number(token);
+    if (!Number.isFinite(noData)) return;
+  }
+  if (options.noData !== undefined && options.noData !== noData) return;
+  return { expected, actual, ...reference, noData };
+}
+
 /** This validates grid geometry only. The decoder owns sample, mask and byte checks. */
 export function validateImageryGrid(image: GeoTIFFImage, frame: ImageryFrame, options: GridOptions = {}) {
   if (!validFrame(frame)) return;
   try {
     if (image.getWidth() !== frame.columns || image.getHeight() !== frame.rows) return;
-    const reference = gridReference(image, frame.epsg, options);
-    const actual = northUp(image, options.allowMatrix === true);
-    if (!reference || !actual) return;
-    const expected = imageryAffine(frame);
-    const { west, north, dx, dy } = actual;
-    // Enforce one bound over the whole crop. A tiny per-cell discrepancy
-    // can produce a visible seam at the opposite edge.
-    const tolerance = Math.min(0.001, Math.min(expected.dx, -expected.dy) / 100);
-    if (Math.max(
-      Math.abs(west - frame.west), Math.abs(north - frame.north),
-      Math.abs(west + dx * frame.columns - frame.east), Math.abs(north + dy * frame.rows - frame.south),
-      Math.abs(dx - expected.dx) * frame.columns, Math.abs(dy - expected.dy) * frame.rows,
-    ) > tolerance) return;
-    const raw = image.fileDirectory.getValue("GDAL_NODATA");
-    if (raw !== undefined && (typeof raw !== "string" ||
-        !/^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\s*\0$/.test(raw))) return;
-    const noData = image.getGDALNoData();
-    if ((noData !== null && !Number.isFinite(noData)) ||
-        (options.noData !== undefined && options.noData !== noData)) return;
-    return { ...expected, ...reference, noData };
+    const grid = checkedGrid(image, frame, options);
+    if (!grid) return;
+    return { ...grid.expected, epoch: grid.epoch, noData: grid.noData };
+  } catch {
+    return;
+  }
+}
+
+/** Geographic map exports use longitude and latitude in degrees, in that order.
+ * The provider may resize a crop. Retain the actual spacing for pixel lookup. */
+export function validateGeographicGrid(image: GeoTIFFImage, bounds: readonly number[]) {
+  try {
+    const [west, south, east, north] = bounds;
+    const columns = image.getWidth(), rows = image.getHeight();
+    if (bounds.length !== 4 || !bounds.every(Number.isFinite) ||
+        !(west >= -180 && west < east && east <= 180 && south >= -90 && south < north && north <= 90) ||
+        ![columns, rows].every((n) => Number.isSafeInteger(n) && n > 0)) return;
+    const grid = checkedGrid(image, { epsg: 4326, west, south, east, north, columns, rows }, { allowMatrix: true });
+    if (!grid) return;
+    return { ...grid.actual, epoch: grid.epoch, noData: grid.noData };
   } catch {
     return;
   }

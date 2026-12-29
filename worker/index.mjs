@@ -22,8 +22,8 @@ import {handleAtlasLife} from "./atlas-life.ts";
 import { handleCover } from "./cover.ts";
 import { handleGeology } from "./geology.ts";
 import { handleSoils } from "./soils.ts";
-import { handleImagery } from "./providers/imagery.ts";
-import { handleRemote, registerProviders } from "./providers/remote.ts";
+import { aerialRetirement, handleImagery } from "./providers/imagery.ts";
+import { handleRemote, registerProviders, sentinelRetirement } from "./providers/remote.ts";
 
 const registeredAtlas = registerProviders([
   { id: "hls", family: "crops", route: "pc-hls-s30", load: handleAtlasCrops },
@@ -112,6 +112,8 @@ async function serveProvider(request, env, url) {
     // Resolve the registration here and defer all provider work until after quota.
     const atlas = path.startsWith("/api/atlas/") ? registeredAtlas.prepare(request) : undefined;
     if (atlas instanceof Response && atlas.status === 410) return atlas;
+    const retired = aerialRetirement(url) ?? sentinelRetirement(path);
+    if (retired) return retired;
     const ip = request.headers.get("CF-Connecting-IP") || "local";
     if (env.RASTER_RATE && !(await env.RASTER_RATE.limit({ key: ip })).success) {
       return json("Terrain requests are temporarily limited. Try again in a minute.", 429, { "Retry-After": "60" });

@@ -147,7 +147,7 @@ async function annual(
   const fine = cdl ? layout(frame, 10) : undefined;
   async function read(year: number, deadline?: number): Promise<MapFrame> {
     const plan = year >= 2024 && fine ? fine : coarse;
-    const { values, proof, dimensions, pixels } = await raster(id + "/" + year, plan, signal, deadline);
+    const { values, proof, dimensions, pixels, epoch } = await raster(id + "/" + year, plan, signal, deadline);
     const details = summary(values, cdl ? cropLegend : cover);
     if (!cdl && details.legend.some((k) => !cover.some((entry) => entry.value === k.value)))
       throw Error("Unexpected land cover classes. Review the source edition.");
@@ -170,7 +170,7 @@ async function annual(
             },
           }),
     };
-    return proof ? registerMap(item, plan, dimensions, pixels) : item;
+    return proof ? registerMap(item, plan, dimensions, pixels, { epoch }) : item;
   }
   if (registration)
     return landCover(options, signal, read, (frames) => registration.bind(annualLayer(id, frames)));

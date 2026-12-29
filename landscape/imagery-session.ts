@@ -263,6 +263,25 @@ export class ImagerySession {
     return imageryProbe(this.items,this.choice,index,this.preference);
   }
 
+  // Reuse the immutable starting image only when its day / ID ordering
+  // really produced the selected pixels. Equal-day overlaps can rank
+  // differently after the outline's coverage has been considered.
+  private matchesStartingImage() {
+    const { satellite } = this.context;
+    if (!satellite) return this.items.every(item => item.overview);
+    if (satellite.observations.length !== this.items.length ||
+        satellite.columns !== this.grid.columns || satellite.rows !== this.grid.rows) return false;
+    const { source } = this.choice;
+    for (let i = 0; i < source.length; i++) {
+      let winner = 255;
+      for (let j = 0; j < satellite.observations.length; j++) {
+        if (satellite.observations[j].rgba[i * 4 + 3]) { winner = j; break; }
+      }
+      if (source[i] !== winner) return false;
+    }
+    return true;
+  }
+
   private paint(event:Change) {
     this.selected.abort();
     this.selected=new AbortController();
@@ -271,8 +290,7 @@ export class ImagerySession {
     const shown=new Set(this.choice.source);
     const selected=items.filter((_,i)=>shown.has(i));
     const unfiltered=!p.acquisition && !p.collection && !p.date && !p.season;
-    const overview=unfiltered && p.priority==="detail" &&
-      (items.every(i=>i.overview) || this.context.satellite?.observations.length===items.length);
+    const overview=unfiltered && p.priority==="detail" && this.matchesStartingImage();
     this.view=undefined;
     if(!this.original && !overview){
       this.view=neutral(p.priority==="analysis"?"Analysis · no matching evidence":"No matching image");

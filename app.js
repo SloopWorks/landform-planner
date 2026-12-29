@@ -1922,6 +1922,7 @@
   }
 
   function clearLiveImage(dataset) {
+    fieldWorkspace?.field.clearCaptures?.();
     if (dataset.aerial?.startsWith("blob:")) URL.revokeObjectURL(dataset.aerial);
     for (const field of ["aerial","aerialCredit","aerialType","aerialDate","aerialNativeSpacing",
         "satelliteOverview","aerialAlternative","imageryCoverage","imageryContributions"]) delete dataset[field];
@@ -1937,6 +1938,7 @@
       if (discard) {
         // The previous account can have a review of a packaged or project
         // image even when no live provider task is active.
+        fieldWorkspace?.field.clearCaptures?.();
         landscape?.revokeImagery(true);
         clearPrintImages();
         exitPreview();

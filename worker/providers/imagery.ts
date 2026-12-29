@@ -6,12 +6,35 @@ import {
   type ImageryCatalog,
   type ImageryPin,
 } from "../../shared/providers/imagery-contract.ts";
+import { naipRegistration, parseRasterSourceIds } from "../usgs.mjs";
 import { UpstreamStatus } from "./atlas-response.ts";
 import { aerialBytes } from "./imagery-http.ts";
 import { encodeCatalog, imageryBinding, loadImageryCatalog } from "./imagery-catalog.ts";
 
 const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
 const reject = (status: number) => new Response(null, { status, headers });
+
+function aerialId(path: string) {
+  return /^\/api\/imagery\/([a-z0-9-]{1,40})\/(catalog|image)$/.exec(path)?.[1];
+}
+
+function registeredBinding(id: string) {
+  return imagerySource(id) && imageryBinding(id);
+}
+
+// The original US overview and legacy pins share the preview delivery's
+// permission and fixed destination. Malformed pins still fail grid validation.
+export function aerialRetirement(url: URL) {
+  if (url.pathname === "/api/us/imagery") {
+    const pins = url.searchParams.get("sourceIds");
+    const ids = pins === null ? undefined : parseRasterSourceIds(pins);
+    if (ids === null) return;
+    const registration = naipRegistration(ids);
+    return registration instanceof Response ? registration : undefined;
+  }
+  const id = aerialId(url.pathname);
+  return id && !registeredBinding(id) ? reject(410) : undefined;
+}
 
 function verified(catalog: ImageryCatalog, pins: ImageryPin[], analysis: boolean) {
   const { items, frame } = catalog;
@@ -35,10 +58,10 @@ function verified(catalog: ImageryCatalog, pins: ImageryPin[], analysis: boolean
 export async function handleImagery(request: Request, fetcher = globalThis.fetch) {
   if (request.method !== "GET") return reject(405);
   const url = new URL(request.url);
-  const id = /^\/api\/imagery\/([a-z0-9-]{1,40})\/(catalog|image)$/.exec(url.pathname)?.[1];
+  const id = aerialId(url.pathname);
   if (!id) return reject(404);
-  const binding = imageryBinding(id);
-  if (!binding || !imagerySource(id)) return reject(410);
+  const binding = registeredBinding(id);
+  if (!binding) return reject(410);
   const parsed = parseImageryRequest(url);
   if (!parsed || request.headers.has("Range")) return reject(400);
   const { delivery, frame, pins } = parsed;

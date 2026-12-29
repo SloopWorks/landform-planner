@@ -1,11 +1,13 @@
 import { fromArrayBuffer } from "geotiff";
-import { boundedRasterWindow, northUpAnchor, openCrop, pixelIndex } from "../global-terrain.mjs";
+import { boundedRasterWindow, openCrop, pixelIndex } from "../global-terrain.mjs";
 import { controlledFetch, providerError } from "../shared/evidence/transport.ts";
 import { sceneDate } from "../shared/evidence/hls.ts";
 import { hlsVisualFallback } from "../shared/evidence/hls-grid.ts";
+import { validateGeographicGrid } from "../shared/evidence/imagery-grid.ts";
 import { readAnnualProof } from "../shared/evidence/annual.ts";
 import { hlsIndices } from "./atlas-hls.ts";
 import { nativeRaster } from "./atlas-hls-raster.ts";
+import { checkDirectory } from "./private-ortho-input.ts";
 import { inRing } from "./model.ts";
 import { scanline } from "./terrain-model.ts";
 import type { Frame, XY } from "./types.ts";
@@ -120,12 +122,25 @@ export async function hlsRaster(scene: string, plan: Layout, signal: AbortSignal
 
 // GIBS is an RGB preview. Only exact RGB palette matches carry a class.
 // Transparent/background, HAND, radar shadow and any blended colors stay null.
-export function radarClass(r: number, g: number, b: number) {
+export function radarClass(r: number, g: number, b: number, missing: number | null = null) {
+  // A shared TIFF fill denotes the entire RGB tuple. Blue and green each
+  // contain a 255 channel, even when all-white is reserved for NoData.
+  if (r === missing && g === missing && b === missing) return null;
   if (r === 255 && g === 255 && b === 255) return 0;
   if (r === 0 && g === 0 && b === 255) return 1;
   if (r === 0 && g === 255 && b === 0) return 3;
   return null;
 }
+
+// Subtracting two longitudes can round an exact cell boundary down to
+// 0.99999999999 pixels. Compare to the nearest edge in model coordinates
+// so a boundary belongs to its east/south neighbor, with no fuzzy padding.
+function containingPixel(value: number, origin: number, step: number) {
+  const nearest = Math.round((value - origin) / step);
+  const edge = origin + nearest * step;
+  return (step > 0 ? value >= edge : value <= edge) ? nearest : nearest - 1;
+}
+
 export type Values = AtlasGrid["values"];
 export async function raster(path: string, plan: Layout, signal: AbortSignal, deadline?: number) {
   const { indices, positions, bbox } = plan;
@@ -146,37 +161,33 @@ export async function raster(path: string, plan: Layout, signal: AbortSignal, de
   const proof = annual ? readAnnualProof(response.headers, +annual[1]) : undefined;
   const data = await response.arrayBuffer();
   if (data.byteLength > 600000) throw Error("Raster too large.");
-  const image = await (await fromArrayBuffer(data)).getImage();
+  // Reject duplicate tags and extra image directories before the TIFF reader
+  // can silently choose one registration, orientation or mask.
+  try {
+    checkDirectory(data);
+  } catch {
+    throw Error("Unexpected satellite grid.");
+  }
+  const image = await (await fromArrayBuffer(data, signal)).getImage();
   const columns = image.getWidth(),
-    rows = image.getHeight(),
-    bounds = image.getBoundingBox(),
-    expected = bbox.split(",").map(Number);
+    rows = image.getHeight();
   const opera = path.startsWith("opera/"),
     cereal = path === "worldcereal";
-  const window = [0, 0, columns, rows];
-  const [dx, dy] = image.getResolution();
+  const grid = validateGeographicGrid(image, bbox.split(",").map(Number));
   if (
-    columns < 1 ||
-    rows < 1 ||
+    !grid ||
     columns > 194 ||
     rows > 194 ||
     image.getSamplesPerPixel() !== (hls ? 5 : opera ? 3 : cereal ? 4 : 1) ||
     image.getBitsPerSample() !== (hls ? 16 : 8) ||
-    image.getGeoKeys()?.GeographicTypeGeoKey !== 4326 ||
-    !(dx > 0 && dy < 0) ||
-    !northUpAnchor(image, true) ||
-    image.getGeoKeys()?.GTRasterTypeGeoKey === 2 ||
-    !bounds.every((v, i) => Math.abs(v - expected[i]) < 1e-8) ||
-    !boundedRasterWindow(image, window)
+    !boundedRasterWindow(image, [0, 0, columns, rows])
   )
     throw Error("Unexpected satellite grid.");
-  // A source may reserve a value inside the ordinary classification range.
-  // Decode the TIFF ASCII tag with or without a terminating NUL.
-  const fill = image.fileDirectory.getValue("GDAL_NODATA");
-  const missing = fill == null ? null : Number(String(fill).replace(/\0+$/, "").trim());
+  const { west, north, dx, dy, noData: missing, epoch } = grid;
+  const photometric = image.fileDirectory.getValue("PhotometricInterpretation");
   if (
     hls &&
-    (image.fileDirectory.getValue("PhotometricInterpretation") !== 1 ||
+    (photometric !== 1 ||
       [0, 1, 2, 3, 4].some(
         (i) => image.getBitsPerSample(i) !== 16 || ![1, 2].includes(image.getSampleFormat(i)),
       ))
@@ -184,10 +195,12 @@ export async function raster(path: string, plan: Layout, signal: AbortSignal, de
     throw Error("Unexpected HLS bands.");
   if (
     (annual && image.getSampleFormat() !== 1) ||
-    ((hls || annual) && missing !== null && !Number.isInteger(missing))
+    (opera &&
+      (photometric !== 2 ||
+        [0, 1, 2].some((i) => image.getBitsPerSample(i) !== 8 || image.getSampleFormat(i) !== 1))) ||
+    (missing !== null && !Number.isSafeInteger(missing))
   )
     throw Error("Unexpected satellite raster encoding.");
-  const [w, s, e, n] = bounds;
   const samples = await image.readRasters({ signal, interleave: false });
   signal.throwIfAborted();
   const values: Values = Array(positions.length / 2).fill(null),
@@ -195,8 +208,8 @@ export async function raster(path: string, plan: Layout, signal: AbortSignal, de
   // At most 194 × 194 delivered pixels. Only read indices for non-null samples.
   const pixels = new Uint16Array(values.length);
   for (const i of indices) {
-    const x = Math.floor((columns * (positions[2 * i] - w)) / (e - w)),
-      y = Math.floor((rows * (n - positions[2 * i + 1])) / (n - s));
+    const x = containingPixel(positions[2 * i], west, dx),
+      y = containingPixel(positions[2 * i + 1], north, dy);
     if (x < 0 || x >= columns || y < 0 || y >= rows) continue;
     const k = y * columns + x,
       a = samples[0][k];
@@ -210,13 +223,13 @@ export async function raster(path: string, plan: Layout, signal: AbortSignal, de
         samples[4][k],
         missing,
       );
-    else if (opera) values[i] = radarClass(a, samples[1][k], samples[2][k]);
+    else if (opera) values[i] = radarClass(a, samples[1][k], samples[2][k], missing);
     else if (cereal)
       values[i] =
         a === 228 && samples[1][k] === 124 && samples[2][k] === 5 && samples[3][k] === 255 ? 100 : null;
     else values[i] = a !== missing && a > 0 && a < 255 ? a : null;
   }
-  return { values, moisture, proof, pixels, dimensions: columns + "x" + rows };
+  return { values, moisture, proof, pixels, epoch, dimensions: columns + "x" + rows };
 }
 
 export async function occurrence(plan: Layout, signal: AbortSignal) {

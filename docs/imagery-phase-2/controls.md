@@ -8,7 +8,7 @@ Open **Layers → Imagery choices**. The planner opens **Info → Terrain & data
 2. **Acquisition** filters the loaded images before ranking. Choose a day, individual record, or group of tiles. Satellite days use UTC. **Choose a season** applies both endpoint months. A priority change keeps the chosen filter. If a date leaves a gap, inspect the gap or choose a different date.
 3. Open **Why this image?** to check the search history, remaining budgets, alternatives, exclusions, credits and sampling. The original overview, composed preview and four-band window have separate grids. Finer sampling alone cannot establish sharpness or ground accuracy.
 4. Tap the map or use **Inspect map center**. Read the acquisition and quality at that location. **How to compare imagery** repeats the steps and points to **Property atlas → Fields → Study imagery** when alternatives are loaded.
-5. Choose **Original overview** to clear the date and return to the credited original. **Preview loaded imagery** resumes the default detail choice. A live preview stays separate from print, project imagery and offline studies.
+5. Choose **Original overview** to clear the date and return to the credited original. **Preview loaded imagery** resumes the default detail choice. A live preview stays separate from print, project imagery and offline studies. Loss of access clears open viewers and unsaved 3D recordings, including the replay and download link. Return to the original only while access is available.
 
 ## Review a lookup
 

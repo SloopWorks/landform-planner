@@ -562,3 +562,119 @@ test("a mask-only search stopped by the study allowance reports how far it got",
   assert.equal(library.items.length,0);
   assert.match(library.reports.at(-1),/2024-06-01.*2024-06-03.*1 of 3.*request limit.*No usable/i);
 });
+
+test("a native 10 m classification TIFF cannot stand in for the published 20 m SCL raster", async t => {
+  const ten = writeArrayBuffer(new Uint8Array(64).fill(4), {
+    width: 8, height: 8, BitsPerSample: [8], SampleFormat: [1], SamplesPerPixel: 1,
+    PhotometricInterpretation: 1, GTRasterTypeGeoKey: 1, GTModelTypeGeoKey: 1, ProjectedCSTypeGeoKey: 32756,
+    ModelPixelScale: [10, 10, 0], ModelTiepoint: [0, 0, 0, 0, 80, 0],
+  });
+  const logs = install(t, [feature(1)], (_, mask) => mask ? ten : tiff(false, 44));
+  await assert.rejects(loadGlobalImagery({ frame }), { code: "raster-grid" });
+  assert.equal(logs.requests.length, 2, "Stop before colour");
+});
+
+for (const reverse of [false, true]) {
+  test("overlapping acquisitions on one day agree with the inspected pixels, reversed " + reverse, async t => {
+    const { ImagerySession } = await import("../landscape/imagery-session.ts");
+    const a = feature(1), b = feature(1, 1);
+    const logs = install(t, reverse ? [b, a] : [a, b], (id, mask) => mask
+      ? tiff(true, i => id === a.id && i % 4 >= 2 ? 9 : 4)
+      : tiff(false, id === a.id ? 111 : 222));
+    const initial = await loadGlobalImagery({ frame });
+    const { context } = studyImages(frame, initial.inspection);
+    context.dataset.aerial = initial.url;
+    const session = new ImagerySession(context, () => {});
+    await session.ready();
+    assert.equal(session.choice.total, 64);
+    const index = session.items.findIndex(item => item.id === b.id);
+    assert.equal(session.choice.selected[index], 64, "Comparison favors more in-outline coverage");
+    assert.equal(session.choice.selected[1-index], 0);
+    assert.match(session.probe(5, 5), new RegExp(b.id));
+    assert.match(session.probe(200, 5), new RegExp(b.id));
+    assert.equal(logs.displays.at(-1)[0], 222);
+    assert.equal(logs.displays.at(-1)[28], 222);
+    assert.equal(context.dataset.aerial, initial.url);
+    session.restore();
+    assert.equal(session.view, undefined);
+    assert.match(session.probe(5, 5), new RegExp(a.id));
+    assert.equal(logs.requests.length, 5);
+    session.dispose();
+  });
+}
+
+for (const status of [503, 429, 404]) {
+  test("a verified cloud veto survives a failed colour read on one UTC day, status " + status, async t => {
+    const grid = {...frame,east:120,north:120,columns:4,rows:4};
+    const scene = feature(1);
+    let outage = false;
+    const logs = install(t, [scene], (_,mask) => mask
+      ? tiff(true,i => i % 6 === 1 ? 9 : 4,12)
+      : outage ? new Response(null,{status}) : tiff(false,122,12));
+    const initial = await loadGlobalImagery({frame:grid,pixels:4});
+    const library = studyImages(grid,initial.inspection);
+    const {site,signal} = library.context;
+    const pref = {priority:"recent",date:"2024-06-01"};
+    const choice = chooseImagery(library.items,fieldMask(site,library.grid),pref);
+    const read = zoomRead(library,choice,pref,signal);
+    outage = true;
+    const result = await read([20,20,60,40].map(m=>m/.3048),32,signal);
+    assert.equal(result.degraded,true);
+    assert.deepEqual([...logs.displays.at(-1).slice(0,16)], [0,0,0,0,0,0,0,0,122,122,122,255,122,122,122,255]);
+    assert.match(result.sample(25/.3048,25/.3048),/No clear sample.*2024-06-01.*Cloud/);
+    assert.match(result.sample(45/.3048,25/.3048),/Vegetation.*Overview fallback.*30 m delivered/);
+    assert.equal(logs.requests.length,5);
+    result.close();
+  });
+}
+
+test("original pin recovery retains only compatible cached samples with their own credits, dates and support", async t => {
+  const area = {...frame, east:120, north:120, columns:4, rows:4};
+  const earlier = feature(1), later = feature(2);
+  let outage;
+  const logs = install(t,[earlier,later],(id,mask) => {
+    if (outage && id === outage.id && mask === outage.mask) return new Response(null,{status:outage.status});
+    if (!mask) return tiff(false,id === earlier.id ? 20 : 100,12);
+    return tiff(true,i => {
+      const water = [1,3].includes(i % 6);
+      return id === earlier.id ? (water ? 6 : 9) : (water ? 9 : 4);
+    },12);
+  });
+  const image = await loadGlobalImagery({frame:area,pixels:4});
+  assert.equal(image.scenes.length,2);
+  const { observations } = image.inspection;
+  const original = observations.map(o => [o.rgba.slice(),o.classes.slice()]);
+  const crop = {
+    frame:{...area,west:20,east:100,south:40,north:80},pixels:32,
+    overview:{grid:area,observations},nativeZoom:true,textureOnly:true,scenes:image.scenes,
+  };
+  const at = (view, x) => view.sample((x-20)/80,.5);
+  outage = {id:earlier.id,mask:true,status:503};
+  const missing = await loadGlobalImagery(crop);
+  assert.equal(missing.degraded,true);
+  assert.match(at(missing,25),/2024-06-02.*Cloud.*No clear sample/);
+  assert.match(at(missing,75),/2024-06-01.*Water.*20240601.*Overview fallback.*30 m delivered/);
+  assert.match(at(missing,45),/2024-06-02.*Vegetation.*10 m delivered/);
+  assert.deepEqual(missing.contributions.map(c=>c.date),["2024-06-02","2024-06-01"]);
+  outage = {id:later.id,mask:false,status:503};
+  const colour = await loadGlobalImagery(crop);
+  assert.match(at(colour,25),/2024-06-01.*Water.*Fallback.*10 m delivered/);
+  assert.match(at(colour,45),/2024-06-02.*Vegetation.*Overview fallback.*30 m delivered/);
+  let prior = logs.requests.length;
+  outage.status = 429;
+  const limited = await loadGlobalImagery(crop);
+  assert.equal(logs.requests.length,prior+2);
+  assert.match(at(limited,25),/2024-06-02.*Cloud.*No clear sample/);
+  assert.match(at(limited,75),/2024-06-01.*Water.*Overview fallback.*30 m delivered/);
+  for (const status of [401,403,410]) {
+    prior = logs.requests.length;
+    const draws = logs.displays.length;
+    outage.status = status;
+    const budget = {remaining:MiB,requests:8};
+    await assert.rejects(loadGlobalImagery({...crop,budget}),{status});
+    await assert.rejects(loadGlobalImagery({...crop,budget}),{status});
+    assert.equal(logs.requests.length,prior+2);
+    assert.equal(logs.displays.length,draws);
+  }
+  assert.deepEqual(observations.map(o => [o.rgba,o.classes]), original);
+});

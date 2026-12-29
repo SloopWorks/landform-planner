@@ -93,7 +93,7 @@ test("After authorization a retired alias reports access loss even when the rast
   const fixture = `
     import { registerProviders as bind } from "${remote}";
     import { sourceFor } from "${registry}";
-    export { handleRemote } from "${remote}";
+    export * from "${remote}";
     export const registerProviders = adapters => bind(adapters, id =>
       id === "opera" ? undefined : id === "hls" ? { ...sourceFor(id), enabled: false } : sourceFor(id));
   `;

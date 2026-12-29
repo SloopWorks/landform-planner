@@ -17,17 +17,6 @@ export function retainedBytes(planes: readonly ImageryObservation[]) {
   return bytes;
 }
 
-export function sampling({
-  west,
-  south,
-  east,
-  north,
-  columns,
-  rows,
-}: ImageryFrame) {
-  return Math.max((east - west) / columns, (north - south) / rows);
-}
-
 export function imageGrid(
   frame: ImageryFrame,
   limit: number,
@@ -107,60 +96,4 @@ export function fieldMask(site: Site, grid: ImageryFrame, box?: number[], bounds
   return inside;
 }
 
-export function containsFrame(parent: ImageryFrame, grid: ImageryFrame) {
-  return parent.epsg === grid.epsg && parent.west <= grid.west && parent.south <= grid.south
-    && parent.east >= grid.east && parent.north >= grid.north
-    && grid.west < grid.east && grid.south < grid.north;
-}
-
-// For registered, identical bounds or a contained crop of the parent. Keep the source
-// sample and its classification together. Never average values across holes.
-export function mapPlane(
-  item: ImageryObservation,
-  width: number,
-  height: number,
-  grid: ImageryFrame,
-  parent?: ImageryFrame,
-): ImageryObservation {
-  const { columns, rows } = grid;
-  const size = width * height;
-  if (
-    !Number.isInteger(width) ||
-    !Number.isInteger(height) ||
-    width <= 0 ||
-    height <= 0 ||
-    (parent && (parent.columns !== width || parent.rows !== height || !containsFrame(parent, grid))) ||
-    size * 4 !== item.rgba.length ||
-    (item.classes && item.classes.length !== size) ||
-    (item.days && item.days.index.length !== size)
-  )
-    throw Error("Image plane size mismatch.");
-  const delivered = Math.max(item.delivered, sampling(grid));
-  if (!parent && width === columns && height === rows) return { ...item, delivered };
-  const dx = parent ? width / (parent.east - parent.west) : 1;
-  const dy = parent ? height / (parent.north - parent.south) : 1;
-  const left = parent ? (grid.west - parent.west) * dx : 0;
-  const top = parent ? (parent.north - grid.north) * dy : 0;
-  const w = parent ? (grid.east - grid.west) * dx : width;
-  const h = parent ? (grid.north - grid.south) * dy : height;
-  const x = Uint32Array.from({ length: columns }, (_, col) =>
-    Math.min(width - 1, Math.floor(left + ((col + 0.5) * w) / columns)));
-  const count = columns * rows;
-  const rgba = new Uint8ClampedArray(count * 4);
-  const classes = item.classes && new Uint8Array(count);
-  const days = item.days && {
-    labels: item.days.labels,
-    index: new Uint8Array(count),
-  };
-  for (let row = 0; row < rows; row++) {
-    const y = Math.min(height - 1, Math.floor(top + ((row + 0.5) * h) / rows)) * width;
-    for (let col = 0; col < columns; col++) {
-      const j = row * columns + col,
-        i = y + x[col];
-      for (let k = 0; k < 4; k++) rgba[4 * j + k] = item.rgba[4 * i + k];
-      if (classes) classes[j] = item.classes![i];
-      if (days) days.index[j] = item.days!.index[i];
-    }
-  }
-  return { ...item, delivered, rgba, classes, days };
-}
+export { containsFrame, mapPlane, sampling } from "./imagery-sampling.ts";

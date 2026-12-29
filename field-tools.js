@@ -277,7 +277,6 @@ window.LandformFieldTools = (() => {
       previousTime,
       recorder,
       recordingUrl,
-      filename,
       videoName;
     function stopOrbit() {
       cancelAnimationFrame(orbitFrame);
@@ -432,12 +431,25 @@ window.LandformFieldTools = (() => {
       '<h2>3D recording</h2><video controls playsinline></video><div><button type="button" class="button">Close</button><a class="button primary" download>Save video</a></div>';
     root.after(dialog);
     const video = dialog.querySelector("video");
+    const download = dialog.querySelector("a");
+    function clearPlayback() {
+      if (!recordingUrl) return;
+      dialog.close();
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+      download.removeAttribute("href");
+      download.removeAttribute("download");
+      URL.revokeObjectURL(recordingUrl);
+      recordingUrl = videoName = undefined;
+      replay.hidden = true;
+    }
     dialog.querySelector("button").onclick = () => dialog.close();
     dialog.onclose = () => video.pause();
     replay.onclick = () => {
+      if (!recordingUrl) return;
       stopOrbit();
       video.src = recordingUrl;
-      const download = dialog.querySelector("a");
       download.href = recordingUrl;
       download.download = videoName;
       dialog.showModal();
@@ -452,10 +464,29 @@ window.LandformFieldTools = (() => {
       }
     }
     const canRecord = typeof MediaRecorder === "function" && typeof canvas.captureStream === "function";
+    const idleStatus = canRecord ? "" : "Video capture is unavailable in this browser.";
     record.disabled = !canRecord;
-    if (!canRecord) status.textContent = "Video capture is unavailable in this browser.";
+    status.textContent = idleStatus;
+    function releaseRecorder() {
+      stopCapture();
+      recorder.stream.getTracks().forEach((track) => track.stop());
+      recorder = null;
+      record.textContent = "Record video";
+      record.disabled = temporary() || !canRecord;
+      pause.hidden = true;
+    }
+    function cancelCapture() {
+      // Neither a pending PNG nor a delayed recorder event can cross this boundary.
+      captureGeneration++;
+      if (recorder) releaseRecorder();
+    }
+    function clearCaptures() {
+      cancelCapture();
+      clearPlayback();
+      status.textContent = temporary() ? restriction : idleStatus;
+    }
     record.onclick = () => {
-      if (recorder && recorder.state !== "inactive") {
+      if (recorder) {
         stopCapture();
         return;
       }
@@ -468,54 +499,56 @@ window.LandformFieldTools = (() => {
         const type = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/mp4", "video/webm"].find((m) =>
           MediaRecorder.isTypeSupported(m)
         );
-        recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
-        filename = name(recorder.mimeType.includes("mp4") ? "mp4" : "webm");
+        const active = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+        recorder = active;
+        const current = () => recorder === active && generation === captureGeneration;
+        const filename = name(active.mimeType.includes("mp4") ? "mp4" : "webm");
         const chunks = [];
         const started = performance.now();
         let lastFrame = 0,
           size = 0;
         function draw(now) {
-          if (temporary() || generation !== captureGeneration || now - started > 300000) {
+          if (!current()) return;
+          if (temporary() || now - started > 300000) {
             stopCapture();
             return;
           }
-          if (now - lastFrame >= 40 && recorder.state === "recording") {
+          if (now - lastFrame >= 40 && active.state === "recording") {
             capture.draw();
             lastFrame = now;
           }
           captureFrame = requestAnimationFrame(draw);
         }
-        recorder.ondataavailable = (e) => {
+        active.ondataavailable = (e) => {
+          if (!current()) return;
           if (e.data.size) {
             chunks.push(e.data);
             size += e.data.size;
           }
-          if (size > 64 * 1024 * 1024 && recorder.state !== "inactive") stopCapture();
+          if (size > 64 * 1024 * 1024 && active.state !== "inactive") stopCapture();
         };
-        recorder.onerror = () => {
+        active.onerror = () => {
+          if (!current()) return;
           status.textContent = "The browser ended the recording.";
           stopCapture();
         };
-        recorder.onstop = () => {
-          cancelAnimationFrame(captureFrame);
-          captureFrame = 0;
-          stream.getTracks().forEach((track) => track.stop());
-          const blob = new Blob(chunks, { type: recorder.mimeType || chunks[0]?.type });
-          if (generation !== captureGeneration || temporary()) {
-            status.textContent = temporary() ? restriction : "Recording stopped when the study changed.";
-          } else if (blob.size) {
-            if (recordingUrl) URL.revokeObjectURL(recordingUrl);
+        active.onstop = () => {
+          if (!current()) return;
+          releaseRecorder();
+          if (temporary()) {
+            status.textContent = restriction;
+            return;
+          }
+          const blob = new Blob(chunks, { type: active.mimeType || chunks[0]?.type });
+          if (blob.size) {
+            clearPlayback();
             recordingUrl = URL.createObjectURL(blob);
             videoName = filename;
             replay.hidden = false;
             status.textContent = "Recording ready to play or save.";
           } else status.textContent = "No frames captured. Start a new recording.";
-          record.textContent = "Record video";
-          record.disabled = temporary() || !canRecord;
-          pause.hidden = true;
-          recorder = null;
         };
-        recorder.start(500);
+        active.start(500);
         captureFrame = requestAnimationFrame(draw);
         capture.draw();
         record.textContent = "Finish video";
@@ -541,19 +574,9 @@ window.LandformFieldTools = (() => {
       }
     };
     function endScene(changed = false) {
-      if (changed === true) {
-        captureGeneration++;
-        if (recordingUrl) {
-          dialog.close();
-          video.removeAttribute("src");
-          dialog.querySelector("a").removeAttribute("href");
-          URL.revokeObjectURL(recordingUrl);
-          recordingUrl = undefined;
-          replay.hidden = true;
-        }
-      }
+      if (changed === true) clearCaptures();
+      else stopCapture();
       stopOrbit();
-      stopCapture();
       menu.open = false;
       scene.value = "oblique";
     }
@@ -562,11 +585,10 @@ window.LandformFieldTools = (() => {
       snapshot.disabled = blocked;
       record.disabled = blocked || !canRecord;
       if (blocked) {
-        captureGeneration++;
-        stopCapture();
+        cancelCapture();
         status.textContent = restriction;
       } else if (status.textContent === restriction) {
-        status.textContent = canRecord ? "" : "Video capture is unavailable in this browser.";
+        status.textContent = idleStatus;
       }
     }).observe(canvas, { attributes: true, attributeFilter: ["data-preview-only"] });
     new MutationObserver(() => {
@@ -582,7 +604,7 @@ window.LandformFieldTools = (() => {
         menu.querySelector("summary").focus();
       }
     });
-    return { endScene };
+    return { endScene, clearCaptures };
   }
 
   function mount({ root, onWorkflow, onReliefChange, referenceLayers, referenceImageUrl, camera }) {
@@ -1093,7 +1115,10 @@ window.LandformFieldTools = (() => {
       describe();
     });
     if (referenceLayers) setReferences(referenceLayers, referenceImageUrl);
-    return { ...shell, setSite, hideOverlays, setReferences, setEngineeringRaster, applyMap, getLegend, getSurface: () => sceneSurface };
+    return {
+      ...shell, setSite, hideOverlays, setReferences, setEngineeringRaster, applyMap, getLegend,
+      getSurface: () => sceneSurface, clearCaptures: cameraControls.clearCaptures
+    };
   }
   return { mount };
 })();

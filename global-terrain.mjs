@@ -1,5 +1,6 @@
 import { BaseClient, BaseResponse, fromCustomClient } from "geotiff";
 import proj4 from "proj4";
+import { mapPlane } from "./landscape/imagery-sampling.ts";
 import { providerError, providerHeaders } from "./shared/evidence/transport.ts";
 import { validateImageryGrid } from "./shared/evidence/imagery-grid.ts";
 
@@ -628,7 +629,7 @@ function registeredCrop(match, pin, mask) {
   const bands = mask ? 1 : 3;
   const malformed = () => sourceError("The image or quality mask does not match its declared grid.", "raster-grid");
   const west = base.cx - base.sx / 2, north = base.cy - base.sy / 2;
-  const spacing = mask && base.sx === 20 ? 20 : 10;
+  const spacing = mask ? 20 : 10;
   const frame = {
     epsg: scene.epsg, west, north, columns: base.cols, rows: base.rows,
     east: west + spacing * base.cols, south: north - spacing * base.rows,
@@ -700,25 +701,60 @@ const sceneStride = 1024;
 
 function textureSampler(provenance, columns, rows, pins, loaded) {
   const entries = pins.map(({id, scene}) => {
-    const pitch = loaded.find(item => item.id === id)?.delivered;
-    return { id, date: scene.date, pitch: pitch && Number(pitch.toPrecision(4)) };
+    const item = loaded.find(row => row.id === id);
+    const pitch = item?.delivered;
+    return { id, date: scene.date, pitch: pitch && Number(pitch.toPrecision(4)), overview: item?.overview };
   });
   return (x, y) => {
     if (!(x >= 0 && x < 1 && y >= 0 && y < 1)) return "";
     const code = provenance[Math.floor(y * rows) * columns + Math.floor(x * columns)];
     if (!code) return "No clear sample";
-    const { id, date, pitch } = entries[Math.floor(code / sceneStride) - 1];
+    const { id, date, pitch, overview } = entries[Math.floor(code / sceneStride) - 1];
     const valid = code & colorBit;
     return "Sentinel-2 L2A · " + date + " UTC · " + classificationLabel(code & 255) +
-      (valid ? "" : " · No clear sample") + " · " + id + (code & fallbackBit ? " · Fallback" : "") +
+      (valid ? "" : " · No clear sample") + " · " + id + (valid && overview ? " · Overview fallback" : code & fallbackBit ? " · Fallback" : "") +
       (valid ? " · 10 m at source · " + pitch + " m delivered" : "");
   };
 }
 
-async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, reserve, pinned, ordinal) {
+// A provider can deliver the native classification but fail on colour.
+// A fresh veto wins. Only the same authorized pin can lend its reviewed
+// overview colour, at its actual coarser pitch and inside the pinned tile.
+function recoverScene(pin, geometry, window, previous, texture, ordinal) {
+  const { scene, id } = pin;
+  const { grid } = scene;
+  const { positions } = geometry;
+  const { cached, parent, verified } = previous;
+  const observation = mapPlane(cached, parent.columns, parent.rows, window, parent);
+  const { rgba, classes, delivered } = observation;
+  const pixels = new Uint32Array(rgba.buffer, rgba.byteOffset, classes.length);
+  const display = texture && new Uint32Array(texture.rgba.buffer);
+  const slot = ordinal * sceneStride;
+  let count = 0;
+  for (let i = 0; i < classes.length; ++i) {
+    const j = 4 * i;
+    if (texture?.rgba[j+3]) continue;
+    const x = positions[2*i], y = positions[2*i+1];
+    const inside = x >= grid.west && x < grid.east && y > grid.south && y <= grid.north;
+    const code = inside ? (verified?.[i] ?? classes[i]) : 255;
+    // Do not borrow a neighbouring land pixel to represent water or vice versa.
+    const valid = clearClasses.has(code) && code === classes[i] && rgba[j+3] === 255;
+    classes[i] = code;
+    if (!valid) pixels[i] = 0;
+    else count++;
+    if (texture) {
+      if (valid) display[i] = pixels[i];
+      if (valid || (!texture.provenance[i] && code !== 255))
+        texture.provenance[i] = slot + (valid ? colorBit + fallbackBit : 0) + code;
+    }
+  }
+  return { id, scene, count, delivered, overview: true, observation: !texture && { ...observation, overview: true } };
+}
+
+async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, reserve, pinned, ordinal, previous) {
   const { positions, indices } = geometry;
   const { scene, id } = pin;
-  const classes = texture ? undefined : new Uint8Array(indices.length).fill(255);
+  const classes = texture && !previous ? undefined : new Uint8Array(indices.length).fill(255);
   const slot = ordinal * sceneStride;
   // For a pin, a verified empty mask is a result. Discovery only retains
   // useful planes. A failed read must still take the separate outage path.
@@ -762,6 +798,7 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
   }
   if (!eligible) return pinned ? result(support, Math.max(10, sampleSpacing)) : undefined;
 
+  if (previous) previous.verified = classes;
   const photo = await openCrop(scene.rgb, positions, clear.subarray(0, eligible), budget, signal, reserve);
   if (!photo) throw sourceError("The scene does not cover its clear mask.", "raster-grid");
   const footprint = registeredCrop(photo, pin, false);
@@ -903,11 +940,11 @@ export function satelliteReport(s) {
  * A preview is a local, revocable view and never changes the original dataset.
  * @param {{frame: object, signal?: AbortSignal, onProgress?: (text:string) => void,
  *   onEmpty?: (notice:string) => void, onPreview?: (view:object) => void, scenes?: object[], pixels?: number, textureOnly?: boolean,
- *   nativeZoom?: boolean, planeBytes?: number, reserveRegional?: boolean, start?: string, end?: string, date?: string, acquisition?: string,
+ *   nativeZoom?: boolean, overview?: { grid: object, observations: object[] }, planeBytes?: number, reserveRegional?: boolean, start?: string, end?: string, date?: string, acquisition?: string,
  *   budget?: {remaining:number, requests?:number, stopped?:Error}}} options
  */
 export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, onEmpty, scenes: sourceScenes, pixels = 768,
-  textureOnly = false, nativeZoom = false, planeBytes = maxPlaneBytes, reserveRegional = false, start, end, date, acquisition,
+  textureOnly = false, nativeZoom = false, overview, planeBytes = maxPlaneBytes, reserveRegional = false, start, end, date, acquisition,
   budget = { remaining: 40 * 1024 * 1024, requests: 32 } }) {
   validateFrame(frame);
   signal?.throwIfAborted();
@@ -930,8 +967,9 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
     throw sourceError("The retained image memory limit was reached.", "raster-limit");
 
   onProgress?.("Looking for clear Sentinel-2 imagery…");
-  // Leave the caller time to display completed work inside its 35 s deadline.
-  const active = fetchSignal(signal, 34_000);
+  // Leave time to apply verified mask vetoes even if a colour read times
+  // out inside the 29 s display deadline or the 35 s discovery deadline.
+  const active = fetchSignal(signal, nativeZoom ? 27_000 : 34_000);
   const search = sourceScenes === undefined
     ? await chooseScenes(frame, active, budget, period, reserve)
     : pinnedScenes(sourceScenes, period);
@@ -942,15 +980,20 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
   } : undefined;
   const loaded = [];
   const report = { start: period.start, end: period.end, available: search.available ?? candidates.length, checked: 0, stop: "" };
-  let geometry, firstError = search.failure, painted = 0, completed = 0;
-  for (const pin of candidates) {
+  const fallback = nativeZoom && sourceScenes !== undefined && overview;
+  const outputGrid = { ...frame, columns, rows };
+  let geometry, firstError = search.failure, painted = 0, completed = 0, halted;
+  for (const [ordinal, pin] of candidates.entries()) {
     signal?.throwIfAborted();
     if (!texture && loaded.length === capacity) {
       report.stop = reserve ? overviewLimit("image memory").message : "Retained image memory limit reached. More scenes may exist.";
       break;
     }
+    const cached = fallback && pin.scene.grid && fallback.observations.find(o => o.id === pin.id && o.date === pin.scene.date);
+    const previous = cached?.classes && { cached, parent: fallback.grid };
     let item;
     try {
+      if (halted) throw halted;
       active.throwIfAborted();
       if (budget?.stopped) throw budget.stopped;
       const exhausted = rasterLimit(budget);
@@ -960,18 +1003,29 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
         geometry = sceneGeometry(frame, pin.scene.epsg, columns, rows, active);
       report.checked++;
       item = await readScene(pin, geometry, sampleSpacing, budget, active, texture, reserve,
-        sourceScenes !== undefined, report.checked);
+        sourceScenes !== undefined, ordinal + 1, previous);
       active.throwIfAborted();
       completed++;
     } catch (error) {
       signal?.throwIfAborted();
-      if (completed && (error.code === "raster-limit" || active.aborted)) {
-        report.stop = active.aborted ? "Search time limit reached." : error.message;
-        break;
+      if (error.reason === "denied" || error.reason === "retired") throw error;
+      if (previous) {
+        // A quota or retry stop prevents further network reads. Remaining
+        // pins can only use their local samples for this display window.
+        if (stopFallback(error) || active.aborted) halted = error;
+        firstError ??= error;
+        if (geometry?.epsg !== pin.scene.epsg)
+          geometry = sceneGeometry(frame, pin.scene.epsg, columns, rows, signal);
+        item = recoverScene(pin, geometry, outputGrid, previous, texture, ordinal + 1);
+      } else {
+        if (completed && (error.code === "raster-limit" || active.aborted)) {
+          report.stop = active.aborted ? "Search time limit reached." : error.message;
+          break;
+        }
+        if (stopFallback(error) || active.aborted) throw error;
+        firstError ??= error;
+        continue;
       }
-      if (stopFallback(error) || active.aborted) throw error;
-      firstError ??= error;
-      continue;
     }
     if (!item) continue;
     loaded.push(item);

@@ -19,8 +19,9 @@ function rangeResponse(bytes, range) {
 
 function tiff(values, west, north, spacing, bands = 1, epsg, anchor = 0) {
   const float = values instanceof Float32Array;
+  const edge = Math.sqrt(values.length / bands);
   return writeArrayBuffer(values, {
-    width: 4, height: 4, BitsPerSample: Array(bands).fill(float ? 32 : 8),
+    width: edge, height: edge, BitsPerSample: Array(bands).fill(float ? 32 : 8),
     SampleFormat: Array(bands).fill(float ? 3 : 1), SamplesPerPixel: bands,
     PhotometricInterpretation: bands === 3 ? 2 : 1,
     ModelPixelScale: [spacing, spacing, 0], ModelTiepoint: [anchor, 0, 0, west, north, 0],
@@ -88,17 +89,20 @@ test("elevation combines Copernicus products across the antimeridian", async t =
 
 test("Sentinel texture keeps clear RGB pixels aligned and masks cloud and NoData cells", async t => {
   const classes = [4, 2, 4, 11];
-  const secondMask = tiff(Uint8Array.from(Array(4).fill([4, 5, 9, 0]).flat()), 0, 40, 10, 1, 32756);
-  const secondColor = tiff(Uint8Array.from(Array(16).fill([160, 148, 132]).flat()), 0, 40, 10, 3, 32756);
-  let mask = tiff(Uint8Array.from(Array(4).fill(classes).flat()), 0, 40, 10, 1, 32756);
-  const rgb = tiff(Uint8Array.from(Array.from({ length: 16 }, (_, index) => [20 + index, 100, 140]).flat()), 0, 40, 10, 3, 32756);
-  const wrongProjection = tiff(new Uint8Array(16).fill(4), 0, 40, 10, 1, 32755);
+  const secondMask = tiff(Uint8Array.from(Array(4).fill([4, 5, 9, 0]).flat()), 0, 80, 20, 1, 32756);
+  const secondColor = tiff(Uint8Array.from(Array(64).fill([160, 148, 132]).flat()), 0, 80, 10, 3, 32756);
+  let mask = tiff(Uint8Array.from(Array(4).fill(classes).flat()), 0, 80, 20, 1, 32756);
+  // Four 10 m RGB samples share each 20 m SCL cell. Keep the overview
+  // on the mask grid and inspect individual colour samples when zooming.
+  const rgb = tiff(Uint8Array.from(Array.from({ length: 64 }, (_, i) =>
+    [20 + Math.floor(i / 16) * 4 + Math.floor(i % 8 / 2), 100 + (i % 2), 140]).flat()), 0, 80, 10, 3, 32756);
+  const wrongProjection = tiff(new Uint8Array(16).fill(4), 0, 80, 20, 1, 32755);
   let catalogQueries = 0, shifted = false;
   t.mock.method(globalThis, "fetch", async (source, options) => {
     if (String(source).startsWith("/api/remote/earth?")) {
       const params = new URL(source, origin).searchParams;
       assert.deepEqual([...params.keys()], ["bbox"]);
-      assert.deepEqual(params.get("bbox").split(",").map(Number), [150, -33, 150.0004, -32.9996]);
+      assert.deepEqual(params.get("bbox").split(",").map(Number), [150, -33, 150.000801, -32.9992]);
       catalogQueries++;
       return Response.json({ features: [{
       id: "S2A_56HKH_20240627_0_L2A",
@@ -128,37 +132,37 @@ test("Sentinel texture keeps clear RGB pixels aligned and masks cloud and NoData
   });
 
   const frame = {
-    lat: -33, lon: 150, epsg: 32756, west: 0, south: 0, east: 40, north: 40, columns: 2, rows: 2,
+    lat: -33, lon: 150, epsg: 32756, west: 0, south: 0, east: 80, north: 80, columns: 2, rows: 2,
     toGeographic: (x, y) => [150 + x / 100_000, -33 + y / 100_000],
   };
-  const image = await loadGlobalImagery({ frame });
+  const image = await loadGlobalImagery({ frame, pixels: 4 });
   assert.equal(image.coveragePercent, 50);
   assert.equal(image.coverage, 0.5);
   assert.match(image.credit, /2024/);
   assert.equal(output.width, 4);
   assert.equal(output.height, 4);
-  assert.deepEqual(Array.from(output.data.slice(0, 16)), [20, 100, 140, 255, 0, 0, 0, 0, 22, 100, 140, 255, 0, 0, 0, 0]);
+  assert.deepEqual(Array.from(output.data.slice(0, 16)), [20, 101, 140, 255, 0, 0, 0, 0, 22, 101, 140, 255, 0, 0, 0, 0]);
   const detail = await loadGlobalImagery({
-    frame: { ...frame, east: 20, south: 20 }, scenes: image.scenes, pixels: 512, textureOnly: true
+    frame: { ...frame, east: 20, south: 60 }, scenes: image.scenes, pixels: 512, textureOnly: true
   });
   assert.equal(catalogQueries, 1);
   assert.equal(detail.date, image.date);
   assert.deepEqual([detail.image.width, detail.image.height], [2, 2]);
-  assert.equal(detail.coveragePercent, 50);
-  assert.deepEqual(Array.from(output.data.slice(0, 8)), [20, 100, 140, 255, 0, 0, 0, 0]);
+  assert.equal(detail.coveragePercent, 100);
+  assert.deepEqual(Array.from(output.data.slice(0, 8)), [20, 100, 140, 255, 20, 101, 140, 255]);
   // The older view can fill clear gaps only. Count original and new pixels
   // separately and keep unsupported cells transparent.
   const first = image.scenes[0];
   const older = { ...first, date: "2024-06-17", rgb: first.rgb.replace("20240627", "20240617"),
     mask: first.mask.replace("20240627", "20240617") };
-  const filled = await loadGlobalImagery({frame, scenes: [first, older]});
+  const filled = await loadGlobalImagery({frame, pixels: 4, scenes: [first, older]});
   assert.equal(filled.totalPixels, 16);
   assert.equal(filled.coveragePercent, 75);
   assert.deepEqual(filled.contributions, [
     {date:"2024-06-27", pixels:8}, {date:"2024-06-17", pixels:4}
   ]);
   assert.deepEqual(Array.from(output.data.slice(0, 16)),
-    [20, 100, 140, 255, 160, 148, 132, 255, 22, 100, 140, 255, 0, 0, 0, 0]);
+    [20, 101, 140, 255, 160, 148, 132, 255, 22, 101, 140, 255, 0, 0, 0, 0]);
   assert.deepEqual(filled.inspection.dates, ["2024-06-27", "2024-06-17"]);
   assert.match(filled.inspection.sample(0.375, .25), /2024-06-17.*non-vegetated/i);
   assert.match(filled.inspection.sample(.375, .25, first.date), /shadow/i);
@@ -171,15 +175,15 @@ test("Sentinel texture keeps clear RGB pixels aligned and masks cloud and NoData
     [160, 148, 132, 255, 160, 148, 132, 255, 0, 0, 0, 0, 0, 0, 0, 0]);
   assert.equal(filled.inspection.preview("2020-05-01"), null);
   const codes = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 255, 4, 5, 6];
-  mask = tiff(Uint8Array.from(codes), 0, 40, 10, 1, 32756);
-  const screened = await loadGlobalImagery({ frame, scenes: image.scenes });
+  mask = tiff(Uint8Array.from(codes), 0, 80, 20, 1, 32756);
+  const screened = await loadGlobalImagery({ frame, pixels: 4, scenes: image.scenes });
   assert.equal(screened.coverage, 6 / 16);
   for (const [i, code] of codes.entries())
     assert.equal(output.data[i * 4 + 3], [4, 5, 6].includes(code) ? 255 : 0, "SCL " + code);
-  mask = tiff(Uint8Array.from(codes), 0, 40, 10, 1, 32756, 1);
-  await assert.rejects(loadGlobalImagery({ frame, scenes: image.scenes }), { code: "raster-grid" });
+  mask = tiff(Uint8Array.from(codes), 0, 80, 20, 1, 32756, 1);
+  await assert.rejects(loadGlobalImagery({ frame, pixels: 4, scenes: image.scenes }), { code: "raster-grid" });
   shifted = true;
-  await assert.rejects(loadGlobalImagery({ frame, scenes: image.scenes }), { code: "raster-grid" });
+  await assert.rejects(loadGlobalImagery({ frame, pixels: 4, scenes: image.scenes }), { code: "raster-grid" });
 });
 
 test("a denied or throttled raster stops GeoTIFF retries and resolution fallback", async t => {

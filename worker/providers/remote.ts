@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { sentinelDay } from "../global-media.mjs";
 import { atlasRouteId, managedSource, sourceFor, type Definition } from "../../shared/sources/atlas.ts";
 import { UpstreamStatus } from "./atlas-response.ts";
 
@@ -80,6 +79,18 @@ const recipients = new Set([
   "gem",
   "hihydro",
 ]);
+// One permission covers Earth Search and both rasters from prior search results.
+export function sentinelRetirement(path: string) {
+  if (!recipients.has("earth") && (path === "/api/remote/earth" || path.startsWith("/api/global/sentinel/")))
+    return reject(410);
+  return undefined;
+}
+
+const day = z.iso.date();
+export function sentinelDay(value: string) {
+  return day.safeParse(value).success && value >= "2015-06-23" && value <= new Date().toISOString().slice(0, 10);
+}
+
 const instantUTC = z.iso.datetime({ offset: true }).refine((d) => d.endsWith("Z") || d.endsWith("+00:00"));
 const MiB = 1024 * 1024;
 const decimal = /^-?\d{1,3}(?:\.\d{1,6})?$/;
@@ -285,6 +296,8 @@ export async function handleRemote(
 ): Promise<Response> {
   if (request.method !== "GET") return reject(405);
   const url = new URL(request.url);
+  const retired = sentinelRetirement(url.pathname);
+  if (retired) return retired;
   const kind = /^\/api\/remote\/([a-z-]+)$/.exec(url.pathname)?.[1];
   if (!kind || !recipients.has(kind)) return reject(404);
   if (!approved.has(kind)) return reject(403);

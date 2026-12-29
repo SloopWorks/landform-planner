@@ -13,6 +13,7 @@ interface Registration {
   date: string;
   grid: AtlasGrid;
   values: AtlasGrid["values"];
+  epoch: number | null;
   hls?: HlsObservation;
 }
 const registrations = new WeakMap<AtlasFrame, Registration>();
@@ -21,12 +22,14 @@ export function registerMap(
   plan: Layout,
   dimensions: string,
   pixels: Uint16Array,
-  hls?: HlsObservation,
+  observation: HlsObservation | { epoch: number | null },
 ) {
   const { date, grid } = frame;
+  const { epoch } = observation;
+  const hls = "proof" in observation ? observation : undefined;
   // The proof applies to this exact sample vector, including its gaps.
   Object.freeze(grid.values);
-  registrations.set(frame, { plan, dimensions, pixels, date, grid, values: grid.values, hls });
+  registrations.set(frame, { plan, dimensions, pixels, date, grid, values: grid.values, epoch, hls });
   return frame;
 }
 function aligned(f: AtlasFrame, record: Registration) {
@@ -92,6 +95,8 @@ function pairedMaps(id: string, left: AtlasFrame, right: AtlasFrame, box?: reado
       : "Visual comparison only. Load both dates live to verify their sources and registration.";
   if (a.plan !== b.plan || a.dimensions !== b.dimensions || !aligned(left, a) || !aligned(right, b))
     return "Visual comparison only. Grid registration differs.";
+  if (a.epoch !== b.epoch)
+    return "Visual comparison only. The two maps need matching coordinate epochs.";
   if (id === "nlcd") {
     if (!edition(left) || edition(left) !== edition(right) || left.annual?.asset === right.annual?.asset)
       return "Visual comparison only. Check the annual release and map identifiers.";
@@ -110,7 +115,6 @@ function pairedMaps(id: string, left: AtlasFrame, right: AtlasFrame, box?: reado
       u.originY !== v.originY ||
       u.frame.west !== v.frame.west ||
       u.frame.north !== v.frame.north ||
-      a.hls?.epoch !== b.hls?.epoch ||
       a.grid.unit !== "NDVI" ||
       b.grid.unit !== "NDVI"
     )

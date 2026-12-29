@@ -739,11 +739,20 @@ function registerDetail(dataset, frame, terrain, imagery, context) {
           ? result : null;
       };
     } else if (imagery.scenes?.length) {
-      readImagery = (crop, signal, pixels, budget) =>
-        loadGlobalImagery({
+      const scenes = imagery.scenes;
+      readImagery = (crop, signal, pixels, budget) => {
+        // Only a display request has a zoom budget. No project JPEG or
+        // original export can inherit a composite made from cached pixels.
+        const initial = budget && context.satellite;
+        const overview = initial && {
+          grid: { ...frame, columns: initial.columns, rows: initial.rows },
+          observations: initial.observations,
+        };
+        return loadGlobalImagery({
           frame: { ...crop, east: crop.west + crop.width, south: crop.north - crop.height },
-          signal, scenes: imagery.scenes, pixels, nativeZoom: true, textureOnly: true, budget,
+          signal, scenes, pixels, nativeZoom: true, textureOnly: true, budget, overview,
         });
+      };
     }
   }
   const elevationSpacing = readElevation ? elevationLimit * feetPerMeter : null;
@@ -930,7 +939,10 @@ export async function requestPropertyDetail(dataset, request, signal) {
     }),
     photoFrame && read(async active => {
       const data = await readImagery(photoFrame, active, request.pixels, request.display ? context.zoom : undefined);
-      if (request.display && data?.sample) provenance = satelliteDetail(data, bounds);
+      if (request.display && data?.sample) {
+        provenance = satelliteDetail(data, bounds);
+        if (data.degraded) context.onLimit?.(context.zoom.stopped ?? Error("Detail unavailable here."));
+      }
       return registeredDetailImage(data, photoFrame, active);
     }),
   ]);

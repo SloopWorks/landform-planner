@@ -7,7 +7,7 @@ import {
   type ImageryCatalog,
   type ImageryPin,
 } from "../../shared/providers/imagery-contract.ts";
-import { fpacCatalog, fpacSource, imageryCatalog, imagerySource } from "../usgs.mjs";
+import { fpacSource, imagerySource, naipBinding } from "../usgs.mjs";
 import { UpstreamStatus } from "./atlas-response.ts";
 import { aerialBytes, type Transport } from "./imagery-http.ts";
 
@@ -76,8 +76,6 @@ function ontario(
 // Only these reviewed bindings can supply upstream requests. LowPS is
 // checked in the publisher's units; the delivery declares support in metres.
 const bindings = new Map<string, Service>([
-  ["usgs-naip", { ...imageryCatalog, fields: imageryCatalog.fields + ",Category" }],
-  ["fpac-naip", { ...fpacCatalog, fields: fpacCatalog.fields + ",Category" }],
   ["nc-2024", nc("Orthoimagery_20242027")],
   ["nc-2020", nc("Orthoimagery_2020_2023")],
   ["nc-rgbn", nc("Orthoimagery_20242027_analysis")],
@@ -147,8 +145,9 @@ const bindings = new Map<string, Service>([
   ],
 ]);
 
-export function imageryBinding(id: string) {
-  return bindings.get(id);
+export function imageryBinding(id: string): Service | undefined {
+  const naip = naipBinding(id);
+  return naip ? { ...naip, fields: naip.fields + ",Category" } : bindings.get(id);
 }
 
 const reference = z.object({ wkid: z.int(), latestWkid: z.int().optional() });

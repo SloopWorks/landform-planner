@@ -42,12 +42,31 @@ export const fpacCatalog = {
   fields: "OBJECTID,Name,QQNAME,QQDATE"
 };
 
+// One binding per NAIP service for both legacy crops and catalog previews.
+const naipBindings = new Map([
+  ["usgs-naip", imageryCatalog],
+  ["fpac-naip", fpacCatalog],
+]);
+
+/** @param {string} id */
+export function naipBinding(id) {
+  return naipBindings.get(id);
+}
+
 /** @param {unknown} text */
 export function parseRasterSourceIds(text) {
   if (typeof text !== "string" || !/^[1-9]\d{0,9}(,[1-9]\d{0,9}){0,7}$/.test(text)) return null;
   const ids = text.split(",").map(Number);
   const offset = ids[0] > fpacOffset ? fpacOffset : 0;
   return ids.every(id => id > offset && id < offset + fpacOffset) && new Set(ids).size === ids.length ? ids : null;
+}
+
+/** @param {number[] | undefined} ids */
+export function naipRegistration(ids) {
+  const id = ids && ids[0] > fpacOffset ? "fpac-naip" : "usgs-naip";
+  const delivery = registeredDelivery(id);
+  const catalog = naipBinding(id);
+  return delivery && catalog ? { delivery, catalog } : errorResponse(410, "Imagery delivery unavailable.");
 }
 
 /** @param {unknown} ids */
@@ -488,16 +507,16 @@ async function aerialCrop(catalog, frame, options) {
 /** @param {Frame} frame @param {Options} options */
 export async function usgsImagery(frame, options = {}) {
   if (!validFrame(frame) || !validSourceIds(frame.sourceIds)) return errorResponse(400, "The imagery request needs a valid, bounded UTM frame and source.");
-  const fpac = frame.sourceIds && frame.sourceIds[0] > fpacOffset;
-  const delivery = registeredDelivery(fpac ? "fpac-naip" : "usgs-naip");
-  if (!delivery) return errorResponse(410, "Imagery delivery unavailable.");
+  const registration = naipRegistration(frame.sourceIds);
+  if (registration instanceof Response) return registration;
+  const { delivery, catalog } = registration;
   if (!coversImageryRegion(delivery.region, frame)) return errorResponse(400, "Outside imagery coverage.");
   if (frame.sourceIds) {
-    if (!fpac) return aerialCrop(imageryCatalog, frame, options);
+    if (catalog === imageryCatalog) return aerialCrop(catalog, frame, options);
     const sourceIds = frame.sourceIds.map(id => id - fpacOffset);
-    return aerialCrop(fpacCatalog, { ...frame, sourceIds }, options);
+    return aerialCrop(catalog, { ...frame, sourceIds }, options);
   }
 
   // Automatic discovery stays on USGS, even on delay, empty coverage or outage.
-  return aerialCrop(imageryCatalog, frame, { ...options, deadline: AbortSignal.timeout(8_000) });
+  return aerialCrop(catalog, frame, { ...options, deadline: AbortSignal.timeout(8_000) });
 }

@@ -23,6 +23,7 @@ export interface Dataset {
   imageryCoverage?: string | number | null;
   imageryContributions?: { date: string; percent: number }[];
   aerialDate?: string | null;
+  aerialType?: string | null;
   aerialCredit?: string | null;
   live?: boolean;
   planningAllowed?: boolean;

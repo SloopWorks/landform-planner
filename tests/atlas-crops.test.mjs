@@ -3,6 +3,8 @@ import test from "node:test";
 import { writeArrayBuffer } from "geotiff";
 import { cropHistory, loadCrop, sampleCrops, cropIds } from "../landscape/atlas-crops.ts";
 import { layout, indicesFor, radarClass, raster } from "../landscape/atlas-crops-raster.ts";
+import { defaultsAtlas } from "../landscape/atlas.ts";
+import { atlasPanel } from "../landscape/atlas-view.ts";
 import { handleAtlasCrops } from "../worker/atlas-crops.ts";
 import { study } from "../scripts/atlas-crops-frame.mjs";
 
@@ -74,6 +76,66 @@ test("water and production preserve actual zero separately from masked or future
     assert.ok(series.values.every((n) => n === null || n >= 0));
     assert.ok(series.values.includes(null));
   }
+});
+
+test("radar credits distinguish GIBS preview receipt from mapped days and omit failed years", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-01-02T00:01:00Z") });
+  const [w, s, e, n] = layout(study, 31.25).bbox.split(",").map(Number);
+  const blue = writeArrayBuffer(Uint8Array.of(0, 0, 255), {
+    width: 1,
+    height: 1,
+    BitsPerSample: [8, 8, 8],
+    SampleFormat: [1, 1, 1],
+    SamplesPerPixel: 3,
+    PhotometricInterpretation: 2,
+    ModelPixelScale: [e - w, n - s, 0],
+    ModelTiepoint: [0, 0, 0, w, n, 0],
+    GTRasterTypeGeoKey: 1,
+    GTModelTypeGeoKey: 2,
+    GeographicTypeGeoKey: 4326,
+  });
+  const days = ["2025-01-08", "2024-12-27", "2023-12-20"];
+  t.mock.method(globalThis, "fetch", async (path) => {
+    if (path.includes("/radar?")) return Response.json(days);
+    if (path.includes("/opera/2023-")) return new Response(null, { status: 502 });
+    assert.match(path, /^\/api\/atlas\/crops\/opera\//);
+    return new Response(blue, { headers: { "Content-Type": "image/tiff" } });
+  });
+  const layer = await loadCrop("opera", study, signal);
+  assert.equal(layer.evidence, "mapped");
+  assert.equal(layer.date, "2024-12-27 – 2025-01-08");
+  assert.deepEqual(
+    layer.frames.map((f) => f.date),
+    ["2024-12-27", "2025-01-08"],
+  );
+  assert.deepEqual(layer.metrics[0], ["Preview", "30 m source · 31.25 m target"]);
+  assert.match(layer.credit, /OPERA DSWx-S1 v1.*10\.5067\/OPDSWS1-L3V1/);
+  assert.match(
+    layer.credit,
+    /NASA.*Global Imagery Browse Services \(GIBS\).*Earth Science Data and Information System \(ESDIS\)/,
+  );
+  assert.match(layer.credit, /Contains modified Copernicus Sentinel data 2024, 2025/);
+  assert.match(layer.credit, /Retrieved 2026-01-02 UTC/);
+  assert.doesNotMatch(layer.credit, /2023/);
+
+  days.length = 0;
+  const empty = await loadCrop("opera", study, signal);
+  assert.equal(empty.empty, true);
+  assert.doesNotMatch(empty.credit, /Retrieved|Contains modified/);
+});
+
+test("the bundled radar source panel keeps its original collection date when opened later", () => {
+  const atlas = defaultsAtlas(false);
+  atlas.id = "opera";
+  atlas.layers.opera = sample.opera;
+  atlas.origin.opera = "sample";
+  const panel = atlasPanel(
+    { atlas, demo: true, site: study, probe: [0, 0], data: {}, maps: {}, edits: { marks: [] } },
+    [],
+  );
+  assert.match(panel, /pa-credit-opera.*GIBS.*ESDIS.*Retrieved 2026-12-19/s);
+  assert.match(panel, /30 m source · 31.25 m target/);
+  assert.equal(sample.opera.date, "2026-11-12 – 2026-12-06");
 });
 
 test("the Worker accepts only bounded study exports or fixed single-range archives", async () => {

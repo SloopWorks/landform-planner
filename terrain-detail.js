@@ -6,6 +6,9 @@ window.LandformDetail = (() => {
   const home = window.LandformTransou;
   const tileSize = 512;
   const levels = [2, 1, 0.5];
+  const displayLimit = 2048;
+  const readLimit = 1024;
+  const selected = dataset => window.LandformLandscape?.imageryView?.(dataset);
   if (home) {
     home.detailSource = {
       elevationSpacing: home.spacing,
@@ -46,35 +49,37 @@ window.LandformDetail = (() => {
   async function bundledPhoto(dataset, bounds, pixels, signal) {
     const [left, top, right, bottom] = bounds;
     const span = Math.max(right - left, bottom - top);
-    const pitch = Math.max(dataset.detailSource.imagerySpacing, span / pixels);
-    if (pitch >= dataset.detailSource.overviewImagerySpacing || location.protocol === "file:") return {bounds};
-    const spacing = levels.find(step => step <= pitch) ?? levels.at(-1);
-    const tileFeet = tileSize * spacing;
+    const wanted = Math.max(dataset.detailSource.imagerySpacing, span / pixels);
+    if (wanted >= dataset.detailSource.overviewImagerySpacing || location.protocol === "file:") return {bounds};
+    const level = levels.find(step => step <= wanted) ?? levels.at(-1);
+    // Near a level boundary use the parent if two sections would not leave
+    // room for integer source bounds, rounding and a shared filter margin.
+    const spacing = span / level > 2 * (displayLimit - 4) ? level * 2 : level;
+    const pitch = Math.max(wanted, spacing);
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round((right - left) / pitch));
     canvas.height = Math.max(1, Math.round((bottom - top) / pitch));
     const ctx = canvas.getContext("2d");
     // Join on integer source-pixel boundaries before resampling once. Scaling
     // each tile separately would blend its edges against the empty background.
-    const sx = Math.floor(left / spacing), sy = Math.floor(top / spacing);
     const mosaic = document.createElement("canvas");
-    mosaic.width = Math.ceil(right / spacing) - sx;
-    mosaic.height = Math.ceil(bottom / spacing) - sy;
     const source = mosaic.getContext("2d");
     const jobs = [];
-    for (let row = Math.floor(top / tileFeet); row < Math.ceil(bottom / tileFeet); row++) {
-      for (let col = Math.floor(left / tileFeet); col < Math.ceil(right / tileFeet); col++) jobs.push([col, row]);
+    const pending = new Map();
+    function read(path) {
+      if (!pending.has(path)) pending.set(path, tileBlob(path, signal).finally(() => pending.delete(path)));
+      return pending.get(path);
     }
     // Each tile gets the best available pixels at exactly its geographic
     // footprint. Never let a single missing tile erase its sharp neighbours.
-    let next = 0, painted = 0, degraded = false;
+    let sx, sy, next, painted = 0, degraded = false;
     async function paint(col, row, step) {
       const factor = step / spacing;
       const i = Math.floor(col / factor), j = Math.floor(row / factor);
       const path = "assets/transou-detail/" + step + "/" + i + "-" + j + ".jpg";
       let tile;
       try {
-        tile = await createImageBitmap(await tileBlob(path, signal));
+        tile = await createImageBitmap(await read(path));
         signal.throwIfAborted();
         // The last column/row may be clipped. Never stretch an incorrect tile.
         if (tile.width !== Math.min(tileSize, dataset.width / step - i * tileSize)
@@ -106,34 +111,207 @@ window.LandformDetail = (() => {
         if (spacing < levels[0] && await paint(col, row, spacing * 2)) painted++;
       }
     }
-    await Promise.all(Array.from({length: Math.min(4, jobs.length)}, paintTiles));
-    signal.throwIfAborted();
-    if (!painted) return {bounds};
-    ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(mosaic, left / spacing - sx, top / spacing - sy, (right - left) / spacing,
-      (bottom - top) / spacing, 0, 0, canvas.width, canvas.height);
-    return {bounds, image:canvas, degraded, close() { canvas.width = canvas.height = 0; }};
+    // Reuse one scratch surface. Split on destination pixel edges, keeping
+    // one neighboring source pixel on either side for the resampling filter.
+    function sections(start, end, size) {
+      const a = start / spacing, b = end / spacing;
+      if (Math.ceil(b) - Math.floor(a) <= displayLimit) return [[a, b, 0, size]];
+      const mid = Math.floor(size / 2);
+      const cut = a + (b - a) * mid / size;
+      return [[a, cut, 0, mid], [cut, b, mid, size]];
+    }
+    const close = () => { canvas.width = canvas.height = 0; };
+    try {
+      ctx.imageSmoothingQuality = "high";
+      const xs = sections(left, right, canvas.width), ys = sections(top, bottom, canvas.height);
+      for (const [x, east, x0, x1] of xs) for (const [y, south, y0, y1] of ys) {
+        sx = Math.floor(x) - Number(x0 > 0);
+        sy = Math.floor(y) - Number(y0 > 0);
+        mosaic.width = Math.ceil(east) + Number(x1 < canvas.width) - sx;
+        mosaic.height = Math.ceil(south) + Number(y1 < canvas.height) - sy;
+        jobs.length = next = 0;
+        for (let row = Math.floor(sy / tileSize); row < Math.ceil((sy + mosaic.height) / tileSize); row++) {
+          for (let col = Math.floor(sx / tileSize); col < Math.ceil((sx + mosaic.width) / tileSize); col++) jobs.push([col, row]);
+        }
+        await Promise.all(Array.from({length: Math.min(4, jobs.length)}, paintTiles));
+        signal.throwIfAborted();
+        ctx.drawImage(mosaic, x - sx, y - sy, east - x, south - y, x0, y0, x1 - x0, y1 - y0);
+      }
+      if (painted) return {bounds, image:canvas, degraded, close};
+      close();
+      return {bounds};
+    } catch (error) {
+      close();
+      throw error;
+    } finally {
+      mosaic.width = mosaic.height = 0;
+    }
+  }
+
+  // Store only the compact lookup functions. Each subset owns its north and
+  // west edges. The displayed image and probe use the same subset at a join.
+  function sampler([left, top, right, bottom], columns, rows, samples, w, h) {
+    return (x, y) => {
+      if (!(x >= left && x < right && y >= top && y < bottom)) return "";
+      const col = Math.floor(w * (x - left) / (right - left));
+      const row = Math.floor(h * (y - top) / (bottom - top));
+      const index = Math.floor(row * rows / h) * columns + Math.floor(col * columns / w);
+      return samples[index]?.(left + (col + .5) * (right - left) / w, top + (row + .5) * (bottom - top) / h) ?? "";
+    };
+  }
+
+  // One display texture can span several provider windows. Split axes only
+  // when necessary, on shared edges, and never stretch the last tile to fit.
+  async function displayPhoto(dataset, {bounds, pixels, onProgress}, view, parent) {
+    const spacing = (view ?? dataset.detailSource).imagerySpacing;
+    if (!(spacing > 0) || (view && (!view.url || !view.request))) return {bounds};
+    const [left, top, right, bottom] = bounds;
+    const width = right - left, height = bottom - top;
+    const pitch = Math.max(spacing, width / pixels, height / pixels);
+    const columns = width / pitch > readLimit ? 2 : 1;
+    const rows = height / pitch > readLimit ? 2 : 1;
+    const tileWidth = width / columns, tileHeight = height / rows;
+    const span = Math.max(tileWidth, tileHeight);
+    const limit = Math.floor(span / pitch + 1e-8);
+    if (limit < 2) return {bounds};
+    const w = Math.floor(tileWidth * limit / span + 1e-8);
+    const h = Math.floor(tileHeight * limit / span + 1e-8);
+    if (Math.min(w, h) < 2) return {bounds};
+    const xs = columns === 2 ? [left, left + width / 2, right] : [left, right];
+    const ys = rows === 2 ? [top, top + height / 2, bottom] : [top, bottom];
+    const provider = view ? null : await import("./live-terrain.mjs");
+    const controller = new AbortController();
+    const signal = AbortSignal.any([parent, controller.signal]);
+    const count = columns * rows;
+    const image = document.createElement("canvas");
+    const samples = [], replacements = [], credits = [];
+    let next = 0, painted = 0, degraded = false, ctx;
+    const check = () => {
+      signal.throwIfAborted();
+      if (selected(dataset) !== view) throw new DOMException("Imagery changed", "AbortError");
+    };
+    const snapshot = () => ({
+      bounds, image, degraded: degraded || painted < count,
+      // NW, NE, SW, SE. A single column or row owns both halves of that
+      // axis. Freeze the flags with the probe lookup at each paint.
+      replaced: [0, columns - 1, count - columns, count - 1].map(i => replacements[i] === true),
+      credits: [...new Set(credits.flat())],
+      sample: sampler(bounds, columns, rows, samples.slice(), image.width, image.height),
+    });
+    const close = () => { image.width = image.height = 0; };
+    async function paint() {
+      while (next < count) {
+        check();
+        const index = next++, col = index % columns, row = Math.floor(index / columns);
+        const edges = [xs[col], ys[row], xs[col + 1], ys[row + 1]];
+        let tile;
+        try {
+          tile = view ? await view.request(edges.slice(), limit, signal) :
+            await provider.requestPropertyDetail(dataset,
+              {bounds: edges.slice(), pixels: limit, display: true, imagery: true, elevation: false}, signal);
+          check();
+          const {width: actualWidth, height: actualHeight} = tile?.image ?? {};
+          if (tile?.bounds?.length !== 4 || !edges.every((v, i) => tile.bounds[i] === v) ||
+              !(actualWidth >= 2 && actualHeight >= 2 && actualWidth <= limit && actualHeight <= limit) ||
+              Math.abs(actualWidth * tileHeight - actualHeight * tileWidth) > span * 1.001) continue;
+          if (!ctx) {
+            image.width = columns * w;
+            image.height = rows * h;
+            ctx = image.getContext("2d");
+            ctx.imageSmoothingEnabled = false;
+          }
+          // A coarser source may own just one corner. Preserve its footprint
+          // and mask, mark mixed detail and report its own sampling there.
+          ctx.drawImage(tile.image, col * w, row * h, w, h);
+          samples[index] = tile.sample;
+          replacements[index] = tile.replace;
+          if (Array.isArray(tile.credits)) credits[index] = tile.credits.filter(c => typeof c === "string" && c);
+          degraded ||= Boolean(tile.degraded) || w !== actualWidth || h !== actualHeight;
+          if (++painted === 1 && count > 1) onProgress?.(snapshot());
+        } catch (error) {
+          check();
+          // A missing neighbor is recoverable. Access changes invalidate the
+          // complete preview. A stopped budget must not start another read.
+          if (error?.reason === "denied" || error?.reason === "retired" || error?.name === "AbortError") {
+            controller.abort(error);
+            throw error;
+          }
+          if (error?.code === "raster-limit" || error?.code === "raster-grid" || error?.retryAt != null ||
+              (error?.reason && error.reason !== "unavailable")) next = count;
+        } finally {
+          tile?.close?.();
+        }
+      }
+    }
+    try {
+      await Promise.all(Array.from({length: Math.min(2, count)}, paint));
+      check();
+      if (painted) return {...snapshot(), close};
+      close();
+      return {bounds};
+    } catch (error) {
+      controller.abort(error);
+      next = count;
+      close();
+      throw error;
+    }
   }
 
   async function request(dataset, options, signal) {
     signal.throwIfAborted();
     const {bounds, pixels} = options;
-    if (!dataset?.detailSource || !Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(Number.isFinite)
-      || !Number.isInteger(pixels) || pixels < 1 || pixels > 1024) return {bounds};
+    // Project and analysis callers keep the original provider, frame and cap.
+    const display = options.display === true && options.imagery;
+    if (display && options.elevation) return {bounds};
+    const view = dataset && display ? selected(dataset) : undefined;
+    if ((!dataset?.detailSource && !view) || !Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(Number.isFinite)
+      || !Number.isInteger(pixels) || pixels < 1 || pixels > (display ? displayLimit : readLimit)) return {bounds};
     const [left, top, right, bottom] = bounds;
     if (left < 0 || top < 0 || right > dataset.width || bottom > dataset.height || right <= left || bottom <= top) {
       throw new RangeError("Detail window is outside the registered terrain.");
     }
-    if (dataset === home || (home && window.LandformLandscape?.surveyDataset?.(dataset) === home))
+    if (!view && (dataset === home || (home && window.LandformLandscape?.surveyDataset?.(dataset) === home)))
       return options.imagery ? bundledPhoto(home, bounds, pixels, signal) : {bounds};
+    if (display) return displayPhoto(dataset, options, view, signal);
     const provider = await import("./live-terrain.mjs");
     signal.throwIfAborted();
     return provider.requestPropertyDetail(dataset, options, signal);
   }
 
+  // A replacement already includes every permitted fallback. Cut only its
+  // footprint out of the overview so verified gaps show the terrain below.
+  let nextClip = 0;
+  function clipOverview(layer, dataset, {bounds, replaced}) {
+    if (!replaced?.some(Boolean)) return;
+    const overview = layer.querySelector("image:not([data-aerial-detail])");
+    if (!overview) return;
+    const [left, top, right, bottom] = bounds;
+    const xs = [left, left + (right - left) / 2, right];
+    const ys = [top, top + (bottom - top) / 2, bottom];
+    const rect = (x, y, east, south) => `M${x} ${y}H${east}V${south}H${x}Z`;
+    let d = rect(0, 0, dataset.width, dataset.height);
+    replaced.forEach((replace, i) => {
+      const x = i % 2, y = Math.floor(i / 2);
+      if (replace) d += rect(xs[x], ys[y], xs[x + 1], ys[y + 1]);
+    });
+    const clip = document.createElementNS(layer.namespaceURI, "clipPath");
+    clip.id = "aerial-overview-" + ++nextClip;
+    const path = document.createElementNS(layer.namespaceURI, "path");
+    path.setAttribute("clip-rule", "evenodd");
+    path.setAttribute("d", d);
+    clip.append(path);
+    layer.append(clip);
+    overview.setAttribute("clip-path", `url(#${clip.id})`);
+    return () => {
+      overview.removeAttribute("clip-path");
+      clip.remove();
+    };
+  }
+
   // Keep the previous registered crop visible until a replacement is ready.
   function mapLayer(svg) {
-    let owner, key = "", timer, active, installed, installedUrl;
+    let owner, key = "", timer, active, installed, installedUrl, installedSample, selection;
+    let paused, lastZoom, unclip;
     function cancel() {
       clearTimeout(timer);
       active?.abort();
@@ -141,58 +319,93 @@ window.LandformDetail = (() => {
     }
     function removeImage() {
       installed?.remove();
+      unclip?.();
+      unclip = null;
+      delete svg.imageCredits;
       if (installedUrl) URL.revokeObjectURL(installedUrl);
-      installed = installedUrl = null;
+      installed = installedUrl = installedSample = null;
     }
     function clear() {
       cancel();
       removeImage();
-      owner = null;
+      owner = selection = null;
       key = "";
       if (svg.dataset.imagePitch) {
         delete svg.dataset.imagePitch;
         svg.dispatchEvent(new Event("aerialdetailchange"));
       }
     }
+    function camera(zoom) {
+      const box = svg.viewBox.baseVal;
+      return [zoom, box.x + box.width / 2, box.y + box.height / 2];
+    }
+    function refresh(dataset) {
+      // A local date change, resize or redraw is not a request to send a
+      // window. Wait for the next change in zoom or center.
+      paused = {dataset, camera: camera(lastZoom)};
+      clear();
+    }
     async function install(dataset, bounds, pixels, controller) {
-      let frame;
-      try {
-        frame = await request(dataset, {bounds, pixels, imagery:true, elevation:false}, controller.signal);
-        if (!frame?.image || controller.signal.aborted) return;
-        const drawing = document.createElement("canvas");
-        drawing.width = frame.image.width;
-        drawing.height = frame.image.height;
-        drawing.getContext("2d").drawImage(frame.image, 0, 0);
-        const blob = await new Promise(resolve => drawing.toBlob(resolve, "image/png"));
+      let frame, revision = 0;
+      const source = selection ?? dataset.detailSource;
+      const current = () => !controller.signal.aborted && owner === dataset && selected(dataset) === selection;
+      async function show(crop, pending = false) {
+        if (!crop?.image || !current()) return;
+        const serial = ++revision;
+        const {width, height} = crop.image;
+        const blob = await new Promise(resolve => crop.image.toBlob(resolve, "image/png"));
         const layer = svg.querySelector('[data-layer="aerial"]');
-        if (!blob || !layer || controller.signal.aborted || owner !== dataset) return;
-        const [x, y, east, south] = frame.bounds;
+        if (!blob || !layer || serial !== revision || !current()) return;
+        const [x, y, east, south] = crop.bounds;
         const image = document.createElementNS("http://www.w3.org/2000/svg", "image");
         const url = URL.createObjectURL(blob);
         for (const [attribute, value] of Object.entries({x,y,width:east-x,height:south-y,
           preserveAspectRatio:"none", href:url, "data-aerial-detail":""})) image.setAttribute(attribute, value);
+        image.setAttribute("aria-busy", String(pending));
         removeImage();
         installedUrl = url;
+        installedSample = crop.sample;
         installed = image;
+        unclip = clipOverview(layer, dataset, crop);
+        // Keep a magnified masked sample distinct from its neighbors.
+        if (unclip) image.setAttribute("image-rendering", "pixelated");
         layer.append(image);
-        svg.dataset.imagePitch = frame.degraded ? "mixed" :
-          String(Math.max((east - x) / drawing.width, (south - y) / drawing.height, dataset.detailSource.imagerySpacing));
+        if (crop.credits?.length) svg.imageCredits = crop.credits;
+        svg.dataset.imagePitch = crop.degraded ? "mixed" :
+          String(Math.max((east - x) / width, (south - y) / height, source.imagerySpacing));
         svg.dispatchEvent(new Event("aerialdetailchange"));
+      }
+      try {
+        if (!current()) return;
+        frame = await request(dataset, {bounds, pixels, imagery:true, elevation:false, display:true,
+          onProgress: crop => { void show(crop, true).catch(() => {}); }}, controller.signal);
+        await show(frame);
       } catch {
-        // The overview continues covering the complete map if its provider is unavailable.
+        if (active === controller) clear();
       } finally {
         frame?.close?.();
       }
     }
     function update(dataset, enabled, zoom) {
-      if (owner !== dataset) clear();
-      const source = dataset?.detailSource;
-      if (!enabled || zoom < 1.35 || !source?.imagerySpacing || svg.closest("[hidden]")) {
+      const choice = dataset && selected(dataset);
+      if (owner && owner !== dataset) clear();
+      else if (owner && selection !== choice) refresh(dataset);
+      lastZoom = zoom;
+      if (paused) {
+        const now = camera(zoom);
+        if (paused.camera[0] == null) paused.camera = now;
+        if (paused.dataset === dataset && now.every((v, i) => Math.abs(v - paused.camera[i]) <= Math.max(.001, Math.abs(v) * 1e-6))) return;
+        paused = null;
+      }
+      const source = choice ?? dataset?.detailSource;
+      if (!enabled || zoom < 1.35 || !source?.imagerySpacing || (choice && (!choice.url || !choice.request)) ||
+          svg.closest("[hidden]")) {
         if (owner) clear();
         return;
       }
       const view = svg.viewBox.baseVal;
-      const ratio = Math.min(2, window.devicePixelRatio || 1);
+      // Allow antialiasing headroom at DPR 1, including a narrow phone.
+      const ratio = Math.min(2, (window.devicePixelRatio || 1) * 1.5);
       const pitch = view.width / Math.max(1, svg.clientWidth * ratio);
       // Allow a little panning within the same downloaded window.
       const unit = Math.max(dataset.spacing, Math.max(view.width, view.height) / 12);
@@ -203,19 +416,23 @@ window.LandformDetail = (() => {
         Math.min(dataset.height, Math.ceil((view.y + view.height) / unit) * unit),
       ];
       const span = Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1]);
-      const pixels = Math.min(1024, Math.ceil(span / Math.max(source.imagerySpacing, pitch)));
+      const pixels = Math.min(displayLimit, Math.ceil(span / Math.max(source.imagerySpacing, pitch)));
       if (bounds[2] <= bounds[0] || bounds[3] <= bounds[1] || pixels < 1 ||
           span / pixels >= source.overviewImagerySpacing * 0.94) { clear(); return; }
       const windowKey = bounds.join(",") + "/" + pixels;
       if (owner === dataset && key === windowKey && (!installed || installed.isConnected)) return;
       cancel();
       owner = dataset;
+      selection = choice;
       key = windowKey;
       const controller = active = new AbortController();
       timer = setTimeout(() => install(dataset, bounds, pixels, controller), 140);
     }
     window.addEventListener("pagehide", clear);
-    return {update, clear};
+    function sample(x, y) {
+      return installed?.isConnected && selected(owner) === selection ? installedSample?.(x, y) ?? "" : "";
+    }
+    return {update, clear, refresh, sample};
   }
   return {request, mapLayer};
 })();

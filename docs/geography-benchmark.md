@@ -1,5 +1,7 @@
 # Geographic comparison benchmarks
 
+> **WI-637 record.** These decisions and measurements describe the earlier revision. See [Phase 2 imagery](imagery-phase-2/README.md) for current selection, service boundaries and test results.
+
 December 29, 2026 · Node 24.13.0 · Chromium 161.0.8219.4 · macOS arm64 · software 2D rendering with WebGL disabled
 
 The adjacent-tile fixture reached bare-earth planning in all six runs of the WI-637 development build. The same fixture opened as a coarse overview in all six runs of the starting revision `38c822d`. Comparing two tiles added about **148 ms** to median time to usable terrain on each viewport. The single-cover fixture retained the same request count and payload. These are local synthetic results. They establish no field accuracy, live latency, service availability or device performance.

@@ -114,7 +114,8 @@ export function openAR(
     range = control("range"),
     fov = control("fov");
   get("site").textContent = site.name + (dataset?.proposedGrade ? " · Proposed grade" : "");
-  const credit = document.getElementById("map-credit")?.textContent;
+  // Field surfaces use the original study. Map previews carry separate rights.
+  const credit = dataset?.aerialCredit;
   get("credit").textContent = dataset?.localImport
     ? "Imported terrain · unverified"
     : !dataset

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { loadClimate, provider } from "../landscape/atlas.ts";
+import { loadClimate, provider, sources } from "../landscape/atlas.ts";
 import { loadVector, retryWatershed } from "../landscape/atlas-vectors.ts";
 import { study } from "../scripts/atlas-crops-frame.mjs";
 const signal = () => new AbortController().signal;
@@ -108,4 +108,10 @@ test("WBD throttle covers refresh and retry even after cancelling a sibling, and
     assert.deepEqual(layer.metrics, [["HUC12 012345678901", "Synthetic WBD"]]);
   }
   assert.equal(calls, 3);
+});
+
+test("Atlas explains who receives the study area before requesting satellite observations", () => {
+  assert.match(sources.hls.access, /study bounds to Microsoft Planetary Computer/);
+  assert.match(sources.hls.access, /privacy.*international/i);
+  assert.match(sources.opera.access, /study bounds to NASA CMR and GIBS/);
 });

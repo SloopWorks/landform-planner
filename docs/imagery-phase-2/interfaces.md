@@ -1,0 +1,32 @@
+# Imagery integration checklist
+
+[Brief](../work.md#choose-imagery-for-a-property--phase-2) · [Plan](plan.md) · [Interaction](design.md) · [Original behavior and budgets](baseline.md) · [Decision](../decisions/006-imagery-views.md)
+
+## Boundaries and ownership
+
+| Owner | Surface | Integration check |
+| --- | --- | --- |
+| Integration lead | `app.js`, `live-terrain.mjs`, `landscape/index.ts`, shared registry, request and session interfaces | Live sessions have one owner and a cancellation fence. No preview changes the stored image. |
+| Jurisdiction researchers, aerial specialist and research verifier | [Jurisdiction review](../../explorations/data-sources/catalog/imagery-jurisdictions.csv) and delivery records | Confirm product, transport, flight precision, sampling, license and the next step separately. |
+| GIS and photogrammetry | `shared/evidence/imagery-grid.ts` | Verify local discovery, projected footprints, sample centers, affine and checkpoint tests. |
+| Worker | `worker/providers/imagery.ts`, `worker/index.mjs`, `worker/usgs.mjs` and satellite routes | Check current role before quota. Use one server-bound recipient and revalidate each pin and frame before export. |
+| Satellite processing | `global-terrain.mjs` | Check classification before colour, retained bytes, distinct scenes after coverage and exact-day gaps. |
+| Image processing | `landscape/imagery-raster.ts` | Validate a registered response, preserve the footprint, masks, valid neighbors, sample support and uncertainty. |
+| Selection | `landscape/imagery-choice.ts` | Replay the recorded candidates by ID in both orders. Explain eligibility, preference and tie decisions. |
+| Analytical science | HLS and Atlas comparison modules | Withhold quantitative change without distinct, calibrated common observations. Preserve the earlier display-only readers. |
+| Rendering | `terrain-detail.js` and `terrain3d.js` | Share the registered preview and camera with Map. Check the texture budget, incomplete tiles, stale requests and camera restoration. |
+| Browser interaction | Info, Layers, Atlas, help, legend and CSS | Match the approved controls with keyboard, phone, print and offline checks. |
+| Performance and independent verification | `scripts/benchmark-imagery.mjs`, tests, review evidence | Repeat the same inputs on the base and candidate. Verify proofs and limitations on the submitted commit. |
+
+## Aerial requests
+
+The public registry in `shared/sources/imagery.ts` gives each delivery an ID, a product ID, a release interval, a recipient, an operation, a credit, a region, nominal sampling or unknown, and no output destinations. The Worker alone owns fixed upstream hosts. The registry and `shared/providers/imagery-contract.ts` define v1. Neither a name nor an external URL from a response chooses a route.
+
+- Both sides check `epsg,west,south,east,north,columns,rows`. Use WGS84 UTM metres, west and north at the outer pixel edge. Browser-local coordinates increase east and south in feet. The region gate uses projected window geometry. No address, account, geographic pin, outline or attachment is forwarded.
+- `GET /api/imagery/{delivery}/catalog` takes `v=1` and a frame. It queries intersections even if a coarse image covers the full frame. Keep sanitized primary records, footprint rings in requested coordinates, date precision, source sampling and an immutable pin revision. Keep exposure polygons separate from tile and edition dates. A truncated result must be identified or refused.
+- `GET /api/imagery/{delivery}/image` also takes `pins`. Check the exact eligible record identities, revision, interval, footprint and sample floor again on the same service. A display read uses one pin. An NC analysis window can require several compatible pins and complete coverage. The response must bind the requested pins and match the requested grid. Reject an unproven transform or registration. Treat unavailable, withheld and unsupported data as missing.
+- Stop all related work on terminal denial, expiry, removal or cancellation. A provider refusal does not imply a signed-out account. Ordinary missing imagery can leave permitted same-study coverage in place. No blind retries, public caches or durable content stores. Disclose recipients and study budgets as specified in the interaction design.
+
+## Browser lifetime
+
+Keep the original and optional discovery and viewing budgets on the live, nonserialized study. Load eligible observations as temporary registered planes. Hold no more than 24 MiB for retained observations, including quality masks. Track each plane’s real support even on a coarser working grid. The selector compares eligible planes on that common footprint and returns compact contributor indices for probes and display. Use the same rules when re-reading a visible crop. A hole in a dated view must reveal only a neutral background or permitted terrain. The old project refinement request bypasses the display pass. Clear the active view, cached imagery, comparison, probes, URLs and follow-on reads when the owner changes or access ends.

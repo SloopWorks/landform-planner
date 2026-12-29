@@ -50,8 +50,8 @@
     "scale": "Near-global · 30 m radar",
     "use": "Compare recent radar previews for larger inundated areas.",
     "caveat": "Designed for open water larger than 3 ha and wider than 200 m. Poor fit for small ponds.",
-    "access": "Only recognizable classes in NASA’s preview are used. Other samples remain blank.",
-    "url": "https://forum.earthdata.nasa.gov/viewtopic.php?t=6116"
+    "access": "Loading sends study bounds to NASA CMR and GIBS. Only recognizable classes in the preview are used. Other samples remain blank.",
+    "url": "https://podaac.jpl.nasa.gov/dataset/OPERA_L3_DSWX-S1_V1"
   },
   "csb": {
     "group": "Agriculture",
@@ -77,7 +77,7 @@
     "scale": "Global land · 30 m time series",
     "use": "Compare green-up and dry-down in similar months.",
     "caveat": "Clouds and mixed pixels matter. Stress has many possible causes.",
-    "access": "View a cloud-screened greenness map and study medians for greenness and moisture.",
+    "access": "Loading sends study bounds to Microsoft Planetary Computer. This preview has reduced privacy protections and may process data internationally. Use only for evaluation with a non-sensitive area.",
     "url": "https://hls.gsfc.nasa.gov/hls-data/"
   },
   "rap": {

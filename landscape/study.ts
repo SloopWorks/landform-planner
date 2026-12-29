@@ -34,7 +34,7 @@ export const studySources: Source[] = [
   },
   {
     label: "NC OneMap photo traces",
-    date: "28 Feb 2026",
+    date: "2026 · exposure day unverified",
     url: "https://services.nconemap.gov/secure/rest/services/Imagery/Orthoimagery_Latest/ImageServer",
     credit: "NC CGIA and NC 911 Board",
     detail:
@@ -42,7 +42,7 @@ export const studySources: Source[] = [
   },
   {
     label: "NC OneMap four-band analysis",
-    date: "28 Feb 2026",
+    date: "2026 · exposure day unverified",
     url: "https://services.nconemap.gov/secure/rest/services/Imagery/Orthoimagery_20242027_analysis/ImageServer/info/iteminfo",
     credit: "NC CGIA and NC 911 Board",
     detail:

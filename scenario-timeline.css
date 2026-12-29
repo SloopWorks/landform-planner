@@ -119,22 +119,10 @@
   }
 }
 @media screen {
-  .atlas-shell .map-panel:has(.scenario-timeline:not([hidden])) .atlas-legend {
-    bottom: calc(40px + var(--scenario-strip-height, 49px));
-  }
-  .atlas-shell .map-panel:has(.scenario-timeline:not([hidden])) .atlas-probe {
-    bottom: calc(8px + var(--scenario-strip-height, 49px));
-  }
+  /* The legend and probe are inside the stage, above this separate strip.
+     Only the fixed drawing bar still needs a timeline offset. */
   #workspace.atlas-map-focus:has(.scenario-timeline:not([hidden])) .field-draw-bar:not([hidden]) {
     bottom: calc(4px + var(--scenario-strip-height, 49px));
-  }
-}
-@media screen and (max-width: 767px) {
-  .atlas-shell .map-panel:has(.scenario-timeline:not([hidden])) .atlas-legend {
-    bottom: calc(24px + var(--scenario-strip-height, 49px));
-  }
-  .atlas-shell .map-panel:has(.scenario-timeline:not([hidden])) .atlas-probe {
-    bottom: calc(52px + var(--scenario-strip-height, 49px));
   }
 }
 @media screen and (max-width: 619px), screen and (max-width: 767px) and (min-height: 541px) {

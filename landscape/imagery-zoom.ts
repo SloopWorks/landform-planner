@@ -1,0 +1,231 @@
+import { loadGlobalImagery } from "../global-terrain.mjs";
+import { intersectsImagery } from "../shared/evidence/imagery-grid.ts";
+import { imagerySource } from "../shared/sources/imagery.ts";
+import { validImageryFrame, type ImageryFrame } from "../shared/providers/imagery-contract.ts";
+import { workSlice } from "./cover-work.ts";
+import { detailChoice, matchesWindow, observationMatches } from "./imagery-choice.ts";
+import type { StudyImages } from "./imagery-discovery.ts";
+import { observationProbe } from "./imagery-inspect.ts";
+import { clipAerialWindow, decodeAerial } from "./imagery-raster.ts";
+import { readPinnedImage } from "./imagery-read.ts";
+import type { ImageryChoice, ImageryContext, ImageryObservation, ImageryPreference, ViewCrop } from "./imagery-types.ts";
+import { cropFrame, fieldMask, imageGrid, mapPlane, sampling } from "./imagery-window.ts";
+
+export function stopImageryReads(context: ImageryContext, error: unknown) {
+  const e = error as {reason?: string; status?: number};
+  if ((e?.reason === "denied" || e?.reason === "retired") && !context.denied) {
+    context.denied = e.status ?? 403;
+    context.reads?.abort(error);
+    context.onDenied?.(context.denied);
+  } else if (!context.denied) {
+    context.onLimit?.(error);
+  }
+}
+
+function cropResult(
+  bounds: number[], grid: ImageryFrame, rgba: Uint8ClampedArray<ArrayBuffer>,
+  provenance: Uint16Array, labels:string[], degraded:boolean, credits:string[],
+): ViewCrop {
+  const { columns, rows } = grid;
+  const [left, top, right, bottom] = bounds;
+  const image = document.createElement("canvas");
+  image.width = columns;
+  image.height = rows;
+  const ctx = image.getContext("2d");
+  if (!ctx) throw Error("No imagery display.");
+  ctx.putImageData(new ImageData(rgba,columns,rows),0,0);
+  return {
+    bounds, image, degraded, credits, replace:true,
+    close(){ image.width = image.height = 0; },
+    // Retain two bytes per texel and a small table, never the decoded inputs.
+    sample(x,y) {
+      if (!(x >= left && x < right && y >= top && y < bottom)) return "";
+      const col = Math.floor((x-left)*columns/(right-left));
+      const row = Math.floor((y-top)*rows/(bottom-top));
+      return labels[provenance[row*columns+col]] ?? "";
+    }
+  };
+}
+
+async function refine(library:StudyImages, index:number, grid:ImageryFrame, pixels:number, signal:AbortSignal,
+  pause: ReturnType<typeof workSlice>) {
+  const { context, items } = library;
+  const item = items[index];
+  const read = library.pins.get(item.id);
+  const scene = library.scenes.get(item.id);
+  if (read) {
+    const delivery = imagerySource(read.delivery);
+    const frame = imageGrid(grid,pixels,read.item.native);
+    if (!delivery || !validImageryFrame(delivery,frame) || !intersectsImagery(frame,read.item.rings)) return;
+    const bytes = await readPinnedImage(read.delivery,frame,[read.item],signal,context.zoom);
+    if (!bytes) return;
+    const decoded = await decodeAerial(bytes,{...read,frame},signal);
+    return clipAerialWindow(mapPlane(decoded,frame.columns,frame.rows,grid),{...read,frame},grid,pause);
+  }
+  if (scene) {
+    const [lon,lat] = context.frame.toGeographic((grid.west+grid.east)/2,(grid.south+grid.north)/2);
+    const image = await loadGlobalImagery({
+      frame:{...context.frame,...grid,lon,lat}, pixels, scenes:[scene], signal, budget:context.zoom,
+    });
+    const data = image?.inspection;
+    if (data?.observations[0]?.id === item.id)
+      return mapPlane(data.observations[0],data.columns,data.rows,grid);
+  }
+  return undefined;
+}
+
+// Use only previously reviewed pins. A footprint can pass between two
+// overview centers, so the old winner map cannot be the coverage mask.
+function intersectsWindow(library: StudyImages, item: ImageryObservation, preference: ImageryPreference, grid: ImageryFrame) {
+  const pin = library.pins.get(item.id);
+  if (!pin) return matchesWindow(item, preference);
+  // Without a time filter the tile footprint is enough to schedule a read.
+  // Day assignment still uses every intersecting exposure during clipping.
+  if (!item.days || (preference.date === undefined && !preference.season))
+    return matchesWindow(item, preference) && intersectsImagery(grid, pin.item.rings);
+  return pin.exposures.some(e => Number(e.date.slice(0,4)) === pin.item.year
+    && matchesWindow(item, preference, [e.date])
+    && intersectsImagery(grid, e.rings, pin.item.rings));
+}
+
+export function finestSpacing(library: StudyImages, preference: ImageryPreference, selected: ImageryObservation[]) {
+  const pins = library.items.filter(item => library.pins.has(item.id)
+    && item.native && item.native < .99*item.delivered && intersectsWindow(library,item,preference,library.grid));
+  return Math.min(...[...selected, ...pins].map(i => i.native ?? Infinity));
+}
+
+async function windowInputs(library: StudyImages, choice: ImageryChoice, preference: ImageryPreference,
+  grid: ImageryFrame, bounds: number[], pause: ReturnType<typeof workSlice>) {
+  const {context,grid:base,items} = library;
+  const [left,top,right,bottom] = bounds;
+  const {width,height} = context.dataset;
+  const shown = new Set<number>();
+  const xStart = Math.floor(left*base.columns/width);
+  const xEnd = Math.min(base.columns, Math.ceil(right*base.columns/width));
+  const yStart = Math.floor(top*base.rows/height);
+  const yEnd = Math.min(base.rows,Math.ceil(bottom*base.rows/height));
+  for(let y=yStart; y<yEnd; y++) {
+    for(let x=xStart;x<xEnd;x++) shown.add(choice.source[y*base.columns+x]);
+  }
+  // Compare only competing aerial pins. A tile can be well represented
+  // elsewhere yet cross this crop entirely between overview centers.
+  function represented(item: ImageryObservation) {
+    const rejected = new Uint8Array(256);
+    for (let y = yStart; y < yEnd; y++) {
+      for (let x = xStart; x < xEnd; x++) {
+        const i = y * base.columns + x;
+        if (item.rgba[4 * i + 3] !== 255) continue;
+        const code = item.days?.index[i] ?? 0;
+        if (rejected[code]) continue;
+        if (observationMatches(item, i, preference)) return true;
+        rejected[code] = 1;
+      }
+    }
+    return false;
+  }
+  const coarse = Math.max(...[...shown].map(i => items[i]?.native ?? Infinity));
+  const inputs = [];
+  let masked = Infinity;
+  for (const [index,item] of items.entries()) {
+    await pause();
+    const pin = library.pins.has(item.id);
+    if (!intersectsWindow(library,item,preference,grid)) {
+      // A magnified overview pixel can reach into the next exposure.
+      // Veto that pixel even when the entire window misses the selected day.
+      if (pin && shown.has(index)) masked = Math.min(masked, item.native ?? item.delivered);
+      continue;
+    }
+    // Do not reread all older, equal-pitch editions at every camera change.
+    // Retain their reviewed samples as fallbacks even when no reread is due.
+    const target = item.native && item.native < .99*item.delivered && (
+      shown.has(index) && (pin || library.scenes.has(item.id)) ||
+      pin && (item.native < coarse || item.native === coarse && !represented(item))
+    );
+    inputs.push({index,item,target:!!target});
+  }
+  inputs.sort((a,b) => Number(b.target) - Number(a.target)
+    || (a.item.native ?? Infinity) - (b.item.native ?? Infinity) || a.item.id.localeCompare(b.item.id));
+  return {inputs,masked};
+}
+
+async function cachedWindow(library: StudyImages, item: ImageryObservation, grid: ImageryFrame,
+  pause: ReturnType<typeof workSlice>) {
+  const base = library.grid;
+  const prior = mapPlane(item,base.columns,base.rows,grid,base);
+  const pin = library.pins.get(item.id);
+  return pin ? clipAerialWindow(prior,pin,grid,pause,true) : prior;
+}
+
+export function zoomRead(library: StudyImages, choice: ImageryChoice, preference: ImageryPreference, owner: AbortSignal) {
+  return async (bounds:number[],pixels:number,parent:AbortSignal):Promise<ViewCrop> => {
+    const {context} = library;
+    const signal = AbortSignal.any([owner,parent,context.signal,...(context.reads ? [context.reads.signal] : [])]);
+    signal.throwIfAborted();
+    if (context.denied) throw context.zoom.stopped ?? Error("Access ended.");
+    const grid = cropFrame(context.frame,bounds,pixels,0.05);
+    if (!grid) throw Error("Invalid imagery window.");
+    const pause = workSlice(signal);
+    const {inputs, masked} = await windowInputs(library,choice,preference,grid,bounds,pause);
+    const pitch = Math.min(masked,...inputs.filter(i => i.target).map(i => i.item.native!));
+    if (!Number.isFinite(pitch)) return {bounds};
+    const window = imageGrid(grid,pixels,pitch);
+    const {columns,rows} = window;
+    if (Math.min(columns,rows)<2) return {bounds};
+    const step = sampling(window);
+    const select = detailChoice(fieldMask(context.site,window,undefined,bounds),preference);
+    const size = columns*rows, provenance = new Uint16Array(size);
+    const labels = ["No eligible sample here."], credits = [""];
+    const coarser = [false], alternatives = [0];
+    const rgba = new Uint8ClampedArray(size*4), packed = new Uint32Array(rgba.buffer);
+    let failed = false;
+    for (const {index,item,target} of inputs) {
+      await pause();
+      let plane: ImageryObservation | undefined;
+      let unavailable = false;
+      if (target && step < item.delivered*.99) {
+        try {
+          if (!context.zoom.stopped) plane = await refine(library,index,window,pixels,signal,pause);
+        } catch(error) {
+          signal.throwIfAborted();
+          if (context.zoom.stopped) stopImageryReads(context,error);
+          if (context.denied) throw error;
+        }
+        signal.throwIfAborted();
+        if (!plane) unavailable = failed = true;
+      }
+      // A fresh plane's NoData is authoritative. On outage, recheck each
+      // cached center against the actual footprint and exposure seam.
+      const source = plane ?? await cachedWindow(library,item,window,pause);
+      await pause();
+      const samples = new Uint32Array(source.rgba.buffer,source.rgba.byteOffset,size);
+      const codes = new Uint16Array(256);
+      select.add(source,i => {
+        const code = source.classes?.[i] ?? source.days?.index[i] ?? 0;
+        let key = codes[code];
+        if (!key) {
+          const fallback = unavailable ? {...source,overview:true} : source;
+          key = labels.push(observationProbe(fallback,i,unavailable))-1;
+          alternatives[key] = labels.push(observationProbe(fallback,i,true))-1;
+          credits[key] = source.credit;
+          coarser[key] = source.native === null || Math.max(source.native, source.delivered) > step*1.001;
+          codes[code]=key;
+        }
+        provenance[i]=key;
+        packed[i]=samples[i];
+      });
+    }
+    await pause();
+    const fallback = select.finish();
+    const used = new Uint8Array(labels.length);
+    for (let i=0; i<size; i++) {
+      const key = provenance[i];
+      if (!key) continue;
+      used[key]=1;
+      if (fallback[i]) provenance[i] = alternatives[key];
+    }
+    if (failed && !context.zoom.stopped) context.onLimit?.(Error("Detail unavailable here."));
+    const degraded = failed || used.some((present,key) => present && coarser[key]);
+    const visible = [...new Set(credits.filter((_,key) => used[key]))];
+    return cropResult(bounds,window,rgba,provenance,labels,degraded,visible);
+  };
+}

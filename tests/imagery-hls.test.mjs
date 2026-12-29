@@ -1,0 +1,310 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { writeArrayBuffer } from "geotiff";
+import proj4 from "proj4";
+import { loadCrop } from "../landscape/atlas-crops.ts";
+import * as comparison from "../landscape/atlas-comparison.ts";
+import { hlsProof, hlsHeaders } from "../shared/evidence/hls-grid.ts";
+import { sceneDate } from "../shared/evidence/hls.ts";
+
+const now = new Date().getUTCFullYear();
+const signal = () => new AbortController().signal;
+const scene = (year, day = "001", cloud = 0) => {
+  const id = "HLS.S30.T17SNV." + year + day + "T000000.v2.0";
+  return { id, date: sceneDate(id), cloud };
+};
+function study(widthM = 120, heightM = widthM, centerX = 590130, centerY = 3985500) {
+  const width = widthM / 0.3048,
+    height = heightM / 0.3048;
+  return {
+    left: 0,
+    top: 0,
+    width,
+    height,
+    boundary: [
+      [0, 0],
+      [width, 0],
+      [width, height],
+      [0, height],
+    ],
+    toGeo: (x, y) =>
+      proj4("EPSG:32617", "EPSG:4326", [
+        centerX + x * 0.3048 - widthM / 2,
+        centerY - y * 0.3048 + heightM / 2,
+      ]),
+  };
+}
+const base = study();
+const clear = [1000, 3000, 2000, 4000, 0, 255];
+const earlier = [1000, 1000, 2000, 4000, 0, 255];
+
+function native(id, bbox, { sample, change = {}, tags = {}, bands = 6 } = {}) {
+  const proof = hlsProof(id, bbox, 32617, id.includes("T17SPV") ? 600000 : 499980, 4000020);
+  assert.ok(proof);
+  const { columns, rows, west, north, epsg } = proof.frame;
+  // geotiff.js writes the 16-bit pattern from Uint16Array. The TIFF tags
+  // explicitly declare signed samples, including negative fill values.
+  const values = new Uint16Array(columns * rows * bands);
+  for (let i = 0; i < columns * rows; ++i) {
+    const x = west + 30 * (i % columns) + 15,
+      y = north - 30 * Math.floor(i / columns) - 15;
+    values.set((sample?.(x, y) ?? clear).slice(0, bands), i * bands);
+  }
+  const bytes = writeArrayBuffer(values, {
+    width: columns,
+    height: rows,
+    SamplesPerPixel: bands,
+    BitsPerSample: Array(bands).fill(16),
+    SampleFormat: Array(bands).fill(2),
+    PhotometricInterpretation: 1,
+    ModelPixelScale: [30, 30, 0],
+    ModelTiepoint: [0, 0, 0, west, north, 0],
+    GTRasterTypeGeoKey: 1,
+    GTModelTypeGeoKey: 1,
+    ProjectedCSTypeGeoKey: epsg,
+    ProjLinearUnitsGeoKey: 9001,
+    ...tags,
+  });
+  return new Response(bytes, { headers: { "Content-Type": "image/tiff", ...hlsHeaders(proof), ...change } });
+}
+function fixture(t, options = {}) {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (path) => {
+    const url = new URL(path, "https://planner.test");
+    const [kind, key] = url.pathname.split("/").slice(-2);
+    calls.push([kind, key]);
+    if (kind === "scenes") return Response.json(options.catalog?.(+key) ?? [scene(+key)]);
+    if (kind !== "hls-native") throw Error("Unexpected fallback.");
+    const bbox = url.searchParams.get("bbox");
+    return (
+      options.response?.(key, bbox) ??
+      native(key, bbox, { sample: () => (key.includes("." + now) ? clear : earlier) })
+    );
+  });
+  return calls;
+}
+const load = (frame = base) => loadCrop("hls", frame, signal());
+const compare = (layer, box) => comparison.compareMaps("hls", ...layer.frames, box);
+test("S30 measurement uses the intersection, calibrated bands and a clipped study area", async (t) => {
+  fixture(t);
+  const layer = await load();
+  const [left, right] = layer.frames;
+  assert.ok(right.summary.includes(scene(now).id));
+  assert.ok(Object.isFrozen(right.grid.values));
+  assert.match(compare(layer), /16 of 16.*16 distinct native pixels.*\+0\.500 NDVI/);
+  assert.match(compare(layer), /alignment.*unknown/i);
+  assert.match(
+    compare(layer, [0, 0, base.width / 2, base.height / 2]),
+    /4 of 4.*4 distinct native pixels.*\+0\.500 NDVI/,
+  );
+  assert.match(compare(layer, [0, 0, base.width / 2, base.height / 4]), /2 of 2.*too few/i);
+  assert.match(comparison.compareMaps("hls", right, left), /-0\.500 NDVI/);
+  assert.match(comparison.compareMaps("hls", left, structuredClone(right)), /visual comparison only/i);
+  assert.deepEqual(layer.series.find((s) => s.unit === "NDMI").values, [-0.333, 0.2]);
+  assert.deepEqual(layer.series.find((s) => s.unit === "MNDWI").values, [0.333, 0.333]);
+  assert.match(comparison.hlsProbe(right, [12, 12]), /NDVI 0\.500.*NDMI 0\.200.*MNDWI 0\.333/);
+  assert.equal(comparison.hlsProbe(structuredClone(right), [12, 12]), "");
+  assert.match(comparison.hlsProbe(right, [-1, 1]), /no sample/i);
+  right.grid.left += 1;
+  assert.match(compare(layer), /registration/i);
+});
+
+test("Four 46 m square sample centers may share one native cell or occupy four", async (t) => {
+  fixture(t);
+  assert.match(
+    compare(await load(study(46, 46, 590115, 3985515))),
+    /4 of 4.*1 distinct native pixel.*too few distinct/i,
+  );
+  assert.match(compare(await load(study(46))), /4 of 4.*4 distinct native pixels.*\+0\.500 NDVI/);
+});
+
+test("Same-grid lighting gain preserves the ratio, overlapping tile identities cannot be compared", async (t) => {
+  let adjacent = false;
+  fixture(t, {
+    catalog: (year) => {
+      const result = scene(year);
+      if (adjacent && year === now) result.id = result.id.replace("T17SNV", "T17SPV");
+      return [result];
+    },
+    response: (id, bbox) =>
+      native(id, bbox, {
+        sample: () => (id.includes("." + now) ? clear : [500, 1500, 1000, 2000, 128, 255]),
+      }),
+  });
+  const overlap = study(120, 120, 601500);
+  assert.match(compare(await load(overlap)), /0\.000 NDVI/);
+  adjacent = true;
+  const layer = await load(overlap);
+  assert.equal(layer.frames.length, 2);
+  assert.match(compare(layer), /same tile/);
+});
+
+test("Two years of candidates never exceed 24 scene reads and report the stop", async (t) => {
+  const clock = Date.UTC(now, 11, 31, 23);
+  t.mock.method(Date, "now", () => clock);
+  const calls = fixture(t, {
+    catalog: (year) =>
+      Array.from({ length: 12 }, (_, i) => {
+        const day = 1 + (Date.UTC(year, i, 1) - Date.UTC(year, 0, 1)) / 86400000;
+        return [scene(year, String(day).padStart(3, "0")), scene(year, String(day + 1).padStart(3, "0"), 1)];
+      }).flat(),
+    response: (id, bbox) => native(id, bbox, { sample: () => [1000, 3000, 2000, 4000, 2, 255] }),
+  });
+  const layer = await load();
+  assert.equal(calls.length, 26);
+  assert.equal(layer.frames.length, 24);
+  assert.match(layer.note, /scene limit/i);
+});
+
+test("Mean change gives repeated source cells exactly one vote", async (t) => {
+  fixture(t, {
+    response: (id, bbox) =>
+      native(id, bbox, {
+        sample: (x) => (id.includes("." + now) && x < 590130 ? clear : earlier),
+      }),
+  });
+  assert.match(compare(await load(study(76, 46, 590128))), /6 of 6.*4 distinct native pixels.*\+0\.250 NDVI/);
+});
+test("No support from missing, invalid, saturated, aerosol or shadow pixels, or mismatched dates", async (t) => {
+  let day = "001",
+    sample;
+  fixture(t, {
+    catalog: (year) => [scene(year, year === now ? "001" : day)],
+    response: (id, bbox) => native(id, bbox, { sample }),
+  });
+  for (day of ["016", "032"]) assert.match(compare(await load()), /same month/i);
+  day = "015";
+  assert.match(compare(await load()), /0\.000 NDVI/);
+  for (const mask of [1, 2, 4, 8, 16, 32, 192, 255, 256, -1]) {
+    sample = () => [1000, 3000, 2000, 4000, mask, 255];
+    const layer = await load();
+    assert.match(compare(layer), /0 of 16.*too few/i);
+    assert.equal(layer.series.find((s) => s.unit === "NDMI").values[0], null);
+    assert.equal(layer.series.find((s) => s.unit === "MNDWI").values[0], mask === 32 ? 0.333 : null);
+  }
+  sample = (x, y) => (x < 590130 && y < 3985500 ? clear : [1000, 3000, 2000, 4000, 2, 255]);
+  const sparse = await load();
+  assert.match(compare(sparse), /4 of 16.*too few/i);
+  assert.match(compare(sparse, [0, base.height / 2, base.width / 2, base.height]), /4 of 4.*0\.000 NDVI/);
+  assert.match(comparison.hlsProbe(sparse.frames[0], [12, 12]), /cloud/i);
+  for (const alpha of [0, 1, 127, 254, -1]) {
+    sample = () => [1000, 3000, 2000, 4000, 0, alpha];
+    assert.match(compare(await load()), /0 of 16.*too few/i);
+  }
+  for (const value of [-9999, -1, 12000, 10001]) {
+    sample = () => [value, 3000, 2000, 4000, 0, 255];
+    const layer = await load();
+    assert.match(compare(layer), /0 of 16.*too few/i);
+    assert.equal(layer.series.find((s) => s.unit === "NDMI").values[0], 0.2);
+    assert.equal(layer.series.find((s) => s.unit === "MNDWI").values[0], 0.333);
+  }
+  sample = () => [1000, 3000, -9999, 4000, 0, 255];
+  const layer = await load();
+  assert.match(compare(layer), /0\.000 NDVI/);
+  assert.equal(layer.series.find((s) => s.unit === "NDMI").values[0], null);
+  assert.equal(layer.series.find((s) => s.unit === "MNDWI").values[0], null);
+});
+
+test("No downgrade after a conflicting proof, shifted grid, different CRS, disguised RGB or wrong bands", async (t) => {
+  let options = {};
+  const calls = fixture(t, { response: (id, bbox) => native(id, bbox, options) });
+  for (options of [
+    { change: { "X-Landform-HLS-Grid": "v0" } },
+    { change: { "X-Landform-HLS-Scene": "HLS.S30.T17SNV.2024001T000000.v2.1" } },
+    { change: { "X-Landform-HLS-Date": "2019-01-01" } },
+    { tags: { ModelTiepoint: [1, 0, 0, 590100, 3985530, 0] } },
+    { tags: { ModelPixelScale: [30.1, 30, 0] } },
+    { tags: { ProjectedCSTypeGeoKey: 32616 } },
+    { tags: { ProjLinearUnitsGeoKey: 9002 } },
+    { tags: { GTRasterTypeGeoKey: 2 } },
+    { tags: { PhotometricInterpretation: 2 } },
+    { tags: { SampleFormat: Array(6).fill(1) } },
+    { tags: { GDAL_NODATA: "0\0" } },
+    { bands: 5 },
+  ])
+    await assert.rejects(load());
+  assert.equal(calls.filter(([kind]) => kind === "hls").length, 0);
+});
+
+test("A second low-cloud acquisition can remove gaps but never fills another date", async (t) => {
+  const previous = now - 1;
+  const first = scene(previous),
+    alternate = scene(previous, "002", 7);
+  let full = false;
+  const calls = fixture(t, {
+    catalog: (year) => (year === previous ? [alternate, first, first] : []),
+    response: (id, bbox) =>
+      native(id, bbox, {
+        sample: (x, y) =>
+          full || (id === first.id ? x < 590130 && y > 3985500 : x >= 590130 || y < 3985500)
+            ? clear
+            : [1000, 3000, 2000, 4000, 2, 255],
+      }),
+  });
+  const result = await load();
+  assert.deepEqual(
+    calls.filter(([k]) => k === "hls-native").map(([, s]) => s),
+    [first.id, alternate.id],
+  );
+  assert.deepEqual(
+    result.frames.map((f) => f.date),
+    [alternate.date],
+  );
+  assert.equal(result.frames[0].grid.values.filter((n) => n === null).length, 4);
+  full = true;
+  calls.length = 0;
+  assert.equal((await load()).frames[0].date, first.date);
+  assert.equal(calls.filter(([k]) => k === "hls-native").length, 1);
+});
+
+test("Refusals, throttling, retirement and cancellation stop HLS alternatives and legacy fallback", async (t) => {
+  let status, headers, stop;
+  const calls = fixture(t, {
+    catalog: (year) => (year === now - 1 ? [scene(year), scene(year, "002", 4)] : []),
+    response: () => {
+      stop?.abort();
+      return new Response(null, { status, headers });
+    },
+  });
+  for ([status, headers] of [
+    [401],
+    [403],
+    [410],
+    [413],
+    [422],
+    [429],
+    [404, { "Retry-After": "20" }],
+    [503, { "Retry-After": "20" }],
+  ]) {
+    calls.length = 0;
+    await assert.rejects(load(), (e) => {
+      if (status === 403 || status === 401) assert.equal(e.sessionExpired, status === 401);
+      return true;
+    });
+    assert.deepEqual(
+      calls.map(([k]) => k),
+      ["scenes", "scenes", "hls-native"],
+    );
+  }
+  calls.length = 0;
+  status = 404;
+  headers = {};
+  stop = new AbortController();
+  await assert.rejects(loadCrop("hls", base, stop.signal), { name: "AbortError" });
+  assert.deepEqual(
+    calls.map(([k]) => k),
+    ["scenes", "scenes", "hls-native"],
+  );
+});
+
+test("An explicit visual response admits a legacy reference while a bare 422 does not", async (t) => {
+  const calls = fixture(t, {
+    catalog: (year) => (year === now - 1 ? [scene(year)] : []),
+    response: () => new Response(null, { status: 422, headers: { "X-Landform-HLS-Reference": "visual" } }),
+  });
+  await assert.rejects(load()); // the synthetic legacy endpoint deliberately supplies no image
+  assert.deepEqual(
+    calls.map(([k]) => k),
+    ["scenes", "scenes", "hls-native", "hls"],
+  );
+});

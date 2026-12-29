@@ -1,0 +1,342 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import worker from "../worker/index.mjs";
+
+const scene = "HLS.S30.T17SNV.2024060T154021.v2.0";
+const bbox = "-80,36,-79.99,36.01";
+const assets = ["B04", "B8A", "B11", "B03", "Fmask"];
+const pc = "https://planetarycomputer.microsoft.com/api";
+const route = (id = scene, box = bbox) =>
+  "http://localhost/api/atlas/crops/hls-native/" + id + "?bbox=" + box;
+const execute = (url = route(), init = {}, env = { LOCAL_TERRAIN: "1" }) =>
+  worker.fetch(new Request(url, init), env, {});
+const tiff = () => new Response(Uint8Array.of(73, 73, 42, 0), { headers: { "Content-Type": "image/tiff" } });
+
+function item() {
+  const [w, s, e, n] = [-81.00022231, 35.14889571, -79.77983783, 36.14489841];
+  return {
+    type: "Feature",
+    stac_version: "1.0.0",
+    id: scene,
+    collection: "hls2-s30",
+    properties: {
+      datetime: "2024-02-29T15:40:22.000Z",
+      platform: "sentinel-2a",
+      instruments: ["msi"],
+      gsd: 30,
+      "proj:epsg": 32617,
+      "proj:shape": [3660, 3660],
+      "proj:transform": [30, 0, 499980, 0, -30, 4000020, 0, 0, 1],
+    },
+    geometry: {
+      type: "Polygon",
+      coordinates: [
+        [
+          [-81.00021959, 35.15489003],
+          [-79.79479625, s],
+          [e, 36.13868273],
+          [w, n],
+          [-81.00021959, 35.15489003],
+        ],
+      ],
+    },
+    bbox: [w, s, e, n],
+    links: [{ rel: "self", href: "https://ignored.invalid/item" }],
+    assets: Object.fromEntries(
+      assets.map((name) => [name, { href: "https://ignored.invalid/" + scene + "." + name + ".tif" }]),
+    ),
+  };
+}
+
+test("HLS native requests check invitation and rate, then request exactly one snapped UTM crop", async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (address, init) => {
+    calls.push({ address: String(address), init });
+    return calls.length === 1 ? Response.json(item()) : tiff();
+  });
+  let charges = 0;
+  const env = {
+    RASTER_RATE: {
+      async limit() {
+        charges++;
+        return { success: false };
+      },
+    },
+  };
+  assert.equal((await execute(route(), {}, env)).status, 401);
+  assert.equal((await execute(route(), { headers: { Origin: "https://other.invalid" } })).status, 403);
+  assert.equal(charges, 0);
+  assert.equal((await execute(route(), {}, { ...env, LOCAL_TERRAIN: "1" })).status, 429);
+  assert.equal(charges, 1);
+  assert.equal((await execute(route(), { method: "POST" })).status, 405);
+  for (const url of [
+    route() + "&bbox=" + bbox,
+    route(scene.replace("v2.0", "v2.1")),
+    route(scene.replace("060T", "367T")),
+    route(scene, "-80,36,-79,36.01"),
+  ])
+    assert.equal((await execute(url)).status, 400);
+  assert.equal(calls.length, 0);
+  const result = await execute();
+  assert.equal(result.status, 200);
+  assert.equal(result.headers.get("Cache-Control"), "private, no-store");
+  assert.equal(result.headers.get("Content-Type"), "image/tiff");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].address, pc + "/stac/v1/collections/hls2-s30/items/" + scene);
+  const image = new URL(calls[1].address);
+  assert.equal(
+    image.origin + image.pathname,
+    pc + "/data/v1/item/bbox/590100,3984390,591060,3985530/32x38.tif",
+  );
+  assert.deepEqual(image.searchParams.getAll("assets"), assets);
+  for (const [key, value] of Object.entries({
+    item: scene,
+    collection: "hls2-s30",
+    coord_crs: "EPSG:32617",
+    dst_crs: "EPSG:32617",
+    resampling: "nearest",
+    reproject: "nearest",
+    return_mask: "true",
+    unscale: "false",
+  }))
+    assert.equal(image.searchParams.get(key), value);
+  for (const { init } of calls) {
+    assert.equal(init.redirect, "manual");
+    assert.equal(init.cache, "no-store");
+    assert.equal(init.signal, calls[0].init.signal);
+    assert.equal(init.headers, undefined);
+  }
+  const { readHlsProof } = await import("../shared/evidence/hls-grid.ts");
+  assert.deepEqual(readHlsProof(result.headers, scene, bbox), {
+    scene,
+    tile: "T17SNV",
+    date: "2024-02-29",
+    originX: 499980,
+    originY: 4000020,
+    epsg: 32617,
+    frame: { epsg: 32617, west: 590100, south: 3984390, east: 591060, north: 3985530, columns: 32, rows: 38 },
+  });
+  assert.equal(readHlsProof(result.headers, scene, "-80,36,-79.999,36.001"), undefined);
+  for (const [key, value] of [
+    ["Scene", scene.replace("060T", "061T")],
+    ["Date", "2024-03-01"],
+    ["Grid", "v0"],
+  ]) {
+    const bad = new Headers(result.headers);
+    bad.set("X-Landform-HLS-" + key, value);
+    assert.equal(readHlsProof(bad, scene, bbox), undefined);
+  }
+});
+
+test("a conflicting scene, footprint, grid or band prevents both crop and fallback", async (t) => {
+  let feature, calls;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    return Response.json(feature);
+  });
+  const cases = [
+    (f) => (f.id = scene.replace("060T", "061T")),
+    (f) => (f.collection = "hls2-l30"),
+    (f) => (f.properties.platform = "landsat-9"),
+    (f) => (f.properties.datetime = "2024-02-29T15:40:22+01:00"),
+    (f) => (f.properties.datetime = "2024-03-01T15:40:22Z"),
+    (f) => (f.properties.gsd = 10),
+    (f) => (f.properties.version = "2.1"),
+    (f) => (f.properties["proj:epsg"] = 32717),
+    (f) => (f.properties["proj:code"] = "EPSG:26917"),
+    (f) => (f.properties["proj:transform"][1] = 1),
+    (f) => (f.properties["proj:transform"][2] += 60),
+    (f) => (f.properties["proj:transform"][8] = 2),
+    (f) => (f.properties["proj:shape"][0] = 3659),
+    (f) => (f.geometry.coordinates[0][0][0] = -78),
+    (f) => (f.bbox = [10, 20, 11, 21]),
+    (f) => (f.assets.B04.href = f.assets.B8A.href),
+    (f) => delete f.assets.B11,
+    (f) => (f.assets.Fmask["proj:epsg"] = 32618),
+    (f) => (f.assets.B03["proj:transform"] = [30, 0, 500010, 0, -30, 4000020]),
+    (f) => (f.assets.B8A["proj:shape"] = [10980, 10980]),
+    (f) => (f.assets.B04["raster:bands"] = [{ scale: 1 }]),
+    (f) => (f.assets.B03["raster:bands"] = [{ nodata: 0 }]),
+    (f) => (f.assets.B11["raster:bands"] = [{ offset: 0.1 }]),
+    (f) => (f.assets.Fmask["raster:bands"] = [{ data_type: "int16" }]),
+    (f) => (f.assets.B04["eo:bands"] = [{ name: "B03" }]),
+    (f) => {
+      delete f.properties["proj:shape"];
+      f.assets.B04["proj:epsg"] = 26917;
+    },
+  ];
+  for (const change of cases) {
+    calls = 0;
+    feature = item();
+    change(feature);
+    const result = await execute();
+    assert.equal(result.status, 502, String(change));
+    assert.equal(result.headers.has("X-Landform-HLS-Reference"), false);
+    assert.equal(calls, 1);
+  }
+});
+
+test("unavailable projection or >192 cells permits just a visual reference", async (t) => {
+  const { hlsVisualFallback } = await import("../shared/evidence/hls-grid.ts");
+  let feature = item();
+  const upstream = t.mock.method(globalThis, "fetch", async () => Response.json(feature));
+  const wide = await execute(route(scene, "-80,36,-79.93,36.01"));
+  assert.equal(wide.status, 422);
+  assert.ok(hlsVisualFallback(wide));
+  delete feature.properties["proj:transform"];
+  const unsupported = await execute();
+  assert.equal(unsupported.status, 422);
+  assert.ok(hlsVisualFallback(unsupported));
+  assert.equal(upstream.mock.callCount(), 2);
+  assert.ok(hlsVisualFallback(new Response(null, { status: 404 })));
+  assert.ok(!hlsVisualFallback(new Response(null, { status: 422 })));
+  for (const status of [401, 403, 410, 429, 502, 503])
+    assert.ok(!hlsVisualFallback(new Response(null, { status, headers: unsupported.headers })));
+  assert.ok(!hlsVisualFallback(new Response(null, { status: 404, headers: { "Retry-After": "10" } })));
+});
+
+test("all assets may supply matching STAC projection fields and the crop uses the same grid", async (t) => {
+  const feature = item();
+  for (const asset of Object.values(feature.assets)) {
+    asset["proj:code"] = "EPSG:32617";
+    asset["proj:transform"] = feature.properties["proj:transform"].slice(0, 6);
+    asset["proj:shape"] = [3660, 3660];
+  }
+  for (const field of ["proj:epsg", "proj:shape", "proj:transform"]) delete feature.properties[field];
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => (++calls === 1 ? Response.json(feature) : tiff()));
+  assert.equal((await execute()).status, 200);
+  assert.equal(calls, 2);
+});
+
+test("upstream stops are terminal at either stage, including cancellation and oversized responses", async (t) => {
+  let fail, trigger, calls;
+  t.mock.method(globalThis, "fetch", async () => {
+    if (++calls === trigger) return fail();
+    return Response.json(item());
+  });
+  for (trigger of [1, 2]) {
+    for (const status of [302, 401, 403, 404, 410, 422, 429, 503]) {
+      calls = 0;
+      fail = () => new Response("private", { status, headers: { "Retry-After": "60" } });
+      const response = await execute();
+      assert.equal(
+        response.status,
+        [401, 403].includes(status) ? 403 : [410, 429, 503].includes(status) ? status : 502,
+      );
+      assert.equal(calls, trigger);
+      assert.equal(response.headers.has("X-Landform-HLS-Reference"), false);
+      if (status === 429) assert.equal(response.headers.get("Retry-After"), "60");
+      assert.doesNotMatch(await response.text(), /private/);
+    }
+    const controller = new AbortController();
+    for (fail of [
+      () =>
+        new Response(new Uint8Array(trigger === 1 ? 65537 : 600001), {
+          headers: { "Content-Type": trigger === 1 ? "application/json" : "image/tiff" },
+        }),
+      () => new Response(JSON.stringify(item()), { headers: { "Content-Type": "text/plain" } }),
+      () => {
+        controller.abort();
+        return trigger === 1 ? Response.json(item()) : tiff();
+      },
+    ]) {
+      calls = 0;
+      const result = await execute(route(), { signal: controller.signal });
+      assert.equal(result.status, 502);
+      assert.equal(calls, trigger);
+    }
+  }
+});
+
+test("NASA-shaped MultiPolygon, UTC range, DOI and EO band names must agree with the S30 scene", async (t) => {
+  const feature = item();
+  feature.geometry = { type: "MultiPolygon", coordinates: [feature.geometry.coordinates] };
+  const p = feature.properties;
+  p.start_datetime = p.datetime;
+  p.end_datetime = "2024-02-29T15:40:28.000Z";
+  p["sci:doi"] = "10.5067/HLS/HLSS30.002";
+  for (const [name, asset] of Object.entries(feature.assets)) {
+    asset.type = "image/tiff; application=geotiff; profile=cloud-optimized";
+    asset.roles = ["data"];
+    asset["eo:bands"] = [{ name }];
+  }
+  let candidate = feature;
+  const upstream = t.mock.method(globalThis, "fetch", async (url) =>
+    String(url).includes("/stac/") ? Response.json(candidate) : tiff(),
+  );
+  assert.equal((await execute()).status, 200);
+  for (const change of [
+    (f) => (f.properties.start_datetime = "2024-02-28T15:40:22.000Z"),
+    (f) => (f.properties.end_datetime = "2024-02-29T15:40:10.000Z"),
+    (f) => (f.properties["sci:doi"] = "10.5067/HLS/HLSL30.002"),
+    (f) => (f.assets.B04["eo:bands"][0].common_name = "green"),
+    (f) => (f.assets.B11.roles = ["thumbnail"]),
+    (f) => (f.assets.B8A["proj:bbox"] = [499980, 3890220, 609810, 4000020]),
+  ]) {
+    candidate = structuredClone(feature);
+    change(candidate);
+    const count = upstream.mock.callCount();
+    assert.equal((await execute()).status, 502, String(change));
+    assert.equal(upstream.mock.callCount(), count + 1);
+  }
+});
+
+test("a southern tile needs a matching hemisphere and observed 60 m tile corner", async () => {
+  const { hlsProof } = await import("../shared/evidence/hls-grid.ts");
+  const south = scene.replace("T17SNV", "T56HKH");
+  const box = "150,-34,150.01,-33.99";
+  assert.deepEqual(hlsProof(south, box, 32756, 199980, 6300000)?.frame, {
+    epsg: 32756,
+    west: 222870,
+    south: 6233760,
+    east: 223860,
+    north: 6234930,
+    columns: 33,
+    rows: 39,
+  });
+  assert.equal(hlsProof(south, box, 32656, 199980, 6300000), undefined);
+  assert.equal(hlsProof(south, box, 32756, 200010, 6300000), undefined);
+  assert.equal(hlsProof(south, bbox, 32756, 199980, 6300000), undefined);
+});
+
+test("a different tile footprint and alternative projection declarations never permit fallback", async (t) => {
+  let feature;
+  const upstream = t.mock.method(globalThis, "fetch", async () => Response.json(feature));
+  for (const change of [
+    (f) => (f.properties["proj:geometry"] = { type: "Point", coordinates: [0, 0] }),
+    (f) => (f.assets.B11["proj:projjson"] = {}),
+    (f) => (f.assets.B11["proj:wkt2"] = "other"),
+    (f) => (f.assets.B03["proj:centroid"] = { lat: 0, lon: 0 }),
+    (f) => {
+      f.bbox = [-82, 35, -79, 37];
+      f.geometry.coordinates = [
+        [
+          [-82, 35],
+          [-79, 35],
+          [-79, 37],
+          [-82, 37],
+          [-82, 35],
+        ],
+      ];
+    },
+  ]) {
+    feature = item();
+    change(feature);
+    const before = upstream.mock.callCount();
+    const result = await execute();
+    assert.equal(result.status, 502);
+    assert.equal(result.headers.has("X-Landform-HLS-Reference"), false);
+    assert.equal(upstream.mock.callCount(), before + 1);
+  }
+});
+
+test("catalog UTC dates cannot roll over into another day", async (t) => {
+  const features = ["2024-02-29T24:00:00Z", "2024-02-29T15:40:22Z"].map((datetime) => ({
+    id: scene,
+    properties: { datetime, "eo:cloud_cover": 5 },
+  }));
+  t.mock.method(globalThis, "fetch", async () => Response.json({ features }));
+  const result = await execute(route().replace("hls-native/" + scene, "scenes/2024"));
+  assert.deepEqual(await result.json(), [{ id: scene, date: "2024-02-29", cloud: 5 }]);
+});

@@ -1,3 +1,4 @@
+import { overviewDate } from "./imagery-date.ts";
 import type { Sample } from "./ar-math.ts";
 import type { ARPath } from "../shared/ar-contract.ts";
 import type { ViewState } from "./view.ts";
@@ -381,7 +382,7 @@ export function openPlot(
         if (signal.signal.aborted) return;
         surface = plan.canvas;
         credit = plan.aerial
-          ? [d.aerialCredit || "Study aerial", d.aerialDate || "Date unknown"].join(" · ")
+          ? [d.aerialCredit || "Study aerial", overviewDate(d)].join(" · ")
           : "Study terrain";
         render();
       })

@@ -60,6 +60,32 @@ export const atlasSources = defineSources([
     version: 1,
   },
   {
+    id: "hls",
+    product: "nasa-hls",
+    route: "pc-hls-s30",
+    family: "crops",
+    enabled: true,
+    region: [-180, -90, 180, 90],
+    support: "grid",
+    notice: "NASA HLS S30 v2.0 via Microsoft Planetary Computer",
+    destinations: [],
+    policy: "Current study only. The catalog, native bands, comparison and reference maps stay out of saved copies.",
+    version: 1,
+  },
+  {
+    id: "opera",
+    product: "opera-water",
+    route: "gibs-dswx-s1",
+    family: "crops",
+    enabled: true,
+    region: [-180, -90, 180, 90],
+    support: "grid",
+    notice: "NASA CMR · OPERA DSWx-S1 v1 daily previews via NASA GIBS (ESDIS)",
+    destinations: [],
+    policy: "Water classification for live inspection only. No depth measurement or saved copy.",
+    version: 1,
+  },
+  {
     id: "gridmet",
     product: "gridmet",
     route: "thredds-precipitation",
@@ -101,6 +127,16 @@ export const atlasSources = defineSources([
 ]);
 export const sourceFor = atlasSources.lookup;
 
+// The catalog and window endpoints all depend on the same permission.
+// Keep aliases even if an adapter is removed or its catalog is retired.
+export function atlasRouteId(family: string, endpoint: string) {
+  if (family === "crops") {
+    if (endpoint === "scenes" || endpoint === "hls-native") return "hls";
+    if (endpoint === "radar") return "opera";
+  }
+  return endpoint;
+}
+
 // Legacy imports and bundled examples retain their existing, separate paths.
 // These decisions apply to the named live delivery, never to an arbitrary file.
 export function permissions(id: string, origin: "sample" | "local" | "live" | undefined, dest: Destination) {
@@ -113,7 +149,7 @@ export function permissions(id: string, origin: "sample" | "local" | "live" | un
 
 // Tombstones prevent removal from silently re-enabling an old transport or
 // the more permissive legacy export rules. Keep retired IDs reserved.
-const retiredOrMigrated = new Set(["gridmet", "nlcd", "hydrobasins", "wbd"]);
+const retiredOrMigrated = new Set(["gridmet", "nlcd", "hydrobasins", "wbd", "hls", "opera"]);
 export function managedSource(id: string) {
   return retiredOrMigrated.has(id) || !!sourceFor(id);
 }

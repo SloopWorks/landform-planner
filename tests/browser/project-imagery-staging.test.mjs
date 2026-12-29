@@ -1,0 +1,205 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { chromium } from "playwright";
+import { mapPixels, openImagery } from "../fixtures/imagery-browser.mjs";
+import { colors } from "../fixtures/imagery-service.mjs";
+import { fieldFiles } from "../fixtures/mark-media.mjs";
+
+let browser;
+before(async () => {
+  browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+});
+after(() => browser?.close());
+
+async function projectService(page, pendingPost) {
+  const writes = [];
+  const project = { id: crypto.randomUUID(), name: "Clover field", role: "owner", updatedAt: 1, revision: 1 };
+  await page.route("**/api/v1/projects", async route => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: { projects: writes.length ? [project] : [] } });
+    assert.equal(route.request().method(), "POST");
+    writes.push(route.request().postDataJSON());
+    await pendingPost;
+    return route.fulfill({ json: { project } });
+  });
+  await page.route("**/api/v1/projects/" + project.id, route => {
+    assert.equal(route.request().method(), "PUT");
+    writes.push(route.request().postDataJSON());
+    project.revision++;
+    return route.fulfill({ json: { project } });
+  });
+  await page.route("**/api/v1/projects/*/room", route =>
+    route.fulfill({ json: { annotations: [], participants: [], layers: [], role: "owner", revision: project.revision } }));
+  return writes;
+}
+
+async function startLookup(page) {
+  await page.click("#atlas-info-tab");
+  await page.click("#imagery-review-lookup > summary");
+  await page.selectOption("#imagery-provider", "nc-2024");
+  const catalog = page.waitForRequest(/\/nc-2024\/catalog\?/);
+  await page.click("#imagery-search");
+  return catalog;
+}
+
+async function saveChanges(page, writes) {
+  await page.click(".wp-drawer [data-wp=edit]");
+  const finer = await page.locator(".wp-drawer [name=finer]").count();
+  await page.click(".wp-drawer [data-form=save] [type=submit]");
+  await page.locator(".wp-drawer").getByText(/Project updated/).waitFor();
+  assert.equal(writes.length, 2);
+  assert.equal(writes[1].revision, 1);
+  return finer;
+}
+
+test("the first private save retires a pending NC lookup and keeps the approved sharper JPEG on update", async t => {
+  const lookup = Promise.withResolvers();
+  const { page, requests } = await openImagery(t, browser, {
+    intercept: url => url.pathname.endsWith("/nc-2024/catalog") ? lookup.promise : undefined,
+  });
+  const writes = await projectService(page);
+  const catalog = await startLookup(page);
+  let optionsAtSave;
+  try {
+    await page.click("#project-workspace");
+    await page.click(".wp-drawer [data-wp=create]");
+    await page.check(".wp-drawer [name=finer]");
+    await page.click(".wp-drawer [data-form=save] [type=submit]");
+    await page.locator(".wp-drawer").getByText(/Project saved.*Finer image saved/).waitFor();
+    optionsAtSave = await page.locator("#satellite-date option").count();
+  } finally {
+    lookup.resolve();
+  }
+  const reads = requests.length;
+  await catalog.response(); // May have been cancelled by the first save.
+  await page.click(".wp-drawer [data-wp=close]");
+  await page.clock.install();
+  for (let i = 0; i < 4; i++) await page.click("#zoom-in");
+  await page.clock.runFor(300); // Flush the 140 ms detail debounce.
+  await page.click("#project-workspace");
+  assert.equal(await saveChanges(page, writes), 0, "The update must not offer another live imagery read");
+  const approved = writes[0].snapshot.grid.aerial;
+  assert.match(approved, /^data:image\/jpeg;base64,/);
+  const width = await page.evaluate(async src => {
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    return image.width;
+  }, approved);
+  const us = requests.filter(url => url.pathname === "/api/us/imagery");
+  assert.equal(us.length, 2);
+  assert.ok(width > Number(us[0].searchParams.get("columns")));
+  for (const { snapshot, scene } of writes)
+    assert.ok(snapshot.grid.aerial === approved && scene.image === approved, "Keep the exact approved JPEG");
+  assert.deepEqual(requests.slice(reads).map(url => url.pathname), []);
+  assert.equal(optionsAtSave, 0, "Clear the preview choices before the delayed catalog returns");
+  assert.equal(await page.locator("#satellite-date option, #map [data-aerial-detail]").count(), 0);
+  assert.ok(await page.locator("#satellite-review").evaluate(panel => panel.hidden));
+  assert.equal(await page.locator('#map [data-layer="aerial"] image').count(), 1);
+  const { left, right } = await mapPixels(page);
+  for (const pixel of [left, right]) assert.ok(colors[100].every((v, i) => Math.abs(v - pixel[i]) <= 3));
+});
+
+for (const timing of ["during", "after"]) {
+  test("a US overview arriving " + timing + " the first private save stays out of the map and next revision", async t => {
+    const overview = Promise.withResolvers(), post = Promise.withResolvers();
+    let delay = false;
+    const { page, requests, errors } = await openImagery(t, browser, {
+      intercept: url => delay && url.pathname === "/api/us/imagery" ? overview.promise : undefined,
+    });
+    const writes = await projectService(page, post.promise);
+    // Restore the same synthetic study, this time holding its initial overview.
+    const reads = requests.length;
+    delay = true;
+    const loading = page.waitForRequest(/\/api\/us\/imagery\?/);
+    await page.reload();
+    const request = await loading;
+    try {
+      await page.click("#project-workspace");
+      await page.click(".wp-drawer [data-wp=create]");
+      const saving = page.waitForRequest("**/api/v1/projects");
+      await page.click(".wp-drawer [data-form=save] [type=submit]");
+      await saving;
+      if (timing === "during") {
+        overview.resolve();
+        await request.response();
+        await page.waitForFunction(() => !document.querySelector("#map-mode-label").textContent.includes("Imagery loading"));
+      }
+      post.resolve();
+      await page.locator(".wp-drawer").getByText(/Project saved/).waitFor();
+    } finally {
+      post.resolve();
+      overview.resolve();
+    }
+    await request.response();
+    const finer = await saveChanges(page, writes);
+    assert.deepEqual({
+      finer, errors,
+      images: await page.locator('#map [data-layer="aerial"] image, #satellite-date option').count(),
+      snapshots: writes.map(write => write.snapshot.grid.aerial !== undefined),
+      scenes: writes.map(write => write.scene.image !== undefined),
+    }, { finer: 0, errors: [], images: 0, snapshots: [false, false], scenes: [false, false] });
+    assert.ok(await page.isDisabled("#layer-aerial"));
+    assert.doesNotMatch(await page.textContent("#map-mode-label"), /Imagery loading/);
+    if (timing === "after") assert.deepEqual(requests.slice(reads).map(url => url.pathname), ["/api/us/imagery"]);
+  });
+}
+
+for (const [status, count, finer] of [[403, 1, false], [410, 2, true]]) {
+  test("imagery refusal " + status + " during a file upload stops a captured project save", async t => {
+    const lookup = Promise.withResolvers(), upload = Promise.withResolvers();
+    const { page, requests } = await openImagery(t, browser, {
+      intercept: url => url.pathname.endsWith("/nc-2024/catalog") ? lookup.promise : undefined,
+    });
+    const writes = await projectService(page), uploaded = [];
+    await page.route("**/api/v1/media/*", async route => {
+      uploaded.push(route.request().url());
+      await upload.promise;
+      await route.fulfill({ json: { ok: true } });
+    });
+
+    const edit = page.locator("#edit-tools");
+    await page.click("#atlas-edit-tab");
+    await edit.locator("[data-tool=pin]").click();
+    await page.locator("#map").press("Enter");
+    await edit.locator("[name=label]").fill("Gate");
+    await edit.locator("[data-mark-files]").setInputFiles((await fieldFiles(page)).slice(0, count));
+    await edit.locator(".ed-file-field").nth(count - 1).waitFor();
+    await edit.locator("form .primary").click();
+    await edit.locator(".ed-attachment img").waitFor();
+    const save = page.locator(".wp-drawer [data-form=save] [type=submit]");
+    try {
+      await startLookup(page);
+      await page.click("#project-workspace");
+      await page.click(".wp-drawer [data-wp=create]");
+      await page.check(".wp-drawer [name=drafts]");
+      if (finer) await page.check(".wp-drawer [name=finer]");
+      const staging = page.waitForRequest("**/api/v1/media/*");
+      await save.click();
+      await staging;
+      assert.equal(requests.filter(url => url.pathname === "/api/us/imagery").length, finer ? 2 : 1);
+      lookup.resolve(new Response(null, { status }));
+      await page.waitForFunction(() => document.querySelector("#satellite-review").hidden);
+      assert.equal(await page.locator('#map [data-layer="aerial"] image').count(), 0);
+    } finally {
+      lookup.resolve(new Response(null, { status }));
+      upload.resolve();
+    }
+    await page.locator(".wp-drawer:not([aria-busy])").waitFor();
+    assert.equal(writes.length, 0, "No stale JPEG in a project snapshot or scene");
+    assert.equal(uploaded.length, 1, "No further upload after access changes");
+    assert.match(await page.innerText(".wp-drawer .wp-status"), /changed.*review/i);
+
+    // A deliberate new save may still include the reviewed mark and terrain.
+    const before = requests.length;
+    await save.click();
+    await page.locator(".wp-drawer").getByText(/Project saved/).waitFor();
+    assert.equal(requests.length, before, "Retry cannot reopen a refused source");
+    assert.equal(uploaded.length, count);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].drafts.annotations[0].media.length, count);
+    assert.equal(writes[0].snapshot.grid.aerial, undefined);
+    assert.equal(writes[0].scene.image, undefined);
+    assert.ok(!JSON.stringify(writes[0]).includes("data:image/"));
+  });
+}

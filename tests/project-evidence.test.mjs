@@ -264,3 +264,36 @@ test("project capture refuses pending requests and changes to the weather, aeria
     await assert.rejects(saving, /changed/i);
   }
 });
+
+test("a prepared project rechecks map evidence and the workspace after staging attachments", async () => {
+  const { view, bridge } = study();
+  let current = true;
+  const checkWorkspace = () => {
+    if (!current) throw new DOMException("Project changed.", "AbortError");
+  };
+  refresh(view.atlas);
+  const { assertCurrent, snapshot } = await bridge.capture(false, checkWorkspace);
+  assert.doesNotThrow(assertCurrent);
+  view.atlas.pending.push("nlcd");
+  assert.throws(assertCurrent, /evidence changed/i);
+  view.atlas.pending.length = 0;
+  view.atlas.origin.gridmet = "local";
+  assert.throws(assertCurrent, /evidence changed/i);
+  view.atlas.origin.gridmet = "live";
+  assert.doesNotThrow(assertCurrent);
+  current = false;
+  assert.throws(assertCurrent, { name: "AbortError" });
+  current = true;
+  refresh(view.atlas, true);
+  assert.throws(assertCurrent, /evidence changed/i);
+  assert.equal(snapshot.evidence.gridmet.complete, 12);
+  const next = await bridge.capture();
+  assert.doesNotThrow(next.assertCurrent);
+  assert.equal(next.snapshot.evidence.gridmet.complete, 11);
+  view.atlas = defaultsAtlas(false);
+  view.site.savedEvidence = snapshot.evidence;
+  const prior = await bridge.capture();
+  assert.doesNotThrow(prior.assertCurrent);
+  view.site.savedEvidence = next.snapshot.evidence;
+  assert.throws(prior.assertCurrent, /evidence changed/i);
+});

@@ -2,6 +2,9 @@ import type { LegendItem, LegendSection } from "./legend.ts";
 import type { AtlasGrid, AtlasFeature, AtlasLayer } from "../shared/providers/atlas-contract.ts";
 import { proposed, short, sources, type AtlasState } from "./atlas.ts";
 import { atlasInk, atlasPasses, featureInk } from "./atlas-paint.ts";
+import { imagePasses, imageReview } from "./atlas-imagery.ts";
+import { areaSelection, comparisonArea } from "./atlas-imagery-area.ts";
+import { photoInk } from "./atlas-imagery-paint.ts";
 import type { ViewState } from "./view.ts";
 
 // Atlas grids are immutable, like the raster cached by atlasPainter. Avoid
@@ -55,6 +58,26 @@ function vectorItems(layer: AtlasLayer, features: AtlasFeature[]) {
 
 export function atlasSections(a: AtlasState, { passes } = atlasPasses(a), showOpacity = true) {
   const result: LegendSection[] = [];
+  const review = showOpacity ? imageReview(a) : undefined;
+  if (review)
+    for (const { pane, side, sources, gap, fallback } of imagePasses(a)) {
+      const items: LegendItem[] = [];
+      if (review.footprints && sources.length)
+        items.push({ label: "Contributor footprint", color: photoInk.footprint, symbol: "line" });
+      if (review.quality && gap)
+        items.push({ label: "Gap · diagonal stripes", color: photoInk.gap, symbol: "gap" });
+      if (review.quality && fallback)
+        items.push({ label: "Fallback · dots", color: photoInk.fallback, symbol: "point" });
+      const credit = [...new Set(sources.map((s) => s.credit))].join(" · ");
+      result.push({
+        id: "atlas-imagery" + (side ? "-" + side.toLowerCase() : ""),
+        title: [side, "Study imagery", pane.date.label].filter(Boolean).join(" · "),
+        items,
+        note: [review.opacity + "% opacity. Visual comparison only.", gap && "Gaps show terrain.", credit]
+          .filter(Boolean)
+          .join(" "),
+      });
+    }
   if (a.opacity === 0) return result;
   for (const { id, frame, side } of passes) {
     const layer = a.layers[id];
@@ -89,7 +112,7 @@ export function atlasSections(a: AtlasState, { passes } = atlasPasses(a), showOp
 
 export function atlasLegend(v: ViewState, showProbe: boolean, xray: boolean) {
   const a = v.atlas;
-  const stack = atlasPasses(a);
+  const stack = atlasPasses(a, showProbe);
   const result = atlasSections(a, stack, showProbe);
   const plan = proposed(v);
   if (plan) {
@@ -109,7 +132,16 @@ export function atlasLegend(v: ViewState, showProbe: boolean, xray: boolean) {
     result.push({ id: "atlas-planting", title: "Planting proposal", items });
   }
   const markers: LegendItem[] = [];
-  if (stack.comparison)
+  const review = showProbe ? imageReview(a) : undefined;
+  if (showProbe && (review?.opacity ?? a.opacity) && comparisonArea(v)) {
+    const preview = areaSelection(a)?.preview;
+    markers.push({
+      label: preview ? "Comparison area preview" : "Comparison area",
+      color: photoInk.area,
+      symbol: preview ? "dash" : "line",
+    });
+  }
+  if (stack.comparison || (review?.opacity && review.pin >= 0 && review.split > 0 && review.split < 100))
     markers.push({
       label: "Comparison divider",
       symbol: "line",

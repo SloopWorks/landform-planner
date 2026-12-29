@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { signals } from "../landscape/atlas-signals.ts";
+import { registerMap } from "../landscape/atlas-comparison.ts";
+import { previewArea, resetArea, useArea } from "../landscape/atlas-imagery-area.ts";
+import { atlasCaption, atlasPanel } from "../landscape/atlas-view.ts";
 import { defaultsAtlas, initialize, menus } from "../landscape/atlas.ts";
 import { emptyEvidence } from "../landscape/model.ts";
 import { study } from "../scripts/atlas-crops-frame.mjs";
@@ -117,6 +120,7 @@ test("annual map and clear vegetation signals honor current year and masked cell
       ["2025-07-19", null, "", "NDVI"],
     ),
   });
+  v.atlas.origin.hls = "sample";
   v.atlas.index = 1;
   assert.match(signals(v)[0].body, /2023.*Corn.*2024.*Soybeans.*30 m to 10 m/);
   assert.doesNotMatch(signals(v)[1].body, /2025/);
@@ -126,6 +130,83 @@ test("annual map and clear vegetation signals honor current year and masked cell
   assert.match(signals(v)[1].body, /2025-07-19.*unavailable/);
   v.atlas.index = 0;
   v.atlas.id = "cdl";
+  assert.deepEqual(signals(v), []);
+});
+test("the packaged HLS reference keeps its saved probe reading", () => {
+  const v = view("field", "hls");
+  v.site = study;
+  v.probe = [2056, 1291];
+  initialize(v.atlas, study);
+  v.atlas.visible = ["hls"];
+  v.atlas.index = v.atlas.layers.hls.frames.length - 1;
+  assert.match(atlasCaption(v), /Probe · 0\.461 NDVI/);
+  assert.match(atlasPanel({ ...v, demo: true, maps: {}, edits: { marks: [] } }, []), /<b>0\.461 NDVI/);
+});
+test("resized live HLS references never supply a probe signal in Fields or satellite evidence", () => {
+  const v = view("field", "hls", {
+    hls: layer(["2025-01-01", 0, "", "NDVI"], ["2026-01-30", 0.5, "", "NDVI"]),
+  });
+  v.atlas.origin.hls = "live";
+  v.atlas.index = 1;
+  assert.deepEqual(signals(v), []);
+  v.atlas.id = "cdl";
+  assert.deepEqual(signals(v), []);
+  v.atlas.lens = "model";
+  v.atlas.id = "alphaearth";
+  v.atlas.layers.alphaearth = { date: "2025 · 2026", ...layer(["2025", 0], ["2026", 0.2]) };
+  assert.deepEqual(signals(v), []);
+});
+test("live HLS probe comparisons require the same native support, grid and season as the map", () => {
+  const plan = { grid: { ...grid(null), columns: 2, rows: 2 }, indices: [0, 1, 2, 3] };
+  function native(date, pixels = plan.indices, tile = "T17SNV") {
+    const recent = date.startsWith("2026");
+    const frame = {
+      date,
+      grid: { ...plan.grid, unit: "NDVI", values: Array(4).fill(recent ? 0.5 : 0) },
+    };
+    const pixel = [1000, recent ? 3000 : 1000, 2000, 4000, 0, 255];
+    return registerMap(frame, plan, "2x2", Uint16Array.from(pixels), {
+      proof: {
+        date,
+        tile,
+        scene: tile + date,
+        epsg: 32617,
+        originX: 499980,
+        originY: 4000020,
+        frame: { west: 590100, north: 3985530 },
+      },
+      samples: Int16Array.from(Array(4).fill(pixel).flat()),
+      epoch: null,
+    });
+  }
+  const earlier = native("2025-01-01");
+  const frames = [earlier, native("2026-01-15")];
+  const v = view("field", "hls", { hls: { id: "hls", evidence: "observed", scope: "study", frames } });
+  v.atlas.origin.hls = "live";
+  v.atlas.index = 1;
+  assert.match(signals(v)[0].body, /0\.00 on 2025-01-01 and 0\.50 on 2026-01-15/);
+  v.atlas.pin = 0;
+  previewArea(v, 50);
+  assert.equal(useArea(v, frames[1].grid), true);
+  assert.doesNotMatch(signals(v)[0].body, /2025-01-01/);
+  resetArea(v.atlas);
+  assert.match(signals(v)[0].body, /2025-01-01/);
+  v.atlas.visible = ["hls"];
+  frames[0] = structuredClone(earlier);
+  const panel = atlasPanel({ ...v, demo: true, maps: {}, edits: { marks: [] } }, []);
+  assert.match(panel, /Left · Visual only.*Right · .*Fmask 0.*NDVI 0\.500/);
+  assert.match(atlasCaption(v), /Probe · Visual only \/ 0\.5 NDVI/);
+  v.atlas.pin = -1;
+  for (frames[0] of [structuredClone(earlier), native("2025-01-01", undefined, "T17SPV")]) {
+    assert.doesNotMatch(signals(v)[0].body, /2025-01-01/);
+  }
+  frames[0] = earlier;
+  frames[1] = native("2026-01-16");
+  assert.doesNotMatch(signals(v)[0].body, /2025-01-01/);
+  frames[0] = native("2025-01-01", [0, 0, 0, 0]);
+  frames[1] = native("2026-01-10", [0, 0, 0, 0]);
+  assert.doesNotMatch(signals(v)[0].body, /2025-01-01/);
+  frames[1].grid.left++;
   assert.deepEqual(signals(v), []);
 });
 test("annual vectors reference the correct period and distinguish similarity from change", () => {

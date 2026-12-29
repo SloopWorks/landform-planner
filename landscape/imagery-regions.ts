@@ -1,68 +1,57 @@
-import { inRing, type Site, type Dataset } from "./model.ts";
-import type { Ring, XY } from "./types.ts";
+import { imageryRegionPoint } from "../shared/evidence/imagery-grid.ts";
+import { imagerySource } from "../shared/sources/imagery.ts";
+import { bounds, inRing, type Site, type Dataset } from "./model.ts";
+import type { XY } from "./types.ts";
 
-// Conservative service region. Border studies can keep their existing provider.
-// Only projected windows reach OneMap, never the address or geographic pin.
-const region: Ring = [
-  [-84.25, 35.02],
-  [-84.25, 35.21],
-  [-83.6, 35.52],
-  [-82.86, 35.72],
-  [-82.42, 35.98],
-  [-81.94, 36.14],
-  [-81.66, 36.53],
-  [-75.8, 36.53],
-  [-75.51, 35.74],
-  [-75.51, 35.2],
-  [-77.14, 34.62],
-  [-77.96, 33.86],
-  [-78.56, 33.9],
-  [-79.7, 34.84],
-  [-80.8, 34.84],
-  [-80.91, 35.16],
-  [-81.36, 35.18],
-  [-82.3, 35.2],
-  [-83.15, 35.02],
-];
-
-// The RGB bindings identify imagery already returned by a registered
-// provider. A region match alone never starts a search at another host.
-export const ncAnalysis = {
-  id: "nc-onemap-ortho",
-  enabled: true,
-  bands: "RGBN",
-  label: "NC OneMap",
-  covers: (p: XY) => inRing(p, region),
-} as const;
-const sources = [
-  ncAnalysis,
-  { id: "usda-naip", enabled: true, bands: "RGB", label: "USDA NAIP", type: "Aerial imagery" },
-  {
-    id: "sentinel-2-l2a",
-    enabled: true,
-    bands: "RGB",
-    label: "Copernicus Sentinel-2",
-    type: "Satellite imagery",
-  },
-  // Research downloads have no authorized live adapter.
-  { id: "massgis-ortho-2025", enabled: false, bands: "RGBN", label: "MassGIS" },
-] as const;
-
+// RGB identifies the original registered overview only. Regional display
+// previews and four-band observations never become exportable model inputs.
 export function imagerySources(site: Site) {
   const d = site.dataset as Dataset & { aerialType?: string; toGeographic?: (x: number, y: number) => XY };
   if (!d?.live || d.localImport) return {};
+  const naip = imagerySource("usgs-naip");
+  const display =
+    d.aerialType === "Aerial imagery" && naip
+      ? { id: naip.product, label: "USDA NAIP" }
+      : d.aerialType === "Satellite imagery"
+        ? { id: "sentinel-2-l2a", label: "Copernicus Sentinel-2" }
+        : undefined;
   const center: XY | undefined = site.center
     ? [site.center.lon, site.center.lat]
     : d.toGeographic?.(d.width / 2, d.height / 2);
-  const display = sources.find((s) => s.enabled && s.bands === "RGB" && s.type === d.aerialType);
-  const analysis = sources.find(
-    (s) =>
-      s.enabled &&
-      s.bands === "RGBN" &&
-      "covers" in s &&
-      /^EPSG:3261[78]$/.test(d.crs ?? "") &&
-      center &&
-      s.covers(center),
-  );
+  const source = imagerySource("nc-rgbn");
+  const analysis =
+    source?.operation === "analysis" &&
+    !site.privateProject &&
+    center &&
+    imageryRegionPoint(source.region, center) &&
+    /^EPSG:3261[78]$/.test(d.crs ?? "")
+      ? source
+      : undefined;
   return { display, analysis };
+}
+
+export const maxSide = 1024;
+
+// The enclosing rectangle is distinct from the actual outline. Consumers
+// mask cell centers against the outline before displaying or using a sample.
+export function windowArea(site: Site, focus: XY | undefined, spacing: number) {
+  const area = bounds(site.boundary);
+  if (
+    !site.dataset ||
+    ![area.left, area.top, area.width, area.height].every(Number.isFinite) ||
+    area.width <= 0 ||
+    area.height <= 0 ||
+    area.left < 0 ||
+    area.top < 0 ||
+    area.left + area.width > site.dataset.width ||
+    area.top + area.height > site.dataset.height
+  )
+    throw new Error("The outline falls outside the registered image.");
+  if (!focus) return area;
+  if (!inRing(focus, site.boundary)) throw new Error("Place the probe inside the study first.");
+  const width = Math.min(area.width, spacing * maxSide);
+  const height = Math.min(area.height, spacing * maxSide);
+  const left = Math.max(area.left, Math.min(focus[0] - width / 2, area.left + area.width - width));
+  const top = Math.max(area.top, Math.min(focus[1] - height / 2, area.top + area.height - height));
+  return { left, top, width, height };
 }

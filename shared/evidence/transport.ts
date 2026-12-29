@@ -1,12 +1,30 @@
+import { atlasRouteId } from "../sources/atlas.ts";
+
+// The hosted planner reloads on account change. A late tab keeps the
+// profile it started with, even if another tab has replaced its cookie.
+// The optional header can only narrow an already authenticated request.
+let pageProfile = "";
+export function bindProviderProfile(id: string) {
+  if (!pageProfile && id) pageProfile = id;
+}
+export function providerHeaders(path: string, headers?: HeadersInit) {
+  if (!pageProfile || !path.startsWith("/api/")) return headers;
+  const bound = new Headers(headers);
+  bound.set("X-Landform-Profile", pageProfile);
+  return bound;
+}
+
 // A scope is one authorized study generation. Keep precise URLs in flight only.
 export type Reason = "throttled" | "denied" | "oversize" | "invalid" | "unavailable" | "retired";
 export class ProviderError extends Error {
   reason: Reason;
   retryAt?: number;
-  constructor(reason: Reason, message: string, retryAt?: number) {
+  readonly sessionExpired: boolean;
+  constructor(reason: Reason, message: string, retryAt?: number, sessionExpired = false) {
     super(message);
     this.reason = reason;
     this.retryAt = retryAt;
+    this.sessionExpired = sessionExpired;
   }
 }
 
@@ -25,8 +43,9 @@ export function providerError(response: Response) {
   const retry = retryAfter(response.headers.get("Retry-After"));
   switch (response.status) {
     case 401:
+      return new ProviderError("denied", "Live access changed. Sign in again.", undefined, true);
     case 403:
-      return new ProviderError("denied", "Live access changed. Sign in again.");
+      return new ProviderError("denied", "This provider declined access. Requests to it have stopped for this study.");
     case 429:
       return new ProviderError(
         "throttled",
@@ -59,6 +78,8 @@ class Queue {
   active = new Map<string, number>();
   pending = new Map<string, Work>();
   cooldown = new Map<string, number>();
+  private stopped = new Map<string, ProviderError>();
+  private expired?: ProviderError;
   keyUntil = 0;
   operations = 0;
   bytes = 0;
@@ -69,6 +90,11 @@ class Queue {
       const { service, path } = job;
       const after = this.cooldown.get(service) ?? 0;
       if (this.running.has(job)) continue;
+      const refusal = this.expired ?? this.stopped.get(service);
+      if (refusal) {
+        this.finish(job, undefined, refusal);
+        continue;
+      }
       if (after > now) {
         this.finish(
           job,
@@ -122,13 +148,29 @@ class Queue {
     const { controller, path, service } = job;
     const response = await fetch(path, {
       ...job.init,
+      headers: providerHeaders(path),
       signal: controller.signal,
       redirect: "error",
       credentials: "same-origin",
       referrerPolicy: "no-referrer",
       cache: "no-store",
     });
-    const after = response.ok ? undefined : providerError(response).retryAt;
+    controller.signal.throwIfAborted();
+    const failure = response.ok ? undefined : providerError(response);
+    if (failure && (failure.reason === "denied" || failure.reason === "retired")) {
+      if (failure.sessionExpired) this.expired = failure;
+      else this.stopped.set(service, failure);
+      // Stop the queue at response headers. No sibling should start while
+      // a reader consumes (or waits for) an unsuccessful provider body.
+      for (const other of this.pending.values()) {
+        if (other === job || (!this.expired && other.service !== service)) continue;
+        this.finish(other, undefined, failure);
+        other.controller.abort(failure);
+      }
+      void response.body?.cancel().catch(() => {});
+      return new Response(null, { status: response.status, headers: response.headers });
+    }
+    const after = failure?.retryAt;
     if (after != null) this.cooldown.set(service, Math.max(after, this.cooldown.get(service) ?? 0));
     if (response.status === 304) throw new ProviderError("invalid", "No retained copy for this response.");
     const reader = response.body?.getReader();
@@ -197,7 +239,7 @@ export async function controlledFetch(
   const visible = options.priority !== "background";
   const job: Work = scope.pending.get(path) ?? {
     path,
-    service: match[1] + "/" + match[2],
+    service: match[1] + "/" + atlasRouteId(match[1], match[2]),
     controller: new AbortController(),
     init,
     visible,

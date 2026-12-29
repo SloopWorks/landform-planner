@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { canRefine, projectImage } from "../landscape/project-imagery.ts";
+import { beginImagery } from "../landscape/imagery-session.ts";
+import { canRefine, guardProjectImage, projectImage, retainProjectImage } from "../landscape/project-imagery.ts";
 import { editor } from "../landscape/workspace-ui.ts";
 
 function live() {
@@ -57,4 +58,144 @@ test("saving requests the complete registered window only on opt-in and closes r
   }
   assert.equal(calls,8);
   assert.equal(closed,7);
+});
+
+function images(t) {
+  const calls = [];
+  const previous = { Image: globalThis.Image, document: globalThis.document, LandformDetail: globalThis.LandformDetail };
+  t.after(() => Object.assign(globalThis, previous));
+  globalThis.Image = class {
+    width = 160;
+    height = 80;
+    async decode() { calls.push("decode"); }
+  };
+  globalThis.document = { createElement: () => ({
+    getContext: () => ({ drawImage() { calls.push("draw"); }, getImageData: () => ({ data: [0, 0, 0, 255] }) }),
+    toDataURL() { calls.push("encode"); return "data:image/jpeg;base64,/9j/AAAA"; },
+  }) };
+  return calls;
+}
+
+test("only a recoverable refinement error may fall back to the original", async t => {
+  const calls = images(t);
+  for (const error of [
+    Object.assign(Error(), { reason: "denied", status: 401 }),
+    Object.assign(Error(), { reason: "denied", status: 403 }),
+    Object.assign(Error(), { reason: "retired", status: 410 }),
+    Object.assign(Error(), { reason: "denied" }),
+    Object.assign(Error(), { status: 403 }),
+    new DOMException("Study changed", "AbortError"),
+  ]) {
+    globalThis.LandformDetail = { request: async () => { throw error; } };
+    await assert.rejects(projectImage(live(), true), e => e === error);
+    assert.deepEqual(calls, []);
+  }
+  globalThis.LandformDetail = { request: async () => { throw new DOMException("Timeout", "TimeoutError"); } };
+  assert.deepEqual(await projectImage(live(), true), { image: "data:image/jpeg;base64,/9j/AAAA", refined: false });
+  assert.deepEqual(calls, ["decode", "draw", "encode"]);
+});
+
+test("a late refinement is closed without encoding, caching or reopening a replaced overview", async t => {
+  const calls = images(t);
+  for (const mode of ["detail", "empty", "offline"]) {
+    const study = live();
+    const source = study.aerial;
+    const pending = Promise.withResolvers();
+    globalThis.LandformDetail = { request: () => pending.promise };
+    const saving = projectImage(study, true);
+    delete study.aerial;
+    if (mode === "offline") pending.reject(Error("Connection lost"));
+    else pending.resolve(mode === "empty" ? null : {
+      bounds: [0, 0, 640, 320], image: { width: 640, height: 320 }, close() { calls.push("close"); },
+    });
+    await assert.rejects(saving, /changed/i);
+    assert.deepEqual(calls.splice(0), mode === "detail" ? ["close"] : []);
+    study.aerial = source;
+    assert.ok(canRefine(study), "A stale result must never seed the refinement cache");
+  }
+});
+
+test("overview decode checks the original again on both success and failure", async t => {
+  const calls = images(t);
+  for (const failed of [false, true]) {
+    const study = live();
+    const pending = Promise.withResolvers();
+    globalThis.Image.prototype.decode = () => pending.promise;
+    const saving = projectImage(study);
+    study.aerial = "blob:replacement";
+    if (failed) pending.reject(Error("Decode failed"));
+    else pending.resolve();
+    await assert.rejects(saving, /changed/i);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("a detail bitmap is released and the source is checked before caching its JPEG", async t => {
+  const calls = images(t);
+  const study = live();
+  const source = study.aerial;
+  globalThis.LandformDetail = { request: async () => ({
+    bounds: [0, 0, 640, 320],
+    image: { width: 640, height: 320, close() { calls.push("close"); delete study.aerial; } },
+  }) };
+  await assert.rejects(projectImage(study, true), /changed/i);
+  assert.deepEqual(calls, ["draw", "encode", "close"]);
+  study.aerial = source;
+  assert.ok(canRefine(study));
+});
+
+test("a cached refinement belongs only to its original live imagery session", async t => {
+  const calls = images(t);
+  const study = live();
+  const start = () => beginImagery({
+    dataset: study, site: { dataset: study, boundary: [[0, 0], [640, 0], [640, 320], [0, 320]] },
+    frame: { epsg: 32617, west: 500000, south: 4000000, east: 500195.072, north: 4000097.536 },
+    signal: new AbortController().signal,
+  }, () => {});
+  globalThis.LandformDetail = { request: async () => ({
+    bounds: [0, 0, 640, 320], image: { width: 640, height: 320 }, close() { calls.push("close"); },
+  }) };
+  const first = start();
+  assert.ok((await projectImage(study, true)).refined);
+  first.context.onDenied(403);
+  await assert.rejects(projectImage(study), /changed/i);
+  assert.deepEqual(calls.splice(0), ["draw", "encode", "close"]);
+  const second = start();
+  t.after(second.dispose);
+  assert.ok(canRefine(study));
+  assert.equal((await projectImage(study)).refined, false);
+  assert.deepEqual(calls, ["decode", "draw", "encode"]);
+});
+
+test("only the accepted original survives the change from live study to saved property", async t => {
+  const calls = images(t);
+  const study = live();
+  const start = () => beginImagery({
+    dataset: study, site: { dataset: study, boundary: [[0, 0], [640, 0], [640, 320], [0, 320]] },
+    frame: { epsg: 32617, west: 500000, south: 4000000, east: 500195.072, north: 4000097.536 },
+    signal: new AbortController().signal,
+  }, () => {});
+  globalThis.LandformDetail = { request: async () => ({
+    bounds: [0, 0, 640, 320], image: { width: 640, height: 320 }, close() { calls.push("close"); },
+  }) };
+  const session = start();
+  const check = guardProjectImage(study);
+  const approved = await projectImage(study, true);
+  assert.ok(approved.refined);
+  assert.ok(retainProjectImage(study, approved.image, approved.refined, check));
+  session.dispose();
+  assert.deepEqual(await projectImage(study), approved);
+  assert.deepEqual(calls.splice(0), ["draw", "encode", "close"]);
+
+  const replacement = start();
+  t.after(replacement.dispose);
+  assert.ok(canRefine(study), "a new live session cannot use the saved copy");
+  assert.ok(!retainProjectImage(study, approved.image, true, check), "earlier grant ended");
+  const checkAgain = guardProjectImage(study);
+  replacement.context.onDenied(403);
+  assert.ok(!retainProjectImage(study, approved.image, true, checkAgain), "access ended during POST");
+  const empty = { live:true };
+  const before = guardProjectImage(empty);
+  empty.aerial = "blob:late";
+  assert.ok(!retainProjectImage(empty, undefined, false, before));
 });

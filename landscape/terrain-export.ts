@@ -184,8 +184,14 @@ export async function terrainArchive(site: Site, e: Evidence): Promise<Blob> {
   return new Blob(chunks, { type: "application/zip" });
 }
 
-export async function exportTerrain(site: Site, e: Evidence): Promise<void> {
-  const url = URL.createObjectURL(await terrainArchive(site, e));
+export async function exportTerrain(
+  site: Site,
+  e: Evidence,
+  current: () => boolean = () => true,
+): Promise<void> {
+  const archive = await terrainArchive(site, e);
+  if (!current()) return;
+  const url = URL.createObjectURL(archive);
   const link = document.createElement("a");
   link.download = "landform-grids.zip";
   link.href = url;

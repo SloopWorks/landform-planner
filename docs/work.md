@@ -4,6 +4,22 @@ For new briefs include the decision, evidence and missing data, affected surface
 
 ## Now
 
+### Choose imagery for a property · Phase 2
+
+A grower should be able to find the finest eligible detail, choose a clear recent view or a particular day or season, and tell which observations support a measurement. A complete coarse image can hide better local coverage, and the first four satellite scenes can miss a clear acquisition. Explain the winner, alternatives, gaps and search limits for the requested area.
+
+Extend [WI-637](geographic-comparison.md) in Map, 3D, Layers, Info and Property atlas across `landscape/`, `shared/` and `worker/`. No Product Atlas IDs are assigned. Follow the [platform plan](platform-plan.md), [delivery rules](decisions/003-live-evidence.md), [project integrity](decisions/004-project-payload-integrity.md) and [comparison decision](decisions/005-geographic-comparison.md).
+
+**Acceptance**
+
+1. Record dated publisher evidence, allowed uses and gaps for all 56 US jurisdictions. Verify NC display and analysis, a second regional delivery if eligible, international and sparse coverage. Identify actual deliveries separately from fixtures.
+2. Zoom from overview to adjacent finer tiles. A failed tile preserves valid neighbors and labeled fallback. Changing priorities can favor a newer, coarser image. Survey, drainage, marks and saved overview stay fixed.
+3. Find a clear fifth or later scene within stated limits. Compare dated views over a selected area, probe source, date and quality, and preserve single-day gaps. Withhold measurement for misalignment, unsupported bands, incompatible seasons or inadequate distinct common samples.
+4. Stop disclosure on access loss. Exercise outages, cancellation, account changes, source removal, offline reopen and export. New saved imagery requires explicit selection and destination rights.
+5. Reproduce failures first. Compare identical inputs for detail, coverage, registration, responsiveness and resource costs. Independently replay selection, inspect desktop and phone, and verify the final revision against the full profile and [test plan](imagery-phase-2/plan.md).
+
+**Gates and cost** · Review the [design](imagery-phase-2/design.md) before building. Require independent correctness, privacy, land, API and subsequent simplification reviews. Use the published example and synthetic fixtures. No blocking questions for local work. Leave unclear permissions disabled. No new charges, retention, private property use, device installation, merge or rollout. Submit for human review.
+
 ### Compare geographic evidence
 
 [WI-637](geography-plan.md) builds on the geographic foundation. A grower should be able to see why fine tiles cover the study, inspect clear imagery for a single day and decide whether changed cover warrants a visit. Verify displacement, incompatible references, source outages, holes, saved copies and held-out predictions. See [the design](geography-design.md), [decision](decisions/005-geographic-comparison.md) and [measurements](geography-benchmark.md). No incremental paid service, new archive or production rollout.

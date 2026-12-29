@@ -36,9 +36,11 @@ export async function overview(
   area = bounds(site.boundary),
   maxSide = 384,
 ) {
+  signal.throwIfAborted();
   const dataset = site.dataset;
   if (!dataset?.aerial) throw new Error("This site has no registered aerial image.");
-  const path = localPhoto(dataset.aerial);
+  const original = dataset.aerial;
+  const path = localPhoto(original);
   const image = new Image();
   const cancel = () => image.removeAttribute("src");
   signal.addEventListener("abort", cancel, { once: true });
@@ -52,6 +54,8 @@ export async function overview(
     signal.removeEventListener("abort", cancel);
   }
   signal.throwIfAborted();
+  if (site.dataset !== dataset || dataset.aerial !== original)
+    throw new DOMException("The study image changed.", "AbortError");
   const { width, height } = dataset;
   const sourceWidth = image.naturalWidth / width;
   const sourceHeight = image.naturalHeight / height;

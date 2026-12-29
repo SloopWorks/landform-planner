@@ -329,7 +329,7 @@ export function siteModel(options: Options) {
       if (!vector && !(joined && overlay === "shared-marks")) overlay = "";
       return layerControls(
         state,
-        document.getElementById("map-credit")?.textContent,
+        dataset?.aerialCredit,
         pairs,
         selected,
         layer,

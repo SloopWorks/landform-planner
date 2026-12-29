@@ -1,0 +1,41 @@
+# Which aerial pixels can appear in a preview?
+
+[Delivery contract](interfaces.md) · [Grid and checkpoints](registration.md) · [Selection](selection.md) · [Reader tests](../../tests/imagery-raster.test.mjs)
+
+A preview can show a sample only where the pinned tile and the delivered data both support it. A matching grid establishes the location of a pixel in the requested frame. Photographic alignment, visible ground detail, haze, occlusion and clarity remain unknown without independent evidence. A smaller output pixel alone gives no additional optical detail.
+
+## Reading a window
+
+The [Worker](../../worker/providers/imagery.ts) requests a projected nearest-neighbor TIFF with a fixed band order and LZ77 compression. [Esri's Export Image reference](https://developers.arcgis.com/rest/services-reference/enterprise/export-image/) describes the options. The returned file still has to pass the [TIFF reader](../../landscape/imagery-tiff.ts). A response can be unavailable even when its catalog record is eligible.
+
+- Before expanding the raster, check a single classic TIFF directory, the [north-up pixel-edge grid](registration.md), explicit projected CRS, dimensions, band layout and block ranges. Recheck both axes against native sampling, allowing 0.000001 m for numerical rounding. Report the larger delivered pitch in metres. Reject a shifted grid, additional image or mask directory, missing or overlapping blocks, or unexpected decoded size.
+- A request can deliver up to 5 MiB and 1,024 × 1,024 pixels. Check up to 4,096 strips or tiles. The existing block limits are 16 MiB each and 64 MiB in total including padding. Read one block at a time, either uncompressed or Deflate with optional horizontal differencing. Bound the output and discard tile padding. Cancellation stops pending decompression or row processing. An incompatible browser or codec leaves that read unavailable.
+- Accept interleaved unsigned 8-bit RGB. Copy the original channel bytes to opaque display pixels. An explicit associated or unassociated alpha must equal 255 for the sample to contribute. This avoids unpremultiplying or blending fractional coverage. Withhold unspecified extra bands, palette images, alternate photometry and unsupported color transforms including ICC profiles. Untagged RGB uses the browser's ordinary display interpretation. No color calibration, sharpening or seam blending is applied. See [TIFF 6.0, sections 6 and 21 and the ExtraSamples field](https://www.itu.int/itudoc/itu-t/com16/tiff-fx/docs/tiff6.pdf).
+- A declared [GDAL NoData value](https://gdal.org/en/stable/drivers/raster/gtiff.html#nodata-value) must be one unsigned byte. Withhold a sample if any required channel matches it. Publisher channel fill applies even when the TIFF omits the tag. Ontario SWOOP 2025, DRAPE 2024 and SCOOP 2023–24 exclude zeros in any required channel. Elsewhere a lone zero channel can be valid when zero is unreserved. Always treat all-black display RGB as possible padding, even with opaque alpha. This can remove real black pixels. Reject auxiliary GDAL metadata, which can carry a different [multiband NoData rule](https://gdal.org/en/stable/user/raster_data_model.html). Unsupported masks can exclude an entire read. Undeclared nonblack fill inside a reported footprint cannot be identified reliably.
+- The separate NC analysis operation requires four bands in the pinned red, green, blue, near-infrared order. It rejects declared alpha and keeps the fourth byte intact. A missing channel yields a zero tuple. The caller checks complete support before local use. Neither display RGB nor the TIFF structure establishes reflectance calibration, ground accuracy or comparability between dates.
+
+## Footprints and flight days
+
+The [display reader](../../landscape/imagery-raster.ts) tests projected sample centers. It sorts crossings from all footprint rings together and keeps alternating spans. Holes, islands and disconnected parts work with either winding. Shared edges use the same half-open rule as the planner's point-in-ring check. Outside centers are transparent with zero color. A later nearest-neighbor copy onto a different grid with the same outer edges must pass the destination footprint again. Copying an available neighbor cannot expand coverage or change the delivery pitch.
+
+The District of Columbia 2025 release has a published flight day. NAIP tile dates identify and rank related records. They cannot establish a local flight day or satisfy a day or season filter. Keep Connecticut, Kentucky and Oregon release intervals at their published precision. Indiana and North Carolina use the selected record's year. The start and end of a year bound the period. Neither establishes a flight day.
+
+For North Carolina, use only exposure polygons matching the record year and intersecting the requested frame. Coincident polygons can establish one day when they agree. Conflicts, missing coverage and invalid pixels keep code zero. Positive codes index the sorted list of days with actual support, starting at one. At a resampled center, the original sample and the destination polygon must agree before the day survives. An exact-day view therefore leaves a gap across an uncertain seam. No tile filename enters the preview.
+
+## Isolated checks on 29 December 2026
+
+| Synthetic input | Observed result |
+| --- | --- |
+| Two adjacent footprints across a sharp red-channel step and a softened version | Exactly one contributor at every tested center. Maximum sample error at the join was 0 digital levels. The largest adjacent step stayed 200 for the sharp row and 60 for the soft row. |
+| One 8 × 4 mask fixture with fill, black padding and partial alpha | 12 of 32 samples retained. Zero false valid samples and zero missed valid samples relative to the declared screen. |
+| Eight columns remapped to sixteen across a flight boundary | Two outside centers per row removed. One additional center per row lost its conflicting day and qualified for neither exact date. |
+| 1,024 × 1,024 Deflate image at 0.5 m delivered sampling with two flight polygons | 576,198 encoded bytes. 4 MiB RGBA plus 1 MiB day codes. Zero color or date mismatches across five reads and 5,242,880 center checks. |
+
+Offline Chromium 161.0.8219.4 took 55.5, 21.8, 12.9, 18.4 and 14.5 ms for those five full reads, including registration and masking. The median was 18.4 ms. These timings exclude transfer, rendering and the validation loop. Retained bytes exclude temporary buffers and browser memory. The edge fixture checks preservation of known samples. No live service, independent photographic checkpoint or field target was tested. Actual optical resolution, provider behavior and field accuracy remain unverified.
+
+Use Node 24 and the [isolated environment](../../AGENTS.md).
+
+```sh
+LANDFORM_OFFLINE_BROWSER=1 node --test tests/imagery-raster.test.mjs tests/private-ortho.test.mjs
+node --test tests/imagery-{library,grid,contract,inspect,choice,window}.test.mjs
+```

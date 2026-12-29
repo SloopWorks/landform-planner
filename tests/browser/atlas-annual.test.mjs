@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { chromium } from "playwright";
 import { writeArrayBuffer } from "geotiff";
 import { gridCell, monthLengths } from "../../shared/evidence/climate.ts";
+import { hlsHeaders, hlsProof } from "../../shared/evidence/hls-grid.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const origin = "https://planner.test";
@@ -39,28 +40,31 @@ function annualMap(url, year) {
 }
 
 function greennessMap(url, id) {
-  const [west, south, east, north] = url.searchParams.get("bbox").split(",").map(Number);
+  const proof = hlsProof(id, url.searchParams.get("bbox"), 32617, 499980, 4100040);
+  assert.ok(proof);
+  const { west, north, columns, rows } = proof.frame;
   const year = id.split(".")[3].slice(0, 4);
-  const values = new Uint16Array(16 * 5);
-  for (let i = 0; i < 16; i++)
-    values.set([1000, +year === new Date().getUTCFullYear() ? 3000 : 1000, 2000, 0, 255], i * 5);
+  const values = new Uint16Array(rows * columns * 6);
+  for (let i = 0; i < rows * columns; i++)
+    values.set([1000, +year === new Date().getUTCFullYear() ? 3000 : 1000, 2000, 4000, 0, 255], i * 6);
   const data = writeArrayBuffer(values, {
-    width: 4,
-    height: 4,
-    BitsPerSample: Array(5).fill(16),
-    SampleFormat: Array(5).fill(1),
-    SamplesPerPixel: 5,
+    width: columns,
+    height: rows,
+    BitsPerSample: Array(6).fill(16),
+    SampleFormat: Array(6).fill(2),
+    SamplesPerPixel: 6,
     PhotometricInterpretation: 1,
-    ModelPixelScale: [(east - west) / 4, (north - south) / 4, 0],
+    ModelPixelScale: [30, 30, 0],
     ModelTiepoint: [0, 0, 0, west, north, 0],
     GTRasterTypeGeoKey: 1,
-    GTModelTypeGeoKey: 2,
-    GeographicTypeGeoKey: 4326,
+    GTModelTypeGeoKey: 1,
+    ProjectedCSTypeGeoKey: 32617,
+    ProjLinearUnitsGeoKey: 9001,
   });
   return {
     body: Buffer.from(data),
     contentType: "image/tiff",
-    headers: { "X-Landform-HLS-Scene": id, "X-Landform-HLS-Date": year + "-01-01" },
+    headers: hlsHeaders(proof),
   };
 }
 
@@ -111,6 +115,8 @@ test("invited Atlas · independent years, late history, interruption and targete
     parts = [],
     errors = [];
   let throttle = false,
+    refused = false,
+    hlsReads = 0,
     weather = 0;
   t.after(async () => {
     pending.resolve();
@@ -138,13 +144,18 @@ test("invited Atlas · independent years, late history, interruption and targete
     }
     const scenes = /^api\/atlas\/crops\/scenes\/(\d{4})$/.exec(file);
     if (scenes) {
+      hlsReads++;
+      if (refused) return route.fulfill({ status: 403 });
       const year = scenes[1];
       return route.fulfill({
         json: [{ id: "HLS.S30.T17SNA." + year + "001T000000.v2.0", date: year + "-01-01", cloud: 0 }],
       });
     }
-    const hls = /^api\/atlas\/crops\/hls\/([\w.]+)$/.exec(file);
-    if (hls) return route.fulfill(greennessMap(url, hls[1]));
+    const hls = /^api\/atlas\/crops\/hls-native\/([\w.]+)$/.exec(file);
+    if (hls) {
+      hlsReads++;
+      return route.fulfill(greennessMap(url, hls[1]));
+    }
     const annual = /^api\/atlas\/crops\/nlcd\/(\d{4})$/.exec(file);
     if (annual) {
       const year = Number(annual[1]);
@@ -168,6 +179,18 @@ test("invited Atlas · independent years, late history, interruption and targete
   const settled = () => control("cancel").waitFor({ state: "detached" });
   const caption = page.locator("#atlas-caption");
   const output = panel.locator(".pa-controls strong");
+  const area = async () => {
+    const report = panel.locator(".pa-comparison");
+    const full = await report.innerText();
+    await act("inspect-center");
+    await act("around");
+    await act("apply-area");
+    assert.match(await panel.locator(".pa-area-status").innerText(), /Fixed area/);
+    const part = /(\d+) of (\d+) selected samples/.exec(await report.innerText());
+    assert.ok(part && Number(part[1]) > 0 && Number(part[2]) < 320);
+    await act("outline");
+    assert.equal(await report.innerText(), full);
+  };
   const compare = async () => {
     assert.match(await caption.innerText(), /2023\s*\/\s*2025/);
     assert.equal(await control("pin").locator("option:checked").innerText(), "2023");
@@ -218,6 +241,7 @@ test("invited Atlas · independent years, late history, interruption and targete
   await control("compare").waitFor();
   await act("compare");
   await compare();
+  await area();
   assert.deepEqual(requests, [2023, 2025]);
   const split = control("split");
   await split.evaluate((el) => {
@@ -288,6 +312,8 @@ test("invited Atlas · independent years, late history, interruption and targete
     await settled();
   };
   await choose("id", "hls");
+  assert.equal(hlsReads, 0);
+  assert.match(await panel.locator('[data-section="pa-credit-hls"]').textContent(), /study bounds to Microsoft Planetary Computer/);
   await refresh("hls");
   const year = new Date().getUTCFullYear();
   const hlsCredit =
@@ -295,7 +321,20 @@ test("invited Atlas · independent years, late history, interruption and targete
     ` · Contains modified Copernicus Sentinel data ${year - 1}, ${year}`;
   assert.ok((await panel.locator('[data-section="pa-credit-hls"]').textContent()).includes(hlsCredit));
   await act("compare");
-  assert.match(await panel.locator(".pa-comparison").innerText(), /320 of 320.*\+0\.500 NDVI/);
+  assert.match(
+    await panel.locator(".pa-comparison").innerText(),
+    /320 of 320.*distinct native pixels.*\+0\.500 NDVI/,
+  );
+  await area();
+  assert.match(await panel.innerText(), /Right · .*Fmask 0.*NDMI 0\.200.*MNDWI 0\.333/);
+  assert.match(await panel.innerText(), /Left · .*Fmask 0.*NDMI -0\.333.*MNDWI 0\.333/);
+  assert.ok(await panel.evaluate((p) => p.scrollWidth <= p.clientWidth + 1));
+  if (process.env.LANDFORM_ARTIFACTS) {
+    await panel.locator(".pa-comparison").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(process.env.LANDFORM_ARTIFACTS, "hls-phone.png") });
+  }
+  assert.equal(hlsReads, 4);
+  await printed("hls");
   const index = control("index");
   await index.press("Home");
   assert.match(await panel.locator(".pa-comparison").innerText(), /different dates/);
@@ -329,8 +368,8 @@ test("invited Atlas · independent years, late history, interruption and targete
   const [download] = await Promise.all([page.waitForEvent("download"), act("export")]);
   const file = JSON.parse(await readFile(await download.path(), "utf8"));
   assert.ok(file.sources.some((s) => s.id === "gridmet"));
-  assert.equal(file.sources.find((s) => s.id === "hls")?.credit, hlsCredit);
-  assert.ok(!file.sources.some((s) => ["nlcd", "hydrobasins"].includes(s.id)));
+  assert.ok(!file.sources.some((s) => ["nlcd", "hydrobasins", "hls"].includes(s.id)));
+  assert.doesNotMatch(JSON.stringify(file), /HLS\.S30|MNDWI/);
 
   await page.setViewportSize({ width: 1440, height: 900 });
   const dir = await mkdtemp(join(tmpdir(), "landform-annual-"));
@@ -357,15 +396,30 @@ test("invited Atlas · independent years, late history, interruption and targete
     };
   });
   for (const ids of [snapshot.sources, snapshot.origin, snapshot.visible])
-    assert.ok(!ids.some((id) => ["nlcd", "hydrobasins"].includes(id)));
+    assert.ok(!ids.some((id) => ["nlcd", "hydrobasins", "hls"].includes(id)));
   assert.deepEqual(snapshot.errors, {});
   assert.equal(snapshot.weather.months[1].sum, null);
-  assert.equal(snapshot.hlsCredit, hlsCredit);
+  assert.equal(snapshot.hlsCredit, undefined);
+
+  // A refusal from the imagery provider removes the live view, while the
+  // existing planner account and other providers remain usable.
+  await act("lens:field");
+  await choose("id", "hls");
+  refused = true;
+  await refresh("hls");
+  assert.match(await panel.innerText(), /declined access/i);
+  assert.doesNotMatch(await panel.innerText(), /Fmask 0|\+0\.500 NDVI/);
+  assert.equal(await control("compare").count(), 0);
+  assert.ok(hlsReads > 4 && hlsReads <= 6);
+  assert.equal(await page.locator("body[data-demo]").count(), 0);
+  await act("lens:climate");
+  await choose("id", "gridmet");
+  await refresh("gridmet");
+  assert.equal(weather, 3);
+  assert.match(await panel.innerText(), /Incomplete year/);
 
   await page.route("**/api/v1/me", (route) => route.fulfill({ json: { access: "demo", user: null } }));
   await page.route("**/api/atlas/climate/gridmet?*", (route) => route.fulfill({ status: 401 }));
-  await act("lens:climate");
-  await choose("id", "gridmet");
   await refresh("gridmet");
   await page.locator("body[data-demo]").waitFor({ state: "attached" });
   assert.doesNotMatch(await panel.innerText(), /Synthetic watershed|Incomplete year/);

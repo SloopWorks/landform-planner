@@ -1,0 +1,40 @@
+# Map and 3D imagery windows
+
+[Design](design.md) · [Starting measurements](baseline.md) · [Display boundary](../decisions/006-imagery-views.md)
+
+### What changes on screen
+
+The study keeps its original overview. A temporary view can supply a different overview, a detail reader and local probe labels. A view with no URL hides all photography. On a date or priority change, Map removes the old image and 3D clears its textures, saved frame and animated background. The camera and installed ground stay in place. Navigation can request more detail after the change. A selected view can also display when the original overview failed.
+
+The active view owns both the overview and the detail. Transparent pixels reveal that view's permitted overview or terrain. Map and 3D use the same north-up window, measured east and south in local feet at pixel edges. A probe uses the owner of the displayed cell, including at a shared edge. An empty detail lookup defers to the overview readout. A failed or misaligned tile leaves its neighbors in place. A coarser neighbor retains its own sampling and the window reports mixed detail. These display samples do not enter measurements.
+
+### Limits and lifetime
+
+- Map requests enough samples for its viewport with 1.5× headroom at device pixel ratio 1, capped at 2×. The 3D detail texture can use up to 2,048 pixels per dimension, subject to the device texture limit. The elevation pass keeps a single window of 512, 768 or 1,024 pixels. It keeps the existing mesh, survey and coverage checks.
+- The display path splits a live image on shared pixel edges into at most four crops, each at most 1,024 pixels per dimension. Two crop readers run concurrently. The first valid piece can appear while the rest load. The final texture uses the requested footprint regardless of arrival order. The original project and analysis requests keep the single 1,024-pixel limit.
+- A 2,048 square RGBA surface costs 16 MiB. The 3D cache keeps at most 16 MiB of decoded image surfaces across five entries, or just the current entry for a selected view. A selected window's two-byte lookup indices can add up to 8 MiB. Source planes, in-flight decoding, the GPU texture and browser allocations are separate. Hiding selected 3D imagery releases its detail before returning to Map.
+- Transou uses up to four local 512-pixel tile readers with an 8 MiB compressed cache. The renderer joins source pixels before resampling. Large inputs use a reusable scratch canvas capped at 2,048 pixels per dimension with overlap at the internal cuts. The completed texture and scratch canvas each have a separate 16 MiB ceiling. A missing tile uses its matching parent quadrant when present.
+- A new camera window supersedes pending work. A change in study, authorization or view invalidates previous results. Context recovery restores the selected overview and camera, then waits for navigation before reading more of that view. The packaged example can restore detail from local assets.
+
+### Local checks
+
+After an isolated build, run `node --test tests/browser/terrain-detail*.test.mjs tests/project-imagery.test.mjs` and `node scripts/benchmark-imagery.mjs`. The [synthetic checks](../../tests/browser/terrain-detail-imagery.test.mjs) include a missing quadrant, alpha, a shifted edge, a late fine reply after a coarser neighbor, retirement, delayed results across date changes, a missing original, hidden textures, WebGL recovery and a separate elevation request. The [packaged example](../../tests/browser/terrain-detail.test.mjs) checks real tile joins and scratch release.
+
+An isolated development pass on 29 December 2026 used the [baseline](baseline.md) inputs, Chromium 161 with SwiftShader and the two renderer files overlaid on a local build. The table reports delivered ground spacing. Counts include earlier packaged detail reads on the same page.
+
+| Viewport | View | Earlier ft per sample | Current raster | Current ft per sample | Local reads | JPEG body bytes |
+| --- | --- | ---: | --- | ---: | ---: | ---: |
+| 1366 × 860 | Map | 0.500 | 780 × 600 | 0.500 | 4 | 287,848 |
+| 1366 × 860 | 3D | 0.861 | 1,762 square | 0.500 | 16 | 1,109,294 |
+| 375 × 812 | Map | 0.905 | 630 × 744 | 0.603 | 4 | 287,848 |
+| 375 × 812 | 3D | 2.434 | 2,048 square | 0.609 | 36 | 2,433,674 |
+
+The phone 3D run used 2,433,674 cumulative JPEG bytes, up from 669,873. Its largest canvas fell from 24,860,196 bytes in the first prototype to 16,777,216 bytes after splitting the scratch surface. Both viewports reached at most four concurrent packaged responses and 1 MiB of observed live tile bitmaps. Both released the held crop with zero stale texture uploads. In this development pass 3D detail appeared within 0.8 seconds. Map controls exceeded the 100 ms two-frame target. Use the integrated benchmark for final timing. This check used local files, zero live provider calls and no independent photographic checkpoints. The 0.5 ft source pitch describes sampling. Resolved detail, field accuracy, actual phone performance and driver memory remain unverified.
+
+### Verified gaps at zoom
+
+A registered display crop can set `replace` when it already contains every permitted fallback for its window. In that case a transparent sample shows terrain, even if the stretched overview appears to cover the same point. The probe can report the gap from the crop's own lookup. A pending, displaced or failed neighbor keeps the permitted overview. Crops without this flag retain the earlier transparent overlay behavior.
+
+The first and final paints each carry four coverage flags in northwest, northeast, southwest and southeast order. An unsplit row or column owns both halves of its axis. Map clips only the overview under those completed replacements and preserves individual samples when magnified. The 3D shader uses the same flags over the registered texture. The displayed crops contribute distinct source credits in tile order. Only the active view holds these temporary labels, and clearing a crop removes its labels and clipping.
+
+Run `node --test --test-concurrency=1 tests/browser/imagery-replacement.test.mjs tests/browser/terrain-detail-imagery.test.mjs` for the [rendered pixel checks](../../tests/browser/imagery-replacement.test.mjs) and existing detail journeys. The synthetic Chromium checks reproduced the older overview at the join in both views before the fix. They now check both sides of that join, a missing neighbor, single-axis splits, a magnified single-sample gap, a fully transparent replacement and a delayed response after a date change. These checks use local canvases and SwiftShader. They do not measure field accuracy.

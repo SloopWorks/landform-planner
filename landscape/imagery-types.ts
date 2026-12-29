@@ -1,0 +1,143 @@
+import type {
+  ImageryFrame,
+  ImageryItem,
+  ImageryCatalog,
+} from "../shared/providers/imagery-contract.ts";
+import type { Dataset, Site } from "./model.ts";
+import type { XY } from "./types.ts";
+
+// Live, revocable display state. Nothing in this module belongs to a project,
+// offline study, observation, field scene, analytical survey or AI input.
+export type ImageryPriority = "detail" | "recent" | "analysis";
+export type ImageryPreference = {
+  priority: ImageryPriority;
+  date?: string; // exact UTC satellite day or publisher flight day
+  acquisition?: string; // single observation ID
+  collection?: string; // edition, including undated primary records
+  season?: [string, string]; // inclusive YYYY-MM bounds
+};
+export type ExposureDays = { labels: string[]; index: Uint8Array }; // one-based, zero unknown
+
+// Each plane is on one common working grid. Native support and actual
+// delivered sampling are metres. A display pixel can be coarser than both.
+export type ImageryObservation = {
+  id: string;
+  collection?: string;
+  label?: string;
+  product: "aerial" | "satellite";
+  credit: string;
+  date: string | null; // one acquisition at every supported point, unless a day map takes precedence
+  recordDate?: string; // nominal tile date only, never evidence of a local flight
+  start?: string;
+  end?: string;
+  season?: string;
+  days?: ExposureDays;
+  native: number | null;
+  delivered: number;
+  resolvedM?: number;
+  uncertaintyM?: number;
+  registration: "grid" | "checked" | "failed";
+  residualM?: number | null;
+  checkpoints?: number;
+  rgba: Uint8ClampedArray;
+  classes?: Uint8Array; // Sentinel-2 SCL on matching sample centres
+  overview?: boolean;
+  issues?: string[];
+  blocked?: string;
+  bytes?: number;
+  elapsedMs?: number;
+};
+export type ImageryChoice = {
+  source: Uint8Array; // 255 for no observation
+  fallback: Uint8Array; // one when a preferred plane lacks a sample
+  total: number; // counts below use inside centres only
+  covered: number;
+  clear: number; // supported by classification, unknown on unmasked photography
+  selected: number[]; // winners per observation, in input order
+  valid: number[]; // eligible samples per observation
+  reasons: string[]; // factual decision or exclusion per observation
+  reason: string; // the deciding criterion, including abstention
+};
+export type AerialRead = {
+  delivery: string;
+  frame: ImageryFrame;
+  item: ImageryItem;
+  exposures: ImageryCatalog["exposures"];
+};
+export type ImageryBudget = {
+  remaining: number;
+  requests: number;
+  stopped?: Error;
+};
+export type SatelliteScene = {
+  date: string;
+  rgb: string;
+  mask: string;
+  epsg: number;
+  grid?: {
+    west: number;
+    south: number;
+    east: number;
+    north: number;
+    epoch: number | null;
+  };
+};
+export type SatelliteInspection = {
+  columns: number;
+  rows: number;
+  observations: ImageryObservation[];
+  start?: string;
+  end?: string;
+  planeBytes: number;
+  scenes: SatelliteScene[];
+  checked: number;
+  available: number;
+  stop: string;
+  dates: string[];
+  sample(x: number, y: number, day?: string): string;
+  preview(day: string): { url: string; coverage: number } | null | undefined;
+};
+export type ImageryContext = {
+  dataset: Dataset;
+  site: Site;
+  frame: ImageryFrame & {
+    toGeographic: (x: number, y: number) => XY;
+    lat: number;
+    lon: number;
+  };
+  discovery: ImageryBudget;
+  zoom: ImageryBudget;
+  domestic: boolean;
+  overviewService?: string;
+  overviewPins?: number[];
+  satellite?: SatelliteInspection;
+  reads?: AbortController;
+  denied?: number;
+  onDenied?(status: number): void;
+  onLimit?(error: unknown): void;
+  overviewNative?: number;
+  overviewSampling?: number;
+  signal: AbortSignal;
+};
+export type ViewCrop = {
+  bounds: number[];
+  image?: HTMLCanvasElement | ImageBitmap;
+  degraded?: boolean;
+  credits?: string[]; // only the observations painted in this crop
+  replace?: boolean; // image includes every eligible fallback, including explicit gaps
+  close?(): void;
+  sample?(x: number, y: number): string;
+};
+export type ImageryView = {
+  url: string | null; // null hides all other imagery
+  label: string;
+  zoomLabel?: string; // a matching pin can lie entirely between preview centers
+  credit: string;
+  imagerySpacing: number | null; // feet
+  overviewImagerySpacing: number | null; // feet
+  request?: (
+    bounds: number[],
+    pixels: number,
+    signal: AbortSignal,
+  ) => Promise<ViewCrop>;
+};

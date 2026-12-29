@@ -18,9 +18,26 @@ FIELDS = {
                 "period access delivery reuse attribution limitation url reference checked"),
     "jurisdictions": "code jurisdiction directory focus url checked",
     "rights": "id basis keep commercial share service conditions url reference checked",
+    "imagery-jurisdictions": ("code product edition coverage native_m season accuracy delivery status "
+                             "rights action publisher_url service_url terms_url reviewed"),
+    "imagery-deliveries": ("id product delivery publisher region native_m grid acquisition live "
+                           "browser_cache persistent_cache storage commercial offline derived sharing "
+                           "exports redistribution training attribution conditions traffic cost refresh "
+                           "url terms_url checked"),
 }
 DECISIONS = {"Yes", "Conditional", "Review", "No"}
 CHOICES = {
+    "status": {"verified-product", "unavailable", "unverified", "blocked", "duplicate", "research-only"},
+    "live": {"Display", "Analysis", "Catalog", "Original", "Off"},
+    "browser_cache": {"No", "Memory"},
+    "persistent_cache": {"No"},
+    "storage": {"No", "Original"},
+    "offline": {"No", "Original"},
+    "derived": {"No", "Screen", "View", "Original"},
+    "sharing": {"No", "Original"},
+    "exports": {"No", "Original"},
+    "redistribution": {"No"},
+    "training": {"No"},
     "keep": DECISIONS,
     "commercial": DECISIONS,
     "share": DECISIONS,
@@ -53,23 +70,48 @@ def read(name):
                     raise ValueError(f"{where} invalid {field}")
                 if field in CHOICES and value not in CHOICES[field]:
                     raise ValueError(f"{where} unknown {field} {value}")
-                if field in ("url", "reference"):
+                if field in ("url", "reference") or field.endswith("_url"):
+                    if (name == "imagery-jurisdictions" and value == "unknown"
+                            and field in ("terms_url", "service_url")):
+                        continue
                     link = urlsplit(value)
                     if (link.scheme != "https" or not link.hostname or link.username is not None
                             or " " in value or '"' in value):
                         raise ValueError(f"{where} invalid {field}")
-            if key in seen or (name != "rights" and row["url"] in urls):
+            if key in seen or (name in ("sources", "jurisdictions") and row["url"] in urls):
                 raise ValueError(f"{where} duplicate ID or primary URL")
             seen.add(key)
-            urls.add(row["url"])
+            urls.add(row.get("url"))
             if "id" in row and not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", key):
                 raise ValueError(f"{where} invalid ID")
             if "tags" in row and any(not t or t != t.strip().lower() for t in row["tags"].split("|")):
                 raise ValueError(f"{where} invalid tags")
-            checked = date.fromisoformat(row["checked"])
-            if checked.isoformat() != row["checked"] or checked > date.today():
+            raw_date = row.get("reviewed") or row["checked"]
+            checked = date.fromisoformat(raw_date)
+            if checked.isoformat() != raw_date or checked > date.today():
                 raise ValueError(f"{where} invalid review date")
             yield row
+
+
+def check_imagery(products, regions, deliveries):
+    changed = AREAS ^ {r["code"] for r in regions}
+    if changed:
+        raise ValueError(f"Unexpected or absent imagery areas {sorted(changed)}")
+    for record in deliveries:
+        key = record["id"]
+        if record["product"] not in products:
+            raise ValueError(f"Unmatched imagery product for {key}")
+        live = record["live"]
+        original = live == "Original"
+        if original != (key in {"usgs-overview", "fpac-overview", "s2-overview"}):
+            raise ValueError(f"Unexpected saved image path {key}")
+        copy = "Original" if original else "No"
+        if any(record[k] != copy for k in ("offline", "exports", "storage", "sharing")):
+            raise ValueError(f"Unreviewed imagery destination for {key}")
+        expected = {"Original": "Original", "Analysis": "Screen", "Display": "View"}.get(live, "No")
+        if (record["derived"] != expected or record["browser_cache"] != ("No" if live == "Off" else "Memory")
+                or record["commercial"] != ("No" if live == "Off" else "Review")):
+            raise ValueError(f"Unexpected live imagery permissions for {key}")
 
 
 def main():
@@ -86,12 +128,17 @@ def main():
     changed = AREAS ^ {r["code"] for r in areas}
     if missing or changed:
         raise ValueError(f"Missing topics {sorted(missing)}, unexpected or absent areas {sorted(changed)}")
-    rows = sources + areas + rights
-    links = {r[k] for r in rows for k in ("url", "reference") if r.get(k)}
+    regions = list(read("imagery-jurisdictions"))
+    deliveries = list(read("imagery-deliveries"))
+    check_imagery({r["id"] for r in sources}, regions, deliveries)
+    rows = sources + areas + rights + regions + deliveries
+    links = {v for row in rows for k, v in row.items()
+             if (k in ("url", "reference") or k.endswith("_url")) and v and v != "unknown"}
     if args.urls:
         print(*sorted(links), sep="\n")
         return
     print(f"{len(sources)} sources, {len(areas)} jurisdictions, {len(links)} distinct links")
+    print(f"{len(regions)} imagery areas, {len(deliveries)} delivery decisions")
     for field in ("topic", "scope", "access", "reuse"):
         counts = Counter(r[field] for r in sources)
         print(field, ", ".join(f"{k} {counts[k]}" for k in sorted(counts)))
@@ -99,9 +146,10 @@ def main():
         counts = Counter(r[field] for r in rights)
         print(field, ", ".join(f"{k} {counts[k]}" for k in sorted(counts)))
     for r in rows:
-        age = (date.today() - date.fromisoformat(r["checked"])).days
+        stamp = r.get("reviewed") or r["checked"]
+        age = (date.today() - date.fromisoformat(stamp)).days
         if age >= 180:
-            print("Review due", "rights" if "keep" in r else "catalog", r.get("id") or r["code"], r["checked"])
+            print("Review due", "rights" if "keep" in r else "catalog", r.get("id") or r["code"], stamp)
 
 
 if __name__ == "__main__":

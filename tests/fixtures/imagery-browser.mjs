@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { writeArrayBuffer } from "geotiff";
+import { build } from "esbuild";
+import worker from "../../worker/index.mjs";
+import { makeArea, makeFrame } from "../../live-terrain.mjs";
+import { imageryService } from "./imagery-service.mjs";
+import { ncProvider } from "./nc-imagery.mjs";
+
+const origin="https://aerial.test";
+const locations={nc:[36.1,-80.3],ct:[41.6,-72.7],dc:[38.9,-77.03],vt:[44.26,-72.58],on:[42.99,-81.25],nb:[46.1,-64.77],ib:[39.57,2.65]};
+let live;
+
+// RGB samples from the actual registered SVG image, independent of the
+// selector and probe. No paths, camera coordinates or test APIs in the app.
+export async function mapPixels(page,selector='#map [data-layer="aerial"] image:not([data-aerial-detail])'){
+  return page.locator(selector).first().evaluate(async element=>{
+    const image=new Image();
+    image.src=element.getAttribute("href");
+    await image.decode();
+    const canvas=document.createElement("canvas");
+    const {width,height}=image;
+    canvas.width=width;
+    canvas.height=height;
+    const paint=canvas.getContext("2d",{willReadFrequently:true});
+    paint.drawImage(image,0,0);
+    const pixel=x=>[...paint.getImageData(Math.floor(width*x),Math.floor(height/2),1,1).data];
+    return {width,height,left:pixel(.25),right:pixel(.75)};
+  });
+}
+
+export async function openImagery(t,browser,{width=1280,height=820,region="nc",hasTouch=false,intercept,waitForRefinement=true,...settings}={}){
+  live??=build({entryPoints:[fileURLToPath(new URL("../../live-terrain.mjs", import.meta.url))],
+    format:"esm",bundle:true,platform:"browser",target:"es2022",write:false}).then(r=>r.outputFiles[0].contents);
+  const scripts=await live;
+  const [lat,lon]=locations[region];
+  const page=await browser.newPage({viewport:{width,height},hasTouch,offline:true,serviceWorkers:"block"});
+  const drawing=await browser.newPage({offline:true,serviceWorkers:"block"});
+  const errors=[],requests=[],hosts=[];
+  page.on("pageerror",error=>errors.push(error.message));
+  await drawing.context().route(/^https?:/, route => {
+    errors.push("Unexpected request from the image encoder");
+    return route.abort();
+  });
+  t.after(async()=>{
+    await Promise.all([page.close(),drawing.close()]);
+    assert.deepEqual(errors,[]);
+  });
+  const spacing={on:2,nb:2,ib:15}[region];
+  const internationalFrame=spacing?makeFrame(makeArea({lat,lon}),spacing):undefined;
+  const {provider,log}=imageryService({internationalFrame,...settings,jpeg:async (width,height,color)=>{
+    const bytes=await drawing.evaluate(({width,height,color})=>{
+      const image=document.createElement("canvas");
+      image.width=width; image.height=height;
+      const ctx=image.getContext("2d");
+      ctx.fillStyle="rgb("+color.join(",")+")";
+      ctx.fillRect(0,0,width,height);
+      return image.toDataURL("image/jpeg",.95).split(",")[1];
+    },{width,height,color});
+    return Buffer.from(bytes,"base64");
+  }});
+  const analysis=ncProvider(settings.nc);
+  t.mock.method(globalThis,"fetch",(raw,init)=>{
+    hosts.push(new URL(raw).hostname);
+    return String(raw).includes("_analysis/ImageServer/") ? analysis.provider(raw,init) : provider(raw,init);
+  });
+  await page.addInitScript(input=>{
+    localStorage.setItem("landform-last-atlas-view:river",JSON.stringify({kind:"live",input}));
+    localStorage.setItem("landform-atlas-layers",JSON.stringify({aerial:true,terrainSurface:"aerial"}));
+  },{name:"Clover field",lat,lon});
+  await page.context().route(/^https?:/,async route=>{
+    const url=new URL(route.request().url());
+    const file=url.pathname.slice(1)||"index.html";
+    if(url.origin!==origin){errors.push("Unexpected external request");return route.abort();}
+    if(file==="feedback/releases")return route.fulfill({status:503,json:{}});
+    if(file==="api/v1/me")return route.fulfill({json:{access:"full",user:{id:"river",name:"River",handle:"river",units:"imperial"}}});
+    if(internationalFrame && file.startsWith("api/us/")) errors.push("Unexpected US request for international study");
+    if(file==="api/us/elevation") {
+      const val=name=>+url.searchParams.get(name);
+      const west=val("west"), north=val("north"), width=val("columns"),height=val("rows");
+      const dx=(val("east")-west)/width;
+      const data=Uint8Array.from({length:width*height},(_,i)=>100+Math.floor(20*(i%width)/width));
+      const body=writeArrayBuffer(data,{
+        width,height,ProjectedCSTypeGeoKey:val("epsg"),ModelTiepoint:[0,0,0,west,north,0],ModelPixelScale:[dx,dx,0]});
+      return route.fulfill({body:Buffer.from(body),contentType:"image/tiff",headers:{"X-Terrain-Quality":"bare-earth","X-Terrain-Native-Meters":"2"}});
+    }
+    if(file==="api/us/imagery"||file.startsWith("api/imagery/")||file==="api/remote/earth"||file==="api/remote/gem"||
+        file.startsWith("api/global/sentinel/")||file==="api/regional/ca"||file==="api/remote/canada"){
+      requests.push(url);
+      const override=await intercept?.(url,requests,route.request());
+      const request=new Request("http://127.0.0.1"+url.pathname+url.search,{headers:route.request().headers()});
+      const response=override??await worker.fetch(request,{LOCAL_TERRAIN:"1"},{});
+      const body=Buffer.from(await response.arrayBuffer());
+      return route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body});
+    }
+    if(file.startsWith("api/"))return route.fulfill({status:404});
+    if(file==="live-terrain.mjs")return route.fulfill({body:Buffer.from(scripts),contentType:"text/javascript"});
+    if(/^(?:assets\/(?:vendor-field\/)?)?[a-zA-Z0-9_.-]+$/.test(file))
+      return route.fulfill({path:fileURLToPath(new URL("../../"+file,import.meta.url))});
+    errors.push(url.pathname);
+    return route.abort();
+  });
+  await page.goto(origin);
+  await page.waitForFunction(()=>document.querySelector("#site-title").textContent==="Clover field" &&
+    !document.querySelector("#map-mode-label").textContent.includes("Imagery loading"));
+  if(waitForRefinement) {
+    await page.waitForFunction(()=>document.querySelector('#map [data-layer="aerial"] image')?.getAttribute("href")?.startsWith("data:image/png"));
+  }
+  return {page,requests,hosts,log,analysis:analysis.calls,errors};
+}

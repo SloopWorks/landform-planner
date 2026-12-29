@@ -1,4 +1,6 @@
-import { managedSource, sourceFor, type Definition } from "../../shared/sources/atlas.ts";
+import { z } from "zod";
+import { sentinelDay } from "../global-media.mjs";
+import { atlasRouteId, managedSource, sourceFor, type Definition } from "../../shared/sources/atlas.ts";
 import { UpstreamStatus } from "./atlas-response.ts";
 
 const noStore = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
@@ -20,7 +22,8 @@ export function registerProviders(adapters: readonly Adapter[], lookup = sourceF
     const { pathname, searchParams: q } = new URL(request.url);
     const match = /^\/api\/atlas\/([a-z]+)\/([a-z0-9-]+)(?:\/|$)/.exec(pathname);
     if (!match) return;
-    const [, family, id] = match;
+    const [, family, endpoint] = match;
+    const id = atlasRouteId(family, endpoint);
     const adapter = routes.get(id),
       source = lookup(id);
     if (!adapter && !source && !managedSource(id)) return; // Other IDs still have fixed, validated legacy routes.
@@ -68,6 +71,7 @@ const recipients = new Set([
   "gem",
   "hihydro",
 ]);
+const instantUTC = z.iso.datetime({ offset: true }).refine((d) => d.endsWith("Z") || d.endsWith("+00:00"));
 const MiB = 1024 * 1024;
 const decimal = /^-?\d{1,3}(?:\.\d{1,6})?$/;
 const whole = /^-?\d{1,3}$/;
@@ -91,7 +95,8 @@ function target(kind: string, q: URLSearchParams): Source | undefined {
     lat = q.get("lat") ?? "";
   const point = decimal.test(lon) && decimal.test(lat);
   if (kind === "earth" || kind === "swiss") {
-    if (!exact(q, "bbox")) return;
+    const period = kind === "earth" && exact(q, "bbox", "start", "end");
+    if (!period && !exact(q, "bbox")) return;
     const raw = q.get("bbox")!.split(",");
     if (raw.length !== 4 || !raw.every((n) => decimal.test(n))) return;
     const [w, s, e, n] = raw.map(Number);
@@ -99,11 +104,23 @@ function target(kind: string, q: URLSearchParams): Source | undefined {
     const bbox = [w, s, e, n].join(",");
     if (kind === "earth") {
       if (w < -180 || e > 180 || s < -56 || n > 84) return;
-      const start = new Date(Date.now() - 370 * 86400000).toISOString().slice(0, 19) + "Z";
+      let datetime = new Date(Date.now() - 370 * 86400000).toISOString().slice(0, 19) + "Z/..";
+      if (period) {
+        const start = q.get("start")!,
+          end = q.get("end")!;
+        if (
+          !sentinelDay(start) ||
+          !sentinelDay(end) ||
+          start > end ||
+          Date.parse(end) - Date.parse(start) >= 370 * 86400000
+        )
+          return;
+        datetime = start + "T00:00:00Z/" + end + "T23:59:59.999Z";
+      }
       const params = new URLSearchParams({
         bbox,
         collections: "sentinel-2-l2a",
-        datetime: start + "/..",
+        datetime,
         limit: "12",
       });
       return {
@@ -224,7 +241,7 @@ function target(kind: string, q: URLSearchParams): Source | undefined {
 
 // These sources need large-file offsets and exact body lengths. Check both
 // declared and actual bytes, including chunked or compressed responses.
-async function readBytes(response: Response, limit: number, signal: AbortSignal) {
+export async function readBytes(response: Response, limit: number, signal: AbortSignal) {
   if (signal.aborted || !response.body || Number(response.headers.get("Content-Length")) > limit) {
     void response.body?.cancel().catch(() => {});
     return;
@@ -280,9 +297,13 @@ export async function handleRemote(
       redirect: "manual",
       headers: partial ? { Range: "bytes=" + start + "-" + end } : {},
     });
-    if (response.status !== (partial ? 206 : 200) || response.redirected) {
+    if (
+      response.status !== (partial ? 206 : 200) ||
+      response.redirected ||
+      response.headers.has("Retry-After")
+    ) {
       const failure = new UpstreamStatus(response);
-      return failure.status === 404 ? reject(404) : failure.reply();
+      return failure.status === 404 && failure.retryAt === undefined ? reject(404) : failure.reply();
     }
     const headers = new Headers(noStore);
     let limit = source.bytes;
@@ -316,6 +337,21 @@ export async function handleRemote(
         return edition ? Response.json({ tiles: [template] }, { headers }) : reject(502);
       }
       if (!Array.isArray(data?.features) || data.features.length > source.items!) return reject(502);
+      if (kind === "earth") {
+        const start = url.searchParams.get("start"),
+          end = url.searchParams.get("end");
+        for (const scene of data.features) {
+          // Older unfiltered responses can omit the collection. A reviewed
+          // historical search must prove both collection and UTC day.
+          if (scene?.collection !== "sentinel-2-l2a" && (start || scene?.collection !== undefined))
+            return reject(502);
+          if (!start || !end) continue;
+          const time = instantUTC.safeParse(scene?.properties?.datetime);
+          if (!time.success) return reject(502);
+          const day = time.data.slice(0, 10);
+          if (day < start || day > end) return reject(502);
+        }
+      }
       return Response.json({ features: data.features }, { headers });
     }
     if (

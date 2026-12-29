@@ -1,3 +1,5 @@
+import { vegetationLegend } from "./spectral.ts";
+
 // Providers describe the ink before opacity, lighting and compositing. Keep
 // renderer state (grids, meshes, observations) out of this presentation model.
 export interface LegendItem {
@@ -173,6 +175,7 @@ interface MapSpec {
   flat: boolean;
   aerialStatus?: string;
   satellite?: string;
+  imagery?: {label:string;credit:string;analysis:boolean;fallback:boolean};
   surface: string;
   range?: string[];
   slopeBands: SlopeBand[];
@@ -305,6 +308,19 @@ export function mapLegend(s: MapSpec): LegendSection[] {
     const status = s.aerialStatus === "loading" ? "loading" : "unavailable";
     relief.note = "Aerial imagery " + status + ". " + relief.note;
     return result.concat(relief);
+  }
+  if (aerial && s.imagery) {
+    const {label,credit,analysis,fallback} = s.imagery;
+    return result.concat({
+      id:"aerial",title:label,
+      items:analysis ? vegetationLegend.map(([,color,label])=>({color,label})) : undefined,
+      note: [
+        analysis ? "Relative red and near-infrared contrast. No calibration or crop diagnosis." :
+          "Visual inspection only. Check dates, quality and gaps in Info.",
+        fallback ? "Gaps in preferred coverage can show a coarser or older image. Inspect the local sample." : "",
+        "Relief shows through missing imagery.",credit,
+      ].filter(Boolean).join(" "),
+    });
   }
   if (aerial && s.satellite) return result.concat({
     id: "aerial", title: "Sentinel-2 · " + s.satellite,

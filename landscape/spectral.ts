@@ -4,6 +4,11 @@ import type { Grid } from "./types.ts";
 export interface Multispectral extends Omit<Grid, "values"> {
   rgbn: Uint8Array;
 }
+// A contrast of digital numbers within one image. No reflectance scale,
+// atmospheric correction or temporal comparability is implied.
+export function relativeGreenness(red: number, nir: number) {
+  return red + nir > 0 ? (nir - red) / (nir + red) : NaN;
+}
 const cache = new WeakMap<Multispectral, Grid>();
 export function greenness(photo: Multispectral): Grid {
   const result = cache.get(photo);
@@ -15,7 +20,7 @@ export function greenness(photo: Multispectral): Grid {
   for (let i = 0; i < values.length; i++) {
     const red = rgbn[i * 4],
       nir = rgbn[i * 4 + 3];
-    values[i] = red + nir > 0 ? (nir - red) / (nir + red) : NaN;
+    values[i] = relativeGreenness(red, nir);
   }
   const grid = { ...frame, values };
   cache.set(photo, grid);

@@ -143,10 +143,15 @@ test("history stops a repeated outage and discards late successes on access loss
   assert.ok(count <= 4);
   mode = 403;
   const published = [];
-  const result = annual({ history: true, publish: (l) => published.push(l) });
+  // A refusal can now settle the whole request before the pending fetch
+  // finishes. Subscribe before handing control back to the queue.
+  const result = assert.rejects(
+    annual({ history: true, publish: (l) => published.push(l) }),
+    (e) => e.reason === "denied" && !e.sessionExpired,
+  );
   await turn();
   denied.resolve();
-  await assert.rejects(result, (e) => e.reason === "denied");
+  await result;
   assert.deepEqual(published, []);
 });
 

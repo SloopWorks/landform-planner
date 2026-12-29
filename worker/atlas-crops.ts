@@ -1,6 +1,8 @@
 import { boundedBytes } from "../shared/providers/response.ts";
 import { annualYears } from "../shared/sources/atlas.ts";
 import { sceneDate } from "../shared/evidence/hls.ts";
+import { hlsHeaders } from "../shared/evidence/hls-grid.ts";
+import { hlsUtc, nativeHlsItem, nativeHlsPath } from "./providers/hls.ts";
 import { annualHeaders, readAnnualProof } from "../shared/evidence/annual.ts";
 import { UpstreamStatus } from "./providers/atlas-response.ts";
 import { forwardRasterRange } from "./global-media.mjs";
@@ -27,7 +29,7 @@ function dimensions(box: number[], m: number) {
 export async function handleAtlasCrops(request: Request, fetcher = globalThis.fetch): Promise<Response> {
   if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET" } });
   const { pathname, searchParams: params } = new URL(request.url);
-  const path = /^\/api\/atlas\/crops\/([a-z]+)(?:\/([\w.-]+))?$/.exec(pathname);
+  const path = /^\/api\/atlas\/crops\/(hls-native|[a-z]+)(?:\/([\w.-]+))?$/.exec(pathname);
   if (!path) return reject(404);
   const [, kind, key] = path;
   if (kind === "jrc" || kind === "csb") {
@@ -58,10 +60,15 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
   const year = /^\d{4}$/.test(key) ? +key : 0;
   const bbox = box.join(",");
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(20000)]);
-  const load = async (url: string, init?: RequestInit, limit = 600000) => {
+  const load = async (url: string, init?: RequestInit, limit = 600000, media?: RegExp) => {
     signal.throwIfAborted();
     const response = await fetcher(url, { ...init, signal, cache: "no-store", redirect: "manual" });
-    if (response.status !== 200) throw new UpstreamStatus(response);
+    if (response.status !== 200 || (media && (response.redirected || response.headers.has("Retry-After"))))
+      throw new UpstreamStatus(response);
+    if (media && !media.test(response.headers.get("Content-Type") ?? "")) {
+      void response.body?.cancel().catch(() => {});
+      throw Error("Unexpected media type.");
+    }
     const bytes = await boundedBytes(response, limit);
     signal.throwIfAborted();
     return bytes;
@@ -214,7 +221,7 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
             date = sceneDate(id);
           return date && date.startsWith(year + "-") &&
             typeof p.datetime === "string" && p.datetime.startsWith(date + "T") &&
-            p.datetime.endsWith("Z") && Number.isFinite(Date.parse(p.datetime)) &&
+            hlsUtc.safeParse(p.datetime).success &&
             typeof cloud === "number" &&
             cloud >= 0 &&
             cloud <= 100
@@ -223,6 +230,16 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
         },
       );
       return Response.json(candidates, { headers });
+    } else if (kind === "hls-native") {
+      if (!sceneDate(key)) return reject();
+      const item = await load(
+        pc + "/stac/v1/collections/hls2-s30/items/" + key, undefined, 65536, /^application\/(geo\+)?json(?:;|$)/i,
+      );
+      const proof = nativeHlsItem(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(item)), key, raw);
+      if (!proof)
+        return new Response(null, { status: 422, headers: { ...headers, "X-Landform-HLS-Reference": "visual" } });
+      identity = hlsHeaders(proof);
+      source = pc + nativeHlsPath(proof);
     } else if (kind === "hls") {
       const date = sceneDate(key);
       if (!date) return reject(404);
@@ -238,7 +255,7 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
         key +
         "&assets=B04&assets=B8A&assets=B11&assets=Fmask";
     } else return reject(404);
-    const bytes = await load(source);
+    const bytes = await load(source, undefined, 600000, kind === "hls-native" ? /^image\/tiff(?:;|$)/i : undefined);
     if (bytes[0] !== 73 || bytes[1] !== 73 || bytes[2] !== 42 || bytes[3] !== 0) return reject(502);
     return new Response(bytes, { headers: { ...headers, ...identity, "Content-Type": "image/tiff" } });
   } catch (error) {

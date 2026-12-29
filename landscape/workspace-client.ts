@@ -26,10 +26,11 @@ export interface WorkspaceBridge {
     subscribe(change: () => void): void;
   };
   finerImage?(): boolean;
-  capture(finer?: boolean): Promise<{
+  capture(finer?: boolean, checkWorkspace?: () => void): Promise<{
     snapshot: unknown;
     scene: unknown;
     imageNote?: string;
+    assertCurrent(): void;
     onSaved(): void;
   }>;
   restore(snapshot: unknown): Promise<void>;

@@ -438,8 +438,8 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
       return;
     check(current);
     notice(finer ? "Checking for finer imagery…" : "Preparing terrain and layers…");
-    const { imageNote, onSaved, ...capture } = await bridge.capture(finer);
-    check(current);
+    const { imageNote, onSaved, assertCurrent, snapshot, scene } = await bridge.capture(finer, () => check(current));
+    assertCurrent();
     if (drafts) {
       staging = new AbortController();
       form.inert = true;
@@ -447,10 +447,12 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
         await uploadFiles(
           editor.draftFiles(),
           staging.signal,
-          (text) => notice(text + " Close to cancel."),
+          (text) => {
+            assertCurrent();
+            notice(text + " Close to cancel.");
+          },
           me.user!.id,
         );
-        check(current);
       } finally {
         staging = undefined;
         form.inert = false;
@@ -458,11 +460,12 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     }
     notice("Saving project…");
     try {
+      assertCurrent();
       const { project } = await api<{ project: ProjectSummary }>(
         current,
         previous ? projectPath(previous.id) : "/projects",
         previous ? "PUT" : "POST",
-        { name, notes, revision: previous?.revision, drafts, ...capture },
+        { name, notes, revision: previous?.revision, drafts, snapshot, scene },
       );
       // First save keeps the same map and local reconstruction batch.
       // Opening a different study or saving a copy still clears private files.

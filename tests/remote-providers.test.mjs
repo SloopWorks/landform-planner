@@ -376,15 +376,18 @@ test("raster services propagate safe cooldowns and NAIP does not hedge a throttl
     }
   }
   let calls = 0;
-  const alternate = await usgsImagery(frame, {
-    fetch: async () => {
-      calls++;
-      return new Response("private", { status: calls === 1 ? 502 : 429, headers: { "Retry-After": "5" } });
-    },
-  });
-  assert.equal(calls, 2);
-  assert.equal(alternate.status, 429);
-  assert.equal(alternate.headers.get("Retry-After"), "5");
+  for (const [sourceIds, status] of [[undefined, 502], [[2 ** 31 + 42], 429]]) {
+    calls = 0;
+    const result = await usgsImagery({ ...frame, sourceIds }, {
+      fetch: async () => {
+        calls++;
+        return new Response("private", { status, headers: { "Retry-After": "5" } });
+      },
+    });
+    assert.equal(calls, 1);
+    assert.equal(result.status, status === 502 ? 503 : 429);
+    assert.equal(result.headers.get("Retry-After"), "5");
+  }
 });
 
 test("the WBD retry gate requires an independently approved footprint", async () => {

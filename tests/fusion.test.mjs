@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { writeArrayBuffer } from "geotiff";
 import { fusionCellCenter, prepareFusion, refineFusion } from "../landscape/fusion.ts";
 import { fusionPhoto } from "../landscape/fusion-image.ts";
 import { emptyEvidence, emptyEdits, groundValue } from "../landscape/model.ts";
@@ -232,7 +231,7 @@ test("cancellation releases transient detail and suppresses fallback and stale f
   await assert.rejects(refineFusion(fusion, [], ctrl.signal), { name: "AbortError" });
 });
 
-test("Transou analysis reads only the locked RGB+NIR GeoTIFF and refuses shifted or oversized responses", async (t) => {
+test("Transou analysis uses only the packaged RGB+NIR without disclosing a registered crop", async (t) => {
   browser(t);
   const site = {
     boundary: rect(0, 0, 16, 16),
@@ -255,47 +254,15 @@ test("Transou analysis reads only the locked RGB+NIR GeoTIFF and refuses shifted
     rows: 8,
     rgbn: new Uint8Array(8 * 8 * 4).fill(55),
   };
-  const bytes = (shift = 0) =>
-    writeArrayBuffer(
-      Uint8Array.from({ length: 32 * 32 * 4 }, (_, i) => [40, 55, 120, 160][i % 4]),
-      {
-        width: 32,
-        height: 32,
-        BitsPerSample: [8, 8, 8, 8],
-        SampleFormat: [1, 1, 1, 1],
-        SamplesPerPixel: 4,
-        PhotometricInterpretation: 2,
-        ModelPixelScale: [0.5, 0.5, 0],
-        ModelTiepoint: [0, 0, 0, 1000 + shift, 3000, 0],
-        GTModelTypeGeoKey: 1,
-        GTRasterTypeGeoKey: 1,
-        ProjectedCSTypeGeoKey: 6543,
-      },
-    );
-  const seen = [];
-  let body = bytes();
-  t.mock.method(globalThis, "fetch", async (url, opts) => {
-    seen.push({ url: new URL(url), opts });
-    return new Response(body, { headers: { "content-type": "image/tiff" } });
-  });
-  const fusion = await prepareFusion(site, e, emptyEdits(), signal());
-  assert.equal(seen.length, 1);
-  const [{ url, opts }] = seen;
-  assert.equal(url.origin, "https://services.nconemap.gov");
-  assert.match(url.pathname, /20242027_analysis/);
-  assert.deepEqual(JSON.parse(url.searchParams.get("mosaicRule")).lockRasterIds, [696441, 697540]);
-  assert.equal(url.searchParams.get("bandIds"), "0,1,2,3");
-  assert.equal(opts.credentials, "omit");
-  assert.equal(opts.redirect, "error");
-  assert.equal(opts.referrerPolicy, "no-referrer");
-  assert.match(fusion.source, /four-band detail/);
-  assert.equal(fusion.frame.columns, 32);
-  assert.equal(fusion.request.cells[0].ndvi, 0.6);
-  assert.deepEqual([...fusion.rgba.slice(0, 4)], [40, 55, 120, 255]);
-  for (body of [bytes(1), new Uint8Array(5 * 1024 * 1024 + 1)]) {
-    const fallback = await fusionPhoto(site, e.photo, signal());
-    assert.match(fallback.source, /embedded/);
-    assert.equal(fallback.frame.columns, 8);
+  const network = t.mock.method(globalThis, "fetch", async () => assert.fail("No NC request for packaged data"));
+  for (const protocol of ["https:", "file:"]) {
+    globalThis.location = new URL(protocol + "//test.invalid/demo.html");
+    const fusion = await prepareFusion(site, e, emptyEdits(), signal());
+    assert.match(fusion.source, /2026.*flight day unknown.*embedded.*uncalibrated/i);
+    assert.equal(fusion.frame.columns, 8);
+    assert.equal(fusion.request.cells[0].ndvi, 0);
+    assert.deepEqual([...fusion.rgba.slice(0, 4)], [55, 55, 55, 255]);
+    assert.equal(network.mock.callCount(), 0);
   }
 });
 
@@ -316,9 +283,7 @@ test("the embedded reference uses all 120 centers and focused fallback never wid
   assert.equal(reference.frame.columns, 384);
   assert.equal(reference.frame.rows, 309);
   const detail = await prepareFusion(site, e, emptyEdits(), signal(), dataset.address);
-  assert.equal(network.mock.calls.length, 1);
-  const url = new URL(network.mock.calls[0].arguments[0]);
-  assert.equal(url.searchParams.get("size"), "1024,1024");
+  assert.equal(network.mock.calls.length, 0);
   const [x, y] = dataset.address;
   const { left, top, width, height, columns } = detail.frame;
   assert.ok(left >= x - 256 && left + width <= x + 256 && top >= y - 256 && top + height <= y + 256);

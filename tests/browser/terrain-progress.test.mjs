@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { chromium } from "playwright";
 import { build } from "esbuild";
 import { writeArrayBuffer } from "geotiff";
+import { makeArea, makeFrame } from "../../live-terrain.mjs";
 
 const origin = "https://terrain.test";
 let browser, terrain;
@@ -22,16 +23,19 @@ after(() => browser?.close());
 
 async function setup(t, width, satellite) {
   let originX, originY;
-  const page = await browser.newPage({ viewport: { width, height: 820 } });
+  const page = await browser.newPage({ viewport: { width, height: 820 }, offline: true, serviceWorkers: "block" });
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   t.after(async () => {
     await page.close();
     assert.deepEqual(errors, []);
   });
-  await page.addInitScript(() => {
+  // Use a separate international study for a stored satellite overview.
+  // A USGS 404 no longer sends a US study to an additional provider.
+  const location = satellite ? {lat:8.4,lon:-80.35} : {lat:36.16849,lon:-80.36104};
+  await page.addInitScript(({coords,international}) => {
     localStorage.setItem("landform-last-atlas-view:river", JSON.stringify({
-      kind: "live", input: { name: "Synthetic field", lat: 36.16849, lon: -80.36104 },
+      kind: "live", input: { name: "Synthetic field", ...coords },
     }));
     localStorage.setItem("landform-atlas-layers", JSON.stringify({ aerial: true, terrainSurface: "aerial" }));
     // The test controls the optional response while the software renderer
@@ -41,6 +45,10 @@ async function setup(t, width, satellite) {
     const request = window.fetch;
     window.fetch = async (input, init) => {
       const url = new URL(input, location.href);
+      if (international && url.pathname === "/api/remote/earth") {
+        await new Promise(resolve => { window.releaseImagery = resolve; });
+        return request(input, init);
+      }
       if (url.pathname !== "/api/us/imagery") return request(input, init);
       window.heldSignal = init.signal;
       const status = await new Promise(resolve => { window.releaseImagery = resolve; });
@@ -56,7 +64,7 @@ async function setup(t, width, satellite) {
         "X-Imagery-Alternative": JSON.stringify({version:1,date:"2026-01-23",native:1}),
         "X-Acquisition-Date": "2025-06-03" } });
     };
-  });
+  }, {coords:location,international:Boolean(satellite)});
   await page.route("**/*", async route => {
     const url = new URL(route.request().url());
     const file = url.pathname.slice(1) || "index.html";
@@ -67,6 +75,16 @@ async function setup(t, width, satellite) {
       if (file === "api/v1/me") return route.fulfill({
         json: { access: "full", user: { id: "river", name: "River", handle: "river", units: "imperial" } },
       });
+      if (satellite && file === "api/remote/gem") {
+        const frame = makeFrame(makeArea(location),15);
+        originX = frame.west; originY = frame.north;
+        const body=writeArrayBuffer(new Uint8Array(frame.columns*frame.rows).fill(105), {
+          width:frame.columns, height:frame.rows, GTModelTypeGeoKey:1, GTRasterTypeGeoKey:1,
+          ProjectedCSTypeGeoKey:32617, ModelTiepoint:[0,0,0,originX,originY,0], ModelPixelScale:[15,15,0],
+        });
+        return route.fulfill({status:206, body:Buffer.from(body), contentType:"image/tiff",
+          headers:{"Content-Range":"bytes 0-"+(body.byteLength-1)+"/"+body.byteLength}});
+      }
       if (file === "api/us/elevation") {
         const p = url.searchParams;
         const west = +p.get("west"), north = +p.get("north"), width = +p.get("columns"), height = +p.get("rows");
@@ -118,9 +136,9 @@ for (const width of [1280, 375]) {
       await page.click("#view-map");
     }
     assert.equal(await readView(), zoom);
-    assert.match(await page.textContent("#terrain-quality"), /Synthetic aerial.*2025-06-03/);
+    assert.match(await page.textContent("#terrain-quality"), /Synthetic aerial.*Tile date 2025-06-03.*local day unknown/);
     assert.match(await page.textContent("#map-credit"), /Synthetic aerial/);
-    assert.match(await page.textContent("#terrain-quality"), /Newer aerial available.*2026-01-23 at 1 m/);
+    assert.match(await page.textContent("#terrain-quality"), /Newer aerial tile.*2026-01-23 at 1 m.*Local flight day unknown/);
     assert.doesNotMatch(await page.textContent("#map-mode-label"), /loading/i);
     assert.equal(await page.locator('#map [data-layer="aerial"] image').count(), 1);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -178,8 +196,8 @@ test("revocation while imagery loads checks the session again and clears the liv
 function sentinelFixture() {
   const dates = ["2024-06-27", "2023-06-17"];
   const features = dates.map((date, i) => {
-    const id = "S2A_17SNA_" + date.replaceAll("-", "") + "_0_L2A";
-    const path = "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/S/NA/" + date.slice(0,4) + "/6/" + id;
+    const id = "S2A_17PNK_" + date.replaceAll("-", "") + "_0_L2A";
+    const path = "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/17/P/NK/" + date.slice(0,4) + "/6/" + id;
     return {id, properties:{datetime:date + "T16:00:00Z","proj:epsg":32617,"eo:cloud_cover":i},
       assets:{visual:{href:path+"/TCI.tif"},scl:{href:path+"/SCL.tif"}}};
   });
@@ -195,7 +213,7 @@ function sentinelFixture() {
       const buffer = writeArrayBuffer(Uint8Array.from({length:n*n*bands}, (_, i) =>
         mask ? (first && i % n > n / 2 ? 9 : 4) : first ? 70 : 150), {
         width:n,height:n,BitsPerSample:Array(bands).fill(8),SampleFormat:Array(bands).fill(1),
-        SamplesPerPixel:bands, PhotometricInterpretation:mask ? 1 : 2, GTRasterTypeGeoKey:1,
+        SamplesPerPixel:bands, PhotometricInterpretation:mask ? 1 : 2, GTRasterTypeGeoKey:1, GTModelTypeGeoKey:1,
         ProjectedCSTypeGeoKey:32617,ModelTiepoint:[0,0,0,west,north,0],ModelPixelScale:[step,step,0],
       });
       const [,start,end] = /bytes=(\d+)-(\d+)/.exec(route.request().headers().range);
@@ -208,7 +226,7 @@ function sentinelFixture() {
 for (const width of [1280, 375]) test("inspect a single clear date without changing the stored overview at "+width, async t=>{
   const fixture = sentinelFixture();
   const page = await setup(t,width,fixture);
-  await page.evaluate(()=>window.releaseImagery(404));
+  await page.evaluate(()=>window.releaseImagery());
   await page.waitForFunction(()=>!document.querySelector("#map-mode-label").textContent.includes("loading"));
   await page.locator("#atlas-info-tab").click();
   const select = page.locator("#satellite-date");
@@ -226,7 +244,7 @@ for (const width of [1280, 375]) test("inspect a single clear date without chang
   assert.equal(await page.getAttribute("#map","viewBox"),view);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.locator("#map").click({position:{x:Math.floor(width * .3),y:110}});
-  assert.match(await page.textContent("#satellite-probe"), /S2A_17SNA/);
+  assert.match(await page.textContent("#satellite-probe"), /S2A_17PNK/);
   if (process.env.LANDFORM_GEOGRAPHY_SHOTS)
     await page.screenshot({path: join(process.env.LANDFORM_GEOGRAPHY_SHOTS, "satellite-" + width + ".png")});
   if (width === 1280) {

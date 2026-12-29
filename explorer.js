@@ -226,8 +226,9 @@ window.LandformExplorer = (() => {
           </div>
           <div class="explorer-submit">
             <p data-ui="load-status" class="explorer-help" role="status" hidden></p>
+            <div id="explorer-imagery" class="explorer-help" data-ui="imagery" hidden>For imagery, USGS receives the study bounds in US coverage. Elsewhere, Element 84 Earth Search receives the bounds and AWS supplies Sentinel-2 scenes. Zoom may request finer detail.</div>
             <label class="explorer-landscape"><input type="checkbox" data-ui="landscape"> Open in 3D Landscape</label>
-            <button class="button primary" data-ui="load" type="button" disabled>Load property terrain</button>
+            <button class="button primary" data-ui="load" type="button" aria-describedby="explorer-imagery" disabled>Load property terrain</button>
           </div>
         </section>
       </div>`;
@@ -362,6 +363,7 @@ window.LandformExplorer = (() => {
       elements["field-choice"].disabled = loading || importing || drawing || shifting;
       elements.load.disabled = (!pin || drawing || shifting || importing) && !loading;
       elements.load.hidden = drawing && !loading;
+      elements.imagery.hidden = elements.load.disabled || loading;
       elements.load.textContent = loading ? "Cancel loading" : "Load property terrain";
       elements.load.classList.toggle("quiet", loading);
       elements.load.classList.toggle("primary", !loading);

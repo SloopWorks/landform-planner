@@ -1,5 +1,7 @@
 # Which changes are worth a field visit?
 
+> **WI-637 record.** These decisions and measurements describe the earlier revision. See [Phase 2 imagery](imagery-phase-2/README.md) for current selection, service boundaries and test results.
+
 **WI-637 · Design verdict · ACCEPT for implementation.** A grower comparing two maps needs to see which samples support the comparison and where a visit would resolve a gap. Extend the existing [map workspace](../DESIGN.md), [Property atlas](property-atlas.md) and [imagery controls](imagery-fusion.md). Keep the current map, timeline and inspection point. No additional modal, design primitive, remote request on selection or location disclosure is needed.
 
 ## Design prompt

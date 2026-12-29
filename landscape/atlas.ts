@@ -162,6 +162,8 @@ for (const [ids, load] of [
   for (const id of ids) legacy.set(id, load);
 const adapterFor = bindProviders(
   [
+    { id: "hls", route: "pc-hls-s30", family: "crops", load: loadCrop },
+    { id: "opera", route: "gibs-dswx-s1", family: "crops", load: loadCrop },
     { id: "nlcd", route: "esri-nlcd", family: "crops", load: loadCrop },
     { id: "hydrobasins", route: "usgs-hydrobasins", family: "vectors", load: loadVector },
     { id: "gridmet", route: "thredds-precipitation", family: "climate", load: loadClimate },

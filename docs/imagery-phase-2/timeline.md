@@ -1,0 +1,43 @@
+# Compare imagery on one map
+
+Open **Landscape → Property atlas → Fields** and choose **Study imagery** under **Source**. This choice appears when a live study has usable, registered images with a known day, eligible program interval or NAIP tile date. To review another provider or look for other dates, use [Imagery choices in Info](controls.md). The timeline uses the images already in memory. Stepping through it, inspecting a point and zooming the comparison require no imagery lookup.
+
+## Read the two sides
+
+1. Use **Date**, **Previous date** or **Next date**. A day can combine several overlapping tiles. When several acquisitions share a day, the list also offers them individually by ID. Satellite dates use UTC. A mapped flight day includes only the matching portions of each tile. An edition with only a date interval, such as the Connecticut example, says **day unknown**. NAIP groups identify the tile date and say **local day unknown**. They cannot demonstrate a same-day change.
+2. With at least two choices, select **Compare** to hold the current image on the left. Choose **Left side** and **Right side** independently. **Play** steps through the right side until paused. **Single** keeps the right image. Use the arrow keys on a slider to step, or Home and End to reach its limits.
+3. Pan or zoom either side. Map and 3D use one study frame. The **Divider** starts halfway across the outline. At 0% only the right image shows and at 100% only the left shows. **Opacity** blends both over terrain. Zero hides the imagery. Neither control changes the observations or the comparison area.
+4. Tap a point or activate **Inspect map center** with the keyboard. Read both dates under **At the probe**, including a gap or cloud class when available. The readout keeps both sides even at a divider endpoint. **Sources & sampling** gives the full IDs, credits, spacing and available alignment evidence. Zoom enlarges these loaded images. Use Info for finer detail where available.
+5. **Original overview** leaves the comparison and restores the permitted overview or terrain if the study has no original aerial.
+
+**Footprints** outlines the contributing regions in turquoise. **Quality** uses diagonal stripes for missing samples and dots for lower-ranked coverage within the chosen date or edition. A different day cannot replace a missing sample on an exact day. The map credits and [legend](../layer-legends.md) follow the visible sides. Where DC imagery contributes, the credit includes links to its source and license.
+
+## Check the comparison area
+
+**Study outline** uses the whole outline. Choose **Around probe** and adjust **Side length** in the current display units. The dashed preview follows the probe and clips to the study, including disconnected pieces. **Use this area** fixes the solid boundary. Moving the probe, changing dates or sliding the divider leaves it in place. If a preview misses the study or contains no sample centers, move it or enlarge it. A failed attempt keeps the previous selection. Select **Study outline** to reset.
+
+The displayed area measures the clipped polygon. Coverage counts grid centers inside the outline and, for a fixed area, inside the square. The west and north edges are inclusive and the east and south edges are exclusive. Each side reports valid display samples over all selected centers. **Both** counts centers with valid imagery on both sides, independent of the divider. Several samples can come from one source pixel.
+
+**Visual comparison only.** Lighting, shadows, season, crop stage and [alignment](registration.md) can change how a field looks. Check a fixed landmark. **Unregistered archive photos** opens public USGS EROS references for single frames and the National Aerial Photography Program. These static links omit study details and send no referrer. The planner never fetches or places the scans.
+
+## Measure only with compatible maps
+
+For measurements, use [Greenness or Land cover in Fields](../property-atlas.md#compare-two-dates). **Compare** offers the same area controls on paired grids. The [comparison code](../../landscape/atlas-comparison.ts) uses each registered grid’s own centers. At least four paired samples, half the selected centers and four distinct common pixels are required. Repeated samples count once toward the distinct pixel threshold.
+
+- HLS requires compatible native S30 evidence from the same tile and calendar month, with day numbers at most 14 apart. The result is the mean right-minus-left NDVI over distinct common native pixels. Check the band and mask evidence at the probe.
+- Annual land cover requires two verified years and different assets from the same release. It reports class changes on distinct delivered pixels. Native cell support remains unknown.
+
+A missing registration, incompatible pair or inadequate sample count leaves a reason in place of a change estimate. RGB photographs never supply those measurements.
+
+## Session and checks
+
+The [timeline](../../landscape/atlas-imagery.ts) and [temporary area](../../landscape/atlas-imagery-area.ts) belong to the active browser view. At most two comparison canvases are retained. Replacing the study or losing access clears the review. Preview images, date pins, quality masks and temporary boundaries stay out of printed maps, atlas downloads, saved studies, shared projects, AI, AR and Quest. The [original overview and separate project refinement](../decisions/006-imagery-views.md) keep their own destination rules.
+
+From a Node 24 checkout with dependencies and Chromium installed, run the focused checks after the [isolation setup](plan.md).
+
+```sh
+npm run build
+node --test --test-concurrency=1 tests/atlas-imagery.test.mjs tests/legend-study.test.mjs tests/browser/atlas-imagery.test.mjs tests/browser/property-atlas.test.mjs
+```
+
+The imagery journeys use synthetic, routed responses, including split flight days, two satellite scenes on one UTC day, cloud masks, interval-only editions, clipped credit and access loss. They check rendered pixels, keyboard interaction, narrow layouts, map and 3D switching, print and an offline reopen. These fixtures cannot establish provider coverage, local ground accuracy or physical phone and headset behavior.

@@ -1,5 +1,7 @@
 import type { AtlasFrame, AtlasGrid } from "../shared/providers/atlas-contract.ts";
 import type { Layout } from "./atlas-crops-raster.ts";
+import { noPixel, probeText, type HlsObservation } from "./atlas-hls.ts";
+import type { XY } from "./types.ts";
 
 // Keep proof on the exact live read. A copy, a local import or the older
 // prepared example can remain a visual reference without inheriting proof.
@@ -10,7 +12,7 @@ interface Registration {
   date: string;
   grid: AtlasGrid;
   values: AtlasGrid["values"];
-  tile?: string;
+  hls?: HlsObservation;
 }
 const registrations = new WeakMap<AtlasFrame, Registration>();
 export function registerMap(
@@ -18,10 +20,12 @@ export function registerMap(
   plan: Layout,
   dimensions: string,
   pixels: Uint16Array,
-  tile?: string,
+  hls?: HlsObservation,
 ) {
   const { date, grid } = frame;
-  registrations.set(frame, { plan, dimensions, pixels, date, grid, values: grid.values, tile });
+  // The proof applies to this exact sample vector, including its gaps.
+  Object.freeze(grid.values);
+  registrations.set(frame, { plan, dimensions, pixels, date, grid, values: grid.values, hls });
   return frame;
 }
 function aligned(f: AtlasFrame, record: Registration) {
@@ -53,22 +57,53 @@ function edition(f: AtlasFrame) {
   // The annual reader already checked that a version suffix matches the requested year.
   return annual.release?.replace(/: *\d{4}$/, "");
 }
-export function compareMaps(id: string, left: AtlasFrame, right: AtlasFrame) {
+function nativeHls(frame: AtlasFrame) {
+  const record = registrations.get(frame);
+  if (!record?.hls || !aligned(frame, record)) return;
+  return record.hls.proof.date === frame.date && record.grid.unit === "NDVI" ? record : undefined;
+}
+export const verifiedHls = (frame: AtlasFrame) => !!nativeHls(frame);
+export function hlsProbe(frame: AtlasFrame, [x, y]: XY) {
+  const record = nativeHls(frame);
+  if (!record?.hls) return "";
+  const { grid: g, pixels } = record;
+  const col = Math.floor(((x - g.left) * g.columns) / g.width);
+  const row = Math.floor(((y - g.top) * g.rows) / g.height);
+  const pixel =
+    col >= 0 && col < g.columns && row >= 0 && row < g.rows ? pixels[col + row * g.columns] : noPixel;
+  return probeText(record.hls, pixel);
+}
+
+function pairedMaps(id: string, left: AtlasFrame, right: AtlasFrame, box?: readonly number[]) {
   if (id !== "hls" && id !== "nlcd") return "";
   if (left.date === right.date) return "Choose two different dates to compare.";
   const a = registrations.get(left),
     b = registrations.get(right);
   if (!a || !b)
-    return "Visual comparison only. Load both dates live to verify their sources and registration.";
+    return id === "hls"
+      ? "Visual comparison only. Both dates need verified native S30 grids and bands."
+      : "Visual comparison only. Load both dates live to verify their sources and registration.";
   if (a.plan !== b.plan || a.dimensions !== b.dimensions || !aligned(left, a) || !aligned(right, b))
     return "Visual comparison only. Grid registration differs.";
   if (id === "nlcd") {
     if (!edition(left) || edition(left) !== edition(right) || left.annual?.asset === right.annual?.asset)
       return "Visual comparison only. Check the annual release and map identifiers.";
   } else {
+    const u = a.hls?.proof,
+      v = b.hls?.proof;
     if (
-      !a.tile ||
-      a.tile !== b.tile ||
+      !u ||
+      !v ||
+      u.tile !== v.tile ||
+      u.scene === v.scene ||
+      u.date !== a.date ||
+      v.date !== b.date ||
+      u.epsg !== v.epsg ||
+      u.originX !== v.originX ||
+      u.originY !== v.originY ||
+      u.frame.west !== v.frame.west ||
+      u.frame.north !== v.frame.north ||
+      a.hls?.epoch !== b.hls?.epoch ||
       a.grid.unit !== "NDVI" ||
       b.grid.unit !== "NDVI"
     )
@@ -76,8 +111,11 @@ export function compareMaps(id: string, left: AtlasFrame, right: AtlasFrame) {
     if (a.date.slice(5, 7) !== b.date.slice(5, 7) || Math.abs(+a.date.slice(8) - +b.date.slice(8)) > 14)
       return "Visual comparison only. Choose the same month, with days no more than two weeks apart.";
   }
-  const total = a.plan.indices.length;
-  let paired = 0,
+  if (box && (box.length !== 4 || !box.every(Number.isFinite) || box[0] >= box[2] || box[1] >= box[3]))
+    return "Invalid area. Choose a square inside the study.";
+  const { columns, rows, width, height, top, left: west } = a.plan.grid;
+  let total = 0,
+    paired = 0,
     changed = 0,
     difference = 0,
     largest = 0,
@@ -85,12 +123,20 @@ export function compareMaps(id: string, left: AtlasFrame, right: AtlasFrame) {
   const counts = new Map<number, number>();
   const pixels = new Set<number>();
   for (const i of a.plan.indices) {
+    if (box) {
+      const x = west + (((i % columns) + 0.5) * width) / columns;
+      const y = top + ((Math.floor(i / columns) + 0.5) * height) / rows;
+      if (x < box[0] || y < box[1] || x >= box[2] || y >= box[3]) continue;
+    }
+    total++;
     const x = a.values[i],
       y = b.values[i];
-    if (x === null || y === null) continue;
-    if (a.pixels[i] !== b.pixels[i]) return "Visual comparison only. Grid registration differs.";
-    if (pixels.size < 4) pixels.add(a.pixels[i]);
+    if (x === null || y === null || !Number.isFinite(x) || !Number.isFinite(y)) continue;
+    if (a.pixels[i] === noPixel || a.pixels[i] !== b.pixels[i])
+      return "Visual comparison only. Grid registration differs.";
     paired++;
+    if (pixels.has(a.pixels[i])) continue;
+    pixels.add(a.pixels[i]);
     if (id === "hls") difference += y - x;
     else if (x !== y) {
       changed++;
@@ -103,17 +149,39 @@ export function compareMaps(id: string, left: AtlasFrame, right: AtlasFrame) {
       }
     }
   }
-  const support = paired + " of " + total + " study samples paired. ";
+  if (!total) return "No sample centers here. Try a larger area.";
+  const count = pixels.size;
+  const support =
+    paired +
+    " of " +
+    total +
+    (box ? " selected" : " study") +
+    " samples paired. " +
+    count +
+    " distinct " +
+    (id === "hls" ? "native" : "delivered") +
+    (count === 1 ? " pixel. " : " pixels. ");
   if (paired < 4 || paired * 2 < total) return support + "Too few common samples to measure change.";
-  if (pixels.size < 4) return support + "Too few distinct map pixels to measure change.";
+  if (count < 4) return support + "Too few distinct map pixels to measure change.";
+  return { a, b, support, count, difference, changed, largest, transition };
+}
+
+export function comparableHls(left: AtlasFrame, right: AtlasFrame, box?: readonly number[]) {
+  return typeof pairedMaps("hls", left, right, box) !== "string";
+}
+
+export function compareMaps(id: string, left: AtlasFrame, right: AtlasFrame, box?: readonly number[]) {
+  const result = pairedMaps(id, left, right, box);
+  if (typeof result === "string") return result;
+  const { a, b, support, count, difference, changed, largest, transition } = result;
   if (id === "hls") {
-    const delta = (difference / paired).toFixed(3);
+    const delta = Number((difference / count).toFixed(3));
     return (
       support +
       "Mean change from left to right " +
-      (+delta > 0 ? "+" : "") +
-      delta +
-      " NDVI. Check crop stage and shadows before interpreting greenness."
+      (delta > 0 ? "+" : "") +
+      delta.toFixed(3) +
+      " NDVI. Image alignment remains unknown. Check fixed landmarks, crop stage and shadows."
     );
   }
   const label = (grid: AtlasGrid, code: number) => grid.legend.find((c) => c.value === code)?.label;
@@ -121,7 +189,7 @@ export function compareMaps(id: string, left: AtlasFrame, right: AtlasFrame) {
     support +
     changed +
     " changed class (" +
-    ((100 * changed) / paired).toFixed(1) +
+    ((100 * changed) / count).toFixed(1) +
     "%)." +
     (changed
       ? " Top change, left to right · " +
@@ -131,6 +199,7 @@ export function compareMaps(id: string, left: AtlasFrame, right: AtlasFrame) {
         " (" +
         largest +
         "). Check mapped edges in the field."
-      : " Narrow features can be missed.")
+      : " Narrow features can be missed.") +
+    " Native cell support is unknown."
   );
 }

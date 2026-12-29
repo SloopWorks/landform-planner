@@ -1,0 +1,265 @@
+import { checkRegionalReserve, loadGlobalImagery, stopFallback } from "../global-terrain.mjs";
+import { intersectsImagery } from "../shared/evidence/imagery-grid.ts";
+import { imageryDeliveries, imagerySource } from "../shared/sources/imagery.ts";
+import { validImageryFrame, type ImageryFrame } from "../shared/providers/imagery-contract.ts";
+import { catalogByteLimit, imageByteLimit, readCatalog, readPinnedImage } from "./imagery-read.ts";
+import { clipAerial, decodeAerial, naipTiming } from "./imagery-raster.ts";
+import { imageGrid, mapPlane, planeLimit, retainedBytes, sampling } from "./imagery-window.ts";
+import type {
+  AerialRead, ImageryContext, ImageryObservation, SatelliteInspection, SatelliteScene,
+} from "./imagery-types.ts";
+
+export type Lookup = {
+  id: string;
+  label: string;
+  recipient: string;
+  start: string | null;
+  end: string | null;
+};
+export type Period = { start: string; end: string };
+const sentinel = {
+  id: "sentinel-2", label: "Sentinel-2 L2A",
+  recipient: "Element 84 Earth Search and AWS Sentinel COGs", start: null, end: null
+};
+const memory = "Retained image limit reached. More observations may exist.";
+const workingWidth = 640;
+
+function sourceFrame(id: string, frame: ImageryFrame) {
+  const d = imagerySource(id);
+  if (!d || d.operation !== "display") return;
+  const floor = d.native ?? (d.region === "in" ? 0.0762 : id === "fpac-naip" ? 0.3 : 0.15);
+  const grid = imageGrid(frame, workingWidth, floor);
+  return validImageryFrame(d, grid) ? grid : undefined;
+}
+
+export function hasRegionalImagery(frame: ImageryFrame) {
+  return imageryDeliveries.some((d) => d.product !== "usda-naip" && !!sourceFrame(d.id, frame));
+}
+
+function satelliteReport(s: SatelliteInspection) {
+  const period = s.start && s.end ? s.start + " to " + s.end + " UTC · " : "";
+  return "Sentinel-2 · " + period + "Checked " + s.checked + " of " + s.available +
+    " returned scenes. " + s.stop;
+}
+
+// The optical overview may be only a few dozen pixels wide. Preserve the
+// original for inspection, and give regional photographs their own display
+// grid. Allow two regional editions even after a full satellite search.
+function comparisonGrid(context: ImageryContext, regional: boolean) {
+  const { frame, satellite } = context;
+  const full = imageGrid(frame, workingWidth, 0.05);
+  if (!satellite) return full;
+  const { columns, rows, observations } = satellite;
+  const original = { ...full, columns, rows };
+  if (!regional || columns >= full.columns || rows >= full.rows) return original;
+  const cells = (planeLimit - retainedBytes(observations)) / (5 * (observations.length + 2));
+  const ratio = Math.min(1, Math.sqrt(Math.max(0, cells) / (full.columns * full.rows)));
+  const allowed = { ...full, columns: Math.floor(full.columns * ratio), rows: Math.floor(full.rows * ratio) };
+  return allowed.columns > columns && allowed.rows > rows ? allowed : original;
+}
+
+export class StudyImages {
+  readonly context: ImageryContext;
+  readonly grid: ImageryFrame;
+  readonly targets: Lookup[];
+  readonly items: ImageryObservation[] = [];
+  readonly pins = new Map<string, AerialRead>();
+  readonly scenes = new Map<string, SatelliteScene>();
+  readonly reports: string[] = [];
+  readonly mappedDays = new Set<string>();
+  analysisBytes = 0;
+  get remainingBytes() {
+    const s = this.context.satellite;
+    const copied = s && (s.columns !== this.grid.columns || s.rows !== this.grid.rows);
+    const planes = copied ? [...s.observations, ...this.items] : this.items;
+    return planeLimit - this.analysisBytes - retainedBytes(planes);
+  }
+
+  constructor(context: ImageryContext) {
+    this.context = context;
+    const { frame, satellite } = context;
+    const local = context.denied ? [] : imageryDeliveries.filter((d) =>
+      (context.domestic || d.product !== "usda-naip") && sourceFrame(d.id, frame),
+    );
+    this.targets = context.denied ? [] : [...local, sentinel];
+    this.grid = comparisonGrid(context, local.length > 0);
+    if (satellite && !context.denied) this.addSatellite(satellite);
+  }
+
+  clear() {
+    this.items.length = this.targets.length = this.reports.length = 0;
+    this.pins.clear();
+    this.mappedDays.clear();
+    this.scenes.clear();
+  }
+
+  // Only the already-authorized, decoded live image can be used as fallback.
+  // A JPEG has no reliable per-pixel quality mask. Do not grant it a measured
+  // registration, a guessed flight day or an analytical role.
+  async addOriginal(signal: AbortSignal) {
+    const { dataset, satellite, overviewService, overviewPins, overviewNative, overviewSampling } = this.context;
+    if (satellite || !dataset.aerial || !dataset.live || !dataset.aerial.startsWith("blob:")) return;
+    signal.throwIfAborted();
+    const source = new Image();
+    source.src = dataset.aerial;
+    await source.decode();
+    signal.throwIfAborted();
+    if (this.context.denied || source.src !== dataset.aerial) return;
+    const canvas = document.createElement("canvas");
+    const {columns, rows} = this.grid;
+    canvas.width = columns;
+    canvas.height = rows;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(source, 0, 0, columns, rows);
+    const rgba = ctx.getImageData(0, 0, columns, rows).data;
+    canvas.width = canvas.height = 0;
+    const id = overviewService && overviewPins?.length === 1 ?
+      overviewService + ":" + overviewPins[0] : "original";
+    const date = dataset.aerialDate;
+    this.items.push({
+      id, overview:true, label:"Original aerial overview",
+      product:"aerial", credit: dataset.aerialCredit || "Original imagery",
+      ...naipTiming(overviewService, date && /^\d{4}-\d\d-\d\d$/.test(date) ? date : null),
+      native: overviewNative ?? null,
+      delivered: Math.max(sampling(this.grid), overviewSampling || 0, overviewNative || 0),
+      rgba, registration:"grid",
+      // An absent mask is disclosed in the description. Its absence is
+      // not itself an observed defect in this image.
+    });
+  }
+
+  private get room() {
+    return Math.min(32 - this.items.length, Math.floor(
+      this.remainingBytes/(5*this.grid.columns*this.grid.rows),
+    ));
+  }
+
+  private addSatellite(s: SatelliteInspection) {
+    this.reports.push(satelliteReport(s));
+    for (const [i, item] of s.observations.entries()) {
+      if (this.scenes.has(item.id)) continue;
+      if (this.room < 1) {
+        this.reports.push(memory);
+        break;
+      }
+      this.items.push(mapPlane(item, s.columns, s.rows, this.grid));
+      this.scenes.set(item.id, s.scenes[i]);
+    }
+  }
+
+  private automaticLimit(bytes: number) {
+    try {
+      checkRegionalReserve(this.context.discovery, bytes);
+    } catch (error) {
+      if (error instanceof Error && "reserved" in error && error.reserved === true) return error.message;
+      throw error;
+    }
+    return this.room <= 2 ? "Automatic image memory limit reached. Room reserved for regional imagery." : "";
+  }
+
+  async load(id: string, parent: AbortSignal, period?: Period, automatic = false) {
+    const signal = AbortSignal.any([parent, this.context.signal]);
+    const { discovery: budget, frame } = this.context;
+    const checkAccess = () => {
+      signal.throwIfAborted();
+      if (this.context.denied || !this.targets.some((d) => d.id === id) ||
+          (automatic && (id !== "usgs-naip" || this.context.overviewService !== id)))
+        throw Error("This lookup is not eligible here.");
+    };
+    checkAccess();
+    if (budget.stopped) throw budget.stopped;
+    if (this.room < 1) {
+      this.reports.push(memory);
+      return;
+    }
+    if (id === sentinel.id) {
+      const image = await loadGlobalImagery({
+        ...period, frame, signal, budget, pixels:workingWidth,
+        planeBytes:this.remainingBytes,
+      });
+      checkAccess();
+      if (image?.inspection) this.addSatellite(image.inspection);
+      else this.reports.push("Sentinel-2 · No usable imagery in this search.");
+      return;
+    }
+    const d = imagerySource(id), requested = sourceFrame(id, frame);
+    if (!d || !requested || period) throw Error("This lookup is not eligible here.");
+    const reserve = automatic && hasRegionalImagery(frame);
+    let limit = reserve ? this.automaticLimit(catalogByteLimit) : "";
+    if (limit) {
+      this.reports.push(d.label + " · " + limit);
+      return;
+    }
+    const catalog = await readCatalog(id,requested,signal,budget);
+    checkAccess();
+    if (!catalog?.items.length) {
+      this.reports.push(d.label + " · No matching tiles returned.");
+      return;
+    }
+    let checked = 0, failed = 0;
+    // The catalog is ordered by native sampling, year, date and stable ID.
+    // Never break on full coverage. Each authorized pin has its own mask.
+    for (const item of catalog.items) {
+      checkAccess();
+      if (this.room < 1) {
+        this.reports.push(memory);
+        break;
+      }
+      const key = id + ":" + item.id;
+      const read = {delivery:id, item, exposures:catalog.exposures,
+        frame:imageGrid(frame,workingWidth,item.native)};
+      const prior = this.items.find((o) => o.id === key);
+      // A matching overview may appear after the last affordable image.
+      // Bind its reviewed pin without fetching or retaining another plane.
+      if (!prior && reserve) {
+        limit ||= this.automaticLimit(imageByteLimit);
+        if (limit) continue;
+      }
+      checked++;
+      if (prior) {
+        const revision = this.pins.get(key)?.item.revision;
+        if (revision && revision !== item.revision) failed++;
+        else if (!revision && prior.overview && prior.recordDate === item.date && prior.native === item.native) {
+          this.pins.set(key,read);
+        }
+        continue;
+      }
+      if (!validImageryFrame(d,read.frame)) {
+        failed++;
+        continue;
+      }
+      try {
+        const started = performance.now();
+        const data = await readPinnedImage(id,read.frame,[item],signal,budget);
+        checkAccess();
+        if (!data) {
+          failed++;
+          continue;
+        }
+        const decoded = await decodeAerial(data,read,signal);
+        checkAccess();
+        decoded.elapsedMs = performance.now()-started;
+        decoded.bytes = data.byteLength;
+        const plane = mapPlane(decoded,read.frame.columns,read.frame.rows,this.grid);
+        this.items.push(clipAerial(plane,read,this.grid));
+        this.pins.set(key,read);
+        // A flight can be narrower than one preview pixel. Offer only the
+        // flight days that overlap this loaded tile within this study.
+        for (const e of read.exposures) {
+          if (Number(e.date.slice(0, 4)) === item.year && !this.mappedDays.has(e.date)
+            && intersectsImagery(this.grid,e.rings,item.rings)) this.mappedDays.add(e.date);
+        }
+      } catch(error) {
+        checkAccess();
+        if (budget.stopped || stopFallback(error)) throw error;
+        failed++;
+      }
+    }
+    this.reports.push(d.label + " · Checked " + checked + " of " + catalog.items.length +
+      " returned tiles." + (failed ? " " + failed + " unavailable or rejected." : "") +
+      (limit ? " " + limit : "") +
+      (catalog.limited ? " Catalog or exposure information incomplete. More may exist." : ""));
+  }
+}

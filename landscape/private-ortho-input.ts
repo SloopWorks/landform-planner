@@ -9,7 +9,7 @@ const invalid = () => Error("Use one complete, classic GeoTIFF without overviews
 
 // Bound metadata *before* the library allocates arrays from tag counts. Retain
 // ranges to ensure the pixel blocks cannot alias each other or the directory.
-function checkDirectory(buffer: ArrayBuffer): Range[] {
+export function checkDirectory(buffer: ArrayBuffer): Range[] {
   const view = new DataView(buffer);
   const order = view.getUint16(0);
   const le = order === 0x4949;

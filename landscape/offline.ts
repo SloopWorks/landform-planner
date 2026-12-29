@@ -177,11 +177,14 @@ async function planner(synthetic: boolean, signal: AbortSignal): Promise<HTMLEle
   return doc.documentElement;
 }
 
+export type SavedBase = { terrainSurface: string; aerial: boolean; hillshade: boolean };
+
 export async function saveOffline(
   v: ViewState,
   drawings?: OfflineState["drawings"],
   files?: Record<string, Blob>,
   current: () => boolean = () => true,
+  savedBase?: SavedBase,
 ): Promise<void> {
   if (v.pending || v.atlas?.pending.length) throw new Error("Wait for the site layers to finish loading.");
   const signal = AbortSignal.timeout(30000);
@@ -190,6 +193,9 @@ export async function saveOffline(
   const baseLayers: OfflineState["baseLayers"] = { terrainSurface: input("terrain-surface").value };
   for (const box of document.querySelectorAll<HTMLInputElement>('input[type="checkbox"][id^="layer-"]'))
     baseLayers[box.id.slice(6)] = box.checked;
+  // A transient swipe uses a neutral underlay. Persist the user's actual
+  // base choice with the permitted overview, even at zero swipe opacity.
+  if (savedBase) Object.assign(baseLayers, savedBase);
   const state: OfflineState = {
     version: 1,
     site: { ...v.site, dataset },

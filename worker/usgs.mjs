@@ -8,6 +8,9 @@
  * @typedef {{id: number, native: number | null, acquired: string | null, type?: string, datum?: string | null, survey?: string}} Raster
  * @typedef {Record<string, string | number>} Parameters
  */
+import { imagerySource as registeredDelivery } from "../shared/sources/imagery.ts";
+import { coversImageryRegion } from "../shared/evidence/imagery-grid.ts";
+import { checkAerialStatus, checkAerialError } from "./providers/imagery-http.ts";
 import { UpstreamStatus } from "./providers/atlas-response.ts";
 // USGS and USDA image services accept an explicit projected bbox and pixel grid. Query the
 // catalog and lock the selected rasters so reported provenance describes the export.
@@ -27,13 +30,13 @@ const elevationCatalog = {
   fields: "OBJECTID,title,VerticalDatum,AcquisitionDate"
 };
 
-const imageryCatalog = {
+export const imageryCatalog = {
   service: imageryService,
   where: "Category=1 AND download_url LIKE '%/naip/%'",
   fields: "OBJECTID,download_url,resolution_value,resolution_units,acquisition_date"
 };
 
-const fpacCatalog = {
+export const fpacCatalog = {
   service: "https://apps.geo.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer",
   where: "Category=1 AND QQDATE IS NOT NULL",
   fields: "OBJECTID,Name,QQNAME,QQDATE"
@@ -104,6 +107,7 @@ async function fetchService(service, operation, parameters, { signal, deadline, 
     if (signal?.aborted) throw error;
     throw new ProviderFailure(503);
   }
+  if (service !== elevationService) checkAerialStatus(response);
   if ([401, 403, 410, 429, 503].includes(response.status)) throw new UpstreamStatus(response);
   if (!response.ok || !response.body) {
     await response.body?.cancel();
@@ -155,6 +159,7 @@ async function queryCatalog(catalog, frame, relation, options) {
     if (options.signal?.aborted) throw error;
     throw new ProviderFailure(502);
   }
+  if (catalog !== elevationCatalog) checkAerialError(result);
   if (!result || typeof result !== "object" || !("features" in result) || !Array.isArray(result.features)
       || result.features.length > 64 || ("exceededTransferLimit" in result && result.exceededTransferLimit !== false))
     throw new ProviderFailure(502);
@@ -234,7 +239,7 @@ function elevationSource(row) {
 }
 
 /** @param {Attributes} row */
-function imagerySource(row) {
+export function imagerySource(row) {
   // NAIP Plus includes commercial and state imagery. Pin only USDA NAIP scenes
   // backed by the USGS EarthExplorer NAIP collection.
   if (typeof row.download_url !== "string"
@@ -248,7 +253,7 @@ function imagerySource(row) {
 }
 
 /** @param {Attributes} row */
-function fpacSource(row) {
+export function fpacSource(row) {
   // The national catalog also contains reduced-resolution overview tiles.
   // Require an original quarter quad with matching identifiers and capture date.
   const match = typeof row.Name === "string" &&
@@ -377,6 +382,12 @@ async function exportRaster(catalog, frame, sources, render, contentType, header
     ...render
   }, options);
   const media = response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
+  if (catalog !== elevationCatalog && media === "application/json") {
+    const error = boundedBody(response, catalogSizeLimit);
+    if (error) checkAerialError(await new Response(error).json().catch(() => null));
+    else await response.body?.cancel();
+    throw new ProviderFailure(502);
+  }
   if (media !== contentType && media !== "application/octet-stream") {
     await response.body?.cancel();
     throw new ProviderFailure(502);
@@ -456,6 +467,7 @@ async function aerialCrop(catalog, frame, options) {
       "X-Imagery-Coverage": full ? "footprint" : "partial",
       "X-Imagery-Sample-Meters": String(sampleSpacing(frame))
     });
+    if (!fpac && !frame.sourceIds) headers.set("X-Imagery-Delivery", "usgs-naip");
     if (newer) headers.set("X-Imagery-Alternative", JSON.stringify({
       version: 1, id: newer.id + (fpac ? fpacOffset : 0), date: newer.acquired, native: newer.native,
     }));
@@ -476,40 +488,16 @@ async function aerialCrop(catalog, frame, options) {
 /** @param {Frame} frame @param {Options} options */
 export async function usgsImagery(frame, options = {}) {
   if (!validFrame(frame) || !validSourceIds(frame.sourceIds)) return errorResponse(400, "The imagery request needs a valid, bounded UTM frame and source.");
+  const fpac = frame.sourceIds && frame.sourceIds[0] > fpacOffset;
+  const delivery = registeredDelivery(fpac ? "fpac-naip" : "usgs-naip");
+  if (!delivery) return errorResponse(410, "Imagery delivery unavailable.");
+  if (!coversImageryRegion(delivery.region, frame)) return errorResponse(400, "Outside imagery coverage.");
   if (frame.sourceIds) {
-    if (frame.sourceIds[0] < fpacOffset) return aerialCrop(imageryCatalog, frame, options);
+    if (!fpac) return aerialCrop(imageryCatalog, frame, options);
     const sourceIds = frame.sourceIds.map(id => id - fpacOffset);
     return aerialCrop(fpacCatalog, { ...frame, sourceIds }, options);
   }
 
-  // Give USGS a head start. On failure or delay race USDA within the same
-  // overview deadline. Only the winning stream may continue to the client.
-  const deadline = AbortSignal.timeout(8_000);
-  // The FPAC service is limited to the contiguous US (UTM zones 10–19).
-  if (frame.epsg < 32610 || frame.epsg > 32619) return aerialCrop(imageryCatalog, frame, { ...options, deadline });
-  const usgs = new AbortController();
-  const fpac = new AbortController();
-  /** @param {Catalog} catalog @param {AbortController} controller */
-  const start = (catalog, controller) => aerialCrop(catalog, frame, {
-    ...options, deadline: AbortSignal.any([deadline, controller.signal])
-  }).then(response => ({ response, controller }));
-  const primary = start(imageryCatalog, usgs);
-  /** @type {ReturnType<typeof setTimeout> | undefined} */
-  let timer;
-  /** @type {Promise<null>} */
-  const delay = new Promise(resolve => { timer = setTimeout(() => resolve(null), 1_200); });
-  const early = await Promise.race([primary, delay]).finally(() => clearTimeout(timer));
-  /** @param {Response} response */
-  const terminal = response => [401, 403, 410, 429].includes(response.status) || response.headers.has("Retry-After");
-  if (early && (early.response.ok || early.response.status === 404 || terminal(early.response))) return early.response;
-  options.signal?.throwIfAborted();
-  const alternate = start(fpacCatalog, fpac);
-  const first = early ?? await Promise.race([primary, alternate]);
-  if (first.response.ok || terminal(first.response)) {
-    const other = first.controller === usgs ? fpac : usgs;
-    other.abort();
-    return first.response;
-  }
-  const [a, b] = await Promise.all([primary, alternate]);
-  return b.response.ok || terminal(b.response) ? b.response : a.response;
+  // Automatic discovery stays on USGS, even on delay, empty coverage or outage.
+  return aerialCrop(imageryCatalog, frame, { ...options, deadline: AbortSignal.timeout(8_000) });
 }

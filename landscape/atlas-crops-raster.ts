@@ -2,7 +2,10 @@ import { fromArrayBuffer } from "geotiff";
 import { boundedRasterWindow, northUpAnchor, openCrop, pixelIndex } from "../global-terrain.mjs";
 import { controlledFetch, providerError } from "../shared/evidence/transport.ts";
 import { sceneDate } from "../shared/evidence/hls.ts";
+import { hlsVisualFallback } from "../shared/evidence/hls-grid.ts";
 import { readAnnualProof } from "../shared/evidence/annual.ts";
+import { hlsIndices } from "./atlas-hls.ts";
+import { nativeRaster } from "./atlas-hls-raster.ts";
 import { scanline } from "./terrain-model.ts";
 import type { Frame } from "./types.ts";
 import type { AtlasGrid } from "../shared/providers/atlas-contract.ts";
@@ -79,24 +82,24 @@ export function indicesFor(
   alpha: number,
   missing: number | null = null,
 ) {
-  if (
-    alpha === missing ||
-    mask === missing ||
-    nir === missing ||
-    !(alpha > 0) ||
-    mask < 0 ||
-    mask > 255 ||
-    (mask & 63) !== 0 ||
-    (mask & 192) === 192 ||
-    nir < 0 ||
-    nir > 10000
-  )
-    return [null, null];
-  return [red, swir].map((n) =>
-    n === missing || n < 0 || n > 10000 || nir + n === 0
-      ? null
-      : Math.round((1000 * (nir - n)) / (nir + n)) / 1000,
-  );
+  if (alpha === missing || mask === missing) return [null, null];
+  const sample = (dn: number) => (dn === missing ? -9999 : dn);
+  return hlsIndices(sample(red), sample(nir), sample(swir), -9999, mask, alpha)
+    .slice(0, 2)
+    .map((n) => (n === null ? null : Math.round(n * 1000) / 1000));
+}
+
+// A legacy route or a specifically unsupported projection can still supply
+// a visual reference. A refused, malformed or unverifiable image cannot.
+export async function hlsRaster(scene: string, plan: Layout, signal: AbortSignal) {
+  const response = await controlledFetch(cropRoot + "hls-native/" + scene + "?bbox=" + plan.bbox, { signal });
+  signal.throwIfAborted();
+  if (hlsVisualFallback(response)) {
+    const legacy = await raster("hls/" + scene, plan, signal);
+    return { ...legacy, observation: undefined, water: undefined };
+  }
+  if (!response.ok) throw providerError(response);
+  return nativeRaster(response, scene, plan, signal);
 }
 
 // GIBS is an RGB preview. Only exact RGB palette matches carry a class.
@@ -117,8 +120,7 @@ export async function raster(path: string, plan: Layout, signal: AbortSignal, de
   // Keep it viewable, but never treat a partial or conflicting pair as legacy.
   const scene = response.headers.get("X-Landform-HLS-Scene");
   const day = response.headers.get("X-Landform-HLS-Date");
-  const hlsProof = hls && (scene !== null || day !== null);
-  if (hlsProof && (scene !== path.slice(4) || sceneDate(scene) !== day))
+  if (hls && (scene !== null || day !== null) && (scene !== path.slice(4) || sceneDate(scene) !== day))
     throw Error("Unexpected HLS scene.");
   if (
     response.status !== 200 ||
@@ -158,9 +160,10 @@ export async function raster(path: string, plan: Layout, signal: AbortSignal, de
   const missing = fill == null ? null : Number(String(fill).replace(/\0+$/, "").trim());
   if (
     hls &&
-    [0, 1, 2, 3, 4].some(
-      (i) => image.getBitsPerSample(i) !== 16 || ![1, 2].includes(image.getSampleFormat(i)),
-    )
+    (image.fileDirectory.getValue("PhotometricInterpretation") !== 1 ||
+      [0, 1, 2, 3, 4].some(
+        (i) => image.getBitsPerSample(i) !== 16 || ![1, 2].includes(image.getSampleFormat(i)),
+      ))
   )
     throw Error("Unexpected HLS bands.");
   if (
@@ -197,7 +200,7 @@ export async function raster(path: string, plan: Layout, signal: AbortSignal, de
         a === 228 && samples[1][k] === 124 && samples[2][k] === 5 && samples[3][k] === 255 ? 100 : null;
     else values[i] = a !== missing && a > 0 && a < 255 ? a : null;
   }
-  return { values, moisture, proof, hlsProof, pixels, dimensions: columns + "x" + rows };
+  return { values, moisture, proof, pixels, dimensions: columns + "x" + rows };
 }
 
 export async function occurrence(plan: Layout, signal: AbortSignal) {

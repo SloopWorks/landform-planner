@@ -1,3 +1,5 @@
+import { imageryStopped } from "../shared/evidence/imagery-access.ts";
+import { imagerySession, type ImagerySession } from "./imagery-session.ts";
 import type { Dataset } from "./model.ts";
 
 type Detail = {
@@ -19,15 +21,49 @@ type Provider = {
   ): Promise<Detail | null>;
 };
 const limit = 1024;
-const cache = new WeakMap<Dataset, { source: string; url: string }>();
+const cache = new WeakMap<Dataset | ImagerySession, { source: string; url: string; refined: boolean }>();
 function provider() {
   return (globalThis as { LandformDetail?: Provider }).LandformDetail;
+}
+
+// A prepared JPEG can outlive its source while a project stages attachments.
+// A new save without an overview can still include the terrain and drawings.
+export function guardProjectImage(dataset?: Dataset) {
+  const source = dataset?.aerial;
+  const session = imagerySession(dataset);
+  return () => {
+    if (
+      dataset?.aerial !== source ||
+      (source && (session !== imagerySession(dataset) || session?.context.denied || session?.context.signal.aborted))
+    )
+      throw Error("Map imagery changed. Review it and save again.");
+  };
+}
+
+// First save closes the live session. Keep exactly the JPEG accepted by the
+// server for subsequent saves, provided its original grant still holds.
+export function retainProjectImage(
+  dataset: Dataset | undefined,
+  image: string | undefined,
+  refined: boolean,
+  checkImage: () => void,
+) {
+  if (!dataset?.live || !dataset.aerial || !image) return false;
+  try {
+    checkImage();
+  } catch {
+    return false;
+  }
+  cache.set(dataset, { source: dataset.aerial, url: image, refined });
+  return true;
 }
 
 // A focused crop can never stand in for the entire project. Give the user
 // this option only when the full frame can improve on the current overview.
 export function canRefine(dataset?: Dataset): boolean {
-  if (dataset?.aerial && cache.get(dataset)?.source === dataset.aerial) return false;
+  const session = imagerySession(dataset);
+  if (session?.context.denied || session?.context.signal.aborted) return false;
+  if (dataset?.aerial && cache.get(session ?? dataset)?.source === dataset.aerial) return false;
   const native = dataset?.detailSource?.imagerySpacing;
   const overview = dataset?.detailSource?.overviewImagerySpacing;
   if (!dataset?.live || !dataset.aerial || !native || !overview || !(native > 0 && overview > 0))
@@ -57,7 +93,7 @@ function encode(image: HTMLImageElement | ImageBitmap | HTMLCanvasElement, check
   return undefined;
 }
 
-async function refined(dataset: Dataset, source: string) {
+async function refined(dataset: Dataset, assertCurrent: () => void) {
   const bounds = [0, 0, dataset.width, dataset.height];
   const signal = AbortSignal.timeout(7000);
   const detail = await provider()?.request(
@@ -65,10 +101,10 @@ async function refined(dataset: Dataset, source: string) {
     { bounds: bounds.slice(), pixels: limit, imagery: true, elevation: false },
     signal,
   );
-  if (!detail) return;
   try {
+    assertCurrent();
     signal.throwIfAborted();
-    const image = detail.image;
+    const image = detail?.image;
     if (!image || detail.degraded || !bounds.every((v, i) => v === detail.bounds[i])) return;
     const { width, height } = image;
     const sourcePitch = dataset.detailSource!.imagerySpacing!;
@@ -82,30 +118,45 @@ async function refined(dataset: Dataset, source: string) {
       !(pitch < dataset.detailSource!.overviewImagerySpacing! * 0.99)
     )
       return;
-    const url = encode(image, true);
-    if (url) cache.set(dataset, { source, url });
-    return url;
+    return encode(image, true);
   } finally {
-    detail.close?.();
+    if (detail?.close) detail.close();
+    else if (detail?.image && "close" in detail.image) detail.image.close();
   }
 }
 
-export async function projectImage(dataset?: Dataset, requestDetail = false) {
+export async function projectImage(
+  dataset?: Dataset,
+  requestDetail = false,
+  assertCurrent = guardProjectImage(dataset),
+) {
+  assertCurrent();
   const source = dataset?.aerial;
   if (!source || !dataset) return { image: undefined, refined: false };
-  const stored = cache.get(dataset);
-  if (stored?.source === source) return { image: stored.url, refined: true };
+  const owner = imagerySession(dataset) ?? dataset;
+  const stored = cache.get(owner);
+  if (stored?.source === source) return { image: stored.url, refined: stored.refined };
   if (requestDetail && canRefine(dataset)) {
-    const image = await refined(dataset, source).catch(() => undefined);
-    if (image) return { image, refined: true };
+    const image = await refined(dataset, assertCurrent).catch((error) => {
+      if (imageryStopped(error)) throw error;
+    });
+    assertCurrent();
+    if (image) {
+      cache.set(owner, { source, url: image, refined: true });
+      return { image, refined: true };
+    }
   }
+  let image;
   try {
     const photo = new Image();
     photo.crossOrigin = "anonymous";
     photo.src = source;
     await photo.decode();
-    return { image: encode(photo, false), refined: false };
-  } catch {
-    return { image: undefined, refined: false };
+    assertCurrent();
+    image = encode(photo, false);
+  } catch (error) {
+    if (imageryStopped(error)) throw error;
   }
+  assertCurrent();
+  return { image, refined: false };
 }

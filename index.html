@@ -189,6 +189,7 @@
               <label><input id="layer-hillshade" type="checkbox" checked> Hillshade</label>
               <label><input id="layer-contours" type="checkbox" checked> Elevation contours</label>
               <label><input id="layer-aerial" type="checkbox"> Aerial imagery</label>
+              <button type="button" class="text-button" id="imagery-choices" aria-controls="satellite-review" hidden>Imagery choices</button>
               <label><input id="layer-slope" type="checkbox"> Slope overlay</label>
               <label id="gap-layer-control" hidden><input id="layer-noData" type="checkbox" checked> Mark elevation gaps</label>
               <label id="parcel-control" hidden><input id="layer-parcels" type="checkbox" checked> County parcels</label>
@@ -251,18 +252,18 @@
         <div class="map-instruction" id="map-instruction" aria-live="polite" hidden></div>
         <div class="map-progress" id="map-progress" role="status" hidden><span class="busy-indicator"></span>Loading terrain…</div>
         <div class="map-credit" id="map-credit" hidden>Map services and data available from U.S. Geological Survey, National Geospatial Program.</div>
+        <div class="ls-credit" id="ls-credit" hidden>
+          <a href="https://openfreemap.org/" target="_blank" rel="noopener noreferrer">OpenFreeMap</a> ·
+          <a href="https://openmaptiles.org/" target="_blank" rel="noopener noreferrer">© OpenMapTiles</a> ·
+          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap</a>
+        </div>
+        <div class="atlas-probe" id="atlas-probe" aria-label="Map position" aria-live="off" hidden></div>
+        <details class="atlas-legend">
+          <summary><svg class="od-icon key-icon" aria-hidden="true" viewBox="0 0 20 20"><path d="M2 4h4m3 0h9M2 10h4m3 0h9M2 16h4m3 0h9"/></svg>Legend &amp; sources<svg class="od-icon" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+          <div id="map-legend" role="group" aria-label="Map legend"></div>
+        </details>
       </div>
       <section id="scenario-timeline" hidden></section>
-      <div class="ls-credit" id="ls-credit" hidden>
-        <a href="https://openfreemap.org/" target="_blank" rel="noopener noreferrer">OpenFreeMap</a> ·
-        <a href="https://openmaptiles.org/" target="_blank" rel="noopener noreferrer">© OpenMapTiles</a> ·
-        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap</a>
-      </div>
-      <div class="atlas-probe" id="atlas-probe" aria-label="Map position" aria-live="off" hidden></div>
-      <details class="atlas-legend">
-        <summary><svg class="od-icon key-icon" aria-hidden="true" viewBox="0 0 20 20"><path d="M2 4h4m3 0h9M2 10h4m3 0h9M2 16h4m3 0h9"/></svg>Legend &amp; sources<svg class="od-icon" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
-        <div id="map-legend" role="group" aria-label="Map legend"></div>
-      </details>
     </section>
 
     <div class="atlas-tabs" role="tablist" aria-label="Atlas tools">
@@ -433,13 +434,72 @@
       <a class="text-button" id="video-tour" href="https://landform-planner-explorer.patjackson52.workers.dev/tour/" target="_blank" rel="noopener">Watch the video tour ↗</a>
       <details class="source-details" id="source-details" open>
         <summary><svg class="od-icon" aria-hidden="true"><use href="#i-info"/></svg>Terrain &amp; data quality<svg class="od-icon detail-chevron" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
-        <div id="satellite-review" hidden>
-          <label for="satellite-date">Sentinel-2 · Map preview</label>
-          <select id="satellite-date" aria-describedby="satellite-status"></select>
+        <section id="satellite-review" aria-label="Imagery choices" hidden>
+          <h3 id="imagery-title"></h3>
+          <p id="imagery-hidden" hidden>Turn on Aerial imagery in Layers to see this preview.</p>
           <p id="satellite-status" role="status"></p>
+          <label for="imagery-priority">Imagery priority</label>
+          <select id="imagery-priority" aria-describedby="satellite-status">
+            <option value="detail">Finest detail</option>
+            <option value="recent">Most recent clear view</option>
+            <option value="analysis">Scientific analysis</option>
+          </select>
+          <div id="imagery-filter">
+            <label id="imagery-date-label" for="satellite-date">Acquisition</label>
+            <select id="satellite-date" aria-describedby="imagery-selected"></select>
+            <p id="imagery-selected"></p>
+            <details id="imagery-months">
+              <summary>Choose a season</summary>
+              <p>Include both months. Satellite dates use UTC.</p>
+              <label for="imagery-from">First month</label>
+              <input type="month" id="imagery-from" placeholder="YYYY-MM" required>
+              <label for="imagery-to">Last month</label>
+              <input type="month" id="imagery-to" placeholder="YYYY-MM" required>
+              <p id="imagery-month-error" role="status"></p>
+              <button class="button" id="imagery-season" type="button">Use these months</button>
+            </details>
+          </div>
+          <button class="button" id="imagery-original" type="button">Original overview</button>
+          <p>Map and 3D only. Print and saved copies keep the original overview.</p>
+          <details id="imagery-why">
+            <summary>Why this image?</summary>
+            <p id="imagery-scope"></p>
+            <p id="imagery-budget"></p>
+            <div id="imagery-evidence"></div>
+          </details>
+          <details id="imagery-review-lookup">
+            <summary>Review lookup</summary>
+            <label for="imagery-provider">Image source</label>
+            <select id="imagery-provider"></select>
+            <div id="imagery-period" hidden>
+              <p>Choose up to 370 days in UTC.</p>
+              <label for="imagery-start">Search from</label>
+              <input id="imagery-start" type="date" min="2015-06-23" required>
+              <label for="imagery-end">Search through</label>
+              <input id="imagery-end" type="date" min="2015-06-23" required>
+            </div>
+            <p id="imagery-disclosure"></p>
+            <p id="imagery-remaining"></p>
+            <p id="imagery-period-error" role="status"></p>
+            <button id="imagery-search" class="button primary" type="button" aria-describedby="imagery-disclosure imagery-remaining"></button>
+            <button id="imagery-cancel" class="text-button" type="button">Cancel</button>
+          </details>
+          <p id="imagery-notice" role="status"></p>
+          <p id="imagery-limit" hidden>Search stopped for this study. You can still inspect loaded images.</p>
+          <h4>At the probe</h4>
           <p id="satellite-probe" aria-live="polite"></p>
-          <p>Choose Aerial imagery in Map. 3D, print and saved copies use the original overview.</p>
-        </div>
+          <button id="imagery-center" class="button" type="button">Inspect map center</button>
+          <details id="imagery-help">
+            <summary>How to compare imagery</summary>
+            <ol>
+              <li>In Layers, turn on Aerial imagery.</li>
+              <li id="imagery-guide-date"></li>
+              <li>Tap the map or inspect the center. A gap means there is no usable image for that choice here.</li>
+              <li id="imagery-guide-compare">When two dated images are available, compare them in Property atlas → Fields → Study imagery. Check a fixed landmark on both sides.</li>
+              <li>Choose Original overview to return to the starting view.</li>
+            </ol>
+          </details>
+        </section>
         <dl id="terrain-quality"></dl>
         <p id="terrain-context"></p>
         <div class="source-links od-cluster">

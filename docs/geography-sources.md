@@ -1,5 +1,7 @@
 # Geographic evidence by delivery
 
+> **WI-637 record.** These decisions and measurements describe the earlier revision. See [Phase 2 imagery](imagery-phase-2/README.md) for current selection, service boundaries and test results.
+
 Reviewed December 28, 2026 Pacific time. Use the IDs below to join [source metadata](../explorations/data-sources/catalog/sources.csv) to [rights](../explorations/data-sources/catalog/rights.csv). The 220 pairs include discovery records. Only a reviewed [delivery](decisions/003-live-evidence.md) can enable requests. This review used public documentation and local fixtures. It did not download imagery, test live availability or accept new terms.
 
 ## What to use first

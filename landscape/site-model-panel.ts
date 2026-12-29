@@ -1,3 +1,4 @@
+import { overviewDate } from "./imagery-date.ts";
 import { escape, rows } from "./markup.ts";
 import { coverNames } from "./model.ts";
 import { statistics, type PropertyColumn } from "./property-fields.ts";
@@ -85,7 +86,7 @@ export function layerControls(
   const info =
     layer?.note ??
     (selected === "aerial"
-      ? [dataset?.aerialCredit || credit || "Registered imagery", dataset?.aerialDate]
+      ? [dataset?.aerialCredit || credit || "Registered imagery", dataset?.aerialDate && overviewDate(dataset)]
           .filter(Boolean)
           .join(" · ")
       : dataset?.source?.name ||

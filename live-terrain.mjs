@@ -1,6 +1,6 @@
 import proj4 from "proj4";
 import { fromArrayBuffer } from "geotiff";
-import { boundedRasterWindow, northUpAnchor, loadGlobalTerrain, loadGlobalImagery, rasterRequest, stopFallback } from "./global-terrain.mjs";
+import { boundedRasterWindow, checkRegionalReserve, northUpAnchor, loadGlobalTerrain, loadGlobalImagery, rasterRequest, stopFallback } from "./global-terrain.mjs";
 
 import { canadianSurveyProjects, sourcesForArea, loadRegionalTerrain, loadRegionalDetail, loadGemTerrain } from "./regional-terrain.mjs";
 
@@ -236,7 +236,12 @@ async function loadUSImagery(frame, signal, refine = false, budget) {
         new Date(other.date).toISOString().slice(0, 10) === other.date && Number.isFinite(other.native) &&
         other.native > 0 && other.native <= 10) alternative = {date: other.date, spacing: other.native};
   } catch { /* An unreadable optional comparison cannot replace the credited overview. */ }
-  return { alternative, blob: bytes, type: "Aerial imagery", sourceIds: sourceIds(response.headers), sampleSpacing, credit: response.headers.get("X-Imagery-Credit") || "USDA NAIP · USGS The National Map",
+  const pins = sourceIds(response.headers);
+  // A new Worker can offer intersections from this same USGS delivery. An old
+  // response, a pinned crop or a different service grants no further scope.
+  const delivery = !refine && pins?.length && pins.every(id => id < 2 ** 31) &&
+    response.headers.get("X-Imagery-Delivery") === "usgs-naip" ? "usgs-naip" : undefined;
+  return { alternative, delivery, blob: bytes, type: "Aerial imagery", sourceIds: pins, sampleSpacing, credit: response.headers.get("X-Imagery-Credit") || "USDA NAIP · USGS The National Map",
     date: response.headers.get("X-Acquisition-Date"), nativeSpacing: headerMeters(response.headers, "X-Imagery-Native-Meters"),
     coverage: response.headers.get("X-Imagery-Coverage") };
 }
@@ -271,20 +276,11 @@ function normalizeElevation(data, frame) {
   return { feet, coverage: valid / feet.length, range: high - low };
 }
 
-async function findImagery(frame, useUS, signal, budget) {
-  let outage = false;
-  if (useUS) {
-    try {
-      const direct = await loadUSImagery(frame, signal, false, budget);
-      if (direct) return direct;
-    } catch (error) {
-      signal.throwIfAborted();
-      if (stopFallback(error)) throw error;
-      outage = true;
-    }
-  }
-  const image = await loadGlobalImagery({ frame, signal, budget });
-  if (!image && outage) throw new Error("Aerial imagery is temporarily unavailable.");
+async function findImagery(frame, useUS, signal, budget, onPreview, reserveRegional) {
+  // An empty, slow or failed US overview is not authority to disclose the
+  // study to Earth Search. The user can review that provider separately.
+  if (useUS) return loadUSImagery(frame, signal, false, budget);
+  const image = await loadGlobalImagery({ frame, signal, budget, onPreview, reserveRegional });
   return image ? { ...image, type: "Satellite imagery" } : null;
 }
 
@@ -611,22 +607,34 @@ export async function loadLiveTerrain({ lat, lon, name, boundary, signal: parent
     dataPercent: values.coverage * 100, minimumInterval, crs: "EPSG:" + frame.epsg,
     aerialPartial: true
   };
-  registerDetail(dataset, frame, terrain);
   const site = {
     name: name || "Selected property",
     location: lat.toFixed(5) + "°, " + lon.toFixed(5) + "°",
     center: { lat, lon, name }, boundary: outline, dataset
   };
-  async function loadImagery(isCurrent = () => true) {
-    const active = responseSignal(parent, 35_000);
-    const matches = () => isCurrent() && site.dataset === dataset && !dataset.aerial &&
+  // This capability is returned to the live caller only. Never add it to
+  // the site or dataset copied by projects, saved studies and other clients.
+  const optional = { remaining: 40 * 1024 * 1024, requests: 32 };
+  const imageryContext = { dataset, site, frame, discovery: optional, domestic: useUS,
+    zoom: { remaining: 64 * 1024 * 1024, requests: 32 },
+    reads: new AbortController(), signal: parent ?? new AbortController().signal };
+  // Drop pinned provider handles, but keep the cancellation reason for
+  // callers already holding the study. A closed study cannot start a read.
+  imageryContext.signal.addEventListener("abort", () => {
+    if (detailProviders.has(dataset)) detailProviders.set(dataset, { closed: imageryContext.signal });
+  }, { once:true });
+  registerDetail(dataset, frame, terrain, undefined, imageryContext);
+  async function loadImagery(isCurrent = () => true, preview) {
+    const matches = () => isCurrent() && !site.privateProject && site.dataset === dataset && !dataset.aerial &&
       dataset.crs === "EPSG:" + frame.epsg && dataset.columns === frame.columns && dataset.rows === frame.rows &&
       [frame.west, frame.south, frame.east, frame.north].every((v, i) => dataset.referenceFrame[i] === v);
-    const optional = { remaining: 40 * 1024 * 1024, requests: 32 };
     try {
+      const active = responseSignal(studySignal(imageryContext), 35_000);
       active.throwIfAborted();
       if (!matches()) return;
+      const reserveRegional = !useUS && globalThis.LandformLandscape?.hasRegionalImagery?.(frame);
       if (source.id === "ca") {
+        if (reserveRegional) checkRegionalReserve(optional, 512 * 1024);
         const surveys = await canadianSurveyProjects(frame, active, optional).catch(error => {
           if (stopFallback(error)) throw error;
           return [];
@@ -635,7 +643,8 @@ export async function loadLiveTerrain({ lat, lon, name, boundary, signal: parent
         if (!matches()) return;
         source.surveys = surveys;
       }
-      const imagery = await findImagery(frame, useUS, active, optional);
+      const imagery = await findImagery(frame, useUS, active, optional,
+        preview && (image => { if (matches() && !active.aborted) preview(image); }), reserveRegional);
       active.throwIfAborted();
       if (!matches()) return;
       if (!imagery) return "No usable overhead imagery was available.";
@@ -654,23 +663,33 @@ export async function loadLiveTerrain({ lat, lon, name, boundary, signal: parent
         }))
       });
       // Non-enumerable session state stays out of snapshots and offline files.
-      if (imagery.inspection) Object.defineProperty(dataset, "satelliteOverview", {value: imagery.inspection});
-      if (imagery.alternative) Object.defineProperty(dataset, "aerialAlternative", {value: imagery.alternative});
-      registerDetail(dataset, frame, terrain, imagery);
+      if (imagery.inspection) Object.defineProperty(dataset, "satelliteOverview", {value: imagery.inspection, configurable:true});
+      if (imagery.alternative) Object.defineProperty(dataset, "aerialAlternative", {value: imagery.alternative, configurable:true});
+      imageryContext.overviewService = imagery.delivery;
+      imageryContext.overviewPins = imagery.sourceIds;
+      imageryContext.overviewNative = imagery.nativeSpacing;
+      imageryContext.overviewSampling = imagery.sampleSpacing;
+      imageryContext.satellite = imagery.inspection;
+      registerDetail(dataset, frame, terrain, imagery, imageryContext);
     } catch (error) {
       parent?.throwIfAborted();
-      if (error.reason === "denied") throw error;
+      if (error.reason === "denied" || error.reason === "retired") {
+        denyStudy(imageryContext, error);
+        if (error.reason === "denied") throw error;
+        return "This imagery source is no longer available.";
+      }
       if (error.retryAt) return "Imagery requests are limited. Retry after " + new Date(error.retryAt).toLocaleTimeString() + ".";
+      if (error.reserved) return error.message;
       if (error.code === "raster-grid") return "Imagery did not match the requested grid.";
       return "Imagery is temporarily unavailable.";
     }
   }
-  return { site, loadImagery };
+  return { site, loadImagery, imageryContext };
 }
 
 export { makeArea, makeFrame, normalizeElevation };
 
-function registerDetail(dataset, frame, terrain, imagery) {
+function registerDetail(dataset, frame, terrain, imagery, context) {
   const nativeElevation = terrain.source?.nativeSpacing;
   const overviewElevation = Math.max(frame.spacing, terrain.source?.effectiveSpacing ?? 0);
   const nativeImagery = imagery?.nativeSpacing;
@@ -699,17 +718,17 @@ function registerDetail(dataset, frame, terrain, imagery) {
   const imageryLimit = imagery?.sourceIds ? Math.max(usImageryRequestFloor, nativeImagery ?? 0) : nativeImagery;
   let readImagery;
   if (Number.isFinite(nativeImagery) && nativeImagery > 0 && imageryLimit < overviewImagery * .99) {
-    // A mixed flight has no common day against which to recheck a crop.
+    // Mixed source records have no common date against which to recheck a crop.
     if (imagery.sourceIds && /^\d{4}-\d{2}-\d{2}$/.test(imagery.date)) {
-      readImagery = async (crop, signal) => {
-        const result = await loadUSImagery({ ...crop, sourceIds: imagery.sourceIds }, signal, true);
+      readImagery = async (crop, signal, pixels, budget) => {
+        const result = await loadUSImagery({ ...crop, sourceIds: imagery.sourceIds }, signal, true, budget);
         return result && compatibleIds(imagery.sourceIds, result.sourceIds)
           && result.nativeSpacing === nativeImagery && result.date === imagery.date
           ? result : null;
       };
     } else if (imagery.scenes?.length) {
-      readImagery = (crop, signal, pixels) =>
-        loadGlobalImagery({ frame: crop, signal, scenes: imagery.scenes, pixels, textureOnly: true });
+      readImagery = (crop, signal, pixels, budget) =>
+        loadGlobalImagery({ frame: crop, signal, scenes: imagery.scenes, pixels, textureOnly: true, budget });
     }
   }
   const elevationSpacing = readElevation ? elevationLimit * feetPerMeter : null;
@@ -721,7 +740,7 @@ function registerDetail(dataset, frame, terrain, imagery) {
     overviewImagerySpacing: Number.isFinite(overviewImagery) ? overviewImagery * feetPerMeter : null,
   });
   if (readElevation || readImagery) {
-    detailProviders.set(dataset, { frame, readElevation, readImagery });
+    detailProviders.set(dataset, { frame, readElevation, readImagery, context });
   }
 }
 
@@ -823,6 +842,28 @@ async function registeredDetailImage(data, crop, signal) {
   }
 }
 
+// The live study starts before its first photo. Every original image and
+// elevation crop shares its cancellation and refusal, even in separate
+// renderer calls. Do not wait for a stalled sibling to clear the display.
+function denyStudy(context, error) {
+  if (context.signal.aborted || context.denied ||
+      (error?.reason !== "denied" && error?.reason !== "retired")) return;
+  context.denied = error.status ?? 403;
+  context.reads.abort(error);
+  context.onDenied?.(context.denied);
+}
+
+function studySignal(context, signal) {
+  context.reads.signal.throwIfAborted();
+  context.signal.throwIfAborted();
+  if (context.denied) throw Object.assign(new Error("Live access ended."), {
+    status: context.denied, reason: context.denied === 410 ? "retired" : "denied",
+  });
+  const active = [context.signal, context.reads.signal];
+  if (signal) active.push(signal);
+  return AbortSignal.any(active);
+}
+
 /** Return display-only detail registered to the clipped study bounds. */
 export async function requestPropertyDetail(dataset, request, signal) {
   signal?.throwIfAborted();
@@ -831,29 +872,41 @@ export async function requestPropertyDetail(dataset, request, signal) {
   if (request.pixels === 1) return { bounds };
   const provider = detailProviders.get(dataset);
   if (!provider) return { bounds };
-  const { frame, readElevation, readImagery } = provider;
+  provider.closed?.throwIfAborted();
+  const { frame, readElevation, readImagery, context } = provider;
+  const current = studySignal(context, signal);
   const { elevationSpacing, overviewElevationSpacing, imagerySpacing, overviewImagerySpacing } = dataset.detailSource;
   const demFrame = request.elevation && readElevation
     ? projectDetailFrame(frame, bounds, request.pixels, elevationSpacing, overviewElevationSpacing) : null;
   const photoFrame = request.imagery && readImagery
     ? projectDetailFrame(frame, bounds, request.pixels, imagerySpacing, overviewImagerySpacing) : null;
-  const [dem, photo] = await Promise.allSettled([
-    demFrame && Promise.resolve().then(async () => {
-      const data = await readElevation(demFrame, responseSignal(signal, 29_000));
-      signal?.throwIfAborted();
+  async function read(start) {
+    try {
+      current.throwIfAborted();
+      return await start(responseSignal(current, 29_000));
+    } catch (error) {
+      if (current.aborted) return null;
+      denyStudy(context, error);
+      if (!context.denied && (error?.code === "raster-limit" || error?.retryAt)) context.onLimit?.(error);
+      return null;
+    }
+  }
+  const [elevation, image] = await Promise.all([
+    demFrame && read(async active => {
+      const data = await readElevation(demFrame, active);
+      active.throwIfAborted();
       if (data?.source?.effectiveSpacing * feetPerMeter >= overviewElevationSpacing * .99) return null;
       return registeredDetailElevation(data, demFrame);
     }),
-    photoFrame && Promise.resolve().then(async () => {
-      const data = await readImagery(photoFrame, responseSignal(signal, 29_000), request.pixels);
-      return registeredDetailImage(data, photoFrame, signal);
+    photoFrame && read(async active => {
+      const data = await readImagery(photoFrame, active, request.pixels, request.display ? context.zoom : undefined);
+      return registeredDetailImage(data, photoFrame, active);
     }),
   ]);
-  const elevation = dem.status === "fulfilled" ? dem.value : null;
-  const image = photo.status === "fulfilled" ? photo.value : null;
-  if (signal?.aborted) {
+  if (current.aborted || context.denied) {
     releaseImage(image);
-    signal.throwIfAborted();
+    current.throwIfAborted();
+    studySignal(context);
   }
   return { bounds, ...(elevation && { elevation }), ...(image && { image, close: () => releaseImage(image) }) };
 }

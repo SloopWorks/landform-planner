@@ -1,43 +1,53 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { writeArrayBuffer } from "geotiff";
+import worker from "../worker/index.mjs";
 import { fusionPhoto } from "../landscape/fusion-image.ts";
-import { ncWindow } from "../landscape/nc-imagery.ts";
+import { imagerySources } from "../landscape/imagery-regions.ts";
+import { ncAnalysisWindow, readNcAnalysis } from "../landscape/nc-imagery.ts";
+import { ncProvider } from "./fixtures/nc-imagery.mjs";
 
 const signal = () => new AbortController().signal;
-const tile = {
-  attributes: {
-    objectid: 696441,
-    name: "OF6i0_37_000_10589804_20260228_0310R0",
-    category: 1,
-    date: Date.UTC(2026, 0, 1),
-    lowps: 0.5,
-  },
-};
-const site = () => ({
-  center: { lat: 36.16799, lon: -80.36102 },
-  boundary: [
-    [12, 10],
-    [28, 10],
-    [28, 26],
-    [12, 26],
-  ],
-  dataset: {
+const rect = (x, y, w, h) => [
+  [x, y],
+  [x + w, y],
+  [x + w, y + h],
+  [x, y + h],
+];
+function study() {
+  const frame = {
+    epsg: 32617,
+    west: 557000,
+    south: 4002000,
+    east: 557000 + 1024 * 0.3048,
+    north: 4002000 + 1024 * 0.3048,
+    columns: 1024,
+    rows: 1024,
+  };
+  const dataset = {
     live: true,
     width: 1024,
     height: 1024,
     spacing: 1,
     crs: "EPSG:32617",
-    referenceFrame: [557000, 4002000, 557000 + 1024 * 0.3048, 4002000 + 1024 * 0.3048],
+    referenceFrame: [frame.west, frame.south, frame.east, frame.north],
     aerial: "blob:https://planner.test/test",
     aerialType: "Satellite imagery",
     aerialNativeSpacing: 10,
     detailSource: { imagerySpacing: 1, overviewImagerySpacing: 5 },
-  },
-});
-const frame = { left: 12, top: 10, width: 16, height: 16, columns: 32, rows: 32 };
-function browser(t, handle) {
-  globalThis.location = new URL("https://planner.test/");
+  };
+  const site = {
+    center: { lat: 36.16799, lon: -80.36102 },
+    boundary: rect(12, 10, 16, 16),
+    dataset,
+  };
+  return { site, dataset, frame, discovery: { requests: 32, remaining: 40 * 1024 * 1024 }, signal: signal() };
+}
+
+test("no NC disclosure during display, AI preparation, eligibility checks or after access loss", async (t) => {
+  const context = study();
+  const network = t.mock.method(globalThis, "fetch", async () => assert.fail("unexpected lookup"));
+  const { site } = context;
+  globalThis.location = new URL("https://planner.test");
   globalThis.LandformDetail = {
     request: async (_d, opts) => ({ bounds: opts.bounds, image: { width: 16, height: 16 } }),
   };
@@ -45,218 +55,470 @@ function browser(t, handle) {
     createElement: () => ({
       getContext: () => ({
         drawImage() {},
-        getImageData() {
-          return { data: new Uint8ClampedArray(16 * 16 * 4) };
-        },
+        getImageData: () => ({ data: new Uint8ClampedArray(16 * 16 * 4) }),
       }),
     }),
   };
   t.after(() => {
+    delete globalThis.document;
     delete globalThis.location;
     delete globalThis.LandformDetail;
-    delete globalThis.document;
   });
-  t.mock.method(globalThis, "fetch", async (url, opts) => {
-    assert.equal(opts.credentials, "omit");
-    assert.equal(opts.cache, "no-store");
-    assert.equal(opts.referrerPolicy, "no-referrer");
-    assert.equal(opts.redirect, "error");
-    return handle(new URL(url));
+  assert.equal(imagerySources(site).analysis.id, "nc-rgbn");
+  assert.deepEqual(ncAnalysisWindow(context), {
+    left: 12,
+    top: 10,
+    width: 16,
+    height: 16,
+    columns: 31,
+    rows: 31,
   });
-}
-function image(url, { shift = 0, anchor = 0, sr = 32617, gap = false, width = 32 } = {}) {
-  const [x, , , y] = url.searchParams.get("bbox").split(",").map(Number);
-  const data = Uint8Array.from({ length: width * 32 * 4 }, (_, i) => [40, 55, 120, 160][i % 4]);
-  if (gap) data.fill(0, 0, 4);
-  return new Response(
-    writeArrayBuffer(data, {
-      width,
-      height: 32,
-      BitsPerSample: [8, 8, 8, 8],
-      SampleFormat: [1, 1, 1, 1],
-      SamplesPerPixel: 4,
-      PhotometricInterpretation: 2,
-      ModelPixelScale: [0.1524, 0.1524, 0],
-      ModelTiepoint: [anchor, 0, 0, x + shift, y, 0],
-      GTModelTypeGeoKey: 1,
-      GTRasterTypeGeoKey: 1,
-      ProjectedCSTypeGeoKey: sr,
-    }),
-    { headers: { "content-type": "image/tiff" } },
-  );
-}
-
-test("live NC imagery pins its acquisition date and raster identity on a UTM window", async (t) => {
-  const seen = [];
-  browser(t, (url) => {
-    seen.push(url);
-    return url.pathname.endsWith("/query") ? Response.json({ features: [tile] }) : image(url);
-  });
-  const result = await fusionPhoto(site(), undefined, signal());
-  assert.equal(seen.length, 2);
-  assert.match(result.source, /NC OneMap.*2026-02-28.*696441/);
-  assert.deepEqual(result.frame, frame);
-  assert.deepEqual([...result.rgba.slice(0, 4)], [40, 55, 120, 255]);
-  assert.ok(Math.abs(result.bands[1][0] - 0.6) < 1e-5);
-  const [catalog, exported] = seen.map((u) => u.searchParams);
-  const box = JSON.parse(catalog.get("geometry"));
-  assert.equal(box.xmin, 557000 + 12 * 0.3048);
-  assert.equal(box.ymax, 4002000 + 1024 * 0.3048 - 10 * 0.3048);
-  assert.equal(box.spatialReference.wkid, 32617);
-  assert.deepEqual(JSON.parse(exported.get("mosaicRule")).lockRasterIds, [696441]);
-  assert.equal(exported.get("imageSR"), "32617");
-  assert.equal(exported.get("bandIds"), "0,1,2,3");
-  assert.doesNotMatch(seen.join(" "), /36\.16799|80\.36102/);
+  const photo = await fusionPhoto(site, undefined, signal());
+  assert.match(photo.source, /Sentinel-2 · detail/);
+  assert.equal(photo.bands, undefined);
+  assert.equal(ncAnalysisWindow({ ...context, denied: 403 }), undefined);
+  assert.equal(network.mock.callCount(), 0);
 });
 
-test("focused live preparation restricts the catalog to a half-foot window and stays local outside NC", async (t) => {
-  const seen = [];
-  browser(t, (url) => {
-    seen.push(url);
-    return Response.json({ features: [tile] });
-  });
-  const local = site();
-  for (const center of [{ lon: -80, lat: 37 }, { lon: -82, lat: 34 }, undefined]) {
-    assert.equal(await ncWindow({ ...local, center }, frame, signal()), null);
-  }
-  assert.equal(seen.length, 0);
-  local.boundary = [
-    [0, 0],
-    [1024, 0],
-    [1024, 1024],
-    [0, 1024],
-  ];
-  await assert.rejects(fusionPhoto(local, undefined, signal(), [-1, 0]), /probe/);
-  assert.equal(seen.length, 0);
-  local.dataset.crs = "EPSG:32618";
-  local.center = { lon: -77.9, lat: 35.8 };
-  local.dataset.referenceFrame = [239000, 3965000, 239000 + 1024 * 0.3048, 3965000 + 1024 * 0.3048];
-  // Returning JSON for the second call exercises fallback after a bad TIFF.
-  await fusionPhoto(local, undefined, signal(), [400, 500]);
-  assert.equal(seen.length, 2);
-  const query = seen[1].searchParams;
-  assert.equal(query.get("bboxSR"), "32618");
-  assert.equal(query.get("size"), "1024,1024");
-  const [x, y, r, b] = query.get("bbox").split(",").map(Number);
-  assert.equal(x, 239000 + 144 * 0.3048);
-  assert.ok(Math.abs(r - x - 512 * 0.3048) < 1e-6 && Math.abs(b - y - 512 * 0.3048) < 1e-6);
-});
-
-test("unknown dates, over-limit catalogs, unregistered or partial TIFFs retain the existing imagery", async (t) => {
-  let catalog = { features: [tile] },
-    opts = {},
-    exports = 0;
-  browser(t, (url) => {
-    if (url.pathname.endsWith("/query")) return Response.json(catalog);
-    exports++;
-    return image(url, opts);
-  });
-  const fallback = async () =>
-    assert.match((await fusionPhoto(site(), undefined, signal())).source, /Sentinel-2 · detail/);
-  for (catalog of [
-    { features: [] },
-    { features: [tile], exceededTransferLimit: true },
-    { features: [tile, tile] },
-    { features: [tile, { attributes: { ...tile.attributes, objectid: 696442 } }] },
-    { features: [{ attributes: { ...tile.attributes, date: Date.UTC(2025, 0, 1) } }] },
-    { features: [{ attributes: { ...tile.attributes, name: "unknown" } }] },
-    { features: [tile], padding: "x".repeat(33000) },
-  ])
-    await fallback();
-  assert.equal(exports, 0);
-  catalog = { features: [tile] };
-  const invalid = [{ gap: true }, { anchor: 1 }, { shift: 1 }, { sr: 32618 }, { width: 31 }];
-  for (opts of invalid) await fallback();
-  assert.equal(exports, invalid.length);
-});
-
-test("cancelling an NC catalog read stops both the export and fallback", async (t) => {
-  const c = new AbortController();
-  let calls = 0;
-  browser(t, () => {
-    calls++;
-    c.abort();
-    return Response.json({ features: [tile] });
-  });
-  await assert.rejects(fusionPhoto(site(), undefined, c.signal), { name: "AbortError" });
-  assert.equal(calls, 1);
-});
-
-test("regional imagery only uses an enabled regional analysis route or already loaded display provider", async (t) => {
-  const { imagerySources } = await import("../landscape/imagery-regions.ts");
-  const local = site();
-  assert.equal(imagerySources(local).analysis?.id, "nc-onemap-ortho");
-  const other = site();
-  other.center = { lon: -71.06, lat: 42.36 };
-  other.dataset.crs = "EPSG:32619";
-  other.dataset.aerialType = "Aerial imagery";
-  browser(t, () => assert.fail("unexpected request to an imagery provider"));
-  assert.equal(imagerySources(other).analysis, undefined);
-  assert.equal(imagerySources(other).display.id, "usda-naip");
-  const image = await fusionPhoto(other, undefined, signal());
-  assert.match(image.source, /USDA NAIP · detail/);
-  assert.equal(image.bands, undefined);
-  other.center = { lon: -73, lat: 42.4 };
-  other.dataset.crs = "EPSG:32618";
-  for (const id of ["massgis-ortho-2025", "retired", "nc-onemap-ortho"]) {
-    other.dataset.aerialType = id;
-    await assert.rejects(fusionPhoto(other, undefined, signal()), /registered/);
-  }
-  other.dataset.aerialType = "Satellite imagery";
-  assert.equal(imagerySources(other).display.id, "sentinel-2-l2a");
-  assert.equal((await fusionPhoto(other, undefined, signal())).bands, undefined);
-  other.dataset.live = false;
-  assert.equal(imagerySources(other).display, undefined);
-});
-
-test("adjacent NC raster footprints must cover the crop in the requested frame before a four-band export", async (t) => {
-  let shift = 0,
-    sr = 32617,
-    exports = 0,
-    day = 28;
-  browser(t, (url) => {
-    if (!url.pathname.endsWith("/query")) {
-      exports++;
-      return image(url);
-    }
-    assert.equal(url.searchParams.get("outSR"), "32617");
-    assert.equal(url.searchParams.get("returnGeometry"), "true");
-    const { xmin, ymin, xmax, ymax } = JSON.parse(url.searchParams.get("geometry"));
-    const middle = (xmin + xmax) / 2;
-    const footprint = (left, right) => ({
-      rings: [
-        [
-          [left, ymin],
-          [left, ymax],
-          [right, ymax],
-          [right, ymin],
-          [left, ymin],
-        ],
-      ],
-    });
-    return Response.json({
-      spatialReference: { wkid: sr },
-      features: [
-        { ...tile, geometry: footprint(xmin, middle) },
-        {
-          attributes: {
-            ...tile.attributes,
-            objectid: 696442,
-            name: `OF6i0_37_000_10589805_202602${day}_0310R0`,
+// Exercise the same Worker entry point as the browser. A synthetic session
+// can expire between the two starts. No request leaves this process.
+function transport(t, options = {}) {
+  const { calls, provider } = ncProvider(options);
+  const reads = [],
+    checks = [],
+    charges = [];
+  const env = {
+    DB: {
+      prepare: () => ({
+        bind: (_digest, kind) => ({
+          first: async () => {
+            checks.push(kind);
+            return options.expireAt === checks.length ? null : { github_id: "42" };
           },
-          geometry: footprint(middle + shift, xmax),
-        },
-      ],
+        }),
+      }),
+    },
+    LANDFORM_INVITES: JSON.stringify([{ subject: "42", emails: [] }]),
+    RASTER_RATE: {
+      limit: async () => {
+        charges.push(1);
+        return { success: true };
+      },
+    },
+  };
+  t.mock.method(globalThis, "fetch", async (path, init) => {
+    if (typeof path !== "string" || !path.startsWith("/")) {
+      assert.equal(init.redirect, "manual");
+      assert.deepEqual([...new Headers(init.headers)], []);
+      return provider(path, init);
+    }
+    assert.match(path, /^\/api\/imagery\/nc-rgbn\/(catalog|image)\?/);
+    assert.equal(init.credentials, "same-origin");
+    assert.equal(init.cache, "no-store");
+    assert.equal(init.redirect, "error");
+    assert.equal(init.referrerPolicy, "no-referrer");
+    reads.push(path);
+    const req = new Request("https://planner.test" + path, {
+      ...init,
+      headers: { cookie: "__Host-lf=" + "a".repeat(43) },
     });
+    const response = await worker.fetch(req, env, {});
+    if (response.ok) assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+    return options.intercept?.(response, reads.length) ?? response;
   });
-  assert.match((await fusionPhoto(site(), undefined, signal())).source, /696441, 696442/);
-  day = 27;
-  assert.match((await fusionPhoto(site(), undefined, signal())).source, /Sentinel-2/);
-  day = 28;
-  shift = 0.15;
-  assert.match((await fusionPhoto(site(), undefined, signal())).source, /Sentinel-2/);
-  shift = 0;
-  sr = 32618;
-  assert.match((await fusionPhoto(site(), undefined, signal())).source, /Sentinel-2/);
-  assert.equal(exports, 1);
+  return { calls, reads, checks, charges };
+}
+
+test("invited analysis rechecks two pins, preserves year precision, clips the outline and derives only local greenness", async (t) => {
+  const { calls, reads, checks, charges } = transport(t);
+  const c = study();
+  c.site.boundary = [
+    [12, 10],
+    [28, 10],
+    [28, 26],
+    [20, 26],
+    [20, 18],
+    [12, 18],
+  ];
+  const before = structuredClone(c.site);
+  const result = await readNcAnalysis(c, signal());
+  assert.deepEqual(checks, ["web", "web"]);
+  assert.equal(charges.length, 2);
+  assert.equal(c.discovery.requests, 30);
+  assert.ok(c.discovery.remaining < 40 * 1024 * 1024 - 31 * 31 * 4);
+  assert.equal(reads.length, 2);
+  assert.equal(calls.length, 3);
+  assert.match(reads[1], /pins=301\.[a-f0-9]{64}%2C302\.[a-f0-9]{64}/);
+  const [query, recheck, crop] = calls.map((u) => u.searchParams);
+  const box = JSON.parse(query.get("geometry"));
+  assert.equal(box.xmin, c.frame.west + 12 * 0.3048);
+  assert.equal(box.ymax, c.frame.north - 10 * 0.3048);
+  assert.equal(box.spatialReference.wkid, 32617);
+  assert.equal(recheck.get("geometry"), query.get("geometry"));
+  assert.match(recheck.get("where"), /objectid IN \(301,302\)/);
+  assert.deepEqual(JSON.parse(crop.get("mosaicRule")).lockRasterIds, [301, 302]);
+  assert.equal(crop.get("imageSR"), "32617");
+  assert.equal(crop.get("bandIds"), "0,1,2,3");
+  assert.equal(crop.get("interpolation"), "RSP_NearestNeighbor");
+  assert.equal(crop.get("pixelType"), "U8");
+  assert.doesNotMatch([...calls, ...reads].join(" "), /36\.16799|80\.36102/);
+  assert.equal(result.year, 2025);
+  assert.match(result.source, /NC OneMap.*2025.*flight day unknown.*301, 302/);
+  assert.doesNotMatch(result.source, /02-28|20250228/);
+  assert.match(result.credit, /CGIA.*911/);
+  assert.equal(result.covered, result.total);
+  assert.ok(result.total < 31 * 31);
+  assert.match(result.sample(13, 11), /Relative greenness 0\.60.*uncalibrated/);
+  assert.match(result.sample(13, 11), /red 40.*NIR 160/);
+  assert.match(result.sample(27, 11), /-0\.50/);
+  assert.match(result.sample(13, 25), /Outside/);
+  const paint = result.paint();
+  assert.equal(paint.length, 31 * 31 * 4);
+  assert.equal(result.bytes, paint.length);
+  assert.deepEqual([...paint.slice(0, 4)], [24, 83, 53, 255]);
+  assert.equal(paint[30 * 31 * 4 + 3], 0);
+  assert.deepEqual(c.site, before);
+  assert.doesNotMatch(JSON.stringify(result), /rgbn|https|pixels|2025-02-28|referenceFrame/);
+  c.denied = 410;
+  assert.match(result.sample(13, 11), /unavailable/);
+  assert.ok(result.paint().every((v) => !v));
+});
+
+test("an expired session, provider refusal, retirement and throttling stop before an alternate read", async (t) => {
+  for (const at of [1, 2, 3]) {
+    for (const status of [401, 403, 410, 429, 503]) {
+      const c = study(),
+        denied = [],
+        limits = [];
+      c.onDenied = (code) => denied.push(code);
+      c.onLimit = (error) => limits.push(error);
+      const { calls, reads } = transport(t, {
+        reply(_url, n) {
+          if (n === at) return new Response("untrusted text", { status, headers: { "Retry-After": "5" } });
+        },
+      });
+      const expected = status === 401 ? 403 : status;
+      await assert.rejects(readNcAnalysis(c, signal()), { status: expected });
+      assert.deepEqual(denied, [403, 410].includes(expected) ? [expected] : []);
+      assert.equal(limits.length, denied.length ? 0 : 1);
+      assert.equal(calls.length, at);
+      assert.equal(reads.length, at === 1 ? 1 : 2);
+      if (denied.length) {
+        assert.equal(c.denied, expected);
+        assert.equal(await readNcAnalysis(c, signal()), null);
+      } else await assert.rejects(readNcAnalysis(c, signal()), { status: expected });
+      assert.equal(calls.length, at);
+      globalThis.fetch.mock.restore();
+    }
+  }
+  for (const expireAt of [1, 2]) {
+    const c = study(),
+      denied = [];
+    c.onDenied = (status) => denied.push(status);
+    const { calls, checks, charges } = transport(t, { expireAt });
+    await assert.rejects(readNcAnalysis(c, signal()), { status: 401 });
+    assert.deepEqual(denied, [401]);
+    assert.equal(checks.length, expireAt);
+    assert.equal(charges.length, expireAt - 1);
+    assert.equal(calls.length, expireAt - 1);
+    globalThis.fetch.mock.restore();
+  }
+});
+
+test("local eligibility checks the actual projected frame, context ownership, reference and window limits", async (t) => {
+  const network = t.mock.method(globalThis, "fetch", async () => assert.fail("ineligible disclosure"));
+  for (const change of [
+    ({ site }) => {
+      site.center = { lon: -71.05, lat: 42.37 };
+    },
+    ({ site }) => {
+      site.center = undefined;
+    },
+    ({ site }) => {
+      site.privateProject = true;
+    },
+    ({ site }) => {
+      site.dataset = { ...site.dataset };
+    },
+    ({ dataset }) => {
+      dataset.live = false;
+    },
+    ({ dataset }) => {
+      dataset.localImport = true;
+    },
+    ({ dataset }) => {
+      dataset.crs = "EPSG:32619";
+    },
+    ({ dataset }) => {
+      dataset.referenceFrame[0] += 0.1;
+    },
+    ({ dataset }) => {
+      dataset.width += 1;
+    },
+    ({ dataset, frame }) => {
+      frame.west = 400000;
+      frame.east = 400000 + 1024 * 0.3048;
+      frame.south = 4800000;
+      frame.north = 4800000 + 1024 * 0.3048;
+      dataset.referenceFrame = [frame.west, frame.south, frame.east, frame.north];
+    },
+    ({ site }) => {
+      site.boundary = rect(0, 0, 3, 4);
+    },
+    ({ site }) => {
+      site.boundary = rect(-0.5, 0, 10, 10);
+    },
+    ({ dataset, frame, site }) => {
+      dataset.width = 12001;
+      dataset.referenceFrame[2] = frame.east = frame.west + 12001 * 0.3048;
+      site.boundary = rect(0, 0, 12001, 1024);
+    },
+  ]) {
+    const c = study();
+    change(c);
+    assert.equal(ncAnalysisWindow(c), undefined, change.toString());
+    assert.equal(await readNcAnalysis(c, signal()), null);
+  }
+  const c = study();
+  assert.equal(ncAnalysisWindow(c, [-1, 0]), undefined);
+  globalThis.location = new URL("file:///saved.html");
+  t.after(() => {
+    delete globalThis.location;
+  });
+  assert.equal(await readNcAnalysis(c, signal()), null);
+  assert.equal(network.mock.callCount(), 0);
+});
+
+test("focused UTM 18N crop stays inside the reviewed area without resampling past the native floor", async (t) => {
+  const c = study();
+  c.site.boundary = rect(0, 0, 1024, 1024);
+  c.frame = {
+    epsg: 32618,
+    west: 239000,
+    south: 3965000,
+    east: 239000 + 1024 * 0.3048,
+    north: 3965000 + 1024 * 0.3048,
+    columns: 1024,
+    rows: 1024,
+  };
+  c.dataset.referenceFrame = [c.frame.west, c.frame.south, c.frame.east, c.frame.north];
+  c.dataset.crs = "EPSG:32618";
+  c.site.center = { lon: -77.9, lat: 35.8 };
+  const { calls } = transport(t);
+  const result = await readNcAnalysis(c, signal(), [400, 500]);
+  assert.deepEqual(result.frame, ncAnalysisWindow(c, [400, 500]));
+  assert.equal(result.frame.columns, 1024);
+  assert.equal(result.frame.rows, 1024);
+  assert.equal(result.bytes, 4 * 1024 * 1024);
+  const p = calls.at(-1).searchParams;
+  const [x, y, r, b] = p.get("bbox").split(",").map(Number);
+  assert.equal(p.get("bboxSR"), "32618");
+  assert.equal(p.get("size"), "1024,1024");
+  assert.ok(Math.abs((r - x) / 1024 - 600 / 3937) < 1e-8);
+  assert.ok(Math.abs((b - y) / 1024 - 600 / 3937) < 1e-8);
+  assert.ok(Math.abs((x + r) / 2 - c.frame.west - 400 * 0.3048) < 1e-8);
+  assert.equal(result.sample(30, 500), "Outside the analysis area.");
+});
+
+test("disagreeing footprints, mixed editions, over-limit catalogs and reissued tiles cannot be analyzed", async (t) => {
+  for (const options of [
+    { gap: 0.01 },
+    { day: 27 },
+    {
+      catalog(d) {
+        d.features = [];
+      },
+    },
+    {
+      catalog(d) {
+        d.features.push(d.features[0]);
+      },
+    },
+    {
+      catalog(d) {
+        d.spatialReference.wkid = 32618;
+      },
+    },
+    {
+      catalog(d) {
+        d.features[0].attributes.lowps = 1;
+      },
+    },
+    {
+      catalog(d) {
+        d.features[1].attributes.name = "unknown";
+      },
+    },
+    {
+      catalog(d) {
+        d.features[1].attributes.date = Date.UTC(2024, 0, 1);
+      },
+    },
+    {
+      catalog(d) {
+        d.exceededTransferLimit = true;
+      },
+    },
+    {
+      catalog(d) {
+        d.features = Array.from({ length: 13 }, (_, i) => {
+          const f = structuredClone(d.features[i % 2]);
+          f.attributes.objectid = 1 + i;
+          return f;
+        });
+      },
+    },
+    {
+      catalog(d, n) {
+        if (n === 2) d.features[1].attributes.name += "b";
+      },
+    },
+  ]) {
+    const { calls } = transport(t, options);
+    const result = await readNcAnalysis(study(), signal()).catch((error) => {
+      assert.ok([409, 502].includes(error.status));
+      return null;
+    });
+    assert.equal(result, null);
+    assert.ok(calls.every((url) => url.pathname.endsWith("/query")));
+    globalThis.fetch.mock.restore();
+  }
+});
+
+test("zero, fill and clipped NIR or red never acquire a greenness value from a neighbor", async (t) => {
+  const c = study();
+  transport(t, {
+    tags: { GDAL_NODATA: "27" },
+    pixels(data) {
+      data[0] = 0;
+      data[5] = 0;
+      data[10] = 0;
+      data[15] = 0;
+      data[16] = 255;
+      data[23] = 255;
+      data[24] = 27;
+    },
+  });
+  const result = await readNcAnalysis(c, signal());
+  assert.equal(result.covered, result.total - 7);
+  const paint = result.paint();
+  assert.ok(paint.slice(0, 28).every((n) => n === 0));
+  const x = (i) => 12 + ((i + 0.5) * 16) / result.frame.columns;
+  for (let i = 0; i < 7; i++) assert.match(result.sample(x(i), 10.01), /No valid/);
+  assert.match(result.sample(x(7), 10.01), /0\.60/);
+  assert.equal(paint[31], 255);
+});
+
+test("reject shifted, malformed, mislabeled or oversized RGBN data", async (t) => {
+  for (const options of [
+    { shift: 0.5 },
+    { tags: { width: 30 } },
+    { tags: { ModelTiepoint: [1, 0, 0, 557000, 4002000, 0] } },
+    { tags: { ProjectedCSTypeGeoKey: 32618 } },
+    { tags: { GTRasterTypeGeoKey: 2 } },
+    { tags: { ExtraSamples: [2] } },
+    { tags: { BitsPerSample: [8, 8, 8, 16] } },
+    { tags: { SampleFormat: [1, 1, 1, 2] } },
+    {
+      intercept(response, n) {
+        if (n === 2) response.headers.set("X-Imagery-Pins", "301");
+      },
+    },
+    {
+      reply(_url, n) {
+        if (n === 3)
+          return new Response(new Uint8Array(8), {
+            headers: { "Content-Type": "image/tiff", "Content-Length": 5 * 1024 * 1024 + 1 },
+          });
+      },
+    },
+  ]) {
+    const { calls, reads } = transport(t, options);
+    await assert.rejects(readNcAnalysis(study(), signal()));
+    assert.equal(calls.length, 3);
+    assert.equal(reads.length, 2);
+    globalThis.fetch.mock.restore();
+  }
+});
+
+test("cancellation, new study and timeout discard late values and never start a fallback", async (t) => {
+  const timeout = AbortSignal.timeout;
+  for (const when of [1, 2]) {
+    for (const kind of ["study", "selection", "deadline", "replacement", "access", "moved"]) {
+      const c = study();
+      const lifetime = new AbortController(),
+        selection = new AbortController(),
+        expiry = new AbortController();
+      c.signal = lifetime.signal;
+      t.mock.method(AbortSignal, "timeout", (ms) => (ms === 15000 ? expiry.signal : timeout(ms)));
+      const { calls, reads } = transport(t, {
+        intercept(_response, n) {
+          if (n !== when) return;
+          if (kind === "selection") selection.abort();
+          if (kind === "study") lifetime.abort();
+          if (kind === "deadline") expiry.abort(new DOMException("Expired", "TimeoutError"));
+          if (kind === "replacement") c.site.dataset = { ...c.dataset };
+          if (kind === "access") c.denied = 403;
+          if (kind === "moved") c.dataset.referenceFrame[0] += 1;
+        },
+      });
+      await assert.rejects(readNcAnalysis(c, selection.signal), {
+        name: kind === "deadline" ? "TimeoutError" : "AbortError",
+      });
+      assert.equal(calls.length, when === 1 ? 1 : 3);
+      assert.equal(reads.length, when);
+      globalThis.fetch.mock.restore();
+      AbortSignal.timeout.mock.restore();
+    }
+  }
+});
+
+test("NC reads respect the shared study counters and a failed limit cannot be renewed", async (t) => {
+  for (const budget of [
+    { requests: 0, remaining: 1024 * 1024 },
+    { requests: 1, remaining: 1024 * 1024 },
+    { requests: 4, remaining: 0 },
+    { requests: 4, remaining: 10 },
+    { requests: 4, remaining: 2000 },
+  ]) {
+    const c = study();
+    c.discovery = { ...budget };
+    const { reads } = transport(t);
+    const limits = [];
+    c.onLimit = (error) => limits.push(error.code);
+    await assert.rejects(readNcAnalysis(c, signal()), { code: "raster-limit" });
+    assert.equal(
+      reads.length,
+      !budget.requests || !budget.remaining ? 0 : budget.requests === 1 || budget.remaining === 10 ? 1 : 2,
+    );
+    assert.deepEqual(limits, ["raster-limit"]);
+    const attempts = reads.length;
+    await assert.rejects(readNcAnalysis(c, signal()), { code: "raster-limit" });
+    assert.equal(reads.length, attempts);
+    assert.deepEqual(limits, ["raster-limit"]);
+    globalThis.fetch.mock.restore();
+  }
+});
+
+test("other regions keep registered original imagery only", async (t) => {
+  const { site, dataset } = study();
+  site.center = { lon: -71.06, lat: 42.36 };
+  dataset.crs = "EPSG:32619";
+  dataset.aerialType = "Aerial imagery";
+  assert.equal(imagerySources(site).analysis, undefined);
+  assert.equal(imagerySources(site).display.id, "usda-naip");
+  const network = t.mock.method(globalThis, "fetch", async () => assert.fail("unexpected request"));
+  globalThis.location = new URL("https://planner.test");
+  t.after(() => {
+    delete globalThis.location;
+  });
+  for (const id of ["massgis-ortho-2025", "retired", "nc-onemap-ortho", "nc-rgbn", "nc-2024"]) {
+    dataset.aerialType = id;
+    await assert.rejects(fusionPhoto(site, undefined, signal()), /registered/);
+  }
+  dataset.aerialType = "Satellite imagery";
+  assert.equal(imagerySources(site).display.id, "sentinel-2-l2a");
+  dataset.live = false;
+  assert.equal(imagerySources(site).display, undefined);
+  assert.equal(network.mock.callCount(), 0);
 });

@@ -60,6 +60,33 @@ test("storm scrubbing restores the same map and water budget; leaving the tool p
   assert.equal(await timeline.isVisible(), false);
 });
 
+test("the storm strip and wrapping credit leave flow, legend and scale in separate rows", async t => {
+  const { page, panel, seek } = await openField(t, "drainage");
+  await page.click("#layers-button");
+  await page.check("#layer-aerial");
+  await page.click("#layers-button");
+  await page.locator("#map-credit").waitFor();
+  await panel.locator('[data-act="analyze"]').click();
+  await panel.getByText("Rainfall and surface storage", { exact: true }).click();
+  await panel.locator('[data-act="step"]').click();
+  await seek.waitFor();
+  await page.locator("#flow-play").waitFor();
+  for (const viewport of [{ width: 1366, height: 768 }, { width: 375, height: 790 }]) {
+    await page.setViewportSize(viewport);
+    const rows = await page.evaluate(() =>
+      ["#flow-control", ".atlas-legend", "#live-scale", "#map-credit", "#scenario-timeline"].map(id => {
+        const { top, bottom } = document.querySelector(id).getBoundingClientRect();
+        return { id, top, bottom };
+      })
+    );
+    for (const [i, row] of rows.entries()) {
+      assert.ok(row.bottom > row.top, row.id + " is visible");
+      if (i) assert.ok(rows[i - 1].bottom <= row.top, rows[i - 1].id + " overlaps " + row.id);
+    }
+    await page.locator("#flow-play").click({ trial: true });
+  }
+});
+
 test("pond fill time scrubs storage and handles the last partial step on a phone", async t => {
   const { page, panel, timeline, seek } = await openField(t, "pond", {width:390, height:844});
   await panel.locator('[data-act="seed"]').click();

@@ -1,3 +1,4 @@
+import { overviewDate } from "./imagery-date.ts";
 import { frameFor } from "./atlas.ts";
 import type { Surface } from "./ar-surfaces.ts";
 import type { ARLayer } from "../shared/ar-contract.ts";
@@ -64,7 +65,7 @@ export function propertyCatalog(v: ViewState, aerial: boolean, layers: Surface[]
   add("relief", "Shaded terrain", d ? "Derived" : "Simulated", ["ground"]);
   if (aerial) {
     const image = add("aerial", "Aerial imagery", "Mapped");
-    if (d?.aerialDate) image.dates.push({ role: "Image date", value: d.aerialDate });
+    if (d?.aerialDate) image.dates.push({ role: "Image date", value: overviewDate(d) });
     if (d?.aerialCredit) image.credits.push(d.aerialCredit);
     if (d?.imageryCoverage != null || d?.imageryContributions?.length)
       image.credits.push("Overview coverage · " + overviewCoverage(d.imageryCoverage));

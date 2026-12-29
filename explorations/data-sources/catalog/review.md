@@ -1,4 +1,12 @@
-# Public source review · December 28, 2026
+# Public source reviews
+
+## Imagery and delivery review · December 29, 2026
+
+The [area assessment](imagery-jurisdictions.csv) records a finding and next check for each of the 56 directories. The [delivery decisions](imagery-deliveries.csv) cover 77 routes. The 262 source and rights pairs preserve all 220 WI-637 keys. Some routes share source photography. Status, cost, coverage and license apply only to the named release and route. See [how to read the evidence](../../../docs/imagery-phase-2/sources.md).
+
+This update used publisher documentation and public catalog metadata. The application checks used isolated transports, synthetic data and the published example. They do not prove live coverage, current availability or field accuracy. The dated reviews below refer to their original revisions.
+
+## December 28, 2026
 
 ## Regional imagery follow-up
 

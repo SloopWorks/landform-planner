@@ -250,7 +250,7 @@ test("a fallback grid requests imagery once on the final terrain frame", async t
   assert.equal(fallback.dataset.aerial, undefined);
   assert.match(fallback.dataset.source.fallbackNote, /Coverage from that source is unknown/);
   assert.equal(photos.length, 1);
-  assert.equal(satelliteQueries, 1);
+  assert.equal(satelliteQueries, 0, "an unavailable US overview cannot disclose location to Earth Search");
   available = true;
   photos.length = 0;
   const aligned = await loadLiveProperty(point);
@@ -390,6 +390,30 @@ test("the imagery deadline covers all optional work and rules out a late alterna
   assert.equal(site.dataset.aerial, undefined);
 });
 
+test("no unreviewed recipient after empty, slow or failed USGS imagery", async t => {
+  const {loadLiveTerrain}=await import("../live-terrain.mjs");
+  const calls=[];
+  let status;
+  t.mock.method(globalThis,"fetch",async (raw,init)=>{
+    const url = new URL(raw, "https://test.invalid");
+    calls.push(url.pathname);
+    if(url.pathname==="/api/us/elevation")return surveyResponse(url);
+    if(status===0)throw new DOMException("Delayed","TimeoutError");
+    return new Response(null,{status});
+  });
+  for(status of [404,503,0]){
+    calls.length=0;
+    const task=await loadLiveTerrain(study);
+    await task.loadImagery();
+    assert.deepEqual(calls,["/api/us/elevation","/api/us/imagery"]);
+    assert.equal(task.imageryContext.dataset,task.site.dataset);
+    assert.equal(task.imageryContext.discovery.requests,31);
+    assert.equal(task.imageryContext.zoom.requests,32);
+    assert.equal("imageryContext" in task.site.dataset,false);
+    assert.equal("imageryContext" in task.site,false);
+  }
+});
+
 for (const status of [401, 403, 410]) {
   test("no further provider receives the frame after " + status, async t => {
     const { loadLiveTerrain } = await import("../live-terrain.mjs");
@@ -411,3 +435,100 @@ for (const status of [401, 403, 410]) {
     assert.deepEqual(calls, ["/api/us/elevation", "/api/us/imagery"]);
   });
 }
+
+function photoResponse(url) {
+  const p = url.searchParams;
+  return new Response(imageryHeader(+p.get("columns"), +p.get("rows")), { headers: {
+    "Content-Type":"image/png", "X-Imagery-Credit":"Test imagery", "X-Imagery-Coverage":"partial",
+    "X-Acquisition-Date":"2025-07-04", "X-Imagery-Native-Meters":"0.6", "X-Raster-Source-Ids":"22",
+  } });
+}
+const detailRequest = { bounds:[0,0,200,200], pixels:128, elevation:true, imagery:true, display:true };
+
+test("rejected overviews block every following image and elevation crop, including a retry", async t => {
+  let status, calls;
+  t.mock.method(globalThis, "fetch", async raw => {
+    const url = new URL(raw, "https://test.invalid");
+    calls++;
+    if (url.pathname === "/api/us/elevation") return surveyResponse(url);
+    return new Response(null, { status });
+  });
+  const { loadLiveTerrain } = await import("../live-terrain.mjs");
+  for (status of [401,403,410]) {
+    calls = 0;
+    const { site, loadImagery } = await loadLiveTerrain(study);
+    if (status === 410) assert.match(await loadImagery(), /no longer/);
+    else await assert.rejects(loadImagery(), { status });
+    await assert.rejects(requestPropertyDetail(site.dataset, detailRequest), { status });
+    if (status === 410) assert.match(await loadImagery(), /no longer/);
+    else await assert.rejects(loadImagery(), { status });
+    assert.equal(calls, 2);
+  }
+});
+
+for (const mode of ["overview pending", "elevation refused", "imagery refused"]) {
+  test("a refusal immediately invalidates an in-flight sibling with " + mode, async t => {
+    const { loadLiveTerrain } = await import("../live-terrain.mjs");
+    const slow = Promise.withResolvers();
+    let ready = false, delayed, calls = 0;
+    const refused = mode === "imagery refused" ? "/api/us/imagery" : "/api/us/elevation";
+    const status = mode === "imagery refused" ? 403 : 401;
+    t.mock.method(globalThis, "fetch", async (raw, init) => {
+      const url = new URL(raw, "https://test.invalid");
+      calls++;
+      if (ready) {
+        if (url.pathname === refused) return new Response(null, {status});
+        delayed = init.signal;
+        await slow.promise; // synthetic transport deliberately ignores cancellation
+      }
+      return url.pathname === "/api/us/elevation" ? surveyResponse(url) : photoResponse(url);
+    });
+    const { site:{dataset}, loadImagery, imageryContext } = await loadLiveTerrain(study);
+    const notices = [];
+    imageryContext.onDenied = value => notices.push(value);
+    if (mode !== "overview pending") {
+      await loadImagery();
+      assert.ok(dataset.detailSource.imagerySpacing);
+      t.after(() => URL.revokeObjectURL(dataset.aerial));
+    }
+    ready = true;
+    const overview = mode === "overview pending" ? assert.rejects(loadImagery(), { status }) : null;
+    const reads = assert.rejects(requestPropertyDetail(dataset, detailRequest), { status });
+    await new Promise(resolve => setImmediate(resolve));
+    try {
+      assert.deepEqual(notices, [status]);
+      assert.equal(delayed?.aborted, true);
+    } finally {
+      slow.resolve();
+      await Promise.all([reads, overview]);
+    }
+    if (mode === "overview pending") assert.equal(dataset.aerial, undefined);
+    const previous = calls;
+    await assert.rejects(requestPropertyDetail(dataset, detailRequest), { status });
+    assert.equal(calls, previous);
+    assert.deepEqual(notices, [status]);
+  });
+}
+
+test("abandoning a live study fences terrain detail even before its overview arrives", async t => {
+  const { loadLiveTerrain } = await import("../live-terrain.mjs");
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async raw => {
+    calls++;
+    const url = new URL(raw, "https://test.invalid");
+    return url.pathname === "/api/us/elevation" ? surveyResponse(url) : photoResponse(url);
+  });
+  for (const loaded of [false, true]) {
+    const controller = new AbortController();
+    const { site:{dataset}, loadImagery } = await loadLiveTerrain({...study,signal:controller.signal});
+    if (loaded) {
+      await loadImagery();
+      URL.revokeObjectURL(dataset.aerial);
+    }
+    const previous = calls;
+    controller.abort();
+    await assert.rejects(requestPropertyDetail(dataset, detailRequest), { name:"AbortError" });
+    await assert.rejects(loadImagery(), { name:"AbortError" });
+    assert.equal(calls, previous);
+  }
+});

@@ -1,3 +1,4 @@
+import { overviewDate } from "./imagery-date.ts";
 import type { ViewState } from "./view.ts";
 import type { Sample } from "./ar-math.ts";
 import type { VisitScene } from "./visit-index.ts";
@@ -427,7 +428,7 @@ export function openVisitMap({ v, sample, visits, index, station, photo, done }:
         (image.aerial
           ? [
               photo?.source ?? d.aerialCredit ?? "Study aerial",
-              (photo ? photo.date : d.aerialDate) || "Date unknown",
+              photo ? photo.date || "Date unknown" : overviewDate(d),
             ].join(" · ")
           : "Study terrain");
       view.draw();

@@ -94,6 +94,7 @@ test("the aerial crop selects only public USDA scenes and uses natural color", a
   const imagery = await usgsImagery(frame, provider);
   assert.equal(imagery.status, 200);
   assert.match(imagery.headers.get("X-Imagery-Credit"), /USDA/);
+  assert.equal(imagery.headers.get("X-Imagery-Delivery"), "usgs-naip");
   assert.equal(imagery.headers.get("X-Imagery-Native-Meters"), "0.6");
   assert.equal(imagery.headers.get("X-Acquisition-Date"), "2022-09-16");
   const request = provider.calls.at(-1);
@@ -315,35 +316,19 @@ test("terrain and imagery refusals stop before fallback and never disclose provi
   }
 });
 
-test("a refusal at either racing NAIP service aborts the other before a late export", async t => {
+test("a delayed USGS refusal cannot send the window to a second service", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  for (const primary of [true, false]) {
-    let release, pendingSignal;
-    const calls = [];
-    const result = usgsImagery(frame, {
-      async fetch(url, { signal }) {
-        calls.push(url);
-        if (calls.length > 2) return new Response(null, { status: 502 });
-        if ((url.host === "imagery.nationalmap.gov") === primary) {
-          if (primary) await new Promise(resolve => setImmediate(resolve));
-          return new Response("private", { status: 403 });
-        }
-        pendingSignal = signal;
-        return new Promise(resolve => { release = resolve; });
-      }
-    });
-    t.mock.timers.tick(1200);
-    // Bound this test even if a broken implementation waits for both providers.
-    await new Promise(resolve => setImmediate(resolve));
-    const aborted = pendingSignal.aborted;
-    release(catalogue([fineImagery, {
-      OBJECTID: 42, Name: "m_3608054_sw_17_030_20250627", QQNAME: "3608054SW030", QQDATE: Date.UTC(2025, 5, 27),
-    }]));
-    assert.equal((await result).status, 403);
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(aborted, true);
-    assert.equal(calls.length, 2);
-  }
+  const calls = [];
+  const result = usgsImagery(frame, {
+    async fetch(url) {
+      calls.push(url.host);
+      await new Promise(resolve => setImmediate(resolve));
+      return new Response("private", { status: 403 });
+    },
+  });
+  t.mock.timers.tick(1200);
+  assert.equal((await result).status, 403);
+  assert.deepEqual(calls, ["imagery.nationalmap.gov"]);
 });
 
 test("truncated catalogs cannot determine a pin set, including optional project discovery", async () => {
@@ -366,14 +351,14 @@ test("truncated catalogs cannot determine a pin set, including optional project 
   await result.arrayBuffer();
 });
 
-test("secondary NAIP refusal takes precedence over a primary outage", async () => {
+test("legacy FPAC pins preserve provider refusals during catalog and export", async () => {
   for (const status of [401, 403, 410]) {
     for (const failOn of ["query", "exportImage"]) {
       const calls = [];
-      const result = await usgsImagery(frame, {
+      const result = await usgsImagery({ ...frame, sourceIds: [2 ** 31 + 42] }, {
         async fetch(url) {
           calls.push(url);
-          if (url.host === "imagery.nationalmap.gov") return new Response(null, { status: 502 });
+          assert.equal(url.host, "apps.geo.fpac.usda.gov");
           if (url.pathname.endsWith("/" + failOn)) return new Response("private", { status });
           return catalogue([{
             OBJECTID: 42, Name: "m_3608054_sw_17_030_20250627", QQNAME: "3608054SW030", QQDATE: Date.UTC(2025, 5, 27),
@@ -381,7 +366,7 @@ test("secondary NAIP refusal takes precedence over a primary outage", async () =
         },
       });
       assert.equal(result.status, status === 401 ? 403 : status, "only the local session can return 401");
-      assert.equal(calls.length, failOn === "query" ? 2 : 3);
+      assert.equal(calls.length, failOn === "query" ? 1 : 2);
       assert.doesNotMatch(await result.text(), /private/);
     }
   }

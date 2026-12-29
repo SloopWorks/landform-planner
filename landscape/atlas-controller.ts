@@ -21,10 +21,20 @@ import { importAtlas } from "./atlas-import.ts";
 import { signals } from "./atlas-signals.ts";
 import { cropHistory, loadCrop } from "./atlas-crops.ts";
 import { landCoverYears } from "./atlas-annual.ts";
+import {
+  atlasImagery,
+  clearAtlasImagery,
+  imageReview,
+  releaseAtlasImages,
+  startAtlasImagery,
+  syncAtlasImagery,
+} from "./atlas-imagery.ts";
+import { previewArea, resetArea, useArea } from "./atlas-imagery-area.ts";
+import { areaStatus } from "./atlas-imagery-view.ts";
 import { ProviderError, requestScope } from "../shared/evidence/transport.ts";
 import type { ViewState } from "./view.ts";
 import type { Ring, XY } from "./types.ts";
-import { center, inRing } from "./model.ts";
+import { center, inRing, type Site } from "./model.ts";
 import type { AtlasLayer } from "../shared/providers/atlas-contract.ts";
 
 export function atlasControls(api: {
@@ -36,6 +46,7 @@ export function atlasControls(api: {
   storm: (rain: number, hours: number) => void;
   visit: (p: XY) => void;
   pick: (x: number, y: number) => void;
+  inspectCenter: () => void;
   draw: (spec: {
     label: string;
     min: number;
@@ -57,10 +68,25 @@ export function atlasControls(api: {
     cancelAnimationFrame(preview);
     clearInterval(timer);
     timer = undefined;
-    if (a) a.playing = false;
+    if (a) {
+      a.playing = false;
+      const review = imageReview(a);
+      if (review) review.playing = false;
+    }
   }
-  const reset = () => {
-    pause();
+  function imageryChanged(a: AtlasState, site: Site) {
+    syncAtlasImagery(a, site);
+    if (api.root.querySelector(".pa-imagery") && !imageReview(a)?.playing) pause(a);
+    if (api.root.hidden && !atlasImagery(a)) {
+      // A hidden inspector isn't rebuilt until the user comes back.
+      api.root.querySelector(".pa-imagery")?.remove();
+      api.root.querySelector('[data-atlas="id"] option[value="imagery"]')?.remove();
+      document.getElementById("atlas-caption")?.replaceChildren();
+    }
+  }
+  const reset = (a?: AtlasState) => {
+    pause(a);
+    if (a) clearAtlasImagery(a);
     cancelAnimationFrame(nextHistoryPaint);
     nextHistoryPaint = 0;
     study.abort();
@@ -68,6 +94,7 @@ export function atlasControls(api: {
     task = requestScope(study.signal);
   };
   function activate(a: AtlasState, id: string) {
+    clearAtlasImagery(a);
     a.id = id;
     a.index = Math.max(0, frames(a).length - 1);
     a.pin = -1;
@@ -96,6 +123,7 @@ export function atlasControls(api: {
     const v = api.state(),
       a = v.atlas;
     pause(a);
+    clearAtlasImagery(a);
     a.lens = lens;
     if (lens !== "sources") {
       a.visible = (
@@ -154,7 +182,7 @@ export function atlasControls(api: {
         a.anchor = undefined;
         a.pack = pack;
       }
-      if (a.id === id) {
+      if (a.id === id && !atlasImagery(a)) {
         const items = frames(a);
         if (history) {
           a.index = Math.max(0, items.indexOf(selected));
@@ -212,8 +240,8 @@ export function atlasControls(api: {
       commit(layer, pack);
     } catch (e) {
       if (current()) {
-        if (e instanceof ProviderError && e.reason === "denied") {
-          reset();
+        if (e instanceof ProviderError && e.sessionExpired) {
+          reset(a);
           Object.assign(a, {
             layers: {},
             origin: {},
@@ -227,6 +255,23 @@ export function atlasControls(api: {
           });
           api.denied();
           return;
+        }
+        // A provider can decline access while the planner account remains
+        // valid. The shared queue has already stopped its sibling requests.
+        if (
+          e instanceof ProviderError &&
+          (e.reason === "denied" || e.reason === "retired") &&
+          a.origin[id] === "live"
+        ) {
+          delete a.layers[id];
+          delete a.origin[id];
+          a.visible = a.visible.filter((name) => name !== id);
+          if (id === "alphaearth") a.pack = a.anchor = undefined;
+          if (a.id === id && !atlasImagery(a)) {
+            pause(a);
+            a.pin = -1;
+            a.index = 0;
+          }
         }
         const retry =
           e instanceof ProviderError && e.retryAt !== undefined
@@ -286,17 +331,19 @@ export function atlasControls(api: {
     const [action, n] = data.split(":"),
       v = api.state(),
       a = v.atlas,
-      items = frames(a);
+      images = imageReview(a),
+      controls = images ?? a,
+      items = images?.dates ?? frames(a);
     a.notice = "";
-    if (action === "play" && !a.playing && items.length > 1) {
-      a.playing = true;
+    if (action === "play" && !controls.playing && items.length > 1) {
+      controls.playing = true;
       timer = window.setInterval(() => {
-        if (!api.active() || document.hidden) {
+        if (!api.active() || document.hidden || imageReview(a) !== images || !controls.playing) {
           pause(a);
           if (api.active()) api.render();
           return;
         }
-        a.index = (a.index + 1) % frames(a).length;
+        controls.index = (controls.index + 1) % (images?.dates ?? frames(a)).length;
         api.render();
       }, 1300);
       api.render();
@@ -304,6 +351,22 @@ export function atlasControls(api: {
     }
     pause(a);
     switch (action) {
+      case "inspect-center":
+        api.inspectCenter();
+        return true;
+      case "original":
+        clearAtlasImagery(a);
+        images?.session.restore();
+        break;
+      case "around":
+        previewArea(v);
+        break;
+      case "apply-area":
+        useArea(v, images ? undefined : frames(a)[a.index]?.grid);
+        break;
+      case "outline":
+        resetArea(a);
+        break;
       case "layers": {
         const panel = api.root.querySelector<HTMLDetailsElement>('[data-section="pa-layers"]');
         if (panel) {
@@ -343,17 +406,33 @@ export function atlasControls(api: {
         a.notice = "Loading cancelled. Completed maps remain available.";
         break;
       case "next":
-        a.index = (a.index + 1) % frames(a).length;
+        controls.index = (controls.index + 1) % items.length;
         break;
       case "prev":
-        a.index = (a.index - 1 + items.length) % items.length;
+        controls.index = (controls.index - 1 + items.length) % items.length;
         break;
       case "stage":
         a.stage = Number(n);
         break;
       case "compare":
-        if (items.length < 2 || items.some((f) => f.annual?.verifiedYear === null)) return true;
+        if (items.length < 2) return true;
+        if (images) {
+          if (images.pin >= 0) images.pin = -1;
+          else {
+            images.pin = images.index;
+            const date = images.dates[images.index].preference.date;
+            // Prefer a different day to a second tile of the same flight.
+            const next = images.dates.findIndex(
+              (d, i) => i > images.index && (!date || d.preference.date !== date),
+            );
+            images.index = next >= 0 ? next : (images.index + 1) % images.dates.length;
+          }
+          images.split = 50;
+          break;
+        }
+        if (frames(a).some((f) => f.annual?.verifiedYear === null)) return true;
         a.pin = a.pin >= 0 ? -1 : a.index ? 0 : items.length - 1;
+        if (a.pin < 0) resetArea(a);
         a.split = 50;
         if (!a.visible.includes(a.id)) a.visible.unshift(a.id);
         break;
@@ -464,17 +543,39 @@ export function atlasControls(api: {
   function input(el: HTMLInputElement) {
     const key = el.dataset.atlas;
     if (!key || el.type !== "range") return;
-    const a = state();
+    const v = api.state(),
+      a = v.atlas,
+      images = imageReview(a);
     pause(a);
-    if (key === "split" || key === "opacity" || key === "index") {
-      a[key] = +el.value;
+    if (key === "split" || key === "opacity" || key === "index" || key === "area-size") {
+      const controls = images ?? a;
+      if (key === "area-size") {
+        previewArea(v, +el.value / v.u.factor("ft"));
+        const status = api.root.querySelector(".pa-area-status");
+        if (status) status.textContent = areaStatus(v);
+      } else controls[key] = +el.value;
       const label = el.closest("label")?.querySelector("output");
-      if (label) label.textContent = key === "index" ? frames(a)[a.index].date : el.value + "%";
+      const text =
+        key === "index"
+          ? (images?.dates[controls.index].label ?? frames(a)[a.index].date)
+          : key === "area-size"
+            ? el.value + " " + v.u.symbol("ft")
+            : el.value + "%";
+      if (label) label.textContent = text;
+      el.setAttribute("aria-valuetext", text);
+      const play = api.root.querySelector('[data-atlas="play"]');
+      if (play) play.textContent = "Play";
       // A drag updates the map before the panel rebuilds on change.
       // Avoid showing the previous date’s comparison during that preview.
       if (key === "index") {
         const report = el.closest(".pa-time")?.querySelector<HTMLElement>(".pa-comparison");
         if (report) report.hidden = true;
+        if (images) {
+          const details = api.root.querySelector<HTMLElement>(".pa-image-details");
+          if (details) details.hidden = true;
+          const current = api.root.querySelector<HTMLElement>(".pa-controls strong");
+          if (current) current.textContent = text;
+        }
       }
       preview = requestAnimationFrame(() => {
         if (api.active()) api.render(false);
@@ -485,7 +586,9 @@ export function atlasControls(api: {
     const key = el.dataset.atlas;
     if (!key) return false;
     const [name, id] = key.split(":"),
-      a = state();
+      v = api.state(),
+      a = v.atlas,
+      images = imageReview(a);
     pause(a);
     a.notice = "";
     switch (name) {
@@ -495,19 +598,32 @@ export function atlasControls(api: {
       case "layer":
         a.visible = a.visible.filter((k) => k !== id);
         if (el.checked) a.visible.unshift(id);
-        else if (a.id === id) a.pin = -1;
+        else if (a.id === id) {
+          a.pin = -1;
+          if (!images) resetArea(a);
+        }
         break;
       case "id":
-        activate(a, el.value);
+        if (el.value === "imagery") startAtlasImagery(a, v.site);
+        else activate(a, el.value);
+        break;
+      case "area-size":
+        previewArea(v, +el.value / v.u.factor("ft"));
+        break;
+      case "quality":
+      case "footprints":
+        if (images) images[name] = el.checked;
         break;
       case "nlcdYear":
         if (landCoverYears.includes(+el.value)) a.nlcdYear = +el.value;
         break;
-      case "month":
       case "pin":
       case "index":
       case "split":
       case "opacity":
+        (images ?? a)[name] = +el.value;
+        break;
+      case "month":
       case "storm":
       case "period":
       case "spacing":
@@ -524,5 +640,16 @@ export function atlasControls(api: {
     api.render();
     return true;
   }
-  return { reset, pause, enter, change, click, input };
+  return {
+    reset,
+    pause(a: AtlasState) {
+      pause(a);
+      releaseAtlasImages(a);
+    },
+    imageryChanged,
+    enter,
+    change,
+    click,
+    input,
+  };
 }

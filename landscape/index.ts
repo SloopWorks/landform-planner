@@ -1,4 +1,8 @@
 export { overviewCoverage } from "./property-catalog.ts";
+export { bindProviderProfile, providerHeaders } from "../shared/evidence/transport.ts";
+export { hasRegionalImagery } from "./imagery-discovery.ts";
+export { mountImageryPanel, appendImageryAttribution } from "./imagery-panel.ts";
+export { beginImagery, imagerySession, imageryView, previewImagery } from "./imagery-session.ts";
 import { permitted, excluded, atlasFor } from "./evidence.ts";
 import { tracePointOnStudy, type FlowChecks, type TraceStart } from "./flow-inspector.ts";
 import { siteModel } from "./site-model.ts";
@@ -8,6 +12,7 @@ import { groundControls } from "./groundwater-controller.ts";
 import { groundDefaults, groundPainter, groundScene } from "./groundwater.ts";
 import { groundCaption } from "./groundwater-view.ts";
 import { atlasControls } from "./atlas-controller.ts";
+import { atlasImagery, atlasImageryCredit, clearAtlasImagery, releaseAtlasImages } from "./atlas-imagery.ts";
 import { defaultsAtlas, proposed, initialize, siteFrame } from "./atlas.ts";
 import { atlasCaption } from "./atlas-view.ts";
 import { atlasPainter } from "./atlas-paint.ts";
@@ -75,6 +80,8 @@ interface Bridge {
   transform: (s: Site) => Transform | null;
   bundled?: Dataset;
   redraw: () => void;
+  mapCenter?: () => XY;
+  savedBase?: () => import("./offline.ts").SavedBase;
   regenerate: () => void;
   draw: (spec: {
     label: string;
@@ -128,6 +135,9 @@ export function mount(api: Bridge) {
     state,
     visit,
     pick,
+    inspectCenter() {
+      if (api.mapCenter) pick(...api.mapCenter());
+    },
     draw: api.draw,
     active: () => active() && maps.mode === "atlas",
     render: (rebuild = true) => {
@@ -175,7 +185,7 @@ export function mount(api: Bridge) {
   const vision = new VisionSession();
   let replay = false;
   function review(action: string, file?: File) {
-    if (demo && action !== "example") return;
+    if (!site.dataset?.aerial || (demo && action !== "example")) return;
     if (pending) return;
     if (vision.controller) return;
     if (action === "prepare" || action === "focus") initialize(atlas, siteFrame(state()));
@@ -217,8 +227,10 @@ export function mount(api: Bridge) {
     modelJob = undefined;
     analysisError = "";
     vision.reset();
-    if (data.inference || data.online) data = { ...data, inference: undefined, online: undefined };
+    // Replacing the evidence object also invalidates in-flight exports.
+    data = { ...data, inference: undefined, online: undefined };
     maps.match = false;
+    maps.analysisPhoto = false;
   }
   async function analyze() {
     if (modelJob || pending || !site.dataset?.aerial) return;
@@ -252,7 +264,7 @@ export function mount(api: Bridge) {
     id("atlas-caption").hidden = true;
     id("gw-caption").hidden = true;
     groundUI.reset();
-    atlasUI.reset();
+    atlasUI.reset(atlas);
     loading?.abort();
     loading = undefined;
     site = next;
@@ -579,7 +591,7 @@ export function mount(api: Bridge) {
             : maps.mode === "atlas"
               ? atlasPainter(v)
               : undefined,
-        !render && maps.mode === "atlas",
+        maps.mode === "atlas" && (!render || atlasImagery(atlas)),
       );
     }
     api.redraw();
@@ -947,19 +959,22 @@ export function mount(api: Bridge) {
         load(true);
         refresh();
         return;
-      case "terrain-export":
+      case "terrain-export": {
         if (exporting || !data.terrain) return;
         exporting = true;
         button.disabled = true;
+        const evidence = data;
+        const current = () => data === evidence;
         try {
-          await exportTerrain(site, data);
+          await exportTerrain(site, data, current);
         } catch {
-          notice("Could not export this grid. Try a smaller area.");
+          if (current()) notice("Could not export this grid. Try a smaller area.");
         } finally {
           exporting = false;
           refresh();
         }
         return;
+      }
       case "export":
         return exportReview(state());
       case "save": {
@@ -970,14 +985,21 @@ export function mount(api: Bridge) {
         try {
           initialize(atlas, siteFrame(state()));
           const drawings = api.localDrawings?.();
-          const generation = atlas,
+          const evidence = data,
+            generation = atlas,
             demoAtStart = demo;
           const missing = excluded(atlas, "offline");
           await saveOffline(
             state(),
             drawings,
             drawings && api.localDrawingFiles?.(),
-            () => site === prev && atlas === generation && !atlas.pending.length && demoAtStart === demo,
+            () =>
+              site === prev &&
+              data === evidence &&
+              atlas === generation &&
+              !atlas.pending.length &&
+              demoAtStart === demo,
+            api.savedBase?.(),
           );
           if (site === prev && missing.length) {
             notice("Study saved. Excluded from this copy · " + missing.join(", ") + ".");
@@ -1081,6 +1103,10 @@ export function mount(api: Bridge) {
       id("atlas-caption").hidden = true;
       id("gw-caption").hidden = true;
       atlasUI.pause(atlas);
+      if (atlasImagery(atlas)) {
+        releaseAtlasImages(atlas);
+        surface = undefined;
+      }
       id("ss-probe").hidden = true;
       controls.cancel();
       api.restorePlan();
@@ -1098,7 +1124,41 @@ export function mount(api: Bridge) {
   }).observe(root);
   return {
     setSite,
+    showingStudyImagery() {
+      return active() && maps.mode === "atlas" && atlasImagery(atlas);
+    },
+    restrictedAtlasOverlay() {
+      // Capture includes all painted layers, even when another source owns
+      // the timeline. Keep the underlying relief or original photo unchanged.
+      return active() && maps.mode === "atlas" && (atlasImagery(atlas) ||
+        atlas.visible.some(id => atlas.layers[id] && !permitted(atlas, id, "export")));
+    },
+    studyImageryCredit() {
+      return active() && maps.mode === "atlas" && atlasImagery(atlas) ? atlasImageryCredit(atlas) : undefined;
+    },
+    clearStudyImagery() {
+      if (!atlasImagery(atlas)) return;
+      atlasUI.pause(atlas);
+      clearAtlasImagery(atlas);
+      surface = undefined;
+    },
+    revokeImagery() {
+      const reviewing = maps.mode === "ai" || maps.mode === "online";
+      const hadResults = !!data.online || !!data.inference;
+      clearInference();
+      replay = false;
+      if (!reviewing && !hadResults) return;
+      checks = surface = undefined;
+      if (reviewing) maps.mode = "land";
+      // The review JPEG and the rendered map are separate copies. Clear
+      // both immediately, including while Info hides the Landscape panel.
+      if (enabled && plan && !panelOnly()) {
+        rebuild(state());
+        refresh(false);
+      }
+    },
     imageryChanged() {
+      atlasUI.imageryChanged(atlas, site);
       surface = undefined;
       if (active()) refresh();
     },

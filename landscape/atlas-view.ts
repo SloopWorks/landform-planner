@@ -17,10 +17,14 @@ import {
   type AtlasState,
 } from "./atlas.ts";
 import { atlasPasses } from "./atlas-paint.ts";
+import { hasAtlasImagery, imageReview, type ImageryReview } from "./atlas-imagery.ts";
+import { areaBox, areaSelection } from "./atlas-imagery-area.ts";
+import { areaStatus, imageDetails, imageryCaption } from "./atlas-imagery-view.ts";
+import { bounds } from "./model.ts";
 import { atlasSections } from "./legend-study-atlas.ts";
 import { envelope } from "./atlas-crops-raster.ts";
 import { importIds, importGuide } from "./atlas-import.ts";
-import { compareMaps } from "./atlas-comparison.ts";
+import { compareMaps, hlsProbe, verifiedHls } from "./atlas-comparison.ts";
 import { cropHistory } from "./atlas-crops.ts";
 import { landCoverYears } from "./atlas-annual.ts";
 import { plantPanel } from "./atlas-life-plants.ts";
@@ -37,8 +41,8 @@ const pick = (key: string, label: string, options: (string | [string, string])[]
     })
     .join("")}</select></label>`;
 const opts = (labels: string[]): [string, string][] => labels.map((k, i) => [String(i), k]);
-const slider = (key: string, label: string, n: number, max = 100, text = n + "%") =>
-  `<label class="pa-range"><span>${label}</span><input data-atlas="${key}" aria-label="${label}" type="range" min="0" max="${max}" value="${n}"><output>${e(text)}</output></label>`;
+const slider = (key: string, label: string, n: number, max = 100, text = n + "%", min = 0) =>
+  `<label class="pa-range"><span>${label}</span><input data-atlas="${key}" aria-label="${label}" aria-valuetext="${e(text)}" type="range" min="${min}" max="${max}" value="${n}"><output>${e(text)}</output></label>`;
 const checked = (x: boolean) => (x ? " checked" : "");
 const url = (id: string) => `<a href="${e(sources[id].url)}" target="_blank" rel="noreferrer">Provider ↗</a>`;
 const badge = (a: AtlasState, id: string) =>
@@ -75,7 +79,9 @@ const icons: Record<string, string> = {
   model: "M12 3 15 10 21 12 15 15 12 21 9 15 3 12 9 10ZM4 3V7M2 5H6",
 };
 function nav(a: AtlasState) {
-  return `<div class="pa-head"><button type="button" data-do="mode:land">‹ Landscape</button>${btn("model", "Site model")}${action("lens:sources", Object.keys(sources).length + " sources ↗", `aria-pressed="${a.lens === "sources"}"`)}</div><div class="pa-title"><h2>Property atlas</h2>${a.lens === "sources" ? "" : action("layers", "Layers · " + a.visible.filter((id) => isSpatial(a.layers[id])).length)}</div>
+  const visible = atlasPasses(a).passes.filter(({ id }) => isSpatial(a.layers[id]));
+  const count = new Set(visible.map((p) => p.id)).size + Number(!!imageReview(a)?.opacity);
+  return `<div class="pa-head"><button type="button" data-do="mode:land">‹ Landscape</button>${btn("model", "Site model")}${action("lens:sources", Object.keys(sources).length + " sources ↗", `aria-pressed="${a.lens === "sources"}"`)}</div><div class="pa-title"><h2>Property atlas</h2>${a.lens === "sources" ? "" : action("layers", "Layers · " + count)}</div>
  <nav aria-label="Explore the study" class="pa-nav">${Object.entries(lensNames)
    .slice(0, -1)
    .map(([k, t]) =>
@@ -199,17 +205,64 @@ function access(v: ViewState) {
    .join("")}
  ${region ? "<p>" + e(region) + "</p>" : !v.transform ? "<p>This study needs geographic coordinates for provider lookups.</p>" : file ? `${provider(id) && canRead ? action("load:" + id, pending ? "Loading…" : l ? "Refresh live layer" : "Load live layer", pending ? "disabled" : 'class="pa-main"') : ""}<p>${guide} <a href="${id === "alphaearth" ? "docs/property-atlas.md" : "docs/atlas-import.md"}" target="_blank" rel="noreferrer">Preparation guide ↗</a></p><label>Load locally<input type="file" data-atlas="file" accept="${id === "alphaearth" ? ".json" : ".tif,.tiff,.geojson,.json,.csv"}" ${pending ? "disabled" : ""}></label>` : provider(id) ? (canRead ? (id === "nlcd" ? "" : action("load:" + id, pending ? "Loading…" : l ? "Refresh this source" : "Load " + name(id), pending ? "disabled" : 'class="pa-main"')) : "<p>Open the hosted planner for new live lookups.</p>") : reports}</div>`;
 }
-function timeline(a: AtlasState) {
-  const list = frames(a),
+function areaControls(v: ViewState) {
+  const state = areaSelection(v.atlas),
+    factor = v.u.factor("ft");
+  const { width, height } = bounds(v.site.boundary);
+  const size = state ? Math.max(1, Math.round(state.size * factor)) : 0;
+  return `<section class="pa-area">
+    <h3>Comparison area</h3>
+    <div class="pa-buttons">${action("outline", "Study outline", `aria-pressed="${!state}"`)}${action("around", "Around probe", `aria-pressed="${!!state?.preview}"`)}</div>
+    ${state?.preview ? slider("area-size", "Side length", size, Math.max(2, Math.ceil(Math.max(width, height) * factor * 2)), size + " " + v.u.symbol("ft"), 1) : ""}
+    <p role="status" class="pa-area-status">${e(areaStatus(v))}</p>
+    ${state?.preview ? action("apply-area", "Use this area", 'class="pa-main"') : ""}
+  </section>`;
+}
+
+function dateControls(controls: AtlasState | ImageryReview, dates: string[]) {
+  const { pin, index, split, playing } = controls;
+  const compare = pin >= 0;
+  if (dates.length === 1) return "<strong>" + e(dates[0]) + "</strong>";
+  return `<div class="pa-controls">${action("prev", "‹", 'aria-label="Previous date"')}<strong>${e(dates[index])}</strong>${action("next", "›", 'aria-label="Next date"')}${action("play", playing ? "Pause" : "Play")}${action("compare", compare ? "Single" : "Compare", `aria-pressed="${compare}"`)}</div>
+    ${slider("index", compare ? "Right side" : "Date", index, dates.length - 1, dates[index])}
+    ${compare ? pick("pin", "Left side", opts(dates), pin) + slider("split", "Divider", split) : ""}`;
+}
+function timeline(v: ViewState) {
+  const a = v.atlas,
+    list = frames(a),
     f = current(a);
   if (list.length <= 1 || !f) return "";
-  const comparison = list[a.pin] && compareMaps(a.id, list[a.pin], f);
+  const comparison = list[a.pin] && compareMaps(a.id, list[a.pin], f, areaBox(a));
+  const area = !!comparison && (a.id === "hls" || a.id === "nlcd") && f.grid && list[a.pin]?.grid;
   return `<section class="pa-time">
- <div class="pa-controls">${action("prev", "‹", 'aria-label="Previous date"')}<strong>${e(f.date)}</strong>${action("next", "›", 'aria-label="Next date"')}${action("play", a.playing ? "Pause" : "Play")}${action("compare", a.pin >= 0 ? "Single" : "Compare", `aria-pressed="${a.pin >= 0}"`)}</div>
- ${slider("index", a.pin >= 0 ? "Right side" : "Date", a.index, list.length - 1, f.date)}
- ${a.pin >= 0 ? pick("pin", "Left side", opts(list.map((f) => f.date)), a.pin) + slider("split", "Divider", a.split) : ""}
+ ${dateControls(
+   a,
+   list.map((f) => f.date),
+ )}
+ ${area ? areaControls(v) : ""}
  ${comparison ? `<p class="pa-comparison">${e(comparison)}</p>` : ""}
  ${a.id === "alphaearth" ? "" : `<p>${a.pin >= 0 ? e(f.date) + " · " : ""}${e(f.summary)}</p>`}</section>`;
+}
+function imageryTimeline(v: ViewState, review: ImageryReview) {
+  return `<section class="pa-imagery">
+    <div class="pa-time">
+      ${dateControls(
+        review,
+        review.dates.map((d) => d.label),
+      )}
+      ${slider("opacity", "Opacity", review.opacity)}
+      <div class="pa-toggles">
+        <label><input type="checkbox" data-atlas="footprints"${checked(review.footprints)}>Footprints</label>
+        <label><input type="checkbox" data-atlas="quality"${checked(review.quality)}>Quality</label>
+      </div>
+      ${review.footprints ? "<p>Turquoise outlines mark contributing tiles and gaps.</p>" : ""}
+      ${review.quality ? "<p>Stripes mark gaps. Dots mark fallback within the selected date or edition.</p>" : ""}
+      ${action("original", "Original overview")}
+    </div>
+    ${areaControls(v)}
+    ${imageDetails(v, review)}
+    <p>Only in this live study. Saved copies use the original overview.</p>
+  </section>`;
 }
 function bars(s: NonNullable<AtlasLayer["series"]>[number], start = 0, limit = 24, focus = -1) {
   const stop = Math.min(s.dates.length, start + limit),
@@ -319,6 +372,8 @@ function legend(a: AtlasState, compact = false) {
   return `<div class="pa-legend">${[...list].slice(0, limit).join("")}${more}</div>`;
 }
 export function atlasCaption(v: ViewState) {
+  const review = imageReview(v.atlas);
+  if (review) return imageryCaption(review);
   const a = v.atlas,
     active = a.opacity ? a.visible.filter((id) => isSpatial(a.layers[id])) : [];
   const primary = active.includes(a.id) ? a.id : active[0];
@@ -333,18 +388,23 @@ export function atlasCaption(v: ViewState) {
           ? "Channels & wetlands"
           : name(primary);
   const probe = panes
-    .map(({ frame }) => readAt(frame, v.probe))
+    .map(({ id, frame }) =>
+      id === "hls" && a.origin.hls !== "sample" && frame && !verifiedHls(frame)
+        ? "Visual only"
+        : readAt(frame, v.probe),
+    )
     .filter(Boolean)
     .join(" / ");
   return `<div><strong>${e(label)}</strong>${dates ? "<b>" + e(dates) + "</b>" : ""}</div>${probe ? `<small>Probe · ${e(probe)}</small>` : ""}${legend(a, true)}`;
 }
 function layers(v: ViewState) {
   const a = v.atlas;
-  const ids = [...new Set([...a.visible, ...menus[a.lens], ...Object.keys(a.layers)])].filter((id) =>
-    isSpatial(a.layers[id]),
+  const images = imageReview(a);
+  const ids = [...new Set([...a.visible, ...menus[a.lens], ...Object.keys(a.layers)])].filter(
+    (id) => isSpatial(a.layers[id]) && !(images && a.layers[id]?.frames?.some((f) => f.grid)),
   );
-  return `<details data-section="pa-layers"><summary>Map layers · ${ids.filter((k) => a.visible.includes(k)).length} visible</summary>
- ${slider("opacity", "Opacity", a.opacity)}
+  return `<details data-section="pa-layers"><summary>Map layers · ${ids.filter((k) => a.visible.includes(k)).length + Number(!!images?.opacity)} visible</summary>
+ ${images ? "<p>Use Source to return to other dated maps.</p>" : slider("opacity", "Opacity", a.opacity)}
  <div class="pa-toggles">${ids.map((id) => `<label><input type="checkbox" data-atlas="layer:${id}"${checked(a.visible.includes(id))}>${e(name(id))}</label>`).join("")}
  ${(a.id === "usgs3dhp" && a.lens === "water" ? "" : toggle("flow", "Modeled flow", v.maps.flow) + toggle("flood", "Flood areas", v.maps.flood)) + toggle("trees", "3D trees", v.maps.trees) + toggle("roofs", "3D buildings", v.maps.roofs)}</div>
  ${legend(a)}</details>`;
@@ -369,9 +429,21 @@ function focus(v: ViewState, l: AtlasLayer) {
     p = v.probe,
     items = f?.features ?? l.features;
   const near = items && nearestFeature(p, items);
-  const at = readAt(f, p);
-  const left = readAt(frames(a)[a.pin], p);
+  const liveHls = a.id === "hls" && a.origin.hls !== "sample";
+  const at = liveHls ? "" : readAt(f, p);
+  const left = liveHls ? "" : readAt(frames(a)[a.pin], p);
+  const samples = liveHls
+    ? [frames(a)[a.pin], f]
+        .map((frame, i) => {
+          if (!frame) return "";
+          const text = hlsProbe(frame, p) || "Visual only. Native grid unverified.";
+          return "<p>" + (a.pin < 0 ? "Probe · " : i ? "Right · " : "Left · ") + e(text) + "</p>";
+        })
+        .join("")
+    : "";
   return `${at ? `<div class="pa-sample"><span>Probe</span> <b>${left ? e(left) + " → " : ""}${e(at)}</b></div>` : ""}
+ ${samples}
+ ${a.pin >= 0 && (a.id === "hls" || a.id === "nlcd") ? action("inspect-center", "Inspect map center") : ""}
  ${near ? `<p>${e(near.feature.label)} · ${near.distance < 1 ? "at probe" : e(v.u.format(near.distance, "ft", 0)) + " away"}<br>${e(near.feature.detail)}</p>${action("visit:" + a.id, "Go to " + near.feature.label)}` : ""}
  ${
    l.id === "alphaearth"
@@ -392,7 +464,10 @@ export function atlasPanel(v: ViewState, places: [string, string][]) {
     id = a.id,
     l = a.layers[id],
     s = sources[id];
-  const issues = signals(v);
+  const images = imageReview(a);
+  const options: [string, string][] = menus[a.lens].map((k) => [k, sources[k].name]);
+  if (!v.demo && hasAtlasImagery(a, v.site)) options.unshift(["imagery", "Study imagery"]);
+  const issues = images ? [] : signals(v);
   const checks = issues
     .slice(0, 2)
     .map(
@@ -404,33 +479,29 @@ export function atlasPanel(v: ViewState, places: [string, string][]) {
     a.lens === "sources"
       ? directory(a)
       : `
- <div class="pa-pick">${pick(
-   "id",
-   "Source",
-   menus[a.lens].map((k) => [k, sources[k].name]),
-   id,
- )}</div>
- ${a.errors[id] ? `<p role="alert">${e(a.errors[id])} ${l ? "Keeping the previous result." : ""}</p>` : ""}
+ <div class="pa-pick">${pick("id", "Source", options, images ? "imagery" : id)}</div>
+ ${!images && a.errors[id] ? `<p role="alert">${e(a.errors[id])} ${l ? "Keeping the previous result." : ""}</p>` : ""}
  ${a.pending.length ? `<p role="status">Reading ${a.pending.map((k) => e(name(k))).join(", ")}… ${e(a.nlcdProgress ?? "")} ${action("cancel", "Cancel")}</p>` : ""}
- ${annualControls(v)}
- ${supplement(v)}
+ ${images ? imageryTimeline(v, images) : annualControls(v) + supplement(v)}
  ${id === "gridmet" && v.site.savedEvidence?.gridmet ? "<p>" + e(evidenceStatus(a, id, v.site.savedEvidence)) + "</p>" : ""}
  ${
-   l
-     ? `<div class="pa-kicker">${e(l.evidence)} · ${e(l.scope)} · ${badge(a, id)}</div>
+   images
+     ? ""
+     : l
+       ? `<div class="pa-kicker">${e(l.evidence)} · ${e(l.scope)} · ${badge(a, id)}</div>
  ${a.lens === "water" && id === "usgs3dhp" ? water(v) : !["plants", "atlas14"].includes(id) ? `<h3 class="pa-description">${e(id === "alphaearth" ? current(a)?.summary : l.summary)}</h3>` : ""}
- ${timeline(a)}
+ ${timeline(v)}
  ${id === "plants" ? planting(v) : focus(v, l)}
  ${a.lens === "field" ? field(v) : ""}
  ${charts(v, l)}
  ${l.metrics ? rows(l.metrics) : ""}
  ${l.note ? `<p>${e(l.note)}</p>` : ""}
  ${!a.visible.includes(id) && isSpatial(l) ? `<label><input type="checkbox" data-atlas="layer:${id}">Show this layer</label>` : ""}`
-     : access(v)
+       : access(v)
  }
  ${a.id === "usgs3dhp" && a.layers.nwi?.features?.some((f) => /pond/i.test(f.label)) ? action("pond", "Inspect pond") : ""}
  ${checks}
- ${l ? `<details data-section="pa-credit-${id}"><summary>Source &amp; access · ${e(s.group)}</summary>${access(v)}</details>` : ""}
+ ${!images && l ? `<details data-section="pa-credit-${id}"><summary>Source &amp; access · ${e(s.group)}</summary>${access(v)}</details>` : ""}
  ${layers(v)}
  <details data-section="pa-notes"><summary>Field checks · ${v.edits.marks.length}</summary>
  ${select("place", "Probe", places, "")}<label>Note<input type="text" maxlength="160" placeholder="What should we check?" id="ls-note"></label>

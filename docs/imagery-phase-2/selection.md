@@ -1,0 +1,42 @@
+# How a loaded image wins at one point
+
+[Decision](../decisions/006-imagery-views.md) · [Selector](../../landscape/imagery-choice.ts) · [Replay fixture](../../tests/fixtures/imagery-choice.json) · [Grid and checkpoints](registration.md)
+
+A choice describes only the permitted observations loaded on a common grid. A service must authorize each request and the reader must verify the grid before selection. The selector makes no requests. Time and bytes spent acquiring a plane count against the study budget. A quicker reply or smaller transfer gives no advantage during selection.
+
+## Eligibility
+
+Check registration, source availability, plane lengths, positive finite sample spacing and time filters before comparing pixels. Only an original overview with known delivered spacing can remain as a last resort when native spacing is unknown. Require opaque samples. Sentinel-2 also requires its matching [scene classification](../imagery-fusion.md#inspect-a-single-day) to report vegetation, non-vegetated ground or water (4, 5 or 6). Aerial coverage has unknown clarity. A zero clear count on aerial imagery gives no evidence of clouds.
+
+An acquisition ID or collection limits eligible records. An exact day must match the exposure at that center. Satellite days use UTC. A one-based flight code picks its own day. Zero leaves the day unknown even if the tile carries a date. Without an exposure map, the verified flight day applies. An inclusive month range also accepts a known acquisition interval wholly inside it when there is no exposure map or flight day. A release year, season description or overlapping interval cannot establish an exact day. No other date shows through a gap.
+
+## Ranking eligible observations
+
+Read each row from left to right and stop at the first difference. A known native spacing always outranks an overview with unknown native spacing.
+
+| Priority | Comparison order |
+| --- | --- |
+| Finest detail | Fewer quality flags, finer sampling, stronger alignment evidence, more precise date, classified clarity, later date |
+| Most recent clear view | More precise date, classified clarity, fewer quality flags, later date, finer sampling, stronger alignment evidence |
+| Scientific analysis | Withhold all display RGB. Use the [analytical comparison checks](../property-atlas.md#compare-two-dates) in Property atlas. |
+
+- Compare the largest of native spacing, delivered spacing and any measured resolved detail, in metres. Prefer finer native sampling on a tie. Unknown optical sharpness stays unknown.
+- Prefer independently checked registration to grid-only alignment. Compare smaller reported residuals, then smaller reported position uncertainty. Missing values follow reported values. These are tie-breaks for display. They establish no new accuracy or measurement claim.
+- Prefer an exact day, then a bounded period, then a nominal NAIP tile date, then an unknown date. Compare two periods by their start dates without claiming to know which exposure happened last.
+- Resolve remaining ties by more eligible centers inside the outline or selected area, then by ascending observation ID. The working rectangle supplies context beyond that area. Its padding cannot increase any count.
+
+The source byte indexes the original observation and therefore its date and class. A value of 255 leaves a gap. A separate byte marks fallback when a preferred observation with usable coverage in the area lacks a sample here. Differences in coverage or ID alone do not mark a neighboring tile as fallback.
+
+## Reproduce the result
+
+With Node 24 and the [isolated environment](../../AGENTS.md), run the correctness tests and then measure the selector separately.
+
+```sh
+./node_modules/.bin/tsc -p tsconfig.json
+node --test tests/imagery-choice.test.mjs tests/imagery-phase2.test.mjs tests/imagery-inspect.test.mjs
+node --test --test-name-pattern="a million sample centers" tests/imagery-choice.test.mjs
+```
+
+The recorded property has eight inside centers. In both input orders, each county half wins four by detail. The national image wins all eight by recency. Removing the eastern half leaves four national fallback centers. Selecting 12 June 2023 instead leaves four gaps. The displaced image and padding contribute zero inside centers. Analysis withholds all eight.
+
+On 29 December 2026, Node 24.13.0 on macOS arm64 took 64.3, 64.2, 51.8, 50.1 and 50.9 ms for five isolated selections (median 51.8 ms). The synthetic 1,024 × 1,024 grid has four dated Sentinel masks with progressively less clear area. Each date wins 262,144 centers. The input planes occupy 20 MiB and the two output indices occupy 2 MiB together. These timings start after fixture setup and exclude downloads, decoding, rendering and interaction. They provide no evidence of field accuracy or browser latency.

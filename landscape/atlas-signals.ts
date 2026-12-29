@@ -1,5 +1,7 @@
 import { convert } from "../shared/evidence/units.ts";
 import { cell, classify, current, frameFor, nearestFeature } from "./atlas.ts";
+import { comparableHls, verifiedHls } from "./atlas-comparison.ts";
+import { areaBox } from "./atlas-imagery-area.ts";
 import { center, contains, groundValue, inRing } from "./model.ts";
 import type { AtlasFrame } from "../shared/providers/atlas-contract.ts";
 import type { ViewState } from "./view.ts";
@@ -196,9 +198,11 @@ function calendar(v: ViewState): Signal[] {
 function vegetation(v: ViewState, year?: string): Signal | undefined {
   const { atlas: a, probe: p } = v;
   const selected = a.id === "hls" ? current(a) : undefined;
+  const saved = a.origin.hls === "sample";
+  const readable = (f: AtlasFrame) => saved || verifiedHls(f);
   const all = a.layers.hls?.frames?.filter((f) => f.grid?.unit === "NDVI") ?? [];
   const frames = all.filter((f) => !year || f.date.slice(0, 4) === year);
-  if (!frames.length) return;
+  if (!frames.length || (selected && !readable(selected))) return;
   if (selected && sample(selected, p) == null)
     return {
       source: "hls",
@@ -208,14 +212,18 @@ function vegetation(v: ViewState, year?: string): Signal | undefined {
         selected.date +
         " vegetation index is unavailable here. Compare another date before judging crop condition.",
     };
-  const target = selected ?? frames.findLast((f) => sample(f, p) != null);
+  const clear = frames.filter((f) => readable(f) && sample(f, p) != null);
+  const target = selected ?? clear.at(-1);
   if (!target) return;
   const yy = Number(target.date.slice(0, 4));
-  const previous = all.find((f) => f.date.slice(0, 7) === String(yy - 1) + target.date.slice(4, 7));
-  const prior = sample(previous, p);
+  const previous =
+    !saved && selected && a.pin >= 0
+      ? a.layers.hls.frames?.[a.pin]
+      : all.find((f) => f.date.slice(0, 7) === String(yy - 1) + target.date.slice(4, 7));
+  const prior = previous && readable(previous) ? sample(previous, p) : null;
   const value = sample(target, p);
   if (value == null) return;
-  if (previous && prior !== null)
+  if (previous && prior !== null && (saved || comparableHls(previous, target, areaBox(a))))
     return {
       source: "hls",
       title: "Compare the same month",
@@ -230,7 +238,6 @@ function vegetation(v: ViewState, year?: string): Signal | undefined {
         target.date +
         ". Verify crop stage and management before inferring stress.",
     };
-  const count = frames.filter((f) => sample(f, p) != null).length;
   return {
     source: "hls",
     title: "Clear satellite coverage",
@@ -240,7 +247,7 @@ function vegetation(v: ViewState, year?: string): Signal | undefined {
       " on " +
       target.date +
       ". " +
-      count +
+      clear.length +
       " of " +
       frames.length +
       " loaded dates" +

@@ -352,6 +352,11 @@ window.LandformFieldTools = (() => {
       a.click();
       a.remove();
     }
+    // The renderer keeps this restriction until the last temporary image
+    // has actually left the framebuffer, including during a scene change.
+    const temporary = () => canvas.dataset.previewOnly === "true";
+    const restriction = "Restore Original overview in Info and hide any live preview or restricted layer in Atlas before saving a 3D view.";
+    let captureGeneration = 0;
     function captureFrameSource() {
       const frame = document.createElement("canvas");
       const scale = Math.min(1, 1920 / Math.max(canvas.width, canvas.height));
@@ -400,10 +405,14 @@ window.LandformFieldTools = (() => {
       draw();
       return { frame, draw };
     }
-    find("#ft-snapshot").onclick = () => {
+    const snapshot = find("#ft-snapshot");
+    snapshot.onclick = () => {
+      if (temporary()) return;
+      const generation = captureGeneration;
       const title = name("png");
       try {
         captureFrameSource().frame.toBlob((blob) => {
+          if (generation !== captureGeneration || temporary()) return;
           if (!blob) {
             status.textContent = "Could not save this view.";
             return;
@@ -450,6 +459,8 @@ window.LandformFieldTools = (() => {
         stopCapture();
         return;
       }
+      if (temporary()) return;
+      const generation = captureGeneration;
       let stream;
       try {
         const capture = captureFrameSource();
@@ -464,7 +475,7 @@ window.LandformFieldTools = (() => {
         let lastFrame = 0,
           size = 0;
         function draw(now) {
-          if (now - started > 300000) {
+          if (temporary() || generation !== captureGeneration || now - started > 300000) {
             stopCapture();
             return;
           }
@@ -490,7 +501,9 @@ window.LandformFieldTools = (() => {
           captureFrame = 0;
           stream.getTracks().forEach((track) => track.stop());
           const blob = new Blob(chunks, { type: recorder.mimeType || chunks[0]?.type });
-          if (blob.size) {
+          if (generation !== captureGeneration || temporary()) {
+            status.textContent = temporary() ? restriction : "Recording stopped when the study changed.";
+          } else if (blob.size) {
             if (recordingUrl) URL.revokeObjectURL(recordingUrl);
             recordingUrl = URL.createObjectURL(blob);
             videoName = filename;
@@ -498,7 +511,7 @@ window.LandformFieldTools = (() => {
             status.textContent = "Recording ready to play or save.";
           } else status.textContent = "No frames captured. Start a new recording.";
           record.textContent = "Record video";
-          record.disabled = false;
+          record.disabled = temporary() || !canRecord;
           pause.hidden = true;
           recorder = null;
         };
@@ -527,12 +540,35 @@ window.LandformFieldTools = (() => {
         status.textContent = "Recording the 3D view.";
       }
     };
-    function endScene() {
+    function endScene(changed = false) {
+      if (changed === true) {
+        captureGeneration++;
+        if (recordingUrl) {
+          dialog.close();
+          video.removeAttribute("src");
+          dialog.querySelector("a").removeAttribute("href");
+          URL.revokeObjectURL(recordingUrl);
+          recordingUrl = undefined;
+          replay.hidden = true;
+        }
+      }
       stopOrbit();
       stopCapture();
       menu.open = false;
       scene.value = "oblique";
     }
+    new MutationObserver(() => {
+      const blocked = temporary();
+      snapshot.disabled = blocked;
+      record.disabled = blocked || !canRecord;
+      if (blocked) {
+        captureGeneration++;
+        stopCapture();
+        status.textContent = restriction;
+      } else if (status.textContent === restriction) {
+        status.textContent = canRecord ? "" : "Video capture is unavailable in this browser.";
+      }
+    }).observe(canvas, { attributes: true, attributeFilter: ["data-preview-only"] });
     new MutationObserver(() => {
       if (canvas.hidden) endScene();
     }).observe(canvas, { attributes: true, attributeFilter: ["hidden"] });
@@ -1031,7 +1067,7 @@ window.LandformFieldTools = (() => {
     function setSite(next, sameSurvey = false) {
       if (!next || site === next) return;
       const datasetChanged = !site || activeDataset !== next.dataset;
-      if (site) cameraControls.endScene?.();
+      if (site) cameraControls.endScene?.(datasetChanged);
       site = next;
       updateExternalMap();
       if (datasetChanged) {

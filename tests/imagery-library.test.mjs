@@ -1,0 +1,394 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { zoomRead } from "../landscape/imagery-zoom.ts";
+import worker from "../worker/index.mjs";
+import { StudyImages } from "../landscape/imagery-discovery.ts";
+import { fieldMask, planeLimit, retainedBytes } from "../landscape/imagery-window.ts";
+import { imageryProbe, exposureOptions } from "../landscape/imagery-inspect.ts";
+import { chooseImagery } from "../landscape/imagery-choice.ts";
+import { imageryService, primaryFrame } from "./fixtures/imagery-service.mjs";
+
+function study(t, options={}) {
+  const frame=options.frame??primaryFrame;
+  const width=(frame.east-frame.west)/.3048, height=(frame.north-frame.south)/.3048;
+  const dataset={width,height,spacing:1,live:true};
+  const site={name:"Clover",dataset,boundary:[[0,0],[width,0],[width,height],[0,height],[0,0]]};
+  const {provider,log}=imageryService({...options,frame});
+  const controller=new AbortController();
+  const signal=controller.signal;
+  const context={dataset,site,frame,signal,domestic:true,
+    discovery:{requests:32,remaining:40*1024*1024},zoom:{requests:32,remaining:64*1024*1024}};
+  const library=new StudyImages(context);
+  const hits=[];
+  t.mock.method(globalThis,"fetch",async (raw,init)=>{
+    if(!String(raw).startsWith("/api/")) return provider(raw,init);
+    hits.push(raw);
+    if (options.refuse===hits.length) return new Response(null,{status:options.status});
+    return worker.fetch(new Request("http://127.0.0.1"+raw,init),{LOCAL_TERRAIN:"1"},{});
+  });
+  const mask=fieldMask(site,library.grid);
+  const choice=(preference={})=>chooseImagery(library.items,mask,{priority:"detail",...preference});
+  return {context,controller,library,signal,log,hits,choice};
+}
+
+for (const reverse of [true,false]) test("finds adjacent flights through real Worker contracts, input reversed "+reverse,async t=>{
+  const {library,signal,hits,context,choice}=study(t,{reverse});
+  assert.deepEqual(library.targets.map(t=>t.id).sort(),["fpac-naip","nc-2020","nc-2024","sentinel-2","usgs-naip"]);
+  assert.equal(hits.length,0);
+  await library.load("usgs-naip",signal);
+  assert.equal(library.items.length,3,library.reports.join(" "));
+  assert.equal(hits.length,4);
+  assert.equal(context.discovery.requests,28);
+  const finest=choice(), recent=choice({priority:"recent"});
+  assert.equal(finest.covered,finest.total);
+  assert.ok(finest.total>0);
+  assert.match(imageryProbe(library.items,finest,0),/usgs-naip:201/);
+  assert.match(imageryProbe(library.items,finest,finest.source.length-1),/usgs-naip:202/);
+  assert.match(imageryProbe(library.items,recent,0),/usgs-naip:100/);
+  assert.equal(library.pins.size,3);
+  assert.ok(retainedBytes(library.items)<=planeLimit);
+  assert.equal(library.items.find(x=>x.id.endsWith(":100")).delivered,1);
+  assert.equal(library.items.find(x=>x.id.endsWith(":201")).native,.3);
+  assert.ok(library.items.every(i=>i.elapsedMs>=0 && i.bytes>0));
+  assert.equal(hits.some(u=>!u.startsWith("/api/imagery/usgs-naip/")),false);
+  await library.load("usgs-naip",signal);
+  assert.equal(hits.length,5,"no duplicate data transfers");
+});
+
+for(const failure of [{fail:{202:503}},{shift:{202:2}}]) test("partial or displaced tile preserves other half and honest fallback "+JSON.stringify(failure),async t=>{
+  const {library,signal,choice}=study(t,failure);
+  await library.load("usgs-naip",signal);
+  const full=choice(), exact=choice({date:"2023-06-12"});
+  assert.equal(library.items.length,2,library.reports.join(" "));
+  assert.equal(full.covered,full.total);
+  assert.equal(exact.covered,0,"a NAIP tile record does not date each pixel");
+  const record=choice({collection:"usgs-naip:2023-06-12"});
+  assert.equal(record.covered,full.total/2);
+  assert.match(imageryProbe(library.items,record,0),/Tile date 2023-06-12.*local day unknown/);
+  assert.ok(!exposureOptions(library.items).some(o=>o.preference.date));
+  assert.match(imageryProbe(library.items,full,full.source.length-1),/usgs-naip:100.*Fallback/i);
+  assert.match(library.reports.join(" "),/unavailable|rejected|mismatch/i);
+});
+
+test("NC acquisition polygons are per-sample and distinct from the program period",async t=>{
+  const {library,signal,choice,log}=study(t);
+  await library.load("nc-2024",signal);
+  await library.load("nc-2020",signal);
+  const pairs=exposureOptions(library.items).map(x=>x.key);
+  assert.ok(pairs.includes("2026-02-28") && pairs.includes("2026-03-02"),library.reports.join(" "));
+  assert.ok(pairs.includes("2022-03-05") && pairs.includes("2022-03-06"));
+  const west=choice({date:"2026-02-28"});
+  assert.equal(west.covered,west.total/2);
+  assert.equal(west.source.at(-1),255);
+  assert.equal(log.some(x=>x.delivery==="usgs-naip"),false);
+});
+
+test("rejects operation, region, retired and unknown entries without disclosing the study",async t=>{
+  const {library,signal,hits}=study(t);
+  for(const id of ["nc-rgbn","ct-2016","massgis-2025","nope"]) await assert.rejects(library.load(id,signal),/eligible/i);
+  assert.equal(hits.length,0);
+});
+
+for (const status of [401,403,410,429]) test("terminal status ends discovery and never falls through "+status,async t=>{
+  const {library,signal,hits,context}=study(t,{refuse:2,status});
+  await assert.rejects(library.load("usgs-naip",signal),e=>e.status===status);
+  assert.equal(library.items.length,0);
+  assert.equal(hits.length,2);
+  assert.ok(context.discovery.stopped);
+  await assert.rejects(library.load("nc-2024",signal));
+  assert.equal(hits.length,2);
+});
+
+test("pre-abort and late cancellation never populate observations",async t=>{
+  const {library,signal,hits,controller}=study(t,{delay:()=>controller.abort()});
+  await assert.rejects(library.load("usgs-naip",signal),{name:"AbortError"});
+  await assert.rejects(library.load("usgs-naip",signal),{name:"AbortError"});
+  assert.equal(hits.length,2);
+  assert.equal(library.items.length,0);
+  assert.equal(library.pins.size,0);
+});
+
+function images(t){
+  const before={document:globalThis.document,ImageData:globalThis.ImageData};
+  globalThis.ImageData=class{constructor(data){this.data=data}};
+  globalThis.document={createElement:()=>{const canvas={toDataURL:()=>"data:image/png,local",getContext:()=>({putImageData:image=>{canvas.image=image;}})};return canvas;}};
+  t.after(()=>Object.assign(globalThis,before));
+}
+
+test("a crop by tile date reads intersecting original pins and preserves masks and lineage after release",async t=>{
+  images(t);
+  const {library,signal,hits,context,choice}=study(t);
+  await library.load("usgs-naip",signal);
+  const n=hits.length, before=context.discovery.requests;
+  const preference={priority:"detail",collection:"usgs-naip:2023-06-12"};
+  const read=zoomRead(library,choice(preference),preference,signal);
+  const crop=await read([0,0,100,100],100,signal);
+  assert.equal(hits.length,n+1);
+  assert.match(hits.at(-1),/pins=201\./);
+  assert.equal(context.zoom.requests,31);
+  assert.equal(context.discovery.requests,before);
+  assert.equal(crop.image.width,100);
+  assert.deepEqual([...crop.image.image.data.slice(0,4)],[10,141,83,255]);
+  crop.close();
+  assert.equal(crop.image.width,0);
+  assert.match(crop.sample(10,10),/2023-06-12.*201.*0\.3048 m delivered/);
+  assert.equal(crop.sample(120,10),"");
+  await assert.rejects(read([-1,0,100,100],100,signal));
+  await assert.rejects(read([0,0,100,100],1025,signal));
+  assert.equal(hits.length,n+1);
+});
+
+test("one zoom tile fails and the underlying selected view fills only eligible pixels",async t=>{
+  images(t);
+  const fail={};
+  const {library,signal,context,choice}=study(t,{fail});
+  await library.load("usgs-naip",signal);
+  fail[202]=503;
+  const middle=context.dataset.width/2;
+  const read=zoomRead(library,choice(),{priority:"detail"},signal);
+  const crop=await read([middle-50,0,middle+50,100],100,signal);
+  assert.equal(crop.degraded,true);
+  assert.deepEqual([...crop.image.image.data.slice(0,4)],[10,141,83,255]);
+  assert.equal(crop.replace,true);
+  assert.deepEqual([...crop.image.image.data.slice(-4)],[62,81,188,255]);
+  assert.match(crop.sample(middle-25,5),/201/);
+  assert.match(crop.sample(middle+20,5),/202.*Overview fallback/);
+  assert.equal(context.zoom.requests,30);
+});
+
+test("no pan or forced crop after view cancellation or zoom refusal",async t=>{
+  images(t);
+  const {library,signal,context,hits,choice}=study(t,{refuse:5,status:403});
+  await library.load("usgs-naip",signal);
+  const controller=new AbortController();
+  const read=zoomRead(library,choice(),{priority:"detail"},controller.signal);
+  const revoked=[];
+  context.onDenied=status=>revoked.push(status);
+  await assert.rejects(read([0,0,100,100],100,signal));
+  assert.deepEqual(revoked,[403]);
+  await assert.rejects(read([0,0,100,100],100,signal));
+  controller.abort();
+  await assert.rejects(read([0,0,100,100],100,signal),{name:"AbortError"});
+  assert.equal(hits.length,5);
+});
+
+import {beginImagery,imageryView,imagerySession} from "../landscape/imagery-session.ts";
+test("the study owns one local view, never the saved overview or a second network lookup",async t=>{
+  images(t);
+  const {context,hits}=study(t);
+  const state=JSON.stringify(context.dataset);
+  const changes=[];
+  const session=beginImagery(context,e=>changes.push(e));
+  assert.equal(imagerySession(context.dataset),session);
+  await session.ready();
+  assert.equal(hits.length,0);
+  await session.search("usgs-naip");
+  assert.equal(session.items.length,3);
+  const lookupCount=hits.length;
+  assert.equal(session.choice.covered,session.choice.total);
+  assert.match(session.probe(10,10),/201/);
+  session.select({priority:"recent"});
+  assert.match(session.probe(10,10),/100/);
+  session.select({priority:"detail",date:"2001-01-01"});
+  assert.equal(imageryView(context.dataset).url,null);
+  assert.equal(session.choice.covered,0);
+  session.select({priority:"analysis"});
+  assert.match(session.choice.reason,/RGB/);
+  session.restore();
+  assert.equal(imageryView(context.dataset),undefined);
+  assert.equal(hits.length,lookupCount);
+  assert.equal(JSON.stringify(context.dataset),state);
+  const old=beginImagery(context,()=>{});
+  assert.equal(session.items.length,0);
+  assert.equal(imagerySession(context.dataset),old);
+  old.dispose();
+  assert.equal(imagerySession(context.dataset),undefined);
+});
+
+test("denial invalidates alternatives, map, active zoom and any further disclosure",async t=>{
+  images(t);
+  const {context,hits}=study(t,{refuse:5,status:403});
+  const events=[];
+  const session=beginImagery(context,event=>events.push(event));
+  await session.search("usgs-naip");
+  const old=imageryView(context.dataset);
+  await session.search("nc-2024");
+  assert.equal(session.items.length,0);
+  assert.equal(session.targets.length,0);
+  assert.equal(session.context.denied,403);
+  assert.equal(events.at(-1),"revoked");
+  assert.equal(imageryView(context.dataset).url,null);
+  assert.doesNotMatch(session.notice,/sign in/i);
+  await assert.rejects(old.request([0,0,100,100],100,new AbortController().signal));
+  await session.search("nc-2020");
+  session.restore();
+  assert.equal(hits.length,5);
+  assert.equal(imageryView(context.dataset).url,null);
+});
+
+test("aborted study, cancelled and late lookups cannot replace the displayed view",async t=>{
+  images(t);
+  const {context,hits,controller}=study(t,{delay:()=>session.cancel()});
+  const session=beginImagery(context,()=>{});
+  await session.search("usgs-naip");
+  assert.equal(session.items.length,0);
+  assert.equal(session.busy,"");
+  assert.match(session.notice,/cancel/i);
+  assert.equal(hits.length,2);
+  controller.abort();
+  assert.equal(imagerySession(context.dataset),undefined);
+  await session.search("nc-2020");
+  assert.equal(hits.length,2);
+});
+
+test("original-only projects, offline and private files never start a live image session",t=>{
+  const {context,hits}=study(t);
+  for(const key of ["privateProject","localImport","snapshot"]) {
+    const dataset={...context.dataset,localImport:key==="localImport",live:key!=="snapshot"};
+    const site={...context.site,dataset,privateProject:key==="privateProject"};
+    assert.throws(()=>beginImagery({...context,site,dataset},()=>{}),/live study/i);
+    assert.equal(imagerySession(dataset),undefined);
+  }
+  assert.equal(hits.length,0);
+});
+
+test("a non-US study cannot disclose even an overlapping US window to either NAIP host", async t=>{
+  const {context,signal,hits}=study(t);
+  const library=new StudyImages({...context,domestic:false});
+  for(const id of ["usgs-naip","fpac-naip"]){
+    assert.equal(library.targets.some(d=>d.id===id),false);
+    await assert.rejects(library.load(id,signal),/eligible/i);
+  }
+  assert.equal(hits.length,0);
+});
+
+test("Ontario imagery has a regional display grid while Sentinel retains its own samples and memory",async t=>{
+  const {context}=study(t);
+  const {default:proj4}=await import("proj4");
+  const [x,y]=proj4("EPSG:4326","EPSG:32617",[-81.25,42.99]).map(Math.round);
+  const frame={...primaryFrame,west:x-465,south:y-465,east:x+465,north:y+465};
+  for(const count of [1,12]){
+    const satellite={
+      columns:93,rows:93,scenes:[],observations:[],checked:count,available:count,
+      stop:"Synthetic limit",dates:[],
+    };
+    for(let i=0;i<count;i++){
+      const rgba=new Uint8ClampedArray(93*93*4).fill(255);
+      rgba.fill(0,0,4);
+      const classes=new Uint8Array(93*93).fill(4);
+      classes[0]=9;
+      satellite.observations.push({id:"scene"+i,classes,rgba,native:10,delivered:10});
+      satellite.scenes.push({date:"2025-06-01"});
+    }
+    const library=new StudyImages({...context,domestic:false,frame,satellite});
+    assert.ok(library.targets.some(d=>d.id==="on-swoop-2025"));
+    assert.ok(!library.targets.some(d=>d.id.endsWith("naip")));
+    assert.equal(library.items.length,count);
+    const {rows,columns}=library.grid;
+    assert.equal(rows,columns);
+    assert.ok(columns>=580, "The 10 m overview cannot cap a regional photograph");
+    if(count===1) assert.equal(columns,640);
+    assert.equal(library.items[0].delivered,10, "No invented spectral detail");
+    assert.equal(library.items[0].classes[0],9);
+    assert.equal(library.items[0].rgba[3],0);
+    assert.equal(library.items[0].classes.at(-1),4);
+    assert.equal(satellite.observations[0].rgba.length,93*93*4);
+    assert.equal(planeLimit-library.remainingBytes,retainedBytes([...satellite.observations,...library.items]));
+    assert.ok(library.remainingBytes>=2*5*columns*rows, "room for two local editions");
+  }
+});
+
+const seamBounds = [248,248,264,264].map(m=>m/0.3048);
+const atSeam = x => (248 + (x+.5)*.2) / .3048;
+const onSeam = (crop,x) => [...crop.image.image.data.slice((15*80+x)*4,(15*80+x+1)*4)];
+
+for(const unavailable of [false,true]) test("known NC flight boundary cuts the displayed day even between coarse centers, outage "+unavailable,async t=>{
+  images(t);
+  const fail={};
+  const {library,signal,choice}=study(t,{fail,onQuery(id,features){
+    if(id==="seams") for(const {geometry} of features) for(const point of geometry.rings[0])
+      if(point[0]===primaryFrame.west+256) point[0]-=.18;
+  }});
+  await library.load("nc-2024",signal);
+  if(unavailable) fail[301]=503;
+  const p={priority:"detail",date:"2026-02-28"};
+  // The 255.9 m center is on March 2. Its old 0.8 m pixel is dated February 28.
+  assert.equal(choice(p).source[319],0);
+  const crop=await zoomRead(library,choice(p),p,signal)(seamBounds,80,signal);
+  assert.equal(crop.replace,true, "an exact mask can veto the coarse underlay");
+  assert.equal(crop.image.width,80);
+  assert.equal(onSeam(crop,38)[3],255);
+  assert.equal(onSeam(crop,39)[3],0);
+  assert.match(crop.sample(atSeam(39),atSeam(15)),/No eligible sample/);
+  assert.match(crop.sample(atSeam(38),atSeam(15)),/2026-02-28/);
+  assert.equal(!!crop.degraded,unavailable);
+});
+
+test("a reviewed sliver without any preview center becomes visible on zoom, with its own credit",async t=>{
+  images(t);
+  const {library,signal,choice,log}=study(t,{onQuery(id,features){
+    if(id!=="nc-2024")return;
+    for(const p of features[0].geometry.rings[0])
+      p[0]=primaryFrame.west+(p[0]===primaryFrame.west?256.16:256.37);
+  }});
+  await library.load("usgs-naip",signal);
+  await library.load("nc-2024",signal);
+  const before=choice();
+  assert.equal(before.selected[3],0);
+  const crop=await zoomRead(library,before,{priority:"detail"},signal)(seamBounds,80,signal);
+  assert.equal(crop.replace,true);
+  assert.deepEqual(onSeam(crop,41),[204,130,70,255]);
+  assert.deepEqual(onSeam(crop,42),[62,81,188,255]);
+  assert.match(crop.sample(atSeam(41),atSeam(15)),/NC OneMap.*2026-03-02/);
+  assert.equal(crop.degraded,true,"different native supports must not report one pitch");
+  assert.ok(crop.credits.some(c=>c.includes("NC OneMap")));
+  assert.equal(log.filter(row=>row.operation==="image"&&row.id===301).length,2);
+});
+
+test("an entire zoom window inside the other exposure clears the overview without a read",async t=>{
+  images(t);
+  const {library,signal,choice,hits}=study(t,{onQuery(id,features){
+    if(id==="seams") for(const {geometry} of features) for(const point of geometry.rings[0])
+      if(point[0]===primaryFrame.west+256) point[0]-=.18;
+  }});
+  await library.load("nc-2024",signal);
+  const before=hits.length;
+  const p={priority:"detail",date:"2026-02-28"};
+  const crop=await zoomRead(library,choice(p),p,signal)([255.83,250,257.83,252].map(m=>m/.3048),10,signal);
+  assert.equal(hits.length,before);
+  assert.equal(crop.replace,true);
+  assert.ok(!crop.image.image.data.some(v=>v));
+  assert.match(crop.sample(255.93/.3048,251/.3048),/No eligible/);
+});
+
+test("a single selected strip with no overview center can still supply native detail",async t=>{
+  images(t);
+  const {context,signal,hits}=study(t,{onQuery(id,features){
+    if(id!=="nc-2024")return;
+    for(const p of features[0].geometry.rings[0])
+      p[0]=primaryFrame.west+(p[0]===primaryFrame.west?256.16:256.37);
+  }});
+  const session=beginImagery(context,()=>{});
+  await session.search("nc-2024");
+  session.select({priority:"detail",acquisition:"nc-2024:301"});
+  assert.equal(session.choice.covered,0);
+  const before=hits.length;
+  const view=imageryView(context.dataset);
+  assert.ok(view.url && view.request);
+  const options=exposureOptions(session.items,session.mappedDays);
+  assert.ok(options.some(o=>o.key==="2026-03-02" && /zoom/i.test(o.label)));
+  assert.ok(!options.some(o=>o.key==="2026-02-28"),"nearby exposures cannot add a day");
+  assert.match(view.label,/Zoom/);
+  const crop=await view.request(seamBounds,80,signal);
+  assert.deepEqual(onSeam(crop,41),[204,130,70,255]);
+  assert.equal(onSeam(crop,42)[3],0);
+  assert.equal(hits.length,before+1);
+  session.select({priority:"detail",date:"2026-03-02"});
+  const exact=await session.view.request(seamBounds,80,signal);
+  assert.match(exact.sample(atSeam(41),atSeam(15)),/2026-03-02/);
+  session.select({priority:"detail",date:"2026-02-28"});
+  assert.equal(session.view.url,null);
+  assert.equal(hits.length,before+2);
+  session.dispose();
+  assert.equal(session.mappedDays.size,0);
+});

@@ -22,9 +22,12 @@ import {handleAtlasLife} from "./atlas-life.ts";
 import { handleCover } from "./cover.ts";
 import { handleGeology } from "./geology.ts";
 import { handleSoils } from "./soils.ts";
+import { handleImagery } from "./providers/imagery.ts";
 import { handleRemote, registerProviders } from "./providers/remote.ts";
 
 const registeredAtlas = registerProviders([
+  { id: "hls", family: "crops", route: "pc-hls-s30", load: handleAtlasCrops },
+  { id: "opera", family: "crops", route: "gibs-dswx-s1", load: handleAtlasCrops },
   { id: "nlcd", family: "crops", route: "esri-nlcd", load: handleAtlasCrops },
   { id: "gridmet", family: "climate", route: "thredds-precipitation", load: handleAtlasClimate },
   { id: "hydrobasins", family: "vectors", route: "usgs-hydrobasins", load: handleAtlasVectors },
@@ -76,12 +79,18 @@ async function serve(request, env, ctx) {
     if ((origin && origin !== url.origin) || (site && site !== "same-origin" && site !== "none")) {
       return reply({ message: "Open the planner directly." }, 403);
     }
-    const full = localTerrain(request, env) || !!(await authenticate(request, env));
+    const local = localTerrain(request, env);
+    const session = local ? null : await authenticate(request, env);
+    const full = local || !!session;
     if (path === "/api/status" && request.method === "GET") {
       return reply({ terrain: full, addressSearch: full && env.ADDRESS_SEARCH !== "off", access: full ? "full" : "demo" });
     }
     // Authenticate before every cache read, provider call and rate-limit charge.
     if (!full) return reply({ message: "Sign in with an invited account to use live data." }, 401);
+    // Another tab can switch the cookie while a study is open.
+    const expected = request.headers.get("X-Landform-Profile");
+    if (session && expected !== null && session.id !== expected)
+      return reply({ message: "The signed-in profile changed." }, 401);
     const response = await serveProvider(request, env, url);
     // Require fresh access on every request, including public tile hits.
     const headers = new Headers(response.headers);
@@ -97,12 +106,13 @@ async function serve(request, env, ctx) {
 async function serveProvider(request, env, url) {
   const path = url.pathname;
   if (path === "/api/search" && request.method === "POST") return searchLocation(request, env);
-  if (/^\/api\/(groundwater|atlas|geology|cover|soils|us|global|reference|regional|remote)\//.test(path)) {
+  if (/^\/api\/(groundwater|atlas|geology|cover|soils|us|global|reference|regional|remote|imagery)\//.test(path)) {
     if (request.method !== "GET") return json("Use GET for raster data.", 405, { Allow: "GET" });
     const ip = request.headers.get("CF-Connecting-IP") || "local";
     if (env.RASTER_RATE && !(await env.RASTER_RATE.limit({ key: ip })).success) {
       return json("Terrain requests are temporarily limited. Try again in a minute.", 429, { "Retry-After": "60" });
     }
+    if (path.startsWith("/api/imagery/")) return handleImagery(request);
     if (path.startsWith("/api/remote/")) return handleRemote(request);
     if (path.startsWith("/api/atlas/")) {
       const result = registeredAtlas(request);

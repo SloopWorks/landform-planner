@@ -255,6 +255,8 @@ async function submit(
   return json(200, { status: ack.status, report_id: id });
 }
 
+// Workerd rejects redirect: "error" without an optional compatibility flag.
+// Use manual for every service request. The status checks above reject all 3xx.
 export async function handleWebFeedback(request: Request, config: FeedbackService): Promise<Response> {
   try {
     const url = new URL(request.url);
@@ -280,7 +282,7 @@ export async function handleWebFeedback(request: Request, config: FeedbackServic
       const get: PrivateRead = (suffix) =>
         gateway.fetch(
           new Request("https://swip.internal/v1/bugreports" + suffix, {
-            redirect: "error",
+            redirect: "manual",
             headers: {
               Authorization: "Bearer " + (bridge ? keys.list : keys.review),
               ...(bridge ? { "X-SWIP-Bridge-Version": "2" } : {}),
@@ -305,7 +307,7 @@ export async function handleWebFeedback(request: Request, config: FeedbackServic
       gateway.fetch(
         new Request("https://swip.internal/v1/bugreports", {
           method: "POST",
-          redirect: "error",
+          redirect: "manual",
           signal: request.signal,
           body,
           headers: { "Content-Type": type, Authorization: "Bearer " + keys.ingest },

@@ -21,14 +21,15 @@ type MapFrame = AtlasFrame & { grid: AtlasGrid };
 // At most one immutable 30 m sampling layout for a study. A changed outline,
 // transform, extent or access generation cannot reuse a previous mask.
 type Footprint = { project: Frame["toGeo"]; boundary: Frame["boundary"]; key: string };
-const plans = new WeakMap<AbortSignal, { footprint: Footprint; layout: Layout }>();
-const footprints = new WeakMap<AtlasLayer, Footprint>();
+type Plan = { footprint: Footprint; layout: Layout };
+const plans = new WeakMap<AbortSignal, Plan>();
+const previousPlans = new WeakMap<AtlasLayer, Plan>();
 export function landCoverPlan(frame: Frame, signal: AbortSignal, previous?: AtlasLayer) {
   const { left, top, width, height, boundary, toGeo: project } = frame;
   const key = JSON.stringify([left, top, width, height, boundary]);
   const matches = (f?: Footprint) => f?.project === project && f.boundary === boundary && f.key === key;
-  if (previous && !matches(footprints.get(previous))) throw Error("The active study changed.");
-  const entry = plans.get(signal);
+  const entry = previous ? previousPlans.get(previous) : plans.get(signal);
+  if (previous && !matches(entry?.footprint)) throw Error("The active study changed.");
   const plan =
     entry && matches(entry.footprint)
       ? entry
@@ -37,7 +38,7 @@ export function landCoverPlan(frame: Frame, signal: AbortSignal, previous?: Atla
   return {
     layout: plan.layout,
     bind(layer: AtlasLayer) {
-      footprints.set(layer, plan.footprint);
+      previousPlans.set(layer, plan);
       return layer;
     },
   };

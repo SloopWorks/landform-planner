@@ -14,6 +14,14 @@ Live catalog and tile requests use authenticated Worker routes. The Earth Search
 
 To exercise the timing and registration checks with synthetic data, run `npm run build`, then `node --test tests/{live-terrain,global-terrain,field-data}.test.mjs tests/browser/terrain-progress.test.mjs`.
 
+## When adjacent US surveys can help
+
+If only a coarse or seamless USGS DEM covers the padded request, the planner can test two to four intersecting 1 m project rasters. They must have a common survey identifier, known acquisition day and matching vertical reference. The delivery must be in metres on exactly the requested projected grid. The working grid stays at its requested spacing, at most 3 m for fine planning.
+
+The fine mosaic must support the whole original outline by cell center, with at least four comparable cells from each contributor. Each tile must connect to the group through joins supported by at least four neighboring pairs. The planner checks diagonal neighbors as well as rows and columns. Area pixel registration and both near and far grid edges must agree. No coarse samples are copied into it. Overlap disagreement and jumps between neighboring tiles after subtracting covering heights are screened at 0.5 m. A field difference above 3 m also stops the switch. These conservative review thresholds can reject real terrain detail. They do not certify the survey. A covering DEM may share its source data with the tiles.
+
+Read **Info → Terrain & data quality → Survey comparison** for the selected IDs, counts and differences or a reason for retaining the cover. Without a covering reference, a partial USGS result stays a single raster at overview quality. Missing ground breaks a drainage route. Walk both ends of a suspect crossing after rain and check an independent point before planning earthwork. See [the comparison guide](geographic-comparison.md).
+
 ## What the probe measures
 
 | Quantity | How to read it |

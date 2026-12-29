@@ -51,6 +51,7 @@ export async function forwardRasterRange(request, source, fetcher) {
   try {
     upstream = await fetcher(source, {
       headers: { Range: `bytes=${start}-${end}` },
+      cache: "no-store",
       redirect: "manual",
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]),
     });
@@ -58,7 +59,11 @@ export async function forwardRasterRange(request, source, fetcher) {
     return reply(502, "The public raster service could not be reached.");
   }
 
-  if (upstream.status === 429 || upstream.status === 503) return new UpstreamStatus(upstream).reply();
+  if (upstream.status === 401 || upstream.status === 403) {
+    void upstream.body?.cancel().catch(() => {});
+    return reply(403, "Raster access was denied.");
+  }
+  if ([410, 429, 503].includes(upstream.status)) return new UpstreamStatus(upstream).reply();
   if (upstream.status === 404) {
     void upstream.body?.cancel().catch(() => {});
     return reply(404, "This raster is unavailable in the public catalog.");
@@ -74,7 +79,7 @@ export async function forwardRasterRange(request, source, fetcher) {
   /** @type {Record<string, string>} */
   const headers = {
     "Accept-Ranges": "bytes",
-    "Cache-Control": "public, max-age=86400",
+    "Cache-Control": "private, no-store",
     "Content-Length": String(length),
     "Content-Range": contentRange,
     "Content-Type": "image/tiff",

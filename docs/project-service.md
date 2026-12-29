@@ -30,6 +30,8 @@ Local well records, subsurface logs, local atlas imports, private survey and hea
 
 ## Hosted live data
 
+The [survey comparison](terrain-model.md#when-adjacent-us-surveys-can-help) reuses the gated USGS route. Each individual tile passes the same access and request checks as the initial cover. Candidate IDs describe public rasters. Only the selected survey summary travels as part of the existing source metadata. Public raster range requests and responses use no-store. No persistent imagery history is added. The [performance report](geography-benchmark.md) counts optional reads separately from application assets.
+
 The Worker checks hosted access before charging the shared raster limiter, reading its public geology tile cache or contacting providers. The current configuration allows 100 raster requests per connecting address per minute. A study can need many requests, especially for tiled imagery. Concurrent users on the same connection share that budget. The limiter does not cap total account traffic.
 
 A precise crop, survey footprint or geocoding result can reveal a property even if the original dataset is public or the search text is hashed. The Worker skips shared cache reads and writes for US elevation and imagery, reference and regional crops, SSURGO, FEMA and address results. Those requests and the registered Atlas pilots ask for `no-store` on upstream fetches. Keep precise URLs out of logs. Repeated searches and crops can consume provider quota and take longer. The browser's session reuse for Photon is separate. On rollout the Worker stops reading previous entries immediately. This change does not purge earlier copies, which had configured lifetimes of up to 24 hours.

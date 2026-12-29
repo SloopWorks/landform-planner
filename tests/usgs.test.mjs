@@ -184,3 +184,205 @@ test("NAIP shares one short overview deadline across catalog checks and export",
   assert.equal(detail.status, 200);
   assert.deepEqual(timer.mock.calls.slice(1).map(call => call.arguments[0]), [20000, 20000, 20000]);
 });
+
+const east = { ...project, OBJECTID: 121559, title: project.title.replace("x55", "x56") };
+
+test("a covering reconnaissance DEM retains its pins and advertises a compatible project only", async () => {
+  const others = [
+    { ...east, OBJECTID: 5, VerticalDatum: "NGVD29" },
+    { ...east, OBJECTID: 6, title: east.title.replace("Phase4", "Phase3") },
+    { ...east, OBJECTID: 7, AcquisitionDate: null },
+    { ...east, OBJECTID: 8, AcquisitionDate: acquisition + 86400000 },
+  ];
+  for (const overlapping of [[project, east, ...others], [...others, east, project]]) {
+    const provider = upstream({ covering: [medium], overlapping });
+    const result = await usgsElevation(frame, provider);
+    assert.equal(result.status, 200);
+    assert.equal(result.headers.get("X-Raster-Source-Ids"), String(medium.OBJECTID));
+    assert.equal(result.headers.get("X-Terrain-Quality"), "reconnaissance");
+    assert.deepEqual(JSON.parse(result.headers.get("X-Terrain-Candidates")), {
+      version: 1, ids: [east.OBJECTID, project.OBJECTID], survey: "NC_Phase4_2017_A17", date: "2017-10-30",
+    });
+    assert.equal(provider.calls.length, 3);
+    await result.arrayBuffer();
+  }
+  const pinned = upstream({ overlapping: [project, east] });
+  const single = await usgsElevation({ ...frame, sourceIds: [east.OBJECTID] }, pinned);
+  assert.equal(single.headers.get("X-Terrain-Survey"), "NC_Phase4_2017_A17");
+  assert.equal(single.headers.get("X-Terrain-Candidates"), null);
+  assert.equal(single.headers.get("X-Raster-Source-Ids"), String(east.OBJECTID));
+  await single.arrayBuffer();
+});
+
+test("unknown references, coarse sampling and pinned views skip discovery", async () => {
+  for (const [request, cover] of [
+    [frame, { ...medium, VerticalDatum: "Unknown" }],
+    [{ ...frame, columns: 128, rows: 128 }, medium],
+    [{ ...frame, sourceIds: [medium.OBJECTID] }, medium],
+  ]) {
+    const provider = upstream({ covering: [cover], overlapping: [project, east] });
+    const result = await usgsElevation(request, provider);
+    assert.equal(provider.calls.length, 2);
+    assert.equal(result.headers.get("X-Terrain-Candidates"), null);
+    await result.arrayBuffer();
+  }
+});
+
+test("partial terrain stays single and pinned detail cannot combine changed surveys", async () => {
+  for (const incompatible of [
+    { ...east, title: east.title.replace("Phase4", "Phase5") },
+    { ...east, AcquisitionDate: acquisition - 86400000 },
+    { ...east, VerticalDatum: "NGVD29" },
+    { ...east, title: east.title + "\ninvalid" },
+  ]) {
+    const provider = upstream({ overlapping: [project, incompatible] });
+    const single = await usgsElevation(frame, provider);
+    assert.equal(single.headers.get("X-Raster-Source-Ids").split(",").length, 1);
+    await single.arrayBuffer();
+    const detail = await usgsElevation({ ...frame, sourceIds: [project.OBJECTID, east.OBJECTID] }, provider);
+    assert.equal(detail.status, 404);
+    assert.equal(provider.calls.filter(url => url.pathname.endsWith("/exportImage")).length, 1);
+  }
+  const provider = upstream({ overlapping: [east, project] });
+  const detail = await usgsElevation({ ...frame, sourceIds: [project.OBJECTID, east.OBJECTID] }, provider);
+  assert.equal(detail.headers.get("X-Raster-Source-Ids"), "121558,121559");
+  assert.equal(detail.headers.get("X-Terrain-Survey"), "NC_Phase4_2017_A17");
+  await detail.arrayBuffer();
+});
+
+test("candidate discovery tolerates an outage but stops on cooldown or cancellation", async () => {
+  for (const status of [502, 429, 503, 401, 403, 410, 0]) {
+    const controller = new AbortController();
+    const provider = upstream({ covering: [medium] });
+    const work = usgsElevation(frame, {
+      signal: controller.signal,
+      fetch(url, init) {
+        if (url.searchParams.get("spatialRel") !== "esriSpatialRelIntersects") return provider.fetch(url, init);
+        if (!status) {
+          controller.abort();
+          throw controller.signal.reason;
+        }
+        return new Response(null, { status, headers: { "Retry-After": "8" } });
+      }
+    });
+    if (!status) await assert.rejects(work, { name: "AbortError" });
+    else {
+      const result = await work;
+      assert.equal(result.status, status === 502 ? 200 : status === 401 ? 403 : status);
+      assert.equal(result.headers.get("X-Terrain-Candidates"), null);
+      await result.arrayBuffer();
+    }
+    assert.equal(provider.calls.length, status === 502 ? 2 : 1);
+  }
+});
+
+test("a dated fine NAIP footprint wins over a newer coarse alternative, with explicit provenance", async () => {
+  const recent = { ...fineImagery, OBJECTID: 112945, resolution_value: 1, acquisition_date: Date.UTC(2025, 8, 16) };
+  const provider = upstream({ covering: [recent, fineImagery], contentType: "image/jpeg" });
+  const image = await usgsImagery(frame, provider);
+  assert.equal(image.headers.get("X-Raster-Source-Ids"), "112944");
+  assert.deepEqual(JSON.parse(image.headers.get("X-Imagery-Alternative")), {
+    version: 1, id: recent.OBJECTID, native: 1, date: "2025-09-16",
+  });
+  await image.arrayBuffer();
+
+  const partial = upstream({ overlapping: [recent, fineImagery], contentType: "image/png" });
+  const sparse = await usgsImagery(frame, partial);
+  assert.equal(sparse.headers.get("X-Raster-Source-Ids"), "112944");
+  assert.equal(sparse.headers.get("X-Imagery-Coverage"), "partial");
+  await sparse.arrayBuffer();
+});
+
+test("terrain and imagery refusals stop before fallback and never disclose provider details", async () => {
+  for (const status of [401, 403, 410]) {
+    for (const provider of [usgsElevation, usgsImagery]) {
+      for (const failOn of ["query", "exportImage"]) {
+        const calls = [];
+        const result = await provider(frame, {
+          async fetch(url) {
+            calls.push(url);
+            if (url.pathname.endsWith("/" + failOn))
+              return new Response("private refusal", { status, headers: { "X-Private": "secret" } });
+            return catalogue([provider === usgsElevation ? project : fineImagery]);
+          },
+        });
+        assert.equal(result.status, status === 401 ? 403 : status, "only the local session can return 401");
+        assert.equal(calls.length, failOn === "query" ? 1 : 2);
+        assert.equal(result.headers.has("X-Private"), false);
+        assert.doesNotMatch(await result.text(), /private refusal/);
+      }
+    }
+  }
+});
+
+test("a refusal at either racing NAIP service aborts the other before a late export", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const primary of [true, false]) {
+    let release, pendingSignal;
+    const calls = [];
+    const result = usgsImagery(frame, {
+      async fetch(url, { signal }) {
+        calls.push(url);
+        if (calls.length > 2) return new Response(null, { status: 502 });
+        if ((url.host === "imagery.nationalmap.gov") === primary) {
+          if (primary) await new Promise(resolve => setImmediate(resolve));
+          return new Response("private", { status: 403 });
+        }
+        pendingSignal = signal;
+        return new Promise(resolve => { release = resolve; });
+      }
+    });
+    t.mock.timers.tick(1200);
+    // Bound this test even if a broken implementation waits for both providers.
+    await new Promise(resolve => setImmediate(resolve));
+    const aborted = pendingSignal.aborted;
+    release(catalogue([fineImagery, {
+      OBJECTID: 42, Name: "m_3608054_sw_17_030_20250627", QQNAME: "3608054SW030", QQDATE: Date.UTC(2025, 5, 27),
+    }]));
+    assert.equal((await result).status, 403);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(aborted, true);
+    assert.equal(calls.length, 2);
+  }
+});
+
+test("truncated catalogs cannot determine a pin set, including optional project discovery", async () => {
+  const incomplete = () => Response.json({
+    exceededTransferLimit: true,
+    features: [project, east].map(attributes => ({ attributes })),
+  });
+  for (const request of [frame, { ...frame, sourceIds: [project.OBJECTID, east.OBJECTID] }]) {
+    let calls = 0;
+    const result = await usgsElevation(request, { fetch: async () => { calls++; return incomplete(); } });
+    assert.equal(result.status, 502);
+    assert.equal(calls, 1);
+  }
+  const provider = upstream({ covering: [medium] });
+  const result = await usgsElevation(frame, { fetch: async (url, init) =>
+    url.searchParams.get("spatialRel") === "esriSpatialRelIntersects" ? incomplete() : provider.fetch(url, init) });
+  assert.equal(result.status, 200);
+  assert.equal(result.headers.get("X-Raster-Source-Ids"), String(medium.OBJECTID));
+  assert.equal(result.headers.get("X-Terrain-Candidates"), null);
+  await result.arrayBuffer();
+});
+
+test("secondary NAIP refusal takes precedence over a primary outage", async () => {
+  for (const status of [401, 403, 410]) {
+    for (const failOn of ["query", "exportImage"]) {
+      const calls = [];
+      const result = await usgsImagery(frame, {
+        async fetch(url) {
+          calls.push(url);
+          if (url.host === "imagery.nationalmap.gov") return new Response(null, { status: 502 });
+          if (url.pathname.endsWith("/" + failOn)) return new Response("private", { status });
+          return catalogue([{
+            OBJECTID: 42, Name: "m_3608054_sw_17_030_20250627", QQNAME: "3608054SW030", QQDATE: Date.UTC(2025, 5, 27),
+          }]);
+        },
+      });
+      assert.equal(result.status, status === 401 ? 403 : status, "only the local session can return 401");
+      assert.equal(calls.length, failOn === "query" ? 2 : 3);
+      assert.doesNotMatch(await result.text(), /private/);
+    }
+  }
+});

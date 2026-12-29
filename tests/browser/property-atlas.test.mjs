@@ -50,12 +50,27 @@ test("atlas · maps, linked timeline, dated model, keyboard control, frozen refe
   assert.notEqual(await stamp(), mid);
   await act("prev");
   assert.match(await badge.textContent(), /2024/);
+  // Observe the first playback step before clicking. A busy software renderer can
+  // present another date before Playwright starts its next frame poll.
+  await badge.evaluate((node) => {
+    const observer = new MutationObserver(() => {
+      if (node.textContent.includes("2024")) return;
+      node.dataset.firstStep = node.textContent;
+      observer.disconnect();
+    });
+    observer.observe(node, { childList: true });
+  });
   await act("play");
-  await page.waitForFunction(() => document.querySelector("#atlas-caption").textContent.includes("2025"));
+  await page.waitForFunction(() => document.querySelector("#atlas-caption").dataset.firstStep);
+  assert.match(await badge.getAttribute("data-first-step"), /2025/);
   await act("play");
   assert.equal(await el("play").textContent(), "Play");
   await el("id").selectOption("hls");
   assert.match(await panel.innerText(), /NDVI/);
+  await act("compare");
+  assert.match(await panel.locator(".pa-time").innerText(), /Visual comparison only/);
+  await act("compare");
+  assert.equal(await panel.locator(".pa-comparison").count(), 0);
   await act("lens:model");
   await act("peak");
   await act("analog");

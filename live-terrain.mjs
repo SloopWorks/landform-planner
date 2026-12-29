@@ -1,6 +1,6 @@
 import proj4 from "proj4";
 import { fromArrayBuffer } from "geotiff";
-import { boundedRasterWindow, loadGlobalTerrain, loadGlobalImagery, rasterRequest, stopFallback } from "./global-terrain.mjs";
+import { boundedRasterWindow, northUpAnchor, loadGlobalTerrain, loadGlobalImagery, rasterRequest, stopFallback } from "./global-terrain.mjs";
 
 import { canadianSurveyProjects, sourcesForArea, loadRegionalTerrain, loadRegionalDetail, loadGemTerrain } from "./regional-terrain.mjs";
 
@@ -159,16 +159,27 @@ async function loadUSElevation(frame, signal, budget) {
       !boundedRasterWindow(image, [0, 0, frame.columns, frame.rows])) {
     throw invalidGrid("USGS returned an unexpected elevation grid.");
   }
+  // A raw tie point is only a corner for area pixels anchored at (0, 0).
+  // Do not reduce a rotated transform to scale magnitudes or accumulate
+  // a per-cell tolerance across a large grid.
+  const registration = image.getGeoKeys()?.GTRasterTypeGeoKey;
+  if ((registration != null && registration !== 1) || !northUpAnchor(image)) {
+    throw invalidGrid("USGS returned unsupported elevation registration.");
+  }
   const [left, top] = image.getOrigin();
   const [dx, dy] = image.getResolution();
   const tolerance = .01;
   if (![left, top, dx, dy].every(Number.isFinite) || Math.abs(left - frame.west) > tolerance || Math.abs(top - frame.north) > tolerance ||
-      Math.abs(dx - frame.spacing) > tolerance || Math.abs(dy + frame.spacing) > tolerance) {
+      Math.abs(dx - frame.spacing) > tolerance || Math.abs(dy + frame.spacing) > tolerance ||
+      Math.abs(left + frame.columns * dx - frame.east) > tolerance ||
+      Math.abs(top + frame.rows * dy - frame.south) > tolerance) {
     throw invalidGrid("USGS returned elevation outside the requested grid.");
   }
   const elevations = await image.readRasters({ samples: [0], interleave: true, signal });
   const headers = response.headers;
-  return { elevations, nodata: image.getGDALNoData(), detail: { kind: "us", sourceIds: sourceIds(headers) }, source: {
+  return { elevations, nodata: image.getGDALNoData(), areaPixels: registration === 1,
+    candidates: headers.get("X-Terrain-Candidates"), units: headers.get("X-Terrain-Units"),
+    detail: { kind: "us", sourceIds: sourceIds(headers), survey: headers.get("X-Terrain-Survey") }, source: {
     name: headers.get("X-Terrain-Source") || "USGS 3D Elevation Program",
     nativeSpacing: headerMeters(headers, "X-Terrain-Native-Meters"),
     verticalDatum: headers.get("X-Terrain-Vertical-Datum"),
@@ -218,7 +229,14 @@ async function loadUSImagery(frame, signal, refine = false, budget) {
   if (!dimensions || dimensions[0] !== imageFrame.columns || dimensions[1] !== imageFrame.rows)
     throw invalidGrid("The aerial image does not match the requested frame.");
   const sampleSpacing = Math.max((frame.east - frame.west) / dimensions[0], (frame.north - frame.south) / dimensions[1]);
-  return { blob: bytes, type: "Aerial imagery", sourceIds: sourceIds(response.headers), sampleSpacing, credit: response.headers.get("X-Imagery-Credit") || "USDA NAIP · USGS The National Map",
+  let alternative;
+  try {
+    const other = JSON.parse(response.headers.get("X-Imagery-Alternative") ?? "null");
+    if (other?.version === 1 && typeof other.date === "string" && /^\d{4}-\d\d-\d\d$/.test(other.date) &&
+        new Date(other.date).toISOString().slice(0, 10) === other.date && Number.isFinite(other.native) &&
+        other.native > 0 && other.native <= 10) alternative = {date: other.date, spacing: other.native};
+  } catch { /* An unreadable optional comparison cannot replace the credited overview. */ }
+  return { alternative, blob: bytes, type: "Aerial imagery", sourceIds: sourceIds(response.headers), sampleSpacing, credit: response.headers.get("X-Imagery-Credit") || "USDA NAIP · USGS The National Map",
     date: response.headers.get("X-Acquisition-Date"), nativeSpacing: headerMeters(response.headers, "X-Imagery-Native-Meters"),
     coverage: response.headers.get("X-Imagery-Coverage") };
 }
@@ -242,6 +260,14 @@ function normalizeElevation(data, frame) {
     valid++;
   }
   if (valid < 4) return null;
+  if (frame.outline) {
+    let inside = 0, supported = 0;
+    visitField(frame, i => {
+      inside++;
+      if (feet[i] !== noData) supported++;
+    });
+    if (!inside || supported < Math.min(4, inside)) return null;
+  }
   return { feet, coverage: valid / feet.length, range: high - low };
 }
 
@@ -279,6 +305,13 @@ function fieldSampleCounts(terrains, frame) {
   if (!frame) {
     return terrains.map(t => t.elevations.reduce((sum, z) => sum + Number(validElevation(t, z)), 0));
   }
+  visitField(frame, i => {
+    terrains.forEach((t, n) => { if (validElevation(t, t.elevations[i])) counts[n]++; });
+  });
+  return counts;
+}
+
+function visitField(frame, visit) {
   const { outline, columns, rows, west, north, spacing } = frame;
   for (let row = 0; row < rows; row++) {
     const y = north - (row + .5) * spacing;
@@ -292,12 +325,127 @@ function fieldSampleCounts(terrains, frame) {
       const left = Math.max(0, Math.ceil((xs[k] - west) / spacing - .5));
       const right = Math.min(columns, Math.ceil((xs[k + 1] - west) / spacing - .5));
       for (let col = left; col < right; col++) {
-        const i = row * columns + col;
-        terrains.forEach((t, n) => { if (validElevation(t, t.elevations[i])) counts[n]++; });
+        visit(row * columns + col);
       }
     }
   }
-  return counts;
+}
+
+// The optional header is a shortlist, never authority to upgrade a survey.
+// Re-read each pin separately so no averaging or opaque service mosaic can
+// hide missing ground or a discontinuity between adjacent project DEMs.
+function projectGroup(base) {
+  if (!base?.areaPixels || !base.candidates || base.candidates.length > 512 || base.units !== "m" ||
+      base.detail.sourceIds?.length !== 1 || base.source.class === "bare-earth" ||
+      !["NAVD88", "NGVD29"].includes(base.source.verticalDatum)) return null;
+  let group;
+  try { group = JSON.parse(base.candidates); } catch { return null; }
+  if (group?.version !== 1 || !Array.isArray(group.ids) || group.ids.length < 2 || group.ids.length > 4 ||
+      new Set(group.ids).size !== group.ids.length ||
+      group.ids.some(id => !Number.isInteger(id) || id < 1 || id >= 2 ** 31 || base.detail.sourceIds.includes(id)) ||
+      typeof group.survey !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$/.test(group.survey) ||
+      typeof group.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(group.date) ||
+      !Number.isFinite(Date.parse(group.date)) || new Date(group.date).toISOString().slice(0, 10) !== group.date) return null;
+  return group;
+}
+
+async function compareProjects(base, frame, signal, budget) {
+  const group = projectGroup(base);
+  if (!group || frame.spacing > 3) return base;
+  const { ids, date, survey } = group;
+  const check = base.detail.sourceIds[0];
+  const keep = reason => ({ ...base, source: { ...base.source,
+    seamNote: "Kept covering DEM " + check + ". " + reason } });
+  const size = frame.columns * frame.rows;
+  const heights = new Float32Array(size).fill(noData);
+  const owners = new Uint8Array(size);
+  const counts = ids.map(() => 0);
+  const references = ids.map(() => 0);
+  const neighbors = ids.map(() => new Uint32Array(ids.length));
+  const deadline = responseSignal(signal, 12000);
+  let overlap = 0;
+  for (const [k, id] of ids.entries()) {
+    let tile;
+    try {
+      tile = await loadUSElevation({ ...frame, sourceIds: [id] }, deadline, budget);
+      deadline.throwIfAborted();
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error.reason === "denied" || error.retryAt != null || error.reason === "retired") throw error;
+      return keep("A fine tile was unavailable or did not match the requested grid.");
+    }
+    if (!tile?.areaPixels || tile.detail.sourceIds?.length !== 1 || tile.detail.sourceIds[0] !== id || tile.units !== "m" ||
+        tile.source.nativeSpacing !== 1 || tile.detail.survey !== survey || tile.source.date !== date ||
+        tile.source.verticalDatum !== base.source.verticalDatum) {
+      return keep("Fine tile identity, acquisition, units or vertical reference could not be confirmed.");
+    }
+    for (let i = 0; i < size; i++) {
+      const z = tile.elevations[i];
+      if (!validElevation(tile, z)) continue;
+      if (owners[i]) {
+        overlap++;
+        if (Math.abs(heights[i] - z) > .5) return keep("Fine tiles disagree by more than 0.5 m in overlap.");
+      } else {
+        heights[i] = z;
+        owners[i] = k + 1;
+      }
+    }
+  }
+  // Test residual steps, not raw slopes. A continuous hillside can have a
+  // large height step even where two surveys agree. Require a comparison
+  // on both sides of every join, including the surrounding context.
+  let edges = 0, maxStep = 0, maxDelta = 0, compared = 0, total = 0;
+  const residual = i => validElevation(base, base.elevations[i]) ? heights[i] - base.elevations[i] : NaN;
+  function seam(i, j) {
+    if (!owners[j] || owners[i] === owners[j]) return;
+    neighbors[owners[i] - 1][owners[j] - 1]++;
+    neighbors[owners[j] - 1][owners[i] - 1]++;
+    edges++;
+    maxStep = Math.max(maxStep, Math.abs(residual(i) - residual(j)));
+  }
+  for (let i = 0; i < size; i++) {
+    if (!owners[i]) continue;
+    if (i % frame.columns) seam(i, i - 1);
+    if (i >= frame.columns) {
+      seam(i, i - frame.columns);
+      if (i % frame.columns) seam(i, i - frame.columns - 1);
+      if ((i + 1) % frame.columns) seam(i, i - frame.columns + 1);
+    }
+  }
+  if (!Number.isFinite(maxStep) || maxStep > .5)
+    return keep("A tile edge lacks comparison data or exceeds a 0.5 m residual step.");
+  visitField(frame, i => {
+    total++;
+    if (!owners[i]) return;
+    counts[owners[i] - 1]++;
+    const delta = residual(i);
+    if (Number.isFinite(delta)) {
+      references[owners[i] - 1]++;
+      compared++;
+      maxDelta = Math.max(maxDelta, Math.abs(delta));
+    }
+  });
+  const covered = counts.reduce((a, b) => a + b, 0);
+  // Every contributor needs its own reference observations and a path
+  // to the first tile through joins with at least four measured pairs.
+  const linked = new Set([0]);
+  for (const k of linked) neighbors[k].forEach((pairs, j) => {
+    if (pairs >= 4) linked.add(j);
+  });
+  if (covered !== total) return keep(covered + " of " + total + " outline cells have fine terrain.");
+  const unsupported = references.findIndex(n => n < 4);
+  if (unsupported >= 0)
+    return keep("Tile " + ids[unsupported] + " has fewer than four comparable cells within the outline.");
+  if (linked.size !== ids.length) return keep("Too few shared edge samples to connect all fine tiles.");
+  if (maxDelta > 3) return keep("Fine elevations differ from the covering DEM by up to " + maxDelta.toFixed(2) + " m.");
+  const shares = ids.map((id, k) => id + " (" + counts[k] + ")").join(", ");
+  return { elevations: heights, nodata: noData, detail: {kind:"us", sourceIds:ids, survey},
+    source: { ...base.source, class: "bare-earth", nativeSpacing: 1, date,
+      name: "USGS 3DEP 1 m project DEM · " + survey,
+      seamNote: "Within original outline · " + total + " cells from tiles " + shares + ". Compared " + compared +
+        " cells with DEM " + check + " (maximum difference " + maxDelta.toFixed(2) + " m). " + edges +
+        " edge pairs, maximum residual step " + maxStep.toFixed(2) + " m. " + overlap +
+        " overlapping grid samples. This checks consistency only. Verify crossings and outlets on site." } };
 }
 
 // Both rasters use metres on the exact same requested projected grid. A geographic
@@ -405,7 +553,10 @@ export async function loadLiveTerrain({ lat, lon, name, boundary, signal: parent
   if (useUS) {
     onProgress("Checking USGS elevation coverage…");
     terrain = await candidate(() => loadUSElevation(frame, signal, budget));
-    if (!border) values = normalizeElevation(terrain, frame);
+    if (!border) {
+      terrain = await compareProjects(terrain, frame, signal, budget);
+      values = normalizeElevation(terrain, frame);
+    }
   }
   if (!values && regional.length) {
     if (border) onProgress("Checking both U.S. and Canadian terrain at the border…");
@@ -502,6 +653,9 @@ export async function loadLiveTerrain({ lat, lon, name, boundary, signal: parent
           date, percent: 100 * pixels / imagery.totalPixels
         }))
       });
+      // Non-enumerable session state stays out of snapshots and offline files.
+      if (imagery.inspection) Object.defineProperty(dataset, "satelliteOverview", {value: imagery.inspection});
+      if (imagery.alternative) Object.defineProperty(dataset, "aerialAlternative", {value: imagery.alternative});
       registerDetail(dataset, frame, terrain, imagery);
     } catch (error) {
       parent?.throwIfAborted();
@@ -529,6 +683,7 @@ function registerDetail(dataset, frame, terrain, imagery) {
       readElevation = async (crop, signal) => {
         const result = await loadUSElevation({ ...crop, sourceIds: elevation.sourceIds }, signal);
         return result && compatibleIds(elevation.sourceIds, result.detail.sourceIds)
+          && (!elevation.survey || (result.areaPixels && elevation.survey === result.detail.survey && result.units === "m"))
           && result.source.verticalDatum === terrain.source.verticalDatum
           && result.source.nativeSpacing === nativeElevation
           && (!terrain.source.date || result.source.date === terrain.source.date) ? result : null;
@@ -544,11 +699,12 @@ function registerDetail(dataset, frame, terrain, imagery) {
   const imageryLimit = imagery?.sourceIds ? Math.max(usImageryRequestFloor, nativeImagery ?? 0) : nativeImagery;
   let readImagery;
   if (Number.isFinite(nativeImagery) && nativeImagery > 0 && imageryLimit < overviewImagery * .99) {
-    if (imagery.sourceIds) {
+    // A mixed flight has no common day against which to recheck a crop.
+    if (imagery.sourceIds && /^\d{4}-\d{2}-\d{2}$/.test(imagery.date)) {
       readImagery = async (crop, signal) => {
         const result = await loadUSImagery({ ...crop, sourceIds: imagery.sourceIds }, signal, true);
         return result && compatibleIds(imagery.sourceIds, result.sourceIds)
-          && result.nativeSpacing === nativeImagery && (!imagery.date || result.date === imagery.date)
+          && result.nativeSpacing === nativeImagery && result.date === imagery.date
           ? result : null;
       };
     } else if (imagery.scenes?.length) {

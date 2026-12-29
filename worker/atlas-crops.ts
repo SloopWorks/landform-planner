@@ -1,5 +1,6 @@
 import { boundedBytes } from "../shared/providers/response.ts";
 import { annualYears } from "../shared/sources/atlas.ts";
+import { sceneDate } from "../shared/evidence/hls.ts";
 import { annualHeaders, readAnnualProof } from "../shared/evidence/annual.ts";
 import { UpstreamStatus } from "./providers/atlas-response.ts";
 import { forwardRasterRange } from "./global-media.mjs";
@@ -12,7 +13,6 @@ const fields =
 const jrc =
   "https://s3.waw4-1.cloudferro.com/swift/v1/global-surface-water/download2024/Aggregated/VER1-5/occurrence/occurrence_";
 const rap = "https://us-central1-rap-data-365417.cloudfunctions.net/production16dayV3";
-const scene = /^HLS\.S30\.T(?:0[1-9]|[1-5]\d|60)[C-HJ-NP-X][A-HJ-NP-Z]{2}\.20\d{5}T\d{6}\.v2\.0$/;
 const reject = (status = 400) => new Response(null, { status, headers: { "Cache-Control": "no-store" } });
 const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
 
@@ -211,10 +211,10 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
       const candidates = data.features.flatMap(
         ({ id, properties: p }: { id: string; properties: Record<string, unknown> }) => {
           const cloud = p["eo:cloud_cover"],
-            date = String(p.datetime).slice(0, 10);
-          return scene.test(id) &&
-            date.startsWith(year + "-") &&
-            /^\d{4}-\d\d-\d\d$/.test(date) &&
+            date = sceneDate(id);
+          return date && date.startsWith(year + "-") &&
+            typeof p.datetime === "string" && p.datetime.startsWith(date + "T") &&
+            p.datetime.endsWith("Z") && Number.isFinite(Date.parse(p.datetime)) &&
             typeof cloud === "number" &&
             cloud >= 0 &&
             cloud <= 100
@@ -223,7 +223,10 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
         },
       );
       return Response.json(candidates, { headers });
-    } else if (kind === "hls" && scene.test(key)) {
+    } else if (kind === "hls") {
+      const date = sceneDate(key);
+      if (!date) return reject(404);
+      identity = { "X-Landform-HLS-Scene": key, "X-Landform-HLS-Date": date };
       const size = dimensions(box, 30);
       source =
         pc +

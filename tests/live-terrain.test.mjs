@@ -80,6 +80,8 @@ test("live viewport loads are independently bounded and pinned, and old cached o
   const requested = [];
   let oldCache = false;
   let wrongElevation = false;
+  let dated = true;
+  let changedDay = false;
   let surveySpacing = 1;
   let holdElevation = false;
   let imageReady;
@@ -109,7 +111,8 @@ test("live viewport loads are independently bounded and pinned, and old cached o
     assert.equal(url.pathname, "/api/us/imagery");
     return new Response(imageryHeader(width, height), { headers: {
       "Content-Type": "image/png", "X-Imagery-Native-Meters": .3,
-      ...(!oldCache && { "X-Raster-Source-Ids": "42" })
+      ...(dated && {"X-Acquisition-Date": changedDay ? "2025-04-01" : "2024-04-01"}),
+      ...(!oldCache && { "X-Raster-Source-Ids": dated ? "42" : "42,43" })
     } });
   });
   const priorBitmap = globalThis.createImageBitmap;
@@ -167,6 +170,13 @@ test("live viewport loads are independently bounded and pinned, and old cached o
   surveySpacing = .5;
   const finerSurvey = await loadLiveProperty({ lat: 36.16849, lon: -80.36104 });
   assert.equal(finerSurvey.dataset.detailSource.elevationSpacing, .75 * ft);
+  changedDay = true;
+  const changed = await requestPropertyDetail(dataset, { bounds, pixels: 512, imagery: true });
+  assert.equal(changed.image, undefined, "a revised flight date cannot replace pinned detail");
+  dated = false;
+  const mixed = await loadLiveProperty(study);
+  assert.equal(mixed.dataset.detailSource.imagerySpacing, null, "a mixed-date overview has no common day to confirm");
+  assert.ok(mixed.dataset.aerial);
   oldCache = true;
   const legacy = await loadLiveProperty({ lat: 36.16849, lon: -80.36104 });
   assert.equal(legacy.dataset.detailSource.elevationSpacing, null);
@@ -379,3 +389,25 @@ test("the imagery deadline covers all optional work and rules out a late alterna
   assert.equal(site.dataset.planningAllowed, true);
   assert.equal(site.dataset.aerial, undefined);
 });
+
+for (const status of [401, 403, 410]) {
+  test("no further provider receives the frame after " + status, async t => {
+    const { loadLiveTerrain } = await import("../live-terrain.mjs");
+    const calls = [];
+    let allowTerrain = false;
+    t.mock.method(globalThis, "fetch", async raw => {
+      const url = new URL(raw, "https://test.invalid");
+      calls.push(url.pathname);
+      if (allowTerrain && url.pathname === "/api/us/elevation") return surveyResponse(url);
+      return new Response(null, {status});
+    });
+    await assert.rejects(loadLiveTerrain(study), {status});
+    assert.deepEqual(calls, ["/api/us/elevation"]);
+    allowTerrain = true;
+    calls.length = 0;
+    const { loadImagery } = await loadLiveTerrain(study);
+    if (status === 410) await loadImagery();
+    else await assert.rejects(loadImagery(), {status});
+    assert.deepEqual(calls, ["/api/us/elevation", "/api/us/imagery"]);
+  });
+}

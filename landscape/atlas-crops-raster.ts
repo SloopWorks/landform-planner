@@ -1,6 +1,7 @@
 import { fromArrayBuffer } from "geotiff";
-import { boundedRasterWindow, openCrop, pixelIndex } from "../global-terrain.mjs";
+import { boundedRasterWindow, northUpAnchor, openCrop, pixelIndex } from "../global-terrain.mjs";
 import { controlledFetch, providerError } from "../shared/evidence/transport.ts";
+import { sceneDate } from "../shared/evidence/hls.ts";
 import { readAnnualProof } from "../shared/evidence/annual.ts";
 import { scanline } from "./terrain-model.ts";
 import type { Frame } from "./types.ts";
@@ -70,10 +71,31 @@ export async function request(path: string, bbox: string, signal: AbortSignal, d
 
 // Fmask v2.0. Reject cloud, adjacent cloud, shadow, snow, water, fill,
 // and high aerosol. Both S30 indices use narrow NIR (B8A).
-export function indicesFor(red: number, nir: number, swir: number, mask: number, alpha: number) {
-  if (!alpha || (mask & 63) !== 0 || (mask & 192) === 192 || nir < 0 || nir > 10000) return [null, null];
+export function indicesFor(
+  red: number,
+  nir: number,
+  swir: number,
+  mask: number,
+  alpha: number,
+  missing: number | null = null,
+) {
+  if (
+    alpha === missing ||
+    mask === missing ||
+    nir === missing ||
+    !(alpha > 0) ||
+    mask < 0 ||
+    mask > 255 ||
+    (mask & 63) !== 0 ||
+    (mask & 192) === 192 ||
+    nir < 0 ||
+    nir > 10000
+  )
+    return [null, null];
   return [red, swir].map((n) =>
-    n < 0 || n > 10000 || nir + n === 0 ? null : Math.round((1000 * (nir - n)) / (nir + n)) / 1000,
+    n === missing || n < 0 || n > 10000 || nir + n === 0
+      ? null
+      : Math.round((1000 * (nir - n)) / (nir + n)) / 1000,
   );
 }
 
@@ -90,9 +112,17 @@ export async function raster(path: string, plan: Layout, signal: AbortSignal, de
   const { indices, positions, bbox } = plan;
   const response = await request(path, bbox, signal, deadline);
   const annual = /^nlcd\/(\d{4})$/.exec(path);
+  const hls = path.startsWith("hls/");
+  // Older Workers returned the calibrated image without identity headers.
+  // Keep it viewable, but never treat a partial or conflicting pair as legacy.
+  const scene = response.headers.get("X-Landform-HLS-Scene");
+  const day = response.headers.get("X-Landform-HLS-Date");
+  const hlsProof = hls && (scene !== null || day !== null);
+  if (hlsProof && (scene !== path.slice(4) || sceneDate(scene) !== day))
+    throw Error("Unexpected HLS scene.");
   if (
     response.status !== 200 ||
-    (annual && !/^image\/tiff(?:;|$)/i.test(response.headers.get("Content-Type") ?? ""))
+    ((annual || hls) && !/^image\/tiff(?:;|$)/i.test(response.headers.get("Content-Type") ?? ""))
   )
     throw Error("Unexpected land cover response.");
   const proof = annual ? readAnnualProof(response.headers, +annual[1]) : undefined;
@@ -103,12 +133,10 @@ export async function raster(path: string, plan: Layout, signal: AbortSignal, de
     rows = image.getHeight(),
     bounds = image.getBoundingBox(),
     expected = bbox.split(",").map(Number);
-  const hls = path.startsWith("hls/"),
-    opera = path.startsWith("opera/"),
+  const opera = path.startsWith("opera/"),
     cereal = path === "worldcereal";
   const window = [0, 0, columns, rows];
   const [dx, dy] = image.getResolution();
-  const transform = image.fileDirectory.getValue("ModelTransformation");
   if (
     columns < 1 ||
     rows < 1 ||
@@ -118,7 +146,7 @@ export async function raster(path: string, plan: Layout, signal: AbortSignal, de
     image.getBitsPerSample() !== (hls ? 16 : 8) ||
     image.getGeoKeys()?.GeographicTypeGeoKey !== 4326 ||
     !(dx > 0 && dy < 0) ||
-    (transform && (transform[1] || transform[4])) ||
+    !northUpAnchor(image, true) ||
     image.getGeoKeys()?.GTRasterTypeGeoKey === 2 ||
     !bounds.every((v, i) => Math.abs(v - expected[i]) < 1e-8) ||
     !boundedRasterWindow(image, window)
@@ -128,28 +156,48 @@ export async function raster(path: string, plan: Layout, signal: AbortSignal, de
   // Decode the TIFF ASCII tag with or without a terminating NUL.
   const fill = image.fileDirectory.getValue("GDAL_NODATA");
   const missing = fill == null ? null : Number(String(fill).replace(/\0+$/, "").trim());
-  if (annual && (image.getSampleFormat() !== 1 || (missing !== null && !Number.isInteger(missing))))
-    throw Error("Unexpected annual raster encoding.");
+  if (
+    hls &&
+    [0, 1, 2, 3, 4].some(
+      (i) => image.getBitsPerSample(i) !== 16 || ![1, 2].includes(image.getSampleFormat(i)),
+    )
+  )
+    throw Error("Unexpected HLS bands.");
+  if (
+    (annual && image.getSampleFormat() !== 1) ||
+    ((hls || annual) && missing !== null && !Number.isInteger(missing))
+  )
+    throw Error("Unexpected satellite raster encoding.");
   const [w, s, e, n] = bounds;
   const samples = await image.readRasters({ signal, interleave: false });
   signal.throwIfAborted();
   const values: Values = Array(positions.length / 2).fill(null),
     moisture: Values = values.slice();
+  // At most 194 × 194 delivered pixels. Only read indices for non-null samples.
+  const pixels = new Uint16Array(values.length);
   for (const i of indices) {
     const x = Math.floor((columns * (positions[2 * i] - w)) / (e - w)),
       y = Math.floor((rows * (n - positions[2 * i + 1])) / (n - s));
     if (x < 0 || x >= columns || y < 0 || y >= rows) continue;
     const k = y * columns + x,
       a = samples[0][k];
+    pixels[i] = k;
     if (hls)
-      [values[i], moisture[i]] = indicesFor(a, samples[1][k], samples[2][k], samples[3][k], samples[4][k]);
+      [values[i], moisture[i]] = indicesFor(
+        a,
+        samples[1][k],
+        samples[2][k],
+        samples[3][k],
+        samples[4][k],
+        missing,
+      );
     else if (opera) values[i] = radarClass(a, samples[1][k], samples[2][k]);
     else if (cereal)
       values[i] =
         a === 228 && samples[1][k] === 124 && samples[2][k] === 5 && samples[3][k] === 255 ? 100 : null;
     else values[i] = a !== missing && a > 0 && a < 255 ? a : null;
   }
-  return { values, moisture, proof };
+  return { values, moisture, proof, hlsProof, pixels, dimensions: columns + "x" + rows };
 }
 
 export async function occurrence(plan: Layout, signal: AbortSignal) {

@@ -1,5 +1,9 @@
 # Public source review · December 28, 2026
 
+## Regional imagery follow-up
+
+The [MassGIS 2025 release](https://www.mass.gov/info-details/massgis-data-2025-aerial-imagery) and [reuse guidance](https://www.mass.gov/info-details/massgis-frequently-asked-questions) add one research record, bringing the catalog to 220 matching source and rights rows. The file grant covers the published imagery. Hosted cache and quota terms remain separate. We also checked [NC pixel spacing and positional error](https://services.nconemap.gov/secure/rest/services/Imagery/Orthoimagery_Latest/ImageServer) and [Sentinel scene classes](https://sentiwiki.copernicus.eu/web/s2-processing). See the [delivery matrix](../../../docs/geography-sources.md). The link counts and earlier independent reviews below describe their respective snapshots.
+
 [Catalog and maintenance guide](README.md) · [Source rows](sources.csv) · [Jurisdiction directory](jurisdictions.csv)
 
 ## Scope and method

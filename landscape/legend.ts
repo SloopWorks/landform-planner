@@ -172,6 +172,7 @@ export function baseLegend(surface: string, range?: string[]): LegendSection[] {
 interface MapSpec {
   flat: boolean;
   aerialStatus?: string;
+  satellite?: string;
   surface: string;
   range?: string[];
   slopeBands: SlopeBand[];
@@ -305,5 +306,9 @@ export function mapLegend(s: MapSpec): LegendSection[] {
     relief.note = "Aerial imagery " + status + ". " + relief.note;
     return result.concat(relief);
   }
+  if (aerial && s.satellite) return result.concat({
+    id: "aerial", title: "Sentinel-2 · " + s.satellite,
+    note: "Clear RGB samples only. Relief can show through cloud, shadow, snow and missing imagery. Inspect dates in Info."
+  });
   return result.concat(baseLegend(s.surface, s.range));
 }

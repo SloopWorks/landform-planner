@@ -6,7 +6,7 @@ const noData = -32768;
 const sentinelBucket = "sentinel-cogs.s3.us-west-2.amazonaws.com";
 const maxCropPixels = 1_100_000;
 const maxTiles = 12;
-const clearClasses = new Set([2, 4, 5, 6, 11]);
+const clearClasses = new Set([4, 5, 6]);
 
 function sourceError(message, code) {
   return Object.assign(new Error(message), { code });
@@ -155,12 +155,25 @@ export function boundedRasterWindow(image, window) {
   return blockBytes<=16*1024*1024 && nx*ny*blockBytes<=64*1024*1024;
 }
 
+// GeoTIFF getOrigin reads the model coordinates directly. Reject tie points
+// anchored to a different pixel and conflicting or rotated transforms.
+export function northUpAnchor(image, allowMatrix = false) {
+  const directory = image.fileDirectory;
+  const tie = directory.getValue("ModelTiepoint");
+  const matrix = directory.getValue("ModelTransformation");
+  if (matrix) {
+    return allowMatrix && !tie && !directory.hasTag("ModelPixelScale") && matrix.length === 16 &&
+      matrix[0] > 0 && matrix[5] < 0 && matrix[1] === 0 && matrix[4] === 0 &&
+      matrix[12] === 0 && matrix[13] === 0 && matrix[14] === 0 && matrix[15] === 1;
+  }
+  return tie?.length === 6 && tie[0] === 0 && tie[1] === 0 && tie[2] === 0;
+}
+
 function rasterLayout(image) {
   const [tieX, tieY] = image.getOrigin();
   const [sx, sy] = image.getResolution();
-  const transform = image.fileDirectory?.getValue("ModelTransformation");
   if (!(sx > 0 && sy < 0) || !Number.isFinite(tieX) || !Number.isFinite(tieY)
-      || transform && (transform[1] || transform[4])) {
+      || !northUpAnchor(image, true)) {
     throw sourceError("The source raster grid is not north-up.", "raster-grid");
   }
   const centerShift = image.getGeoKeys()?.GTRasterTypeGeoKey === 2 ? 0 : .5;
@@ -416,19 +429,23 @@ async function chooseScenes(frame, signal, budget) {
   for (const entry of result) {
     if (entry.status !== "fulfilled") continue;
     for (const feature of entry.value) {
-      const date = feature.properties?.datetime?.slice(0, 10);
+      const timestamp = feature?.properties?.datetime;
+      if (typeof timestamp !== "string" || !/^20\d\d-\d\d-\d\dT/.test(timestamp) || !Number.isFinite(Date.parse(timestamp))) continue;
+      const date = new Date(timestamp).toISOString().slice(0, 10);
       const rgb = sentinelRoute(feature.assets?.visual?.href, "TCI");
       const mask = sentinelRoute(feature.assets?.scl?.href, "SCL");
       const epsg = epsgNumber(feature.properties?.["proj:epsg"] ?? feature.properties?.["proj:code"]);
-      if (!date || !rgb || !mask || !Number.isFinite(epsg)) continue;
+      if (!rgb || !mask || !Number.isInteger(epsg) || mask !== rgb.replace(/TCI\.tif$/, "SCL.tif")) continue;
+      const id = rgb.split("/").at(-2);
+      if (!/^S2[A-D]_\d{2}[A-Z]{3}_\d{8}_\d{1,2}_L2A$/.test(id) || id.split("_")[2] !== date.replaceAll("-", "")) continue;
       const cloud = feature.properties["eo:cloud_cover"];
       const age = (Date.now() - Date.parse(date)) / 86400 / 1000;
       if (!Number.isFinite(age) || age < 0) continue;
       const score = (Number.isFinite(cloud) ? cloud : 55) + .045 * age;
-      scenes.set(feature.id, { date, rgb, mask, epsg, score });
+      scenes.set(id, { date, rgb, mask, epsg, score });
     }
   }
-  return Array.from(scenes.values()).sort((a, b) => a.score - b.score).slice(0, 4);
+  return Array.from(scenes.values()).sort((a, b) => a.score - b.score || a.rgb.localeCompare(b.rgb)).slice(0, 4);
 }
 
 export function pixelIndex(grid, crop, positions, index) {
@@ -439,13 +456,13 @@ export function pixelIndex(grid, crop, positions, index) {
   return x >= 0 && y >= 0 && x < crop.width && y < crop.height ? y * crop.width + x : -1;
 }
 
-async function fillScene(scene, frame, columns, rows, rgba, budget, signal) {
+async function fillScene(scene, frame, columns, rows, rgba, budget, signal, planes) {
   const project = frameToUtm(frame, scene.epsg);
   if (!project) return 0;
   const indices = [];
   const positions = new Float64Array(columns * rows * 2);
   visitGrid(frame, columns, rows, (index, x, y) => {
-    if (rgba[index * 4 + 3]) return;
+    if (!planes && rgba[index * 4 + 3]) return;
     const [east, north] = project(x, y);
     positions[index * 2] = east;
     positions[index * 2 + 1] = north;
@@ -459,30 +476,99 @@ async function fillScene(scene, frame, columns, rows, rgba, budget, signal) {
   if (!boundedRasterWindow(mask.image, maskCrop.window)) throw sourceError("The image mask is too large.", "raster-limit");
   const maskSamples = await mask.image.readRasters({ window: maskCrop.window, samples: [0], interleave: true, signal })
     .catch(error => { throw masked.client.failure ?? error; });
-  const clear = indices.filter(index => clearClasses.has(maskSamples[pixelIndex(mask, maskCrop, positions, index)]));
-  if (!clear.length) return 0;
+  const quality = planes && new Uint8Array(columns * rows).fill(255);
+  const clear = indices.filter(index => {
+    const value = maskSamples[pixelIndex(mask, maskCrop, positions, index)];
+    if (quality && value !== undefined) quality[index] = value;
+    return value !== mask.missing && clearClasses.has(value);
+  });
+  if (!clear.some(i => !rgba[i * 4 + 3])) return 0;
 
   const photographed = await openCrop(scene.rgb, positions, clear, budget, signal);
   if (!photographed) return 0;
   const { grid: rgb, crop: rgbCrop } = photographed;
   if (rgb.epsg !== scene.epsg || rgb.image.getSamplesPerPixel() !== 3 || rgb.image.getBitsPerSample() !== 8)
     throw sourceError("The image does not match the scene grid.", "raster-grid");
+  for (const axis of ["x", "y"]) {
+    const origin = g => g["c" + axis] - g["s" + axis] / 2;
+    const span = g => g["s" + axis] * (axis === "x" ? g.cols : g.rows);
+    if (Math.abs(origin(rgb) - origin(mask)) > .01 || Math.abs(span(rgb) - span(mask)) > .01)
+      throw sourceError("The scene and quality mask footprints differ.", "raster-grid");
+  }
   if (!boundedRasterWindow(rgb.image, rgbCrop.window)) throw sourceError("The image is too large.", "raster-limit");
   const pixels = await rgb.image.readRGB({ window: rgbCrop.window, interleave: true, signal })
     .catch(error => { throw photographed.client.failure ?? error; });
   if (pixels.length !== rgbCrop.width * rgbCrop.height * 3) return 0;
+  const original = planes && new Uint8ClampedArray(rgba.length);
   let count = 0;
   for (const index of clear) {
     const source = pixelIndex(rgb, rgbCrop, positions, index) * 3;
     if (source < 0) continue;
     const dest = index * 4;
+    if (pixels[source] === rgb.missing && pixels[source + 1] === rgb.missing && pixels[source + 2] === rgb.missing) continue;
+    if (original) {
+      original[dest] = pixels[source];
+      original[dest + 1] = pixels[source + 1];
+      original[dest + 2] = pixels[source + 2];
+      original[dest + 3] = 255;
+    }
+    if (rgba[dest + 3]) continue;
     rgba[dest] = pixels[source];
     rgba[dest + 1] = pixels[source + 1];
     rgba[dest + 2] = pixels[source + 2];
     rgba[dest + 3] = 255;
     count++;
   }
+  if (count && planes) planes.push({date: scene.date, id: scene.rgb.split("/").at(-2), rgba: original, quality});
   return count;
+}
+
+// Each plane holds only the requested overview, never raw provider buffers.
+// A clear observation has 4 RGB/alpha bytes plus its original SCL byte.
+// The first valid sample in ranked scene order wins, also within a UTC day.
+const classifications = [
+  "No data", "Saturated or defective", "Dark area or terrain shadow", "Cloud shadow",
+  "Vegetation", "Non-vegetated", "Water", "Unclassified", "Possible cloud", "Cloud", "Cirrus", "Snow or ice"
+];
+
+function satelliteInspection(planes, columns, rows) {
+  const dates = [...new Set(planes.map(p => p.date))];
+  function at(i, date) {
+    return planes.find(p => (!date || p.date === date) && p.rgba[4 * i + 3]);
+  }
+  return {
+    dates,
+    sample(x, y, date) {
+      if (!(x >= 0 && x < 1 && y >= 0 && y < 1)) return "Outside the overview";
+      const i = Math.floor(y * rows) * columns + Math.floor(x * columns);
+      const match = at(i, date);
+      const plane = match ?? planes.find(p => (!date || p.date === date) && p.quality[i] !== 255);
+      if (!plane) return "No clear sample";
+      const label = classifications[plane.quality[i]] ?? "Unknown quality";
+      return plane.date + " · " + label + (match ? "" : " · No clear sample") + " · " + plane.id;
+    },
+    preview(date) {
+      if (!dates.includes(date)) return null;
+      const image = new Uint8ClampedArray(columns * rows * 4);
+      let covered = 0;
+      for (const plane of planes) {
+        if (plane.date !== date) continue;
+        for (let j = 0; j < image.length; j += 4) {
+          if (image[j + 3] || !plane.rgba[j + 3]) continue;
+          image[j] = plane.rgba[j];
+          image[j + 1] = plane.rgba[j + 1];
+          image[j + 2] = plane.rgba[j + 2];
+          image[j + 3] = 255;
+          covered++;
+        }
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = columns;
+      canvas.height = rows;
+      canvas.getContext("2d").putImageData(new ImageData(image, columns, rows), 0, 0);
+      return {url: canvas.toDataURL("image/png"), coverage: covered / (columns * rows)};
+    },
+  };
 }
 
 /** Create a texture for the exact study frame. Cloud and missing pixels are transparent. */
@@ -490,7 +576,10 @@ export async function loadGlobalImagery({ frame, signal, onProgress, scenes: sou
   budget = { remaining: 40 * 1024 * 1024, requests: 36 } }) {
   validateFrame(frame);
   onProgress?.("Looking for clear Sentinel-2 imagery…");
-  const scenes = sourceScenes ?? await chooseScenes(frame, signal, budget);
+  if (!Number.isFinite(pixels) || pixels <= 0 || pixels > 1024)
+    throw sourceError("The image window is too large.", "raster-limit");
+  const scenes = sourceScenes?.slice(0, 4) ?? await chooseScenes(frame, signal, budget);
+  const planes = textureOnly ? undefined : [];
   if (!scenes.length) return null;
   const width = frame.east - frame.west;
   const height = frame.north - frame.south;
@@ -506,7 +595,7 @@ export async function loadGlobalImagery({ frame, signal, onProgress, scenes: sou
   for (const scene of scenes) {
     signal?.throwIfAborted();
     try {
-      const count = await fillScene(scene, frame, columns, rows, rgba, budget, signal);
+      const count = await fillScene(scene, frame, columns, rows, rgba, budget, signal, planes);
       if (count) {
         covered += count;
         dates.add(scene.date);
@@ -539,6 +628,7 @@ export async function loadGlobalImagery({ frame, signal, onProgress, scenes: sou
   return {
     ...(textureOnly ? { image: canvas } : { url: canvas.toDataURL("image/png") }),
     credit: `Contains modified Copernicus Sentinel data ${years}`, scenes: contributing,
+    inspection: planes && satelliteInspection(planes, columns, rows),
     contributions, totalPixels: columns * rows,
     date, nativeSpacing: 10, sampleSpacing: Math.max(width / columns, height / rows),
     coveragePercent, coverage: covered / (columns * rows), class: "satellite",

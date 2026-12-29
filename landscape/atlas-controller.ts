@@ -470,6 +470,12 @@ export function atlasControls(api: {
       a[key] = +el.value;
       const label = el.closest("label")?.querySelector("output");
       if (label) label.textContent = key === "index" ? frames(a)[a.index].date : el.value + "%";
+      // A drag updates the map before the panel rebuilds on change.
+      // Avoid showing the previous date’s comparison during that preview.
+      if (key === "index") {
+        const report = el.closest(".pa-time")?.querySelector<HTMLElement>(".pa-comparison");
+        if (report) report.hidden = true;
+      }
       preview = requestAnimationFrame(() => {
         if (api.active()) api.render(false);
       });

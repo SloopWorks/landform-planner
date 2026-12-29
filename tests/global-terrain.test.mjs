@@ -17,13 +17,13 @@ function rangeResponse(bytes, range) {
     "Content-Range": `bytes ${start}-${end}/${bytes.byteLength}`, "Content-Length": body.byteLength } });
 }
 
-function tiff(values, west, north, spacing, bands = 1, epsg) {
+function tiff(values, west, north, spacing, bands = 1, epsg, anchor = 0) {
   const float = values instanceof Float32Array;
   return writeArrayBuffer(values, {
     width: 4, height: 4, BitsPerSample: Array(bands).fill(float ? 32 : 8),
     SampleFormat: Array(bands).fill(float ? 3 : 1), SamplesPerPixel: bands,
     PhotometricInterpretation: bands === 3 ? 2 : 1,
-    ModelPixelScale: [spacing, spacing, 0], ModelTiepoint: [0, 0, 0, west, north, 0],
+    ModelPixelScale: [spacing, spacing, 0], ModelTiepoint: [anchor, 0, 0, west, north, 0],
     GTRasterTypeGeoKey: 1,
     ...(epsg ? { GTModelTypeGeoKey: 1, ProjectedCSTypeGeoKey: epsg } : { GTModelTypeGeoKey: 2, GeographicTypeGeoKey: 4326 }),
   });
@@ -87,10 +87,10 @@ test("elevation combines Copernicus products across the antimeridian", async t =
 });
 
 test("Sentinel texture keeps clear RGB pixels aligned and masks cloud and NoData cells", async t => {
-  const classes = [4, 9, 4, 0];
+  const classes = [4, 2, 4, 11];
   const secondMask = tiff(Uint8Array.from(Array(4).fill([4, 5, 9, 0]).flat()), 0, 40, 10, 1, 32756);
   const secondColor = tiff(Uint8Array.from(Array(16).fill([160, 148, 132]).flat()), 0, 40, 10, 3, 32756);
-  const mask = tiff(Uint8Array.from(Array(4).fill(classes).flat()), 0, 40, 10, 1, 32756);
+  let mask = tiff(Uint8Array.from(Array(4).fill(classes).flat()), 0, 40, 10, 1, 32756);
   const rgb = tiff(Uint8Array.from(Array.from({ length: 16 }, (_, index) => [20 + index, 100, 140]).flat()), 0, 40, 10, 3, 32756);
   const wrongProjection = tiff(new Uint8Array(16).fill(4), 0, 40, 10, 1, 32755);
   let catalogQueries = 0, shifted = false;
@@ -159,6 +159,25 @@ test("Sentinel texture keeps clear RGB pixels aligned and masks cloud and NoData
   ]);
   assert.deepEqual(Array.from(output.data.slice(0, 16)),
     [20, 100, 140, 255, 160, 148, 132, 255, 22, 100, 140, 255, 0, 0, 0, 0]);
+  assert.deepEqual(filled.inspection.dates, ["2024-06-27", "2024-06-17"]);
+  assert.match(filled.inspection.sample(0.375, .25), /2024-06-17.*non-vegetated/i);
+  assert.match(filled.inspection.sample(.375, .25, first.date), /shadow/i);
+  assert.match(filled.inspection.sample(.875, .25, first.date), /snow/i);
+  assert.match(filled.inspection.sample(.625, .25, older.date), /cloud/i);
+  assert.equal(filled.inspection.sample(1, 0), "Outside the overview");
+  const earlier = filled.inspection.preview(older.date);
+  assert.equal(earlier.coverage, .5);
+  assert.deepEqual(Array.from(output.data.slice(0, 16)),
+    [160, 148, 132, 255, 160, 148, 132, 255, 0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.equal(filled.inspection.preview("2020-05-01"), null);
+  const codes = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 255, 4, 5, 6];
+  mask = tiff(Uint8Array.from(codes), 0, 40, 10, 1, 32756);
+  const screened = await loadGlobalImagery({ frame, scenes: image.scenes });
+  assert.equal(screened.coverage, 6 / 16);
+  for (const [i, code] of codes.entries())
+    assert.equal(output.data[i * 4 + 3], [4, 5, 6].includes(code) ? 255 : 0, "SCL " + code);
+  mask = tiff(Uint8Array.from(codes), 0, 40, 10, 1, 32756, 1);
+  await assert.rejects(loadGlobalImagery({ frame, scenes: image.scenes }), { code: "raster-grid" });
   shifted = true;
   await assert.rejects(loadGlobalImagery({ frame, scenes: image.scenes }), { code: "raster-grid" });
 });

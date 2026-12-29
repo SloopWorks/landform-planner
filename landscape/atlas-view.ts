@@ -20,6 +20,7 @@ import { atlasPasses } from "./atlas-paint.ts";
 import { atlasSections } from "./legend-study-atlas.ts";
 import { envelope } from "./atlas-crops-raster.ts";
 import { importIds, importGuide } from "./atlas-import.ts";
+import { compareMaps } from "./atlas-comparison.ts";
 import { cropHistory } from "./atlas-crops.ts";
 import { landCoverYears } from "./atlas-annual.ts";
 import { plantPanel } from "./atlas-life-plants.ts";
@@ -202,11 +203,13 @@ function timeline(a: AtlasState) {
   const list = frames(a),
     f = current(a);
   if (list.length <= 1 || !f) return "";
+  const comparison = list[a.pin] && compareMaps(a.id, list[a.pin], f);
   return `<section class="pa-time">
  <div class="pa-controls">${action("prev", "‹", 'aria-label="Previous date"')}<strong>${e(f.date)}</strong>${action("next", "›", 'aria-label="Next date"')}${action("play", a.playing ? "Pause" : "Play")}${action("compare", a.pin >= 0 ? "Single" : "Compare", `aria-pressed="${a.pin >= 0}"`)}</div>
- ${slider("index", "Date", a.index, list.length - 1, f.date)}
+ ${slider("index", a.pin >= 0 ? "Right side" : "Date", a.index, list.length - 1, f.date)}
  ${a.pin >= 0 ? pick("pin", "Left side", opts(list.map((f) => f.date)), a.pin) + slider("split", "Divider", a.split) : ""}
- ${a.id === "alphaearth" ? "" : `<p>${e(f.summary)}</p>`}</section>`;
+ ${comparison ? `<p class="pa-comparison">${e(comparison)}</p>` : ""}
+ ${a.id === "alphaearth" ? "" : `<p>${a.pin >= 0 ? e(f.date) + " · " : ""}${e(f.summary)}</p>`}</section>`;
 }
 function bars(s: NonNullable<AtlasLayer["series"]>[number], start = 0, limit = 24, focus = -1) {
   const stop = Math.min(s.dates.length, start + limit),

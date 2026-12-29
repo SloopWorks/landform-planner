@@ -5,7 +5,7 @@
  * @typedef {{signal?: AbortSignal, deadline?: AbortSignal, fetch?: typeof fetch}} Options
  * @typedef {typeof elevationCatalog} Catalog
  * @typedef {Record<string, unknown> & {OBJECTID: number}} Attributes
- * @typedef {{id: number, native: number | null, acquired: string | null, type?: string, datum?: string | null}} Raster
+ * @typedef {{id: number, native: number | null, acquired: string | null, type?: string, datum?: string | null, survey?: string}} Raster
  * @typedef {Record<string, string | number>} Parameters
  */
 import { UpstreamStatus } from "./providers/atlas-response.ts";
@@ -95,6 +95,8 @@ async function fetchService(service, operation, parameters, { signal, deadline, 
   url.search = new URLSearchParams(Object.entries(parameters).map(([key, value]) => [key, String(value)])).toString();
   const timeLimit = deadline ?? AbortSignal.timeout(upstreamTimeout);
   const requestSignal = signal ? AbortSignal.any([signal, timeLimit]) : timeLimit;
+  signal?.throwIfAborted();
+  if (timeLimit.aborted) throw new ProviderFailure(503);
   let response;
   try {
     response = await fetcher(url, { signal: requestSignal, cache: "no-store", redirect: "manual" });
@@ -102,7 +104,7 @@ async function fetchService(service, operation, parameters, { signal, deadline, 
     if (signal?.aborted) throw error;
     throw new ProviderFailure(503);
   }
-  if (response.status === 429 || response.status === 503) throw new UpstreamStatus(response);
+  if ([401, 403, 410, 429, 503].includes(response.status)) throw new UpstreamStatus(response);
   if (!response.ok || !response.body) {
     await response.body?.cancel();
     throw new ProviderFailure(502);
@@ -153,21 +155,27 @@ async function queryCatalog(catalog, frame, relation, options) {
     if (options.signal?.aborted) throw error;
     throw new ProviderFailure(502);
   }
-  if (!result || typeof result !== "object" || !("features" in result) || !Array.isArray(result.features))
+  if (!result || typeof result !== "object" || !("features" in result) || !Array.isArray(result.features)
+      || result.features.length > 64 || ("exceededTransferLimit" in result && result.exceededTransferLimit !== false))
     throw new ProviderFailure(502);
+  const seen = new Set();
   /** @type {Attributes[]} */
   const rows = [];
   for (const feature of result.features) {
     const row = feature?.attributes;
     if (Number.isSafeInteger(row?.OBJECTID) && row.OBJECTID > 0 && row.OBJECTID < fpacOffset
-        && (!frame.sourceIds || frame.sourceIds.includes(row.OBJECTID))) rows.push(row);
+        && (!frame.sourceIds || frame.sourceIds.includes(row.OBJECTID))) {
+      if (catalog === elevationCatalog && seen.has(row.OBJECTID)) throw new ProviderFailure(502);
+      seen.add(row.OBJECTID);
+      rows.push(row);
+    }
   }
   return rows;
 }
 
 /** @param {unknown} milliseconds */
 function dateString(milliseconds) {
-  if (typeof milliseconds !== "number" || !Number.isFinite(milliseconds) || milliseconds <= 0) return null;
+  if (typeof milliseconds !== "number" || !Number.isFinite(milliseconds) || milliseconds <= 0 || milliseconds > Date.now()) return null;
   const date = new Date(milliseconds);
   if (!Number.isFinite(date.getTime())) return null;
   return date.toISOString().slice(0, 10);
@@ -182,8 +190,8 @@ function commonDate(sources) {
 /** @param {unknown} value */
 function sourceDatum(value) {
   if (typeof value !== "string") return null;
-  if (/NAVD\s*88|North American Vertical Datum of 1988/i.test(value)) return "NAVD88";
-  if (/NGVD\s*29|National Geodetic Vertical Datum of 1929/i.test(value)) return "NGVD29";
+  if (/^(?:NAVD\s*88|North American Vertical Datum of 1988(?:\s*\(NAVD\s*88\))?)$/i.test(value.trim())) return "NAVD88";
+  if (/^(?:NGVD\s*29|National Geodetic Vertical Datum of 1929(?:\s*\(NGVD\s*29\))?)$/i.test(value.trim())) return "NGVD29";
   return null;
 }
 
@@ -219,6 +227,7 @@ function elevationSource(row) {
   }
   return {
     id: row.OBJECTID, native, type,
+    survey: type === "project" ? /\bx\d+y\d+\s+([A-Za-z0-9][A-Za-z0-9_.-]{0,95})$/i.exec(title)?.[1] : undefined,
     datum: sourceDatum(row.VerticalDatum),
     acquired: dateString(row.AcquisitionDate)
   };
@@ -258,7 +267,44 @@ function orderElevation(a, b) {
 
 /** @param {Raster} a @param {Raster} b */
 function orderImagery(a, b) {
-  return (b.acquired ?? "").localeCompare(a.acquired ?? "") || (a.native ?? Infinity) - (b.native ?? Infinity) || b.id - a.id;
+  // Use dated acquisitions first, then maximize available detail. Where a
+  // newer acquisition offers coarser sampling, report the tradeoff below.
+  return Number(!!b.acquired) - Number(!!a.acquired) || (a.native ?? Infinity) - (b.native ?? Infinity)
+    || (b.acquired ?? "").localeCompare(a.acquired ?? "") || b.id - a.id;
+}
+
+/** @param {Raster} a @param {Raster} b */
+function sameSurvey(a, b) {
+  return !!a.survey && !!a.acquired && !!a.datum && a.survey === b.survey && a.acquired === b.acquired && a.datum === b.datum;
+}
+
+/** @param {Raster} cover @param {Frame} frame @param {Options} options */
+async function projectCandidates(cover, frame, options) {
+  if (frame.sourceIds || !cover.datum || cover.type === "project" || sampleSpacing(frame) > 3) return;
+  // One short, optional query. A covering DEM is still usable on a catalog
+  // outage. Never proceed after cancellation, denial, retirement or cooldown.
+  const deadline = AbortSignal.timeout(2000);
+  let rows;
+  try {
+    rows = await queryCatalog(elevationCatalog, frame, "esriSpatialRelIntersects", {
+      ...options, deadline: options.deadline ? AbortSignal.any([deadline, options.deadline]) : deadline
+    });
+  } catch (error) {
+    options.signal?.throwIfAborted();
+    if (error instanceof ProviderFailure ||
+        (error instanceof UpstreamStatus && error.status === 503 && error.retryAt == null)) return;
+    throw error;
+  }
+  const projects = rows.map(elevationSource).filter(row => row != null)
+    .filter(row => row.type === "project" && row.datum === cover.datum && row.id !== cover.id)
+    .sort(orderElevation);
+  for (const first of projects) {
+    const group = projects.filter(row => sameSurvey(first, row));
+    // Do not choose an arbitrary subset of a larger survey.
+    if (group.length >= 2 && group.length <= 4)
+      return { version: 1, ids: group.map(row => row.id), survey: first.survey, date: first.acquired };
+  }
+  return undefined;
 }
 
 /**
@@ -274,22 +320,33 @@ async function selectSources(catalog, transform, sort, frame, options) {
     // newer or finer and still belong to a different survey than the overview.
     const overlap = await queryCatalog(catalog, frame, "esriSpatialRelIntersects", options);
     const indexed = new Map(overlap.map(transform).filter(source => source != null).map(source => [source.id, source]));
-    return { sources: frame.sourceIds.map(id => indexed.get(id)).filter(source => source != null), full: false };
+    const sources = frame.sourceIds.map(id => indexed.get(id)).filter(source => source != null);
+    if (catalog === elevationCatalog && sources.some(row => !sameSurvey(sources[0], row)))
+      return { sources: [], full: false };
+    return { sources, full: false };
   }
   // Within compares the search geometry to the catalog footprint. It selects
   // rasters containing the whole envelope, including the context margin.
   const covering = (await queryCatalog(catalog, frame, "esriSpatialRelWithin", options)).map(transform).filter(source => source != null).sort(sort);
-  if (covering.length) return { sources: [covering[0]], full: true };
+  if (covering.length) {
+    const first = covering[0];
+    const acquired = first.acquired;
+    const newer = catalog !== elevationCatalog && acquired && first.native != null
+      ? covering.filter(row => row.acquired && row.acquired > acquired && row.native != null)
+        .sort((a, b) => (b.acquired ?? "").localeCompare(a.acquired ?? ""))[0] : undefined;
+    return { sources: [first], full: true, newer };
+  }
   const overlapping = (await queryCatalog(catalog, frame, "esriSpatialRelIntersects", options)).map(transform).filter(source => source != null).sort(sort);
   if (!overlapping.length) return { sources: [], full: false };
 
   const first = overlapping[0];
-  let compatible = overlapping;
-  if (catalog === elevationCatalog) {
-    compatible = first.datum
-      ? overlapping.filter(row => row.native === first.native && row.type === first.type && row.datum === first.datum)
-      : [first];
-  }
+  // Without a covering reference, the browser cannot establish continuity
+  // across terrain seams. Preserve gaps instead of merging blind.
+  if (catalog === elevationCatalog || !first.acquired || first.native == null) return { sources: [first], full: false };
+  // The display-only aerial mosaic may include adjacent flight days, never
+  // a different season or a different ground sampling distance.
+  const start = Date.parse(first.acquired) - 7 * 86400000;
+  const compatible = overlapping.filter(row => row.native === first.native && row.acquired && Date.parse(row.acquired) >= start);
   return { sources: compatible.slice(0, sourceLimit), full: false };
 }
 
@@ -341,7 +398,12 @@ async function exportRaster(catalog, frame, sources, render, contentType, header
 
 /** @param {unknown} error @param {string} message */
 function providerError(error, message) {
-  if (error instanceof UpstreamStatus) return error.reply();
+  if (error instanceof UpstreamStatus) {
+    // Only a local session failure should trigger a reload of the saved viewport.
+    if (error.status === 401 || error.status === 403)
+      return errorResponse(403, "Raster access was denied.");
+    return error.reply();
+  }
   if (error instanceof ProviderFailure) return errorResponse(error.status, message);
   throw error;
 }
@@ -365,6 +427,9 @@ export async function usgsElevation(frame, options = {}) {
       "X-Terrain-Quality": full && type === "project" && datum && sample <= 3 ? "bare-earth" : "reconnaissance"
     });
     if (native != null) headers.set("X-Terrain-Native-Meters", String(native));
+    if (sources[0].survey) headers.set("X-Terrain-Survey", sources[0].survey);
+    const candidates = full && await projectCandidates(sources[0], frame, options);
+    if (candidates) headers.set("X-Terrain-Candidates", JSON.stringify(candidates));
     return await exportRaster(elevationCatalog, frame, sources, {
       format: "tiff",
       compression: "LZW",
@@ -381,7 +446,7 @@ export async function usgsElevation(frame, options = {}) {
 async function aerialCrop(catalog, frame, options) {
   const fpac = catalog === fpacCatalog;
   try {
-    const { sources, full } = await selectSources(catalog, fpac ? fpacSource : imagerySource, orderImagery, frame, options);
+    const { sources, full, newer } = await selectSources(catalog, fpac ? fpacSource : imagerySource, orderImagery, frame, options);
     if (!sources.length) return errorResponse(404, "USDA NAIP has no public aerial imagery footprint for this area.");
     const headers = new Headers({
       "X-Imagery-Credit": fpac
@@ -391,6 +456,9 @@ async function aerialCrop(catalog, frame, options) {
       "X-Imagery-Coverage": full ? "footprint" : "partial",
       "X-Imagery-Sample-Meters": String(sampleSpacing(frame))
     });
+    if (newer) headers.set("X-Imagery-Alternative", JSON.stringify({
+      version: 1, id: newer.id + (fpac ? fpacOffset : 0), date: newer.acquired, native: newer.native,
+    }));
     if (sources.every(row => row.native != null && row.native === sources[0].native)) {
       headers.set("X-Imagery-Native-Meters", String(sources[0].native));
     }
@@ -432,16 +500,16 @@ export async function usgsImagery(frame, options = {}) {
   const delay = new Promise(resolve => { timer = setTimeout(() => resolve(null), 1_200); });
   const early = await Promise.race([primary, delay]).finally(() => clearTimeout(timer));
   /** @param {Response} response */
-  const cooldown = response => response.status === 429 || response.headers.has("Retry-After");
-  if (early && (early.response.ok || early.response.status === 404 || cooldown(early.response))) return early.response;
+  const terminal = response => [401, 403, 410, 429].includes(response.status) || response.headers.has("Retry-After");
+  if (early && (early.response.ok || early.response.status === 404 || terminal(early.response))) return early.response;
   options.signal?.throwIfAborted();
   const alternate = start(fpacCatalog, fpac);
   const first = early ?? await Promise.race([primary, alternate]);
-  if (first.response.ok || cooldown(first.response)) {
+  if (first.response.ok || terminal(first.response)) {
     const other = first.controller === usgs ? fpac : usgs;
     other.abort();
     return first.response;
   }
   const [a, b] = await Promise.all([primary, alternate]);
-  return b.response.ok || cooldown(b.response) ? b.response : a.response;
+  return b.response.ok || terminal(b.response) ? b.response : a.response;
 }

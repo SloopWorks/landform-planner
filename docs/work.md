@@ -4,6 +4,10 @@ For new briefs include the decision, evidence and missing data, affected surface
 
 ## Now
 
+### Compare geographic evidence
+
+[WI-637](geography-plan.md) builds on the geographic foundation. A grower should be able to see why fine tiles cover the study, inspect clear imagery for a single day and decide whether changed cover warrants a visit. Verify displacement, incompatible references, source outages, holes, saved copies and held-out predictions. See [the design](geography-design.md), [decision](decisions/005-geographic-comparison.md) and [measurements](geography-benchmark.md). No incremental paid service, new archive or production rollout.
+
 ### Reliable geographic evidence
 
 Implement the [data foundation plan](data-foundation-plan.md) with annual land cover, gridMET and HydroBASINS. A grower must be able to inspect a path crossing while optional layers load, identify the support and origin of every pilot result, retry a missing source and distinguish saved evidence from a fresh request. Preserve the [platform boundaries](platform-plan.md) and [immersive panel decision](decisions/002-immersive-panel-layouts.md). Acceptance covers the [test matrix](../explorations/data-sources/architecture/evidence.md#acceptance-matrix), including cancellation, storage and regional gaps. No new paid service or retention policy.

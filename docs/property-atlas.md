@@ -46,6 +46,17 @@ Use **Map** for the overhead view and **3D** for the same layers on the terrain 
 | Where could I connect two stands? | Under **Planting**, draw a line, adjust spacing and compare baseline, saplings and mature crowns. Inspect the longest open run, conflicts and native plant shortlist. | Suggested lines sample several possible east–west transects. These illustrate a scenario, without predicting growth, animal movement or survival. Unknown baseline segments stay separate. |
 | Which places deserve a second visit? | In **AI change**, select **Find peak**, inspect the dated classes and match a reference spot. **Find match** searches at least 50 m away. | A high change score can reflect management, seasonality or a different input observation. Similarity alone does not identify vegetation or soil. |
 
+## Compare two dates
+
+In **Fields**, choose **USGS Annual NLCD** and load two years. For vegetation, choose **NASA HLS vegetation indices** and refresh the live layer. Select **Compare** and set **Left side** to the earlier observation. The date slider controls the right side. Move **Divider** to inspect an edge or move the probe to read both values. **Single** closes the comparison.
+
+The count below the divider uses sample centers inside the outline with observations on both dates. Moving the divider leaves the comparison area unchanged. The planner shows change only when at least half the study centers have paired values across at least four distinct pixels in both delivered maps. Several centers can share one pixel. They count toward study coverage but only once toward the four-pixel minimum. Counts measure neither surveyed acreage nor independent confirmations.
+
+- **Land cover** reports how many paired classes changed, their share of all pairs and a leading transition from left to right. Two maps need verified years, different item IDs and the same annual release. Check a mapped forest edge on the ground before drawing conclusions about tree loss or development.
+- **Greenness** reports the mean of right minus left NDVI on clear pairs from the same HLS S30 v2.0 tile. Choose the same calendar month with day numbers no more than 14 apart. Compare similar crop stages. Shadows, atmospheric effects, registration error and harvest timing can change the result. A lower index alone cannot diagnose a restoration failure or drought.
+
+These comparisons require a common registered grid and an active session’s source records. Older prepared maps, reopened copies and HLS responses from older Workers without scene and acquisition headers support visual comparison only. The browser rejects partial or conflicting HLS identity headers. A matching grid alone cannot establish ground accuracy. Keep unregistered photos as separate visual references. The live land-cover layer and its comparison stay out of print, downloaded files and shared projects.
+
 ## Access and provenance
 
 See [live evidence and recovery](data-foundation.md) for **Load year**, **Load history**, **Cancel** and **Retry subwatersheds**. A live layer can be usable on the map and excluded from a file. Check the exclusions beside Export data. The gridMET chart leaves incomplete months blank and shows the earlier saved summary on reopening an eligible project.

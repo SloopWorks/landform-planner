@@ -6,6 +6,8 @@
 
 This December 28, 2026 screening considers a US application that might charge customers. Each row covers the route named in the row, subject to applicable law, the precise release and terms at delivery. It is a research aid for decisions about storage and distribution. Seek legal review for unclear, conflicting or consequential terms before deployment. The review did not accept agreements or audit signed-in entitlements, individual files, local privacy law or rules outside the US.
 
+The [delivery matrix](../../../docs/geography-sources.md) distinguishes the new MassGIS file assessment from its hosted services and identifies which operations remain disabled.
+
 ## Read the three decisions together
 
 | Field | What it answers |

@@ -163,6 +163,11 @@ a { color: var(--blue-deep); text-underline-offset: 3px; }
 .detail-chevron { margin-left: auto; --od-icon-size: 15px; }
 .source-details[open] .detail-chevron { transform: rotate(180deg); }
 .source-details dl > div { display: grid; grid-template-columns: .85fr 1.15fr; gap: var(--s2); padding-block: var(--s1); }
+.source-details dd, #satellite-probe { overflow-wrap: anywhere; }
+#satellite-review { padding-block: var(--s2) var(--s3); border-bottom: 1px solid var(--border); }
+#satellite-review label { font-weight: 650; }
+#satellite-date { display: block; margin-top: var(--s2); width: 100%; min-height: 48px; font: inherit; color: var(--ink); }
+#satellite-probe { color: var(--ink); }
 .source-details dt { color: var(--muted); }
 .source-details p { margin-top: var(--s2); color: var(--muted); }
 .source-details a { display: inline-block; margin-block: var(--s1) var(--s3); }

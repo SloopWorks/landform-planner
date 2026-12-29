@@ -38,6 +38,32 @@ function annualMap(url, year) {
   };
 }
 
+function greennessMap(url, id) {
+  const [west, south, east, north] = url.searchParams.get("bbox").split(",").map(Number);
+  const year = id.split(".")[3].slice(0, 4);
+  const values = new Uint16Array(16 * 5);
+  for (let i = 0; i < 16; i++)
+    values.set([1000, +year === new Date().getUTCFullYear() ? 3000 : 1000, 2000, 0, 255], i * 5);
+  const data = writeArrayBuffer(values, {
+    width: 4,
+    height: 4,
+    BitsPerSample: Array(5).fill(16),
+    SampleFormat: Array(5).fill(1),
+    SamplesPerPixel: 5,
+    PhotometricInterpretation: 1,
+    ModelPixelScale: [(east - west) / 4, (north - south) / 4, 0],
+    ModelTiepoint: [0, 0, 0, west, north, 0],
+    GTRasterTypeGeoKey: 1,
+    GTModelTypeGeoKey: 2,
+    GeographicTypeGeoKey: 4326,
+  });
+  return {
+    body: Buffer.from(data),
+    contentType: "image/tiff",
+    headers: { "X-Landform-HLS-Scene": id, "X-Landform-HLS-Date": year + "-01-01" },
+  };
+}
+
 function rainfall(url) {
   return {
     version: 1,
@@ -110,6 +136,15 @@ test("invited Atlas · independent years, late history, interruption and targete
       parts.push(part);
       return route.fulfill({ json: watershed(part) });
     }
+    const scenes = /^api\/atlas\/crops\/scenes\/(\d{4})$/.exec(file);
+    if (scenes) {
+      const year = scenes[1];
+      return route.fulfill({
+        json: [{ id: "HLS.S30.T17SNA." + year + "001T000000.v2.0", date: year + "-01-01", cloud: 0 }],
+      });
+    }
+    const hls = /^api\/atlas\/crops\/hls\/([\w.]+)$/.exec(file);
+    if (hls) return route.fulfill(greennessMap(url, hls[1]));
     const annual = /^api\/atlas\/crops\/nlcd\/(\d{4})$/.exec(file);
     if (annual) {
       const year = Number(annual[1]);
@@ -137,6 +172,10 @@ test("invited Atlas · independent years, late history, interruption and targete
     assert.match(await caption.innerText(), /2023\s*\/\s*2025/);
     assert.equal(await control("pin").locator("option:checked").innerText(), "2023");
     assert.equal(await output.innerText(), "2025");
+    const text = await panel.locator(".pa-time").innerText();
+    assert.match(text, /320 of 320.*changed class/);
+    assert.match(text, /Right side/);
+    assert.match(text, /2025 · 30 m source/);
   };
   await page.locator("body:not([data-demo]) #ls-save:enabled").waitFor();
   await act("lens:field");
@@ -211,7 +250,7 @@ test("invited Atlas · independent years, late history, interruption and targete
     ["phone", 360, 800],
   ]) {
     await page.setViewportSize({ width, height });
-    await control("history").scrollIntoViewIfNeeded();
+    await panel.locator(".pa-comparison").scrollIntoViewIfNeeded();
     assert.ok(await panel.evaluate((p) => p.scrollWidth <= p.clientWidth + 1));
     for (const key of ["load:nlcd", "history", "nlcdYear"])
       assert.ok((await control(key).boundingBox()).height >= 48);
@@ -242,14 +281,28 @@ test("invited Atlas · independent years, late history, interruption and targete
   assert.equal(requests.length, after);
   await compare();
 
-  await act("lens:climate");
-  await choose("id", "gridmet");
   const refresh = async (id) => {
     const details = panel.locator('[data-section="pa-credit-' + id + '"]');
     if (!(await details.evaluate((el) => el.open))) await details.locator("summary").click();
     await act("load:" + id);
     await settled();
   };
+  await choose("id", "hls");
+  await refresh("hls");
+  const year = new Date().getUTCFullYear();
+  const hlsCredit =
+    "NASA HLS S30 v2.0 · DOI 10.5067/HLS/HLSS30.002 · Microsoft Planetary Computer" +
+    ` · Contains modified Copernicus Sentinel data ${year - 1}, ${year}`;
+  assert.ok((await panel.locator('[data-section="pa-credit-hls"]').textContent()).includes(hlsCredit));
+  await act("compare");
+  assert.match(await panel.locator(".pa-comparison").innerText(), /320 of 320.*\+0\.500 NDVI/);
+  const index = control("index");
+  await index.press("Home");
+  assert.match(await panel.locator(".pa-comparison").innerText(), /different dates/);
+  await index.press("End");
+  assert.match(await panel.locator(".pa-comparison").innerText(), /\+0\.500 NDVI/);
+  await act("lens:climate");
+  await choose("id", "gridmet");
   await refresh("gridmet");
   await panel
     .getByRole("alert")
@@ -276,6 +329,7 @@ test("invited Atlas · independent years, late history, interruption and targete
   const [download] = await Promise.all([page.waitForEvent("download"), act("export")]);
   const file = JSON.parse(await readFile(await download.path(), "utf8"));
   assert.ok(file.sources.some((s) => s.id === "gridmet"));
+  assert.equal(file.sources.find((s) => s.id === "hls")?.credit, hlsCredit);
   assert.ok(!file.sources.some((s) => ["nlcd", "hydrobasins"].includes(s.id)));
 
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -298,6 +352,7 @@ test("invited Atlas · independent years, late history, interruption and targete
       origin: Object.keys(a.origin),
       visible: a.visible,
       weather: a.layers.gridmet.weather,
+      hlsCredit: a.layers.hls?.credit,
       errors: a.errors,
     };
   });
@@ -305,6 +360,7 @@ test("invited Atlas · independent years, late history, interruption and targete
     assert.ok(!ids.some((id) => ["nlcd", "hydrobasins"].includes(id)));
   assert.deepEqual(snapshot.errors, {});
   assert.equal(snapshot.weather.months[1].sum, null);
+  assert.equal(snapshot.hlsCredit, hlsCredit);
 
   await page.route("**/api/v1/me", (route) => route.fulfill({ json: { access: "demo", user: null } }));
   await page.route("**/api/atlas/climate/gridmet?*", (route) => route.fulfill({ status: 401 }));

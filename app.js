@@ -216,6 +216,7 @@
       .filter(([key]) => !slice && !state.setup && layers[key] && state.plan?.[key].length));
     const sections = soilOnly ? [] : window.LandformLandscape.mapLegend({
       flat, layers:slice ? {slope:layers.slope} : layers, lines, manual, surface:surfaceFor(state.view),
+      satellite:dataset?.aerialType === "Satellite imagery" ? (!print && flat && satelliteDate.value || dataset.aerialDate) : undefined,
       aerialStatus:flat ? undefined : canvas.dataset.aerialStatus,
       range:flat ? undefined : terrainView?.reliefRange()?.map(n => U.format(n, "ft", 1)),
       slopeBands:terrain.slopeBands, interval:U.format(state.interval, "ft", 2),
@@ -510,7 +511,7 @@
       magnification: state.magnification,
       dataset: state.site.dataset
     });
-    aerialDetail?.update(state.site.dataset, layers.aerial && state.view === "map", state.zoom);
+    aerialDetail?.update(state.site.dataset, layers.aerial && state.view === "map" && !satelliteDate.value, state.zoom);
     landscape?.map(map);
     graphics.mapFocus(map, landscape?.focus() ?? visibleProfilePoint());
     boundaryVertices?.render();
@@ -663,7 +664,13 @@
         ["Vertical accuracy", source.accuracy || "Site-specific accuracy unknown"],
         ["Usable grid cells", dataset.dataPercent.toFixed(1) + "%"]
       ];
-      if (source.seamNote) rows.push(["Border coverage",source.seamNote]);
+      if (source.seamNote) rows.push(["Survey comparison",source.seamNote]);
+      if (!print && dataset.aerialAlternative) {
+        const other = dataset.aerialAlternative;
+        rows.push(["Newer aerial available", other.date + " at " + other.spacing + " m. The map uses the finer acquisition."]);
+      }
+      if (!print && dataset.aerial) rows.push(["Horizontal accuracy", "Unknown at this site. Pixel spacing describes detail only."]);
+      if (!print && (dataset.dataPercent < 100 || source.seamNote)) rows.push(["Field check", "Walk both ends of crossings after rain. A gap or road surface can hide a culvert."]);
       if (source.fallbackNote) rows.push(["Survey availability",source.fallbackNote]);
       if (source.credit && !print) rows.push(["Elevation credit", source.credit]);
       if (source.date) rows.push(["Elevation acquisition", source.date]);
@@ -694,7 +701,8 @@
     ];
     if (!print) rows.push(
       ["Source LiDAR test", "0.47 ft at 95% in unvegetated areas (project-wide)"],
-      ["Aerial imagery", "NC OneMap · 2026 at the address"]
+      ["Aerial imagery", "NC OneMap · 28 February 2026 · 0.5 ft native pixels"],
+      ["Field check", "The photo is newer than the survey. Verify road crossings and outlets after rain."]
     );
     else if (layers.parcels) rows.push(["Parcel outlines", "MapForsyth tax GIS"]);
     return rows;
@@ -776,7 +784,54 @@
     renderTerrainInfo(dataset);
   }
 
+  // Selecting a date changes the live SVG only. The analytical image, 3D
+  // texture, print, offline and project readers retain the original overview.
+  const satelliteDate = byId("satellite-date");
+  let inspectedDataset, satellitePoint;
+  function satelliteReadout() {
+    const d = state.site.dataset;
+    const inspection = d?.satelliteOverview;
+    const target = byId("satellite-probe");
+    target.textContent = satellitePoint && inspection
+      ? inspection.sample(satellitePoint.x / d.width, satellitePoint.y / d.height, satelliteDate.value)
+      : "Tap the map to inspect an overview pixel.";
+  }
+
+  function showSatellite(dataset) {
+    const inspection = typeof dataset?.satelliteOverview?.sample === "function" && dataset.satelliteOverview;
+    byId("satellite-review").hidden = !inspection;
+    if (dataset === inspectedDataset && Boolean(inspection) === Boolean(satelliteDate.options.length)) return;
+    inspectedDataset = dataset;
+    satellitePoint = null;
+    satelliteDate.replaceChildren();
+    byId("satellite-status").textContent = "";
+    byId("satellite-probe").textContent = "";
+    if (!inspection) return;
+    satelliteDate.add(new Option("Best available coverage", ""));
+    for (const date of inspection.dates) satelliteDate.add(new Option(date, date));
+    byId("satellite-status").textContent = inspection.dates.length > 1
+      ? "Mixed dates can create visible seams. Choose a day to check gaps." : "One acquisition day supplied clear pixels.";
+    satelliteReadout();
+  }
+
+  satelliteDate.addEventListener("change", () => {
+    const d = state.site.dataset;
+    const image = map.querySelector('[data-layer="aerial"] image:not([data-aerial-detail])');
+    if (!image || d !== inspectedDataset || !d?.satelliteOverview) return;
+    const date = satelliteDate.value;
+    const selected = date && d.satelliteOverview.preview(date);
+    aerialDetail?.clear();
+    image.setAttribute("href", selected ? selected.url : d.aerial);
+    byId("satellite-status").textContent = selected
+      ? window.LandformLandscape.overviewCoverage(selected.coverage) + " clear on " + date + ". Relief shows through gaps."
+      : "Best available coverage restored. Check the dates for changes across seams.";
+    satelliteReadout();
+    refreshSurfaceLabel();
+    drawLegend();
+  });
+
   function renderTerrainInfo(dataset) {
+    showSatellite(dataset);
     const bundledLidar = isBundled(dataset);
     byId("terrain-context").textContent = bundledLidar
       ? "The initial planning area covers " + U.format(74.8,"acres",1) + " and surrounds an address parcel of " + U.format(.49,"acres",2) + ". Change study area to switch to the county tax outline."
@@ -1047,6 +1102,7 @@
       if (pitch === "mixed") label = kind + " · Mixed detail";
       else if (Number(pitch) > 0) label = kind + " · " + U.format(Number(pitch), "ft", 2) + "/px";
     }
+    if (!in3D && aerial && satelliteDate.value) label = "Sentinel-2 · " + satelliteDate.value;
     const mode = byId("map-mode-label");
     if (dataset?.proposedGrade) label = "Proposed grade" + (aerial ? " · Aerial imagery" : "");
     if (pendingImagery && pendingImagery.dataset === dataset) label += " · Imagery loading";
@@ -1062,6 +1118,7 @@
     graphics.mapLayers(map, mapLayersFor("map"));
     fieldWorkspace?.field.applyMap(map);
     const aerialAvailable = hasAerial();
+    satelliteDate.disabled = state.view !== "map" || !layers.aerial;
     const activeSurface = surfaceFor(state.view);
     const surface = byId("terrain-surface");
     surface.querySelector('[value="aerial"]').disabled = !aerialAvailable;
@@ -1316,7 +1373,9 @@
     byId("sheet-location").textContent = state.site.location + " · " + U.format(terrain.acreage(state.site.boundary),"acres",1);
     byId("sheet-status").textContent = byId("site-type").textContent + (sheetNotice ? " · " + sheetNotice : "");
     drawLegend(true);
-    renderDefinitionList(byId("sheet-quality"), qualityRows(dataset, true).slice(0, 5));
+    const details = qualityRows(dataset, true);
+    const aerial = dataset?.aerial && details.find(([label]) => label === dataset.aerialType);
+    renderDefinitionList(byId("sheet-quality"), aerial ? [...details.slice(0, 4), aerial] : details.slice(0, 5));
     renderDefinitionList(byId("sheet-metrics"), [
       ["Transects", state.plan.transects.length],
       ["Candidate keylines", state.plan.keylines.length],
@@ -1652,6 +1711,10 @@
   });
   map.addEventListener("click", event => {
     if (gestureMoved) return;
+    if (!state.setup && !satelliteDate.disabled && satelliteDate.options.length) {
+      satellitePoint = mapPointFromEvent(map, event);
+      satelliteReadout();
+    }
     if (state.tool) {
       const point = mapPointFromEvent(map, event);
       if (point) choosePoint(point);
@@ -1850,7 +1913,7 @@
     if (dataset.aerial) {
       graphics.addAerial(map, dataset);
       landscape?.imageryChanged();
-      aerialDetail?.update(dataset, layers.aerial && state.view === "map", state.zoom);
+      aerialDetail?.update(dataset, layers.aerial && state.view === "map" && !satelliteDate.value, state.zoom);
     }
     renderTerrainInfo(dataset);
     refreshLayerControls();

@@ -52,6 +52,12 @@ The [public geographic data catalog](explorations/data-sources/catalog/README.md
 
 The [field guide](docs/property-atlas.md) documents all 42 sources, the 33 prepared results for Transou, which products support live lookups, [local imports](docs/atlas-import.md), regional evidence and [optional AI review](docs/intelligence.md). Use **Save offline** to keep a private copy of your data and analysis.
 
+### Check the dates before planning a field visit
+
+Open **Info → Terrain & data quality**. For an eligible US survey, check which tiles contributed ground and how they compare with the covering elevation model. Zoom refines the display while the analytical grid stays fixed. On a live Sentinel-2 map, choose a day and tap a pixel to read its acquisition and quality class. **Best available coverage** restores the composite.
+
+In **Property atlas → Fields**, compare verified annual land cover or same-season HLS greenness. The timeline reports paired samples and explains when only a visual comparison is possible. [Read the comparison guide](docs/geographic-comparison.md) before interpreting a change.
+
 ## Groundwater
 
 [Open Groundwater](https://landform-planner-explorer.patjackson52.workers.dev/#groundwater) or choose **Landscape → Groundwater**. Compare USGS well depths and dated water levels, inspect the regional aquifer map, or add a sourced field record at the probe. The vicinity map shows seven nearby wells. None lies inside the Transou outline, so the sample has no 3D well markers. With live terrain access, choose **Preview 3D wells in Wake County → Load property terrain** to try a site with 3D markers. The [groundwater guide](docs/groundwater.md) covers the state indexes, local records and exports. The [well](docs/groundwater-wells.md) and [aquifer](docs/groundwater-aquifers.md) references explain position accuracy, map scale and source limits.

@@ -11,6 +11,16 @@ The display and analysis paths serve different purposes. The 2D map and 3D terra
 - **Quest.** [Compare the two demo textures](https://landform-planner-explorer.patjackson52.workers.dev/docs/quest-previews/compare.html) at a fixed camera position. The offline example uses a 4,000 × 2,400 mosaic from the 1 ft level. It costs about 37 MiB for the decoded RGBA image plus GPU storage. A shared property carries a bounded JPEG. The [optional project refinement](workspace.md) only accepts an opaque, correctly registered improvement over the complete frame. A JPEG by itself cannot retain a satellite transparency mask. Use the live source for coverage checks.
 - **Analysis.** The registered analysis crop, user labels and terrain stay separate from display fallback pixels. Model-assisted interpretation continues to use the workflow below. No synthetic imagery is included in the viewer, saved project or terrain.
 
+## Inspect a single day
+
+On a live satellite study choose **Map → Layers → Aerial imagery**, then **Info → Terrain & data quality**. The selector lists UTC days that supplied pixels to this overview. Select a day to see its loaded samples, including clear locations where another day won the composite. Tap the map to see the overview scene ID and quality classification. Returning to **Best available coverage** restores the original. A single day can include adjacent scenes. The planner stops looking once the overview is filled.
+
+The [Sentinel scene classification](https://sentiwiki.copernicus.eu/web/s2-processing) is coarser than the 10 m visible imagery. The browser samples it by nearest cell. It retains only vegetation, non-vegetated and water classes. Defects, unclassified pixels, shadows, clouds, cirrus and snow leave gaps. Residual haze or classification errors are possible. Neither the view nor the mask verifies conditions on the ground.
+
+The date preview uses the 2D overview at all zoom levels. Mixed-date detail is suspended while previewing. 3D, print, saved studies, project images and analysis keep their original inputs. Local inspection planes expire with the live dataset. Saved contributor percentages refer to the overview. They do not reconstruct per-pixel classifications.
+
+USDA imagery prefers a dated fine footprint and reports a newer, coarser alternative when present. A partial display mosaic uses the same known spacing and at most seven days of flight dates. Without a single flight day to recheck, the display keeps the overview at every zoom. Live NC analysis requires one day. For adjacent tiles, projected footprints must cover the window, and the delivered four-band grid must match the request. A catalog check cannot detect every shift within the photograph. Verify a fixed feature like a road intersection on each side of a seam. See [source availability and rights](geography-sources.md).
+
 ## Where AI could help next
 
 For a blurred driveway or field edge, first look for a more recent, better resolved orthophoto or an owner-supplied georeferenced drone mosaic. Verify license, acquisition, footprint, alignment against stable landmarks, and visibility. Keep separate dates available for inspection. A model could prioritize which confusing areas need another image or a visit.

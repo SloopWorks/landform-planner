@@ -1,9 +1,10 @@
 import { fromArrayBuffer } from "geotiff";
-import { boundedRasterWindow } from "../global-terrain.mjs";
+import { boundedRasterWindow, northUpAnchor } from "../global-terrain.mjs";
 import { surveyDataset } from "./grade.ts";
 import { overview } from "./inference.ts";
 import { bounds, inRing, type Dataset, type Site } from "./model.ts";
 import { analysisPhoto, type Multispectral } from "./spectral.ts";
+import { imagerySources, ncAnalysis } from "./imagery-regions.ts";
 import { analysisServer, ncWindow } from "./nc-imagery.ts";
 import type { Frame } from "./inference-labels.ts";
 import type { XY } from "./types.ts";
@@ -69,6 +70,7 @@ async function northCarolina(
   sr = 6543,
   lockRasterIds = [696441, 697540],
 ): Promise<Multispectral | null> {
+  if (!ncAnalysis.enabled) return null;
   const { columns, rows } = frame;
   const query = new URLSearchParams({
     bbox: box.join(","),
@@ -90,6 +92,7 @@ async function northCarolina(
   const response = await fetch(analysisServer + "/exportImage?" + query, {
     signal,
     credentials: "omit",
+    cache: "no-store",
     referrerPolicy: "no-referrer",
     redirect: "error",
   });
@@ -124,7 +127,7 @@ async function northCarolina(
     keys?.ProjectedCSTypeGeoKey !== sr ||
     keys.GTRasterTypeGeoKey !== 1 ||
     !(dx > 0 && dy < 0) ||
-    image.fileDirectory.getValue("ModelTransformation") ||
+    !northUpAnchor(image) ||
     !image.getBoundingBox().every((v, i) => Math.abs(v - box[i]) < 0.001) ||
     image.getWidth() !== columns ||
     image.getHeight() !== rows ||
@@ -174,18 +177,13 @@ async function liveNorthCarolina(site: Site, focus: XY | undefined, signal: Abor
 // If the analysis service is down, crop the embedded bands on their own pixel
 // edges. In particular, a focused run must not silently send the full study.
 function embeddedCrop(photo: Multispectral, area: Area): Multispectral {
-  if (
-    photo.columns > maxSide ||
-    photo.rows > maxSide ||
-    photo.rgbn.length !== photo.columns * photo.rows * 4
-  )
+  if (photo.columns > maxSide || photo.rows > maxSide || photo.rgbn.length !== photo.columns * photo.rows * 4)
     throw new Error("The embedded image does not match this study.");
   const dx = photo.width / photo.columns,
     dy = photo.height / photo.rows;
   const x = Math.max(0, Math.ceil((area.left - photo.left) / dx - 1e-8));
   const y = Math.max(0, Math.ceil((area.top - photo.top) / dy - 1e-8));
-  const columns =
-    Math.min(photo.columns, Math.floor((area.left + area.width - photo.left) / dx + 1e-8)) - x;
+  const columns = Math.min(photo.columns, Math.floor((area.left + area.width - photo.left) / dx + 1e-8)) - x;
   const rows = Math.min(photo.rows, Math.floor((area.top + area.height - photo.top) / dy + 1e-8)) - y;
   if (Math.min(columns, rows) < 8) throw new Error("Too few embedded pixels at this location.");
   const rgbn = new Uint8Array(columns * rows * 4);
@@ -282,16 +280,13 @@ export async function fusionPhoto(
     };
   }
   // Use registered live studies only. Never render arbitrary reference tiles.
-  const satellite = dataset.aerialType === "Satellite imagery";
+  const { display, analysis } = imagerySources(site);
   if (
-    !dataset.live ||
-    !(satellite || dataset.aerialType === "Aerial imagery") ||
-    !(
-      dataset.aerial.startsWith("data:image/") || dataset.aerial.startsWith("blob:" + location.origin + "/")
-    )
+    !display ||
+    !(dataset.aerial.startsWith("data:image/") || dataset.aerial.startsWith("blob:" + location.origin + "/"))
   )
     throw new Error("Use the planner’s registered NAIP or Sentinel imagery.");
-  if (location.protocol !== "file:" && dataset.referenceFrame) {
+  if (analysis && location.protocol !== "file:" && dataset.referenceFrame) {
     const nc = await liveNorthCarolina(
       site,
       focus,
@@ -303,7 +298,7 @@ export async function fusionPhoto(
   const detail = dataset.detailSource,
     native = detail?.imagerySpacing ?? (dataset.aerialNativeSpacing ?? Infinity) / 0.3048;
   const area = windowArea(site, focus, native);
-  const source = satellite ? "Copernicus Sentinel-2" : "USDA NAIP";
+  const source = display.label;
   const date = dataset.aerialDate ? " · " + dataset.aerialDate : "";
   if (
     host.LandformDetail &&

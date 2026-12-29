@@ -8,7 +8,9 @@ import {
   type Layout,
   type Values,
 } from "./atlas-crops-raster.ts";
+import { registerMap } from "./atlas-comparison.ts";
 import { fields } from "./atlas-crops-fields.ts";
+import { sceneDate, sceneInfo } from "../shared/evidence/hls.ts";
 import { ProviderError } from "../shared/evidence/transport.ts";
 import { atlasSources } from "../shared/sources/atlas.ts";
 import { landCover, landCoverPlan, type AnnualOptions } from "./atlas-annual.ts";
@@ -141,12 +143,12 @@ async function annual(
   const fine = cdl ? layout(frame, 10) : undefined;
   async function read(year: number, deadline?: number): Promise<MapFrame> {
     const plan = year >= 2024 && fine ? fine : coarse;
-    const { values, proof } = await raster(id + "/" + year, plan, signal, deadline);
+    const { values, proof, dimensions, pixels } = await raster(id + "/" + year, plan, signal, deadline);
     const details = summary(values, cdl ? cropLegend : cover);
     if (!cdl && details.legend.some((k) => !cover.some((entry) => entry.value === k.value)))
       throw Error("Unexpected land cover classes. Review the source edition.");
     const source = spacing(plan, cdl && year >= 2024 ? 10 : 30);
-    return {
+    const item: MapFrame = {
       date: cdl || proof ? String(year) : "Unverified",
       grid: { ...plan.grid, values, legend: details.legend },
       summary: source + " · " + (details.description || "No valid classes"),
@@ -164,6 +166,7 @@ async function annual(
             },
           }),
     };
+    return proof ? registerMap(item, plan, dimensions, pixels) : item;
   }
   if (registration)
     return landCover(options, signal, read, (frames) => registration.bind(annualLayer(id, frames)));
@@ -255,7 +258,26 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
     now = new Date().getUTCFullYear();
   const catalogs = await batch(
     [now - 1, now],
-    async (year) => (await request("scenes/" + year, plan.bbox, signal)).json() as Promise<Scene[]>,
+    async (year) => {
+      const scenes: Scene[] = await (await request("scenes/" + year, plan.bbox, signal)).json();
+      if (
+        !Array.isArray(scenes) ||
+        scenes.length > 250 ||
+        scenes.some(
+          (s) =>
+            !s ||
+            typeof s.id !== "string" ||
+            typeof s.date !== "string" ||
+            !s.date.startsWith(year + "-") ||
+            sceneDate(s.id) !== s.date ||
+            !Number.isFinite(s.cloud) ||
+            s.cloud < 0 ||
+            s.cloud > 100,
+        )
+      )
+        throw Error("Unexpected HLS catalog.");
+      return scenes;
+    },
     signal,
   );
   const months = new Map<string, Scene>();
@@ -268,11 +290,17 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
   const { items, failed } = await batch(
     scenes,
     async (scene) => {
-      const { values, moisture } = await raster("hls/" + scene.id, plan, signal);
+      const { values, moisture, dimensions, pixels, hlsProof } = await raster(
+        "hls/" + scene.id,
+        plan,
+        signal,
+      );
       const count = available(values).length;
       const valid = Math.round((100 * count) / plan.indices.length);
+      const tile = sceneInfo(scene.id)?.tile;
+      if (!tile) throw Error("Unexpected HLS scene.");
       const summary =
-        scene.id.split(".")[2] +
+        tile +
         " · " +
         count +
         " of " +
@@ -280,11 +308,12 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
         " clear samples (" +
         valid +
         "%)";
-      const item: AtlasFrame = {
+      const item: MapFrame = {
         date: scene.date,
         grid: { ...plan.grid, values, legend: greenness, ramp: true, unit: "NDVI" },
         summary,
       };
+      if (hlsProof) registerMap(item, plan, dimensions, pixels, tile);
       return { item, ndvi: median(values), ndmi: median(moisture), valid };
     },
     signal,
@@ -295,7 +324,12 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
     id: "hls",
     scope: "study",
     date: period(dates),
-    credit: "NASA HLS S30 v2.0 · Microsoft Planetary Computer · modified Copernicus Sentinel-2 data",
+    credit:
+      "NASA HLS S30 v2.0 · DOI 10.5067/HLS/HLSS30.002 · Microsoft Planetary Computer" +
+      (dates.length
+        ? " · Contains modified Copernicus Sentinel data " +
+          [...new Set(dates.map((date) => date.slice(0, 4)))].join(", ")
+        : ""),
     evidence: "observed",
     empty: !seen.length,
     summary:

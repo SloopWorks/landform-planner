@@ -1,3 +1,4 @@
+import { mountFeedback } from "./feedback.ts";
 import { mountEditPanel } from "./edit-panel.ts";
 import { liveTable, peerName } from "./live-table.ts";
 import { escape as e } from "./markup.ts";
@@ -88,6 +89,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
 
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
   let me: Me = { user: null, loginEnabled: false };
+  const feedback = mountFeedback(() => me.access === "full" ? me.user?.id : undefined);
   let projects: ProjectSummary[] = [];
   let active: Project | undefined;
   let members: Member[] = [];
@@ -162,7 +164,9 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     location.reload();
   }
   function profile() {
-    if (me.user) show("profile", "Profile", ui.profile(me));
+    if (!me.user) return;
+    show("profile", "Profile", ui.profile(me));
+    feedback.profile(body);
   }
   function pair() {
     if (me.user) show("pair", "Pair headset", ui.pairing(me.user), "profile");
@@ -231,6 +235,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
   function identify(next: Me) {
     if (next.access === "demo" || (!loopback && (next.access !== "full" || !next.user?.id)))
       next = { ...next, access: "demo", user: null };
+    if (me.user?.id !== next.user?.id) feedback.reset();
     if (me.user && me.user.id !== next.user?.id) {
       clearProject(true, false);
       projects = [];
@@ -1185,6 +1190,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
   }
   if (auth)
     auth.onmessage = (event) => {
+      if (["account-changed", "signed-in", "logout"].includes(event.data)) feedback.reset();
       if (event.data === "logout" && me.user) {
         generation++;
         if (identify({ ...me, user: null }) && panel.open) home();

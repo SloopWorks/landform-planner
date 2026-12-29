@@ -16,6 +16,7 @@ const point = [15, 10, 760];
 async function service(t) {
   const entry = await build({
     entryPoints: ["worker/index.mjs"],
+    external: ["node:crypto"],
     bundle: true,
     format: "esm",
     write: false,
@@ -28,6 +29,7 @@ async function service(t) {
       script: entry.outputFiles[0].text,
       modules: true,
       compatibilityDate: "2026-12-11",
+      compatibilityFlags: ["nodejs_compat"],
       bindings,
       d1Databases: ["DB"],
       durableObjects: { LIVE: { className: "LiveTabletop", useSQLite: true } },

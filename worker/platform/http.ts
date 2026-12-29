@@ -11,6 +11,9 @@ export interface Bindings {
   MEDIA?: R2Bucket;
   IDENTITY_RATE?: Limiter;
   WRITE_RATE?: Limiter;
+  SWIP_FEEDBACK?: { fetch(request: Request): Promise<Response> };
+  SWIP_FEEDBACK_KEYS?: string;
+  FEEDBACK_RATE?: Limiter;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
   GOOGLE_CLIENT_ID?: string;

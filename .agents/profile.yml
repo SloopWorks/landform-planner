@@ -31,15 +31,15 @@ verify:
   api: "unset LANDFORM_URL LANDFORM_LIVE_GEOLOGY LANDFORM_LIVE_WELLS LANDFORM_LIVE_SOILS LANDFORM_ARTIFACTS LANDFORM_GRADE_PDF LANDFORM_PROBE_CLASSPATH LANDFORM_JAVA && npm run test:projects"
   ui_snapshot: none
   lint: npm run typecheck
-  full: "unset LANDFORM_URL LANDFORM_LIVE_GEOLOGY LANDFORM_LIVE_WELLS LANDFORM_LIVE_SOILS LANDFORM_ARTIFACTS LANDFORM_GRADE_PDF LANDFORM_PROBE_CLASSPATH LANDFORM_JAVA && npm ci && npm run typecheck && npm test && npm run check:cloudflare && npm run test:browser && git diff --check"
+  full: "unset LANDFORM_URL LANDFORM_LIVE_GEOLOGY LANDFORM_LIVE_WELLS LANDFORM_LIVE_SOILS LANDFORM_ARTIFACTS LANDFORM_GRADE_PDF LANDFORM_PROBE_CLASSPATH LANDFORM_JAVA && npm ci && npm run typecheck && LANDFORM_OFFLINE_BROWSER=1 npm test && npm run check:cloudflare && node scripts/verify-feedback.mjs && npm run test:browser && git diff --check"
   browser: "unset LANDFORM_URL LANDFORM_LIVE_GEOLOGY LANDFORM_LIVE_WELLS LANDFORM_LIVE_SOILS LANDFORM_ARTIFACTS LANDFORM_GRADE_PDF LANDFORM_PROBE_CLASSPATH LANDFORM_JAVA && npm run test:browser"
   collaboration: "unset LANDFORM_URL LANDFORM_LIVE_GEOLOGY LANDFORM_LIVE_WELLS LANDFORM_LIVE_SOILS LANDFORM_ARTIFACTS LANDFORM_GRADE_PDF LANDFORM_PROBE_CLASSPATH LANDFORM_JAVA && npm run test:collaboration"
 
 factory:
-  swip: false
+  swip: true
   debug_drawer: false
   design_system: none
-  shipyard_project: none
+  shipyard_project: P-12
   product_atlas: none
   deploy: cloudflare
 
@@ -72,6 +72,7 @@ pack:
   capabilities:
   - cloudflare
   - integration
+  - swip
   roles:
   - brief-shaper
   - design-director

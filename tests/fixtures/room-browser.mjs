@@ -16,7 +16,7 @@ export async function worker(t, live = false) {
       resolveDir: process.cwd(),
     },
     bundle: true,
-    external: ["cloudflare:*"],
+    external: ["cloudflare:*", "node:crypto"],
     format: "esm",
     write: false,
   });
@@ -25,6 +25,7 @@ export async function worker(t, live = false) {
       script: entry.outputFiles[0].text,
       modules: true,
       compatibilityDate: "2026-12-11",
+      compatibilityFlags: ["nodejs_compat"],
       bindings: {
         GITHUB_CLIENT_ID: "fixture",
         GITHUB_CLIENT_SECRET: "fixture",

@@ -1,7 +1,7 @@
 {
-  "digest": "35930ee3e06ff8001c1e6b022470d7c45b9a500ca9b72970d4c4fdd9bd535b6e",
+  "digest": "2db25fbada41b5e33b640129aeec68421e1ac4affd2f957a14a87c20268dbd49",
   "files": {
-    ".agents/PACK_VERSION": "sha256:070bd627bbdd511194d71aa56b9d4e9984156307c0a856bcd18a233e9718b746",
+    ".agents/PACK_VERSION": "sha256:f8f2d633e4cbfda975123887aa09370b80526c5188614cd19ca8f86471a42f05",
     ".agents/check_pack.py": "sha256:14aee85f8c1598c9304ea16ba8802db9f3e3fd16f02d74b45e88ed997c8cb49f",
     ".agents/roles/adversarial-reviewer.md": "sha256:1c544ec033e60691d355f33336fb801ef7867b1f4cc467507fe883b31282a137",
     ".agents/roles/api-verifier.md": "sha256:478522463b89815559cf5a24b6b9fc3242be18663db4bf8786e25ec05823ff47",
@@ -15,6 +15,7 @@
     ".agents/roles/privacy-security-reviewer.md": "sha256:3d2665a1c241e624d2faf4a1fdac64405930274e930ec53176964e346bda7826",
     ".agents/roles/research-verifier.md": "sha256:46500532be5fa068cb0b5bc1a928f8907eda6fc634e043d549c840f9a41914da",
     ".agents/roles/simplification-reviewer.md": "sha256:f060886dd48f760840598f4477975e6122376f7e8bcd13a750a6357bd46fd625",
+    ".agents/roles/swip-instrumenter.md": "sha256:1544ff166add396d72b97989888c1b476cc782cce48536e9b85f862f661ce286",
     ".agents/skills/two-round-review/SKILL.md": "sha256:d839e55a7393b8f14bf90832d758e2d26ba53eef88baa105ef3c37d4cd8db39e",
     ".agents/skills/two-round-review/agents/openai.yaml": "sha256:2fd9c6a023fd0b4cc8dfa485a89f682f8e72455de1e306139047cbdc1b421d03",
     ".claude/agents/adversarial-reviewer.md": "sha256:5a1513fa0a2c320fca759cacf1c9e968a85b7d99af9c0084729fc9726acd5d31",
@@ -29,6 +30,7 @@
     ".claude/agents/privacy-security-reviewer.md": "sha256:2b922e8ec0bbe75be05ac2f5fd63a172212e32ef023467dc9af25d98a8422059",
     ".claude/agents/research-verifier.md": "sha256:228626d7de145d9a5d72f4508d809879194184850f9d6a04f926da75b57188db",
     ".claude/agents/simplification-reviewer.md": "sha256:0ed0e5fdf9c7bbcf07ef189d102d6060b6ed7781ebd622d7fdf573fc360e11a5",
+    ".claude/agents/swip-instrumenter.md": "sha256:63e35b022ece85ef11913b710e70b19c733032f1ba7c5d43c54b7767c24a5b63",
     ".claude/skills/two-round-review": "sha256:e77baf67ba446c72e09e1e4e06f5365d8f7a151d63f308ef73d6d1796fd8ad24",
     ".codex/agents/adversarial-reviewer.toml": "sha256:57f6be0c24592984a9af815f510ed846f5064b4f00ae252dee07d4d1459fe733",
     ".codex/agents/api-verifier.toml": "sha256:9f3aed13d0d136fa88c83cca888e4c955ca1e04c51b1e8d31566c1f8a7dea201",
@@ -41,11 +43,12 @@
     ".codex/agents/platform-integration-reviewer.toml": "sha256:019a83fe7674118da844bdfa141e59928b655e0bb884eefcaa7c2c0e97bbc65e",
     ".codex/agents/privacy-security-reviewer.toml": "sha256:49d9649aaa679834e23ba59e22d6258d8af0e219869544489fe2a8be6a01466e",
     ".codex/agents/research-verifier.toml": "sha256:5d9713bae338955d9f8621e52047e23153c644bd12498ade4b7aa8ceeb631820",
-    ".codex/agents/simplification-reviewer.toml": "sha256:6293b8fce29bb672bc8bedb2fc8046b47ee86e2ec3afeb5b1af231b4132d94cd"
+    ".codex/agents/simplification-reviewer.toml": "sha256:6293b8fce29bb672bc8bedb2fc8046b47ee86e2ec3afeb5b1af231b4132d94cd",
+    ".codex/agents/swip-instrumenter.toml": "sha256:8fd3742b610e090284ea1638dd248dde1ae739afdd7dacd47da17c13cdfcbcad"
   },
   "kind": "app",
   "options": {},
-  "profile": "7842dc05d0514c1e03b3ede8741a5559895faae23afcb5660bcb44016cd2c7de",
+  "profile": "a28a82d5cf7a6d1c7c04089f55800d61b61ca71641821959bd6a74f5fa954eeb",
   "required": [
     "adversarial-reviewer",
     "api-verifier",
@@ -112,12 +115,17 @@
       "claude",
       "codex",
       "grok"
+    ],
+    "swip-instrumenter": [
+      "claude",
+      "codex",
+      "grok"
     ]
   },
-  "routing": "9ab3f5fe7754fb0793e7e0041d4f833eafad112718ce317dc2ba8980c2d1caa4",
+  "routing": "d6fa13eee27d180da89dd29a87b299713d693367e383378bef3b8b8acbe6cf7e",
   "schema": 1,
   "skills": [
     "two-round-review"
   ],
-  "version": "1.5.2"
+  "version": "1.5.4"
 }

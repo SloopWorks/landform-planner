@@ -68,11 +68,10 @@ test("D1 pauses legacy saves through 0007 while room edits and the project upgra
   t.after(() => mf.dispose());
   const db = await mf.getD1Database("DB");
   const batch = (...sql) => db.batch(sql.map((s) => db.prepare(s)));
-  const migrate = async (file) =>
-    batch(...unstable_splitSqlQuery(await readFile("migrations/" + file, "utf8")));
+  const applySQL = async (path) => batch(...unstable_splitSqlQuery(await readFile(path, "utf8")));
   const upgrade = "0007_payload_integrity.sql";
   for (const file of (await readdir("migrations")).filter((f) => f.endsWith(".sql") && f < upgrade).sort()) {
-    await migrate(file);
+    await applySQL("migrations/" + file);
   }
   const id = crypto.randomUUID();
   const frame = await digest(JSON.stringify(["sample", 1200, 720, null, null, null, null]));
@@ -88,10 +87,7 @@ test("D1 pauses legacy saves through 0007 while room edits and the project upgra
   ]);
   const chunks = async () => (await db.prepare("SELECT * FROM payloads ORDER BY kind,part").all()).results;
   const before = await chunks();
-  await batch(
-    "CREATE TRIGGER pause_0007_create BEFORE INSERT ON projects BEGIN SELECT RAISE(ABORT, 'Project saves temporarily paused'); END;",
-    "CREATE TRIGGER pause_0007_update BEFORE UPDATE OF revision ON projects BEGIN SELECT RAISE(ABORT, 'Project saves temporarily paused'); END;",
-  );
+  await applySQL("scripts/operations/pause-0007.sql");
   const paused = /Project saves temporarily paused/;
   async function legacyBlocked() {
     await assert.rejects(insert.bind(crypto.randomUUID(), name, frame).run(), paused);
@@ -107,7 +103,7 @@ test("D1 pauses legacy saves through 0007 while room edits and the project upgra
     assert.deepEqual(await chunks(), before);
   }
   await legacyBlocked();
-  await migrate(upgrade);
+  await applySQL("migrations/" + upgrade);
   await legacyBlocked();
   await db.prepare("INSERT INTO project_layers VALUES(?,'layer','owner','Plan',1,1)").bind(id).run();
   const versions = () =>
@@ -137,7 +133,7 @@ test("D1 pauses legacy saves through 0007 while room edits and the project upgra
   const save = { name, notes: "", snapshot, scene };
   await assert.rejects(request("POST", save, []), paused);
   await assert.rejects(request("PUT", { ...save, revision: 3 }), paused);
-  await batch("DROP TRIGGER pause_0007_update;", "DROP TRIGGER pause_0007_create;");
+  await applySQL("scripts/operations/resume-0007.sql");
   await request("PUT", { ...save, revision: 3 });
   const upgraded = await versions();
   assert.equal(upgraded.payload_revision, 4);

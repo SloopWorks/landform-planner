@@ -63,7 +63,11 @@ async function refine(library:StudyImages, index:number, grid:ImageryFrame, pixe
     const delivery = imagerySource(read.delivery);
     const frame = imageGrid(grid,pixels,read.item.native);
     if (!delivery || !validImageryFrame(delivery,frame) || !intersectsImagery(frame,read.item.rings)) return;
-    const bytes = await readPinnedImage(read.delivery,frame,[read.item],signal,context.zoom);
+    const bytes = await readPinnedImage(read.delivery,frame,[read.item],signal,context.zoom).catch(error => {
+      if (error?.status === 409 && !signal.aborted && library.pins.get(item.id) === read)
+        library.withdraw(item, "The tile changed or could no longer be verified. Search again to check its replacement.");
+      throw error;
+    });
     if (!bytes) return;
     const decoded = await decodeAerial(bytes,{...read,frame},signal);
     // The original PNG has no epoch. Only an untagged crop can match it.
@@ -75,6 +79,7 @@ async function refine(library:StudyImages, index:number, grid:ImageryFrame, pixe
     const image = await loadGlobalImagery({
       frame:{...context.frame,...grid,lon,lat}, pixels, scenes:[scene], nativeZoom:true, finalGrid:true, signal, budget:context.zoom,
       overview:{ grid:library.grid, observations:[item] },
+      onConflict:library.onSceneConflict,
     });
     const data = image?.inspection;
     if (data?.observations[0]?.id === item.id && data.columns === grid.columns && data.rows === grid.rows)
@@ -217,6 +222,7 @@ export function zoomRead(library: StudyImages, choice: ImageryChoice, preference
           signal.throwIfAborted();
           if (context.zoom.stopped) stopImageryReads(context,error);
           if (context.denied) throw error;
+          if (library.items[index] !== item) throw new DOMException("The tile changed.", "AbortError");
         }
         signal.throwIfAborted();
         if (!plane || plane.overview) unavailable = failed = true;

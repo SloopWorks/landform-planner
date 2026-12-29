@@ -31,6 +31,24 @@ function exposureKey(records: AerialRead["exposures"]) {
   return records.map(record => JSON.stringify(record)).sort().join("\n");
 }
 
+function sameBytes(a?: Uint8Array | Uint8ClampedArray, b?: Uint8Array | Uint8ClampedArray) {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+// A STAC ID identifies the acquisition. It is not a version of the
+// classification, color or native support returned on a later read.
+function sameSatellite(a: ImageryObservation, b: ImageryObservation) {
+  const x = a.support, y = b.support;
+  return a.date === b.date && a.delivered === b.delivered &&
+    !x?.changed && x?.uniform === y?.uniform &&
+    JSON.stringify([x?.mask,x?.color]) === JSON.stringify([y?.mask,y?.color]) &&
+    sameBytes(x?.classes,y?.classes) && sameBytes(x?.gaps,y?.gaps) && sameBytes(x?.border,y?.border) &&
+    sameBytes(a.classes,b.classes) && sameBytes(a.rgba,b.rgba);
+}
+
 function sourceFrame(id: string, frame: ImageryFrame) {
   const d = imagerySource(id);
   if (!d || d.operation !== "display") return;
@@ -76,8 +94,9 @@ export class StudyImages {
   analysisBytes = 0;
   get remainingBytes() {
     const s = this.context.satellite;
-    const copied = s && (s.columns !== this.grid.columns || s.rows !== this.grid.rows);
-    const planes = copied ? [...s.observations, ...this.items] : this.items;
+    // A later quality check can replace a plane even at the same resolution.
+    // Charge the starting image too. retainedBytes counts shared buffers once.
+    const planes = s ? [...s.observations, ...this.items] : this.items;
     return planeLimit - this.analysisBytes - retainedBytes(planes) - (this.originalSupport?.gaps?.byteLength ?? 0);
   }
 
@@ -118,6 +137,39 @@ export class StudyImages {
     this.onEvidenceChange?.();
   }
 
+  // Remove confirmed conflicts from every consumer, even when no new
+  // image can be loaded. A cancelled request or service outage is not proof.
+  withdraw(item: ImageryObservation, why: string) {
+    const index = this.items.indexOf(item);
+    if (index === -1) return;
+    this.items.splice(index, 1);
+    this.scenes.delete(item.id);
+    if (this.pins.delete(item.id)) this.rebuildFlights();
+    if (item.overview || this.context.satellite?.observations.some(o => o.id === item.id)) {
+      this.originalSupport = undefined;
+      this.originalMasked = true;
+      this.markOriginalClipped();
+    }
+    this.correct(item.id + " · " + why);
+  }
+
+  readonly onSceneConflict = (id: string) => {
+    if (this.context.denied || this.context.signal.aborted || !this.scenes.has(id)) return;
+    const prior = this.items.find(item => item.id === id);
+    if (prior) this.withdraw(prior, "The satellite evidence changed. Search again to check this scene.");
+  };
+
+  private markOriginalClipped() {
+    // A grade can close the session before the original survey is saved.
+    // The raw image alone cannot reconstruct a catalog-only exclusion.
+    Object.defineProperty(this.context.dataset, "aerialClipped", {value:true, configurable:true});
+  }
+
+  private rebuildFlights() {
+    this.mappedDays.clear();
+    for (const pin of this.pins.values()) this.noteFlights(pin);
+  }
+
   // Keep a single bit per missing source sample. A revised footprint or
   // opaque padding can only remove support from the immutable overview.
   private applyOriginalGaps(rgba: Uint8ClampedArray, columns: number, rows: number) {
@@ -156,9 +208,7 @@ export class StudyImages {
       outsideFootprint(this.grid, rings, (first, end) => item.rgba.fill(0, first * 4, end * 4));
     }
     this.originalMasked = true;
-    // Grading can close the live session before the original survey is
-    // saved. The raw PNG alone cannot reconstruct a catalog-only exclusion.
-    Object.defineProperty(this.context.dataset, "aerialClipped", {value:true, configurable:true});
+    this.markOriginalClipped();
     this.correct("The tile footprint leaves gaps in the original image. Preview coverage was reduced.");
   }
 
@@ -272,12 +322,13 @@ export class StudyImages {
     let projected: { epsg:number; positions:Float64Array } | undefined;
     for (const [i, item] of s.observations.entries()) {
       signal.throwIfAborted();
-      if (this.scenes.has(item.id)) continue;
-      const shared = this.context.satellite === s && enlarged;
+      const prior = this.scenes.has(item.id) ? this.items.find(o => o.id === item.id) : undefined;
+      const shared = this.context.satellite === s;
       const extra = shared ? 0 : supportBytes(item.support);
-      if (this.room < 1 || this.remainingBytes < extra + 5 * this.grid.columns * this.grid.rows) {
+      const required = extra + (shared && !enlarged ? 0 : 5 * columns * rows);
+      if (!prior && (this.items.length >= 32 || required > this.remainingBytes)) {
         this.reports.push(memory);
-        break;
+        continue;
       }
       const {epsg} = s.scenes[i];
       if (enlarged && epsg !== frame.epsg && projected?.epsg !== epsg) {
@@ -290,6 +341,15 @@ export class StudyImages {
         : mapPlane(item, s.columns, s.rows, this.grid);
       signal.throwIfAborted();
       if (this.context.denied || this.context.signal.aborted) return;
+      if (prior) {
+        if (sameSatellite(prior, mapped) &&
+            JSON.stringify(this.scenes.get(item.id)?.grid) === JSON.stringify(s.scenes[i].grid)) continue;
+        this.withdraw(prior, "Updated satellite evidence. Earlier samples were withdrawn.");
+        if (required > this.remainingBytes) {
+          this.reports.push(memory);
+          continue;
+        }
+      }
       this.items.push(mapped);
       this.scenes.set(item.id, s.scenes[i]);
     }
@@ -354,8 +414,21 @@ export class StudyImages {
     if (id === sentinel.id) {
       let notice = "";
       const image = await loadGlobalImagery({
-        ...period, frame, signal, budget, pixels:workingWidth,
+        ...period, frame, signal, budget, pixels:Math.max(workingWidth,this.grid.columns,this.grid.rows),
         planeBytes:this.remainingBytes, onEmpty:text => { notice=text; },
+        recheck: (id: string) => {
+          const prior = this.scenes.has(id) ? this.items.find(o => o.id === id) : undefined;
+          if (!prior) return;
+          return {support:prior.support, withdraw:(why: string) => {
+            checkAccess();
+            this.withdraw(prior, why);
+          }};
+        },
+      }).catch(error => {
+        // Discovery can reject every grid. Show only the local counted
+        // report, never provider text from the failed raster.
+        if (notice && error?.code === "raster-grid") return null;
+        throw error;
       });
       checkAccess();
       if (image?.inspection) await this.addSatellite(image.inspection,signal);
@@ -372,6 +445,18 @@ export class StudyImages {
     }
     const catalog = await readCatalog(id,requested,signal,budget);
     checkAccess();
+    if (catalog) {
+      // Read the entire returned set before admitting a replacement. A
+      // truncated response cannot establish that an omitted tile was removed.
+      const revisions = new Map(catalog.items.map(i => [i.id, i.revision]));
+      for (const [key, pin] of this.pins) {
+        if (pin.delivery !== id) continue;
+        const revision = revisions.get(pin.item.id);
+        if (revision === pin.item.revision || (!revision && catalog.limited)) continue;
+        const prior = this.items.find(o => o.id === key);
+        if (prior) this.withdraw(prior,"The catalog changed. Earlier coverage and dates were withdrawn.");
+      }
+    }
     if (!catalog?.items.length) {
       this.reports.push(d.label + " · No matching tiles returned.");
       return;
@@ -400,8 +485,7 @@ export class StudyImages {
           changed = true;
       }
       if (changed) {
-        this.mappedDays.clear();
-        for (const read of this.pins.values()) this.noteFlights(read);
+        this.rebuildFlights();
         this.correct(d.label + " · Flight maps changed. Only confirmed days are shown.");
       }
     }
@@ -424,12 +508,12 @@ export class StudyImages {
       }
       checked++;
       if (prior) {
-        const revision = this.pins.get(key)?.item.revision;
-        if (revision && revision !== item.revision) failed++;
-        else if (!revision && prior.overview && prior.recordDate === item.date && prior.native === item.native) {
+        if (this.pins.has(key) || !prior.overview) continue;
+        if (prior.recordDate === item.date && prior.native === item.native) {
           this.bindOriginal(prior, read);
+          continue;
         }
-        continue;
+        this.withdraw(prior,"Catalog metadata changed. The original is available for reference only.");
       }
       if (!validImageryFrame(d,read.frame)) {
         failed++;

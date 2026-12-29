@@ -1,5 +1,5 @@
 import { coversImageryFrame } from "../shared/evidence/imagery-grid.ts";
-import { validImageryFrame } from "../shared/providers/imagery-contract.ts";
+import { imagePins, validImageryFrame } from "../shared/providers/imagery-contract.ts";
 import { readCatalog, readPinnedImage } from "./imagery-read.ts";
 import { imagerySources, maxSide, windowArea } from "./imagery-regions.ts";
 import { decodeRgbn } from "./imagery-tiff.ts";
@@ -15,6 +15,7 @@ import type { XY } from "./types.ts";
 // timeline, a saved study, an export or an online review.
 export type NcAnalysis = {
   frame: Frame;
+  pins: string;
   source: string;
   credit: string;
   year: number;
@@ -23,6 +24,7 @@ export type NcAnalysis = {
   bytes: number;
   sample(x: number, y: number): string;
   paint(): Uint8ClampedArray;
+  dispose(): void;
 };
 
 function ncWindow(context: ImageryContext, focus?: XY) {
@@ -69,6 +71,7 @@ function localView(
   context: ImageryContext,
   frame: Frame,
   rgbn: Uint8Array,
+  pins: string,
   source: string,
   year: number,
   credit: string,
@@ -78,16 +81,20 @@ function localView(
   const { site, dataset, signal } = context;
   const boundary = site.boundary;
   const active = () =>
-    !signal.aborted && !context.denied && site.dataset === dataset && site.boundary === boundary;
+    rgbn.length > 0 && !signal.aborted && !context.denied && site.dataset === dataset && site.boundary === boundary;
   const { left, top, width, height, rows, columns } = frame;
   return {
     frame,
+    pins,
     source,
     year,
     credit,
     covered,
     total,
     bytes: rgbn.byteLength,
+    dispose() {
+      rgbn = new Uint8Array(0);
+    },
     sample(x, y) {
       if (!active()) return "Analysis unavailable.";
       if (x < left || x >= left + width || y < top || y >= top + height || !inRing([x, y], boundary))
@@ -125,6 +132,7 @@ export async function readNcAnalysis(
   context: ImageryContext,
   signal: AbortSignal,
   focus?: XY,
+  onPins?: (pins: string) => void,
 ): Promise<NcAnalysis | null> {
   const active = AbortSignal.any([context.signal, signal, AbortSignal.timeout(15_000)]);
   active.throwIfAborted();
@@ -164,6 +172,8 @@ export async function readNcAnalysis(
       )
     )
       return null;
+    const pins = imagePins(items);
+    onPins?.(pins);
     const data = await readPinnedImage(analysis.id, grid, items, active, discovery);
     check();
     if (!data) return null;
@@ -193,7 +203,7 @@ export async function readNcAnalysis(
     if (!covered) return null;
     const source =
       "NC OneMap · " + year + " · flight day unknown · four-band · " + items.map((i) => i.id).join(", ");
-    return localView(context, frame, rgbn, source, year, analysis.credit, covered, total);
+    return localView(context, frame, rgbn, pins, source, year, analysis.credit, covered, total);
   } catch (error) {
     if (discovery.stopped) stopImageryReads(context, error);
     throw error;

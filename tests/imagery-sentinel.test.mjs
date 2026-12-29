@@ -2,83 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { writeArrayBuffer } from "geotiff";
 import { loadGlobalImagery, rasterRequest, satelliteReport } from "../global-terrain.mjs";
-import { StudyImages } from "../landscape/imagery-discovery.ts";
 import { fieldMask } from "../landscape/imagery-window.ts";
 import { zoomRead } from "../landscape/imagery-zoom.ts";
 import { chooseImagery } from "../landscape/imagery-choice.ts";
 import { describeObservation } from "../landscape/imagery-inspect.ts";
-
-const MiB = 1024 * 1024;
-const frame = {
-  lat: -33, lon: 150, epsg: 32756, west: 0, south: 0, east: 80, north: 80, columns: 8, rows: 8,
-  toGeographic: (x, y) => [150 + x / 1e5, -33 + y / 1e5],
-};
-
-function feature(day, copy = 0, tile = "56/H/KH", epsg = 32756) {
-  const dd = String(day).padStart(2, "0");
-  const id = "S2A_" + tile.replaceAll("/", "") + "_202406" + dd + "_" + copy + "_L2A";
-  const base = "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/" + tile + "/2024/6/" + id;
-  return {
-    id, collection: "sentinel-2-l2a",
-    properties: { datetime: "2024-06-" + dd + "T10:23:41.782Z", "proj:epsg": epsg, "eo:cloud_cover": day },
-    assets: { visual: { href: base + "/TCI.tif" }, scl: { href: base + "/SCL.tif" } },
-  };
-}
-
-function tiff(mask, value, width = 8, delta = {}) {
-  const size = mask ? width / 2 : width;
-  const step = mask ? 20 : 10;
-  const bands = mask ? 1 : 3;
-  const data = new Uint8Array(size * size * bands);
-  if (typeof value === "function") {
-    for (let i = 0; i < data.length; i++) data[i] = value(i);
-  } else data.fill(value);
-  return writeArrayBuffer(data, {
-    width: size, height: size, BitsPerSample: Array(bands).fill(8), SamplesPerPixel: bands,
-    SampleFormat: Array(bands).fill(1), PhotometricInterpretation: mask ? 1 : 2,
-    GTRasterTypeGeoKey: 1, GTModelTypeGeoKey: 1, ProjectedCSTypeGeoKey: 32756,
-    ModelPixelScale: [step, step, 0], ModelTiepoint: [0, 0, 0, 0, width * 10, 0], ...delta,
-  });
-}
-
-// Run the actual GeoTIFF range decoder and pixel selection. Keep the synthetic
-// catalog, rendered bytes and range data entirely in the test process.
-function install(t, features, raster = (_scene, mask) => tiff(mask, mask ? 4 : 120)) {
-  const logs = { requests: [], displays: [], bytes: 0 };
-  const old = { document: globalThis.document, ImageData: globalThis.ImageData };
-  globalThis.document = { createElement: () => ({
-    getContext: () => ({ putImageData: ({ data }) => logs.displays.push(data.slice()) }),
-    toDataURL: () => "data:image/png,fixture" + logs.displays.length,
-  }) };
-  globalThis.ImageData = class { constructor(data) { this.data = data; } };
-  t.after(() => Object.assign(globalThis, old));
-  t.mock.method(globalThis, "fetch", async (path, init) => {
-    const url = new URL(path, "https://planner.test");
-    logs.requests.push(url);
-    assert.equal(init.cache, "no-store");
-    assert.equal(init.redirect, "error");
-    assert.equal(init.credentials, "same-origin");
-    assert.equal(url.origin, "https://planner.test");
-    if (url.pathname === "/api/remote/earth") {
-      const list = typeof features === "function" ? features(url) : features;
-      const catalog = JSON.stringify(Array.isArray(list) ? { features: list } : list);
-      logs.bytes += catalog.length;
-      return new Response(catalog, { headers: { "Content-Type": "application/json" } });
-    }
-    assert.match(url.pathname, /^\/api\/global\/sentinel\//);
-    const data = await raster(url.pathname.split("/").at(-2), path.endsWith("SCL.tif"), init);
-    if (data instanceof Response) return data;
-    const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(init.headers.Range);
-    const last = Math.min(+to, data.byteLength - 1);
-    const body = data.slice(+from, last + 1);
-    logs.bytes += body.byteLength;
-    return new Response(body, { status: 206, headers: {
-      "Content-Type": "image/tiff", "Content-Range": "bytes " + from + "-" + last + "/" + data.byteLength,
-      "Content-Length": String(body.byteLength),
-    } });
-  });
-  return logs;
-}
+import { feature, frame, install, MiB, studyImages, tiff } from "./fixtures/sentinel-scenes.mjs";
 
 test("a later clear sample wins locally, same-day holes stay distinct and acquisition filters are exact", async t => {
   const early = feature(1), west = feature(2), east = feature(2, 1), cloudy = feature(3);
@@ -225,6 +153,30 @@ test("the search receipt separates rejected, filtered and duplicate records from
   assert.match(satelliteReport(inspection), /5 records returned.*1 rejected.*1 outside the filter.*1 duplicate.*2 of 2 eligible scenes/);
 });
 
+test("the automatic receipt distinguishes the requested interval from older eligible results", async t => {
+  const legacy = feature(1);
+  delete legacy.collection;
+  const rows = [legacy, feature(2)];
+  const logs = install(t, rows);
+  let now = Date.parse("2026-12-29T15:00Z");
+  t.mock.method(Date, "now", () => now);
+  const automatic = await loadGlobalImagery({ frame });
+  assert.deepEqual([...logs.requests[0].searchParams.keys()], ["bbox"]);
+  assert.deepEqual(automatic.inspection.dates, ["2024-06-02", "2024-06-01"]);
+  assert.match(satelliteReport(automatic.inspection), /Prior 370 days requested.*earlier than requested/i);
+  const history = await loadGlobalImagery({ frame, start:"2024-06-01", end:"2024-06-02" });
+  assert.deepEqual(history.inspection.dates, ["2024-06-02"]);
+  assert.match(satelliteReport(history.inspection), /2024-06-01 to 2024-06-02 UTC/);
+  assert.doesNotMatch(satelliteReport(history.inspection), /370 days|earlier than requested/i);
+
+  // The Worker rounds the lower bound down to the second, not the UTC day.
+  now = Date.parse(legacy.properties.datetime) + 370 * 86400000;
+  rows.push({...legacy, collection:"unsupported", properties:{...legacy.properties, datetime:"2023-01-01T00:00:00Z"}});
+  assert.doesNotMatch(satelliteReport((await loadGlobalImagery({frame})).inspection), /earlier than requested/i);
+  now += 1000;
+  assert.match(satelliteReport((await loadGlobalImagery({frame})).inspection), /earlier than requested/i);
+});
+
 test("a 12-date catalog stops before retaining more than 24 MiB at full resolution", async t => {
   const size = 1024;
   const colors = tiff(false, 75, size), classes = tiff(true, 4, size);
@@ -293,6 +245,160 @@ test("a clear classification cannot override a missing color channel, a gap or a
     { GTRasterTypeGeoKey: 2, ModelTiepoint: [0, 0, 0, 5, 75, 0] },
     { ModelTiepoint: [0, 0, 0, .008, 80, 0] }, { ModelPixelScale: [10.001, 10, 0] },
   ]) await assert.rejects(loadGlobalImagery({ frame }), { code: "raster-grid" });
+});
+
+const shifted = { ModelTiepoint: [0, 0, 0, 2, 80, 0] };
+
+for (const badDay of [1, 2]) {
+  test("discovery keeps the verified scene when the incompatible grid is read " + (badDay === 1 ? "first" : "last"), async t => {
+    const bad = feature(badDay), good = feature(3 - badDay);
+    const logs = install(t, [feature(1), feature(2)], (id, mask) =>
+      tiff(mask, mask ? 4 : 120, 8, !mask && id === bad.id ? shifted : {}));
+    const previews = [];
+    const image = await loadGlobalImagery({ frame, onPreview:view => previews.push(view) });
+    assert.equal(image.coverage, 1);
+    assert.equal(image.date, good.properties.datetime.slice(0, 10));
+    assert.deepEqual(image.inspection.observations.map(o => o.id), [good.id]);
+    assert.deepEqual(image.contributions, [{ date:image.date, pixels:64 }]);
+    assert.match(satelliteReport(image.inspection), /2 of 2 eligible scenes.*1 scene excluded.*grid/i);
+    assert.deepEqual(previews.map(view => view.date), badDay === 1 ? [] : [image.date]);
+    assert.equal(logs.requests.length, 5);
+  });
+}
+
+test("all incompatible grids fail after checking the other candidates and keep pinned reads strict", async t => {
+  let reject = false;
+  const logs = install(t, [feature(1), feature(2)], (_, mask) =>
+    tiff(mask, mask ? 4 : 120, 8, reject && !mask ? shifted : {}));
+  const initial = await loadGlobalImagery({ frame });
+  reject = true;
+  let notice;
+  await assert.rejects(loadGlobalImagery({ frame, onEmpty:text => { notice = text; } }), {
+    code:"raster-grid", message:/2 of 2 eligible scenes.*2 scenes excluded.*grid/i,
+  });
+  assert.match(notice, /2 of 2 eligible scenes.*2 scenes excluded.*grid.*No usable imagery/i);
+  assert.equal(logs.requests.length, 10);
+  const lookup = t.mock.fn();
+  await assert.rejects(loadGlobalImagery({ frame, scenes:initial.inspection.scenes, textureOnly:true, recheck:lookup }),
+    { code:"raster-grid" });
+  assert.equal(lookup.mock.callCount(), 0);
+  assert.equal(logs.requests.length, 12, "pinned zoom stops at the first grid mismatch");
+});
+
+test("a verified cloudy result still reports the excluded grid in an empty search", async t => {
+  const cloudy = feature(2);
+  const logs = install(t, [feature(1), cloudy], (id, mask) =>
+    tiff(mask, mask ? (id === cloudy.id ? 9 : 4) : 120, 8, mask ? {} : shifted));
+  let notice;
+  const image = await loadGlobalImagery({ frame, onEmpty:text => { notice = text; } });
+  assert.equal(image, null);
+  assert.match(notice, /2 of 2 eligible scenes.*1 scene excluded.*grid.*No usable imagery/i);
+  assert.equal(logs.requests.length, 4);
+});
+
+test("a scene exclusion cannot hide a later access denial, throttle or caller cancellation", async t => {
+  let status, controller;
+  const logs = install(t, [feature(1), feature(2), feature(3), feature(4)], (id, mask) => {
+    if (id === feature(3).id) {
+      if (!status) controller.abort();
+      return new Response(null, { status:status || 503 });
+    }
+    return tiff(mask, mask ? 4 : 120, 8, !mask && id === feature(2).id ? shifted : {});
+  });
+  for (status of [403, 429, 0]) {
+    const before = logs.requests.length;
+    controller = new AbortController();
+    await assert.rejects(loadGlobalImagery({ frame, signal:controller.signal }),
+      status ? { status } : { name:"AbortError" });
+    assert.equal(logs.requests.length - before, 6);
+    assert.equal(logs.displays.length, 0);
+  }
+});
+
+test("a rechecked scene withdraws a confirmed empty classification, empty colour or incompatible grid once", async t => {
+  const row = feature(1);
+  let mode;
+  const logs = install(t, [row], (_, mask) => tiff(mask, mask ? (mode === "cloud" ? 9 : 4) :
+    (mode === "fill" ? 0 : 120), 8, mode === "both shifted" || !mask && mode === "grid" ? shifted : {}));
+  const held = (await loadGlobalImagery({ frame })).inspection.observations[0];
+  const original = structuredClone(held);
+  for (mode of ["cloud", "fill", "grid", "both shifted"]) {
+    const before = logs.requests.length;
+    const reasons = [], ids = [];
+    const read = loadGlobalImagery({ frame, recheck(id) {
+      ids.push(id);
+      return { support:held.support, withdraw:why => reasons.push(why) };
+    } });
+    if (mode === "grid" || mode === "both shifted") await assert.rejects(read, { code:"raster-grid" });
+    else assert.equal(await read, null);
+    assert.deepEqual(ids, [row.id]);
+    assert.equal(reasons.length, 1);
+    assert.match(reasons[0], mode === "cloud" ? /mask|class|clear/i : mode === "fill" ? /colou?r/i : /grid/i);
+    assert.equal(logs.requests.length - before, mode === "cloud" || mode === "both shifted" ? 2 : 3);
+    assert.deepEqual(held, original);
+  }
+});
+
+for (const sparse of ["mask", "colour"]) {
+  test("a coarser recheck can miss unchanged native " + sparse + " coverage", async t => {
+    const area = {...frame, east:120, north:120};
+    const logs = install(t, [feature(1)], (_, mask) => tiff(mask, mask
+      ? i => sparse === "mask" && i !== 1 ? 9 : 4
+      : i => sparse === "colour" && Math.floor(i / 3) !== 2 ? 0 : 100, 12));
+    const initial = await loadGlobalImagery({ frame:area, pixels:12 });
+    assert.ok(initial.coverage > 0);
+    const withdraw = t.mock.fn();
+    const recheck = () => ({ support:initial.inspection.observations[0].support, withdraw });
+    assert.equal(await loadGlobalImagery({ frame:area, pixels:4, recheck }), null);
+    assert.equal(withdraw.mock.callCount(), 0);
+    assert.equal(logs.requests.length, sparse === "mask" ? 5 : 6);
+  });
+}
+
+test("native mask disagreement withdraws before colour even between display centres and through a TCI outage", async t => {
+  const area = {...frame, east:120, north:120};
+  let changed = false, outage = false;
+  const events = [];
+  const logs = install(t, [feature(1)], (_, mask) => {
+    if (mask) return tiff(true, i => i === 2 ? 6 : changed && i === 1 ? 9 : 4, 12);
+    events.push("colour");
+    return outage ? new Response(null, {status:503}) : tiff(false, changed ? 99 : 120, 12);
+  });
+  const initial = await loadGlobalImagery({ frame:area, pixels:4 });
+  const held = initial.inspection.observations[0];
+  const original = structuredClone(held);
+  const recheck = () => ({ support:held.support, withdraw:() => events.push("withdraw") });
+  for (changed of [false, true]) {
+    events.length = 0;
+    outage = true;
+    await assert.rejects(loadGlobalImagery({ frame:area, pixels:4, recheck }), { status:503 });
+    assert.deepEqual(events, changed ? ["withdraw", "colour"] : ["colour"]);
+    assert.deepEqual(held, original);
+  }
+  events.length = 0;
+  outage = false;
+  const fresh = await loadGlobalImagery({ frame:area, pixels:4, recheck });
+  assert.deepEqual(events, ["withdraw", "colour"]);
+  assert.equal(fresh.inspection.observations[0].support.classes[1], 9);
+  assert.equal(fresh.inspection.observations[0].rgba[0], 99);
+  assert.deepEqual(held, original);
+  assert.equal(logs.requests.length, 12);
+});
+
+test("an unconfirmed mask outage or a successful unchanged recheck leaves the held observation alone", async t => {
+  let outage = false;
+  const logs = install(t, [feature(1)], (_, mask) =>
+    outage && mask ? new Response(null, {status:503}) : tiff(mask, mask ? 4 : 120));
+  const initial = await loadGlobalImagery({ frame });
+  const withdraw = t.mock.fn();
+  const recheck = () => ({ support:initial.inspection.observations[0].support, withdraw });
+  outage = true;
+  await assert.rejects(loadGlobalImagery({ frame, recheck }), { status:503 });
+  outage = false;
+  const fresh = await loadGlobalImagery({ frame, recheck });
+  assert.equal(fresh.coverage, 1);
+  assert.equal(withdraw.mock.callCount(), 0);
+  assert.equal(logs.requests.length, 8);
 });
 
 test("terminal refusal after a useful image stops every later read, ordinary outage retains previous pixels", async t => {
@@ -430,16 +536,6 @@ test("a simultaneous access refusal outranks a raster limit and a late expiratio
   assert.equal(count, 3);
 });
 
-function studyImages(grid, satellite) {
-  const width = (grid.east-grid.west)/.3048, height = (grid.north-grid.south)/.3048;
-  const dataset = { width, height, live: true };
-  const site = { dataset, boundary:[[0,0],[width,0],[width,height],[0,height]] };
-  return new StudyImages({
-    frame:grid, signal:new AbortController().signal, dataset, site, satellite, domestic:false,
-    zoom:{requests:32,remaining:64*MiB}, discovery:{requests:32,remaining:40*MiB},
-  });
-}
-
 test("a cloudy capped search still reports its interval, checks and incomplete coverage", async t => {
   const features = Array.from({length:12}, (_,i) => feature(i+1));
   const logs = install(t,{features,numberMatched:47},(_,mask) => tiff(mask,9));
@@ -531,6 +627,106 @@ test("pinned native zoom samples the centers of the actual output texels with un
   const zoom = await loadGlobalImagery({frame:window,scenes,textureOnly:true,nativeZoom:true});
   assert.deepEqual([zoom.image.width,zoom.image.height],[3,2]);
   assert.deepEqual([...logs.displays.at(-1).filter((_,i) => i%4===0)],[10,11,13,20,21,23]);
+});
+
+for (const textureOnly of [false, true]) {
+  test("a live pinned zoom reports a changed mask, lost colour or grid before touching the original, texture " + textureOnly, async t => {
+    const row = feature(1);
+    let mode;
+    const logs = install(t, [row], (_, mask) => tiff(mask, mask
+      ? i => mode === "cloud" && i === 0 ? 9 : mode === "water" && i === 0 ? 6 : 4
+      : i => mode === "fill" && i < 3 ? 0 : 120, 8, mode === "grid" ? shifted : {}));
+    const initial = await loadGlobalImagery({ frame, pixels:4 });
+    const {observations} = initial.inspection;
+    const saved = structuredClone(observations);
+    const zoom = {
+      frame:{...frame,east:20,south:60}, scenes:initial.scenes, nativeZoom:true, textureOnly,
+      overview:{grid:{...frame,columns:4,rows:4},observations},
+    };
+    for (mode of ["cloud", "water", "fill", "grid"]) {
+      const before = logs.requests.length, ids = [];
+      const controller = new AbortController();
+      const onConflict = id => {
+        assert.deepEqual(observations, saved);
+        ids.push(id);
+        if (mode === "water") controller.abort();
+      };
+      await assert.rejects(loadGlobalImagery({...zoom, signal:controller.signal, onConflict}), {name:"AbortError"});
+      assert.deepEqual(ids, [row.id]);
+      assert.deepEqual(observations, saved);
+      assert.equal(logs.displays.length, 1, "no stale zoom was painted");
+      assert.equal(logs.requests.length - before, mode === "fill" ? 2 : 1);
+    }
+  });
+}
+
+for (const change of ["classification", "colour"]) {
+  test("a live zoom checks changed native " + change + " between its new display centres", async t => {
+    const area = {...frame, east:120, north:120, columns:2, rows:2};
+    let changed = false;
+    // The old sample at (30, 90) is between the new samples at x = 15 and 45.
+    // It belongs to native SCL cell 7 and TCI cell 39.
+    const logs = install(t, [feature(1)], (_, mask) => tiff(mask, mask
+      ? i => changed && change === "classification" && i === 7 ? 9 : 4
+      : i => changed && change === "colour" && Math.floor(i / 3) === 39 ? 0 : 120, 12));
+    const initial = await loadGlobalImagery({ frame:area, pixels:2 });
+    const {observations} = initial.inspection;
+    const onConflict = t.mock.fn();
+    changed = true;
+    await assert.rejects(loadGlobalImagery({
+      frame:area, pixels:4, scenes:initial.scenes, nativeZoom:true, textureOnly:true,
+      overview:{grid:area,observations}, onConflict,
+    }), {name:"AbortError"});
+    assert.equal(onConflict.mock.callCount(), 1);
+    assert.equal(logs.requests.length, change === "classification" ? 4 : 5);
+    assert.equal(observations[0].support.changed, undefined);
+  });
+}
+
+test("a live zoom leaves a matching scene alone on unchanged evidence, no overlap, outage and cancellation", async t => {
+  const controller = new AbortController();
+  let mode;
+  const logs = install(t, [feature(1)], (_, mask) => {
+    if (mode === "mask outage" || mode === "colour outage" && !mask) return new Response(null, {status:503});
+    if (mode === "cancel") controller.abort();
+    return tiff(mask, mask ? (mode === "cancel" ? 9 : 4) : 120);
+  });
+  const initial = await loadGlobalImagery({ frame, pixels:4 });
+  const {observations} = initial.inspection;
+  const saved = structuredClone(observations);
+  const onConflict = t.mock.fn();
+  const zoom = {
+    frame:{...frame,east:20,south:60}, scenes:initial.scenes, nativeZoom:true, textureOnly:true, onConflict,
+    overview:{grid:{...frame,columns:4,rows:4},observations},
+  };
+  const outside = await loadGlobalImagery({...zoom, frame:{...frame,west:80,east:100}});
+  assert.equal(outside.coverage, 0);
+  assert.equal(logs.requests.length, 3);
+  for (mode of ["match", "mask outage", "colour outage"]) {
+    const result = await loadGlobalImagery(zoom);
+    assert.equal(result.coverage, 1);
+    assert.equal(result.degraded, mode !== "match");
+  }
+  mode = "cancel";
+  await assert.rejects(loadGlobalImagery({...zoom, signal:controller.signal}), {name:"AbortError"});
+  assert.equal(onConflict.mock.callCount(), 0);
+  assert.deepEqual(observations, saved);
+  assert.equal(logs.requests.length, 9);
+});
+
+test("a pinned zoom without a live observer continues to disable cached support after a contradiction", async t => {
+  let changed = false;
+  install(t, [feature(1)], (_, mask) => tiff(mask, mask ? (changed ? 9 : 4) : 120));
+  const initial = await loadGlobalImagery({ frame, pixels:4 });
+  const {observations} = initial.inspection;
+  changed = true;
+  const result = await loadGlobalImagery({
+    frame:{...frame,east:20,south:60}, scenes:initial.scenes, nativeZoom:true, textureOnly:true,
+    overview:{grid:{...frame,columns:4,rows:4},observations},
+  });
+  assert.equal(result.coverage, 0);
+  assert.equal(observations[0].support.changed, true);
+  assert.equal(observations[0].classes[0], 4);
 });
 
 test("a reviewed footprint ends between overview centers and zoom cannot extend its last good pixel", async t => {

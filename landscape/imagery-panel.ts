@@ -60,11 +60,16 @@ function summarize(session: ImagerySession) {
   if (dataset.aerial && !context.satellite && context.overviewAlpha !== true && (session.original || !view)) {
     return [original, "Visual reference only. The original has no verified coverage mask."];
   }
+  if (session.original && dataset.aerialClipped)
+    return [original, "Visual reference only. New evidence has changed the verified coverage."];
   if (session.original) return [original, "Showing the starting view. Choose a priority or acquisition to preview loaded images."];
   if (analysisVisible && view?.url) return [
     view.label,
     percent(analysisVisible.covered, analysisVisible.total) + " valid four-band samples in the outline. " +
     "Relative greenness only. Use Property atlas → Fields for calibrated indices.",
+  ];
+  if (!items.length && view && preference.priority !== "analysis") return [
+    "No matching image", "No eligible samples for this view. Search again or change the filter.",
   ];
   if (!items.length && preference.priority !== "analysis") return [
     original, "No dated images in this study.",
@@ -203,7 +208,7 @@ export function mountImageryPanel(options: { center(): void; openInfo(): void })
       p.collection ? "group:" + p.collection : season ? "season" : "");
     // Keep an active date explicit if a revised flight map withdraws it.
     // Dropping the label would suggest the empty view had no filter.
-    const missing = p.date && !acquisitions.some(a => a.key === p.date);
+    const missing = value && !season && !acquisitions.some(a => a.key === value);
     const withdrawn = date.querySelector<HTMLOptionElement>("option[data-withdrawn]");
     if (withdrawn && (!missing || withdrawn.value !== value)) withdrawn.remove();
     if (missing && withdrawn?.value !== value) {
@@ -350,7 +355,8 @@ export function mountImageryPanel(options: { center(): void; openInfo(): void })
         date.replaceChildren(new Option("Best available coverage", ""),
           ...acquisitions.map(a => new Option(a.label, a.key)));
       }
-      byId("imagery-filter").hidden = !acquisitions.length;
+      byId("imagery-filter").hidden = !acquisitions.length &&
+        !(preference.date || preference.acquisition || preference.collection || preference.season);
       byId("imagery-guide-compare").hidden = items.length < 2;
       write("imagery-guide-date", acquisitions.length ? "Choose a loaded acquisition or season, then select a priority."
         : review.hidden ? "No additional imagery is available for this study." :

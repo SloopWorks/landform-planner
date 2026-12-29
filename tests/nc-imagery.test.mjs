@@ -522,3 +522,51 @@ test("other regions keep registered original imagery only", async (t) => {
   assert.equal(imagerySources(site).display, undefined);
   assert.equal(network.mock.callCount(), 0);
 });
+
+for (const change of ["fill", "coverage", "conflict", "new year then outage", "temporary outage"]) {
+  test("second four-band analysis handles " + change + " without a misleading old number", async t => {
+    const {beginImagery}=await import("../landscape/imagery-session.ts");
+    const context=study();
+    const originals={ImageData:globalThis.ImageData,document:globalThis.document};
+    t.after(()=>Object.assign(globalThis,originals));
+    globalThis.ImageData=class{constructor(data){this.data=data;}};
+    globalThis.document={createElement:()=>({toDataURL:()=>"data:image/png,local",
+      getContext:()=>({drawImage(){},putImageData(){}})})};
+    let later=false;
+    transport(t,{
+      pixels(data){if(later && change==="fill") data.fill(0);},
+      reply(url){if (later && change.endsWith("outage") && url.pathname.endsWith("exportImage")) return new Response(null,{status:503});},
+      catalog(value,n) {
+        if (!later) return;
+        if (change==="coverage") value.features.pop();
+        if (change==="new year then outage" || (change==="conflict" && n===5)) {
+          for (const row of value.features) {
+            row.attributes.date=Date.UTC(2026,0,1);
+            row.attributes.name=row.attributes.name.replace("_202502","_202602");
+          }
+        }
+      },
+    });
+    const session=beginImagery(context,()=>{});
+    t.after(()=>session.dispose());
+    await session.ready();
+    await session.search("nc-rgbn");
+    assert.match(session.probe(15,15),/greenness 0\.60/);
+    const old=session.analysis;
+    assert.ok(old.bytes>0);
+    later=true;
+    await session.search("nc-rgbn");
+    if (change==="temporary outage") {
+      assert.equal(session.analysis,old);
+      assert.match(old.sample(15,15),/greenness 0\.60/);
+      assert.match(session.notice,/previous/i);
+    } else {
+      assert.equal(session.analysis,undefined);
+      assert.equal(session.library.analysisBytes,0);
+      assert.equal(old.sample(15,15),"Analysis unavailable.");
+      assert.ok(!old.paint().some(Boolean));
+      assert.equal(session.view.url,null);
+      assert.doesNotMatch(session.probe(15,15),/greenness|0\.60/);
+    }
+  });
+}

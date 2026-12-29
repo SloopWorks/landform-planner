@@ -31,6 +31,12 @@ The source byte indexes the original observation and therefore its date and clas
 
 The working grid can miss a narrow tile or flight. At zoom, recheck intersecting pins that had no winning center, including a coarser flight that could win by date. Under **Most recent clear view**, competing flight days on a single pin can also change the answer. Reapply the same preference, coverage and date checks at the new centers. The [zoom examples](../../tests/imagery-zoom.test.mjs) include a newer 0.6 m strip between 0.8 m centers. A sample that was finer in the overview cannot hide a newer eligible neighbor at the requested scale.
 
+## When evidence changes
+
+A day or scene ID alone cannot identify the version of a mask. On a repeat search, a verified change to the [primary aerial record](pixels.md#footprints-and-flight-days), Sentinel-2 grid, classification, color or valid samples invalidates the earlier observation. The planner re-evaluates alternatives at each center. A selected day stays selected, even if that leaves an empty view. A conflicting zoom read can disprove a scene, but cannot replace the entire study with its crop. Search again to review a new full-frame observation. A temporary failure without contradictory evidence leaves the previous observation available.
+
+**Original overview** shows the unchanged starting image. When a conflict invalidates its support, that image is a visual reference. The planner withholds its local readings and project JPEG. A replacement stays in the temporary viewer.
+
 ## Reproduce the result
 
 With Node 24 and the [isolated environment](../../AGENTS.md), run the correctness tests and then measure the selector separately.

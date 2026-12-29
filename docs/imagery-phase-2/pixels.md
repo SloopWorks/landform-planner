@@ -36,6 +36,8 @@ For North Carolina, use only exposure polygons matching the record year and inte
 
 Flight maps can change while the photograph revision stays fixed. On a repeated lookup of the same pin, keep a day only where all distinct reviewed maps agree. A new claim on a previously undated center leaves it undated. A replay of an earlier map cannot undo a conflict. The same rule applies to fresh crops and locally retained samples. If date evidence disappears or the pin would exceed 64 total exposure records, retain only undated color for that pin. Reopen the study to evaluate a new set of records independently. The [browser replay](../../tests/browser/imagery-exposure-refresh.test.mjs) moves the seam, checks the active day on a phone and reopens a previously rendered Atlas comparison.
 
+A change to the primary tile itself has a different effect. A revised pin, a missing pin in a complete repeat catalog or an HTTP 409 at zoom withdraws the earlier image, its footprint and its exposure records. This cancels its open crops and invalidates comparisons. A limited catalog cannot establish removal from an omission. An ordinary outage does not revoke previously verified samples. The [revision replay](../../tests/browser/imagery-revision.test.mjs) checks both outcomes with an exact day selected and an Atlas comparison open.
+
 ## Isolated checks on 29 December 2026
 
 | Synthetic input | Observed result |

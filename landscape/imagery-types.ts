@@ -94,6 +94,7 @@ export type SatelliteInspection = {
   end?: string;
   planeBytes: number;
   supportBytes?: number;
+  earlier?: boolean;
   scenes: SatelliteScene[];
   catalog?: { returned:number; rejected:number; filtered:number; duplicates:number };
   checked: number;
@@ -124,6 +125,7 @@ export type ImageryContext = {
   denied?: number;
   onDenied?(status: number): void;
   onLimit?(error: unknown): void;
+  onSceneConflict?(id: string): void;
   overviewNative?: number;
   overviewSampling?: number;
   signal: AbortSignal;

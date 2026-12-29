@@ -656,9 +656,9 @@ window.LandformFieldTools = (() => {
       activeDataset;
     let referenceOptions = [],
       referenceUrl,
-      choices = new Map(),
+      referenceDenied,
       generation = 0;
-    const preferredReferences = new Set();
+    const choices = new Map(), refused = new Map(), displayed = new Set();
     const el = (selector) => page.querySelector(selector);
     const units = { opacity: "%", exaggeration: "×", azimuth: "°", altitude: "°", shadow: "%", brightness: "%" };
     function range(key, label, min, max, step, parent) {
@@ -704,9 +704,6 @@ window.LandformFieldTools = (() => {
           const input = el("#ft-" + key);
           if (Number.isFinite(saved[key])) state[key] = limit(saved[key], Number(input.min), Number(input.max));
         }
-        if (Array.isArray(saved.references)) {
-          for (const id of saved.references) if (typeof id === "string") preferredReferences.add(id);
-        }
       } catch {
         /* Preferences are optional on private or read-only storage. */
       }
@@ -714,7 +711,8 @@ window.LandformFieldTools = (() => {
     function savePreferences() {
       const settings = Object.fromEntries(Object.keys(defaults).map((key) => [key, state[key]]));
       try {
-        localStorage.setItem(preferenceKey, JSON.stringify({ ...settings, references: [...preferredReferences] }));
+        // A saved display preference must never send another study's bounds.
+        localStorage.setItem(preferenceKey, JSON.stringify(settings));
       } catch {
         /* The current session keeps the chosen settings. */
       }
@@ -805,7 +803,6 @@ window.LandformFieldTools = (() => {
     };
     el(".ft-reset").onclick = () => {
       Object.assign(state, defaults);
-      preferredReferences.clear();
       for (const id of choices.keys()) clearReference(id);
       rangeInitialized = false;
       savePreferences();
@@ -815,7 +812,6 @@ window.LandformFieldTools = (() => {
     };
     function hideOverlays() {
       state.mode = "off";
-      preferredReferences.clear();
       for (const id of choices.keys()) clearReference(id);
       savePreferences();
       showReferences();
@@ -975,13 +971,39 @@ window.LandformFieldTools = (() => {
     }
 
     function loadReference(option, url, status, checkbox) {
+      if (!checkbox.isConnected || !checkbox.checked || checkbox.disabled) return;
       const controller = new AbortController();
       const entry = { option, controller, image: null };
       const key = generation;
       choices.set(option.id, entry);
       status.textContent = "Loading…";
       (async () => {
-        const response = await fetch(url, { signal: controller.signal });
+        const response = await fetch(url, {
+          headers: window.LandformLandscape?.providerHeaders?.(url),
+          mode: "same-origin", redirect: "error", cache: "no-store", signal: controller.signal
+        });
+        if (key !== generation || choices.get(option.id) !== entry) return;
+        if (response.status === 401 && referenceDenied) return referenceDenied(response);
+        const message = {
+          403: "This provider declined access.",
+          410: "This reference map is no longer available.",
+          429: "Requests are temporarily limited. Try again in a later study."
+        }[response.status];
+        if (message) {
+          clearReference(option.id);
+          refused.set(option.id, message);
+          checkbox.checked = false;
+          checkbox.disabled = true;
+          status.textContent = message;
+          listActiveOverlays();
+          // A previous selection can still be in print or a recorded frame.
+          if (displayed.has(option.id)) {
+            if (frame) cancelAnimationFrame(frame);
+            paint();
+            referenceDenied?.(response);
+          }
+          return;
+        }
         if (!response.ok) throw new Error("Unavailable for this area");
         const image = option.decode ? await option.decode(response) : await createImageBitmap(await response.blob());
         if (key !== generation || choices.get(option.id) !== entry) {
@@ -989,6 +1011,7 @@ window.LandformFieldTools = (() => {
           return;
         }
         entry.image = image;
+        displayed.add(option.id);
         status.textContent = "";
         change(false);
       })().catch(() => {
@@ -1027,31 +1050,25 @@ window.LandformFieldTools = (() => {
         const checkbox = document.createElement("input");
         checkbox.type = "checkbox";
         checkbox.dataset.reference = option.id;
-        checkbox.disabled = !url;
+        checkbox.disabled = !url || refused.has(option.id);
         available += Number(Boolean(url));
         checkbox.checked = choices.has(option.id);
         label.append(checkbox, option.label);
         const status = document.createElement("small");
         status.setAttribute("role", "status");
+        status.textContent = refused.get(option.id) ?? "";
         row.append(label, status);
         box.append(row);
         checkbox.onchange = () => {
           if (checkbox.checked) {
-            preferredReferences.add(option.id);
             loadReference(option, url, status, checkbox);
           } else {
-            preferredReferences.delete(option.id);
             clearReference(option.id);
             status.textContent = "";
             change(false);
           }
-          savePreferences();
           listActiveOverlays();
         };
-        if (url && preferredReferences.has(option.id) && !choices.has(option.id)) {
-          checkbox.checked = true;
-          loadReference(option, url, status, checkbox);
-        }
       }
       if (!available) {
         const note = document.createElement("p");
@@ -1063,12 +1080,21 @@ window.LandformFieldTools = (() => {
         box.append(note);
       }
     }
-    function setReferences(options, getUrl) {
+    function setReferences(options, getUrl, onDenied) {
+      const hadReferences = choices.size > 0 || displayed.size > 0;
+      generation++;
       for (const id of choices.keys()) clearReference(id);
+      displayed.clear();
       referenceOptions = options ?? [];
       referenceUrl = getUrl;
+      referenceDenied = onDenied;
       showReferences();
-      change(false);
+      // History can cache this document before another animation frame.
+      if (hadReferences) {
+        if (frame) cancelAnimationFrame(frame);
+        paint();
+      } else listActiveOverlays();
+      return hadReferences;
     }
     function updateExternalMap() {
       const link = el(".ft-external-map");
@@ -1098,8 +1124,11 @@ window.LandformFieldTools = (() => {
         // A grade rebuilds relief without changing the reference map frame.
         if (!sameSurvey) {
           generation++;
+          refused.clear();
+          displayed.clear();
           for (const id of choices.keys()) clearReference(id);
           showReferences();
+          describe();
         }
       }
       raster = null;

@@ -767,6 +767,8 @@
     const dataset = state.site.dataset;
     const overviewOnly = dataset?.planningAllowed === false;
     if (dataset !== displayedDataset) {
+      // A reference can be printed over a packaged study with no live aerial task.
+      if (byId("sheet-map").querySelector("[data-field-surface]")) clearPrintImages();
       pendingTerrain?.abort();
       if (imageryTask && imageryTask.dataset !== dataset) stopImagery();
       imageryPoint = null;
@@ -1964,13 +1966,32 @@
     clearPrintImages();
   }
 
+  let referenceSession;
+  function enableReferences() {
+    if (referenceSession) return;
+    const session = referenceSession = {};
+    import("./field-data.mjs").then(m => {
+      if (session !== referenceSession) return;
+      fieldWorkspace.field.setReferences(m.referenceLayers, m.referenceImageUrl, response => {
+        if (expiredSession(response)) return;
+        // A previously rendered source was refused on a new lookup.
+        fieldWorkspace.field.clearCaptures?.();
+        clearPrintImages();
+        exitPreview();
+        terrainView?.refreshImagery?.();
+      });
+    }).catch(() => { if (session === referenceSession) referenceSession = undefined; });
+  }
+
   function discardAccountImagery(cached = false) {
+    referenceSession = undefined;
+    const hadReferences = fieldWorkspace?.field.setReferences();
     const { dataset, privateProject } = state.site;
     const live = dataset?.live && !dataset.localImport && !privateProject;
     const hadAtlas = landscape?.discardLiveAtlas();
-    stopImagery(!cached || live || hadAtlas);
+    stopImagery(!cached || live || hadAtlas || hadReferences);
     // A live overlay can be displayed over a packaged or saved background.
-    if (hadAtlas && !live) terrainView?.refreshImagery?.();
+    if ((hadAtlas || hadReferences) && !live) terrainView?.refreshImagery?.();
     if (live) {
       imageryStatus.set(dataset, "Live imagery was cleared. Reopen this study to load it again.");
       renderTerrainInfo(dataset);
@@ -2151,7 +2172,10 @@
     }
   let explorer;
   function enablePlanner(userId = "") {
-    if (account && userId === account) checkingProfile = false;
+    if (account && userId === account) {
+      checkingProfile = false;
+      enableReferences();
+    }
     if (explorer || offline) return;
     demo = false;
     account = userId;
@@ -2166,10 +2190,7 @@
     if (hosted) {
       fieldWorkspace.refreshStorage();
       landscape.enableLive();
-      // A saved reference checkbox can immediately start a remote request.
-      import("./field-data.mjs")
-        .then(m => fieldWorkspace.field.setReferences(m.referenceLayers, m.referenceImageUrl))
-        .catch(() => {});
+      enableReferences();
     }
     if (!interacted && !workspaceLink && !studyLink) void restoreViewport();
   }

@@ -759,6 +759,7 @@ function registerDetail(dataset, frame, terrain, imagery, context) {
         return loadGlobalImagery({
           frame: { ...crop, east: crop.west + crop.width, south: crop.north - crop.height },
           signal, scenes, pixels, nativeZoom: true, textureOnly: true, budget, overview,
+          onConflict: initial && context.onSceneConflict,
         });
       };
     }

@@ -22,6 +22,12 @@ function sourceError(message, code) {
   return Object.assign(new Error(message), { code });
 }
 
+// A failed range or incomplete body cannot disprove a held observation.
+// Tag only confirmed registration failures for per-scene discovery handling.
+function incompatibleGrid(message) {
+  return Object.assign(sourceError(message, "raster-grid"), { incompatible: true });
+}
+
 function overviewLimit(resource) {
   const message = "Automatic " + resource + " limit reached. Room reserved for regional imagery. More scenes may exist.";
   return Object.assign(sourceError(message, "raster-limit"), { reserved: true });
@@ -243,7 +249,7 @@ function rasterLayout(image) {
   const [sx, sy] = image.getResolution();
   if (!(sx > 0 && sy < 0) || !Number.isFinite(tieX) || !Number.isFinite(tieY)
       || !northUpAnchor(image, true)) {
-    throw sourceError("The source raster grid is not north-up.", "raster-grid");
+    throw incompatibleGrid("The source raster grid is not north-up.");
   }
   const centerShift = image.getGeoKeys()?.GTRasterTypeGeoKey === 2 ? 0 : .5;
   return {
@@ -579,7 +585,10 @@ function pinnedScenes(scenes, period) {
 async function chooseScenes(frame, signal, budget, period, reserve) {
   const pins = new Map();
   const counts = { returned: 0, rejected: 0, filtered: 0, duplicates: 0 };
-  let limited = false, incomplete = false, failure;
+  // Match the Worker's whole-second lower bound. Legacy automatic responses
+  // can contain older observations. Explicit UTC bounds remain strict.
+  const since = Math.floor(Date.now() / 1000) * 1000 - 370 * 86400000;
+  let limited = false, incomplete = false, earlier = false, failure;
   // At the date line check the two halves in sequence. A refused first
   // request must stop the second before it discloses any further location.
   for (const bbox of geographicBoxes(frame)) {
@@ -603,6 +612,7 @@ async function chooseScenes(frame, signal, budget, period, reserve) {
         const pin = catalogPin(feature, period);
         if (!pin) { counts.rejected++; continue; }
         if (!requested(pin, period)) { counts.filtered++; continue; }
+        earlier ||= !period.start && Date.parse(feature.properties.datetime) < since;
         const previous = pins.get(pin.id);
         if (previous) counts.duplicates++;
         if (!previous || pin.cloud < previous.cloud) pins.set(pin.id, pin);
@@ -616,7 +626,7 @@ async function chooseScenes(frame, signal, budget, period, reserve) {
   if (!pins.size && failure) throw failure;
   const sorted = [...pins.values()].sort((a, b) => a.cloud - b.cloud || byDay(a, b));
   return { candidates: sorted.slice(0, maxScenes), available: pins.size, catalog: counts,
-    limited: limited || pins.size > maxScenes, incomplete, failure };
+    limited: limited || pins.size > maxScenes, incomplete, earlier, failure };
 }
 
 export function pixelIndex(grid, crop, positions, index) {
@@ -635,7 +645,7 @@ function registeredCrop(match, pin, mask) {
   const { base, grid, crop } = match;
   const { scene, grids } = pin;
   const bands = mask ? 1 : 3;
-  const malformed = () => sourceError("The image or quality mask does not match its declared grid.", "raster-grid");
+  const malformed = () => incompatibleGrid("The image or quality mask does not match its declared grid.");
   const west = base.cx - base.sx / 2, north = base.cy - base.sy / 2;
   const spacing = mask ? 20 : 10;
   const frame = {
@@ -877,7 +887,52 @@ async function recoverScene(pin, geometry, window, previous, texture, ordinal, s
   return { id, scene, count, delivered, overview: true, observation: !texture && { ...observation, overview: true } };
 }
 
-async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, reserve, pinned, ordinal, previous) {
+// A new working grid can skip a native mask cell that the previous overview
+// used. Compare the common 20 m cells directly, including the outer strip.
+function changedMask(prior, footprint, { grid, crop }, flags) {
+  const { mask, classes, uniform } = prior;
+  const left = Math.round((mask.west - footprint.west) / grid.sx);
+  const top = Math.round((mask.north - footprint.north) / grid.sy);
+  if (left < 0 || top < 0 || left + mask.columns > grid.cols || top + mask.rows > grid.rows ||
+      Math.abs(footprint.west + left * grid.sx - mask.west) > .001 ||
+      Math.abs(footprint.north + top * grid.sy - mask.north) > .001)
+    throw incompatibleGrid("The scene mask no longer matches the previous grid.");
+  const [x, y, right, bottom] = crop.window;
+  for (let row = Math.max(top, y); row < Math.min(top + mask.rows, bottom); row++) {
+    for (let col = Math.max(left, x); col < Math.min(left + mask.columns, right); col++) {
+      const value = flags[(row - y) * crop.width + col - x];
+      const before = classes?.[(row - top) * mask.columns + col - left] ?? uniform;
+      if (before !== (value === grid.missing ? 0 : value)) return true;
+    }
+  }
+  return false;
+}
+
+// A decimated window can skip a colour cell sampled by the old overview.
+// Check gaps in the bounded crop only at the same decoded level.
+function lostNativeColor(prior, { grid, crop }, pixels) {
+  if (prior.color.dx !== grid.sx || prior.color.dy !== -grid.sy ||
+      (!pixels.includes(0) && (!grid.missing || !pixels.includes(grid.missing)))) return false;
+  const [left, top] = crop.window;
+  for (let i = 0; i < pixels.length; i += 3) {
+    if (validColor(pixels, i, grid.missing)) continue;
+    const east = grid.cx + (left + i / 3 % crop.width) * grid.sx;
+    const north = grid.cy + (top + Math.floor(i / 3 / crop.width)) * grid.sy;
+    if (hasColor(prior, cell(prior.color, east, north)) && clearClasses.has(nativeClass(prior, east, north)))
+      return true;
+  }
+  return false;
+}
+
+// A live observer invalidates the entire view. Standalone pinned reads can
+// only prevent reuse of the disputed native support in a later fallback.
+function changedSupport(previous) {
+  if (previous.observed) throw sourceError("The pinned scene changed.", "raster-conflict");
+  previous.cached.support.changed = true;
+}
+
+async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, reserve, pinned, ordinal,
+  { previous, held, withdraw }) {
   const { positions, indices } = geometry;
   const { scene, id } = pin;
   const classes = texture && !previous ? undefined : new Uint8Array(indices.length).fill(255);
@@ -900,7 +955,7 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
 
   const masked = await openCrop(scene.mask, positions, indices, budget, signal, reserve);
   if (!masked) {
-    if (grid) throw sourceError("The pinned mask no longer covers its declared grid.", "raster-grid");
+    if (grid || held) throw incompatibleGrid("The pinned mask no longer covers its declared grid.");
     return;
   }
   const support = registeredCrop(masked, pin, true);
@@ -911,6 +966,12 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
   signal.throwIfAborted();
   if (flags.length !== masked.crop.width * masked.crop.height)
     throw sourceError("The scene mask is incomplete.", "raster-grid");
+  const prior = previous?.cached.support;
+  const reference = previous?.observed ? prior : held?.support;
+  if (reference && changedMask(reference, support, masked, flags)) {
+    if (previous) changedSupport(previous);
+    else withdraw("The scene classification changed.");
+  }
   const clear = new Uint32Array(indices.length);
   let eligible = 0;
   for (let i = 0; i < indices.length; i++) {
@@ -918,23 +979,27 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
     const k = sceneIndex(masked, positions, i);
     if (k < 0) continue;
     const value = flags[k] === mask.missing ? 0 : flags[k];
-    const prior = previous?.cached.support;
-    if (prior && !prior.changed) {
+    if (prior && !previous.observed && !prior.changed) {
       const before = nativeClass(prior, positions[i*2], positions[i*2+1]);
-      if (before !== 255 && before !== value) prior.changed = true;
+      if (before !== 255 && before !== value) changedSupport(previous);
     }
     if (classes) classes[i] = value;
     if (clearClasses.has(value)) clear[eligible++] = i;
     else if (texture && !texture.provenance[i]) texture.provenance[i] = slot + value;
   }
-  if (!eligible) return pinned ? result(support, Math.max(10, sampleSpacing)) : undefined;
+  // An empty coarser display alone cannot disprove a finer held sample.
+  if (!eligible) {
+    if (held && !flags.some(value => value !== mask.missing && clearClasses.has(value)))
+      withdraw("The updated scene mask has no clear samples.");
+    return pinned ? result(support, Math.max(10, sampleSpacing)) : undefined;
+  }
 
   if (previous) previous.verified = classes;
   const photo = await openCrop(scene.rgb, positions, clear.subarray(0, eligible), budget, signal, reserve);
-  if (!photo) throw sourceError("The scene does not cover its clear mask.", "raster-grid");
+  if (!photo) throw incompatibleGrid("The scene does not cover its clear mask.");
   const footprint = registeredCrop(photo, pin, false);
   if (!sameFootprint(footprint, support))
-    throw sourceError("The scene and quality mask footprints differ.", "raster-grid");
+    throw incompatibleGrid("The scene and quality mask footprints differ.");
   const rgb = photo.grid;
   if (!pinned) includeOuterCells(photo, sampleSpacing);
   const pixels = await rgb.image.readRGB({ window: photo.crop.window, interleave: true, signal })
@@ -942,15 +1007,18 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
   signal.throwIfAborted();
   if (pixels.length !== photo.crop.width * photo.crop.height * 3)
     throw sourceError("The true colour image is incomplete.", "raster-grid");
+  if (previous?.observed && prior && sampleSpacing > Math.min(rgb.sx, -rgb.sy) && lostNativeColor(prior, photo, pixels))
+    changedSupport(previous);
   const rgba = texture?.rgba ?? new Uint8ClampedArray(indices.length * 4);
-  let count = 0;
+  let count = 0, lostColor = false;
   for (let j = 0; j < eligible; j++) {
     const i = clear[j], src = sceneIndex(photo, positions, i) * 3;
     const red = pixels[src], green = pixels[src + 1], blue = pixels[src + 2];
     const valid = validColor(pixels, src, rgb.missing);
-    const prior = previous?.cached.support;
     if (!valid && prior && !prior.changed &&
-        hasColor(prior, cell(prior.color, positions[i*2], positions[i*2+1]))) prior.changed = true;
+        hasColor(prior, cell(prior.color, positions[i*2], positions[i*2+1]))) changedSupport(previous);
+    if (!valid && held?.support && !lostColor)
+      lostColor = hasColor(held.support, cell(held.support.color, positions[i*2], positions[i*2+1]));
     if (texture && (valid || !texture.provenance[i])) {
       const fallback = texture.provenance[i] ? fallbackBit : 0;
       texture.provenance[i] = slot + fallback + (valid ? colorBit : 0) + flags[sceneIndex(masked, positions, i)];
@@ -962,7 +1030,11 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
     rgba[i * 4 + 3] = 255;
     count++;
   }
-  if (!count && !pinned) return;
+  if (!count && !pinned) {
+    if (held && (lostColor || !pixels.some((_, i) => i % 3 === 0 && validColor(pixels, i, rgb.missing))))
+      withdraw("The updated scene has no valid colour samples.");
+    return;
+  }
   const loaded = result(footprint, Math.max(sampleSpacing, rgb.sx, -rgb.sy), count, rgba);
   if (loaded.observation && !pinned) {
     const border = sampleSpacing <= 10 && (
@@ -1077,7 +1149,7 @@ function displayScene(loaded, columns, rows, report, texture) {
 }
 
 export function satelliteReport(s) {
-  const period = s.start && s.end ? s.start + " to " + s.end + " UTC · " : "Past 370 days · ";
+  const period = s.start && s.end ? s.start + " to " + s.end + " UTC · " : "Prior 370 days requested · ";
   const counts = s.catalog;
   const receipt = counts ? [
     counts.returned + (counts.returned === 1 ? " record returned" : " records returned"),
@@ -1087,23 +1159,30 @@ export function satelliteReport(s) {
   ].join(" · ") + ". " : "";
   const checked = s.available ? "Checked " + s.checked + " of " + s.available +
     (s.available === 1 ? " eligible scene." : " eligible scenes.") : "No eligible scenes to check.";
-  return ("Sentinel-2 · " + period + receipt + checked + " " + s.stop).trim();
+  const earlier = s.earlier ? " The catalog included eligible scenes earlier than requested." : "";
+  return ("Sentinel-2 · " + period + receipt + checked + earlier + " " + s.stop).trim();
 }
 
 /** Create a texture for the exact study frame. Cloud and missing pixels are transparent.
  * The caller owns the study deadline and passes its existing budget on every search.
  * A preview is a local, revocable view and never changes the original dataset.
+ * Discovery may recheck a held ID. Withdraw it once on contradictory evidence,
+ * even if a later colour read fails. Pinned zoom has its own recovery path.
+ * A live native zoom can observe a conflict and repaint before this read aborts.
  * @param {{frame: object, signal?: AbortSignal, onProgress?: (text:string) => void,
  *   onEmpty?: (notice:string) => void, onPreview?: (view:object) => void, scenes?: object[], pixels?: number, textureOnly?: boolean,
+ *   recheck?: (id:string) => {support?: import("./landscape/imagery-support.ts").SatelliteSupport|null, withdraw:(why:string)=>void}|undefined,
+ *   onConflict?: (id:string) => void,
  *   nativeZoom?: boolean, finalGrid?: boolean, overview?: { grid: object, observations: object[] }, planeBytes?: number, reserveRegional?: boolean, start?: string, end?: string, date?: string, acquisition?: string,
  *   budget?: {remaining:number, requests?:number, stopped?:Error}}} options
  */
-export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, onEmpty, scenes: sourceScenes, pixels = 768,
+export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, onEmpty, recheck, onConflict, scenes: sourceScenes, pixels = 768,
   textureOnly = false, nativeZoom = false, finalGrid = false, overview, planeBytes = maxPlaneBytes, reserveRegional = false, start, end, date, acquisition,
   budget = { remaining: 40 * 1024 * 1024, requests: 32 } }) {
   validateFrame(frame);
   signal?.throwIfAborted();
   const fallback = nativeZoom && sourceScenes !== undefined && overview;
+  const observe = nativeZoom && sourceScenes !== undefined && onConflict;
   // A spent display allowance may still need an exact clip of previously
   // authorized samples. Access loss always invalidates that permission.
   if (budget?.stopped && (!fallback || inaccessible(budget.stopped))) throw budget.stopped;
@@ -1145,10 +1224,10 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
     rgba: new Uint8ClampedArray(cells * 4), provenance: new Uint16Array(cells), pins: candidates.sort(byDay),
   } : undefined;
   const loaded = [];
-  const report = { start: period.start, end: period.end, catalog: search.catalog,
+  const report = { start: period.start, end: period.end, catalog: search.catalog, earlier: search.earlier,
     available: search.available ?? candidates.length, checked: 0, stop: "" };
   const outputGrid = { ...frame, columns, rows };
-  let geometry, firstError = search.failure, painted = 0, completed = 0, halted;
+  let geometry, firstError = search.failure, painted = 0, completed = 0, excluded = 0, halted;
   for (const [ordinal, pin] of candidates.entries()) {
     signal?.throwIfAborted();
     if (!texture && space < planeSize) {
@@ -1156,8 +1235,12 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
       break;
     }
     const cached = fallback && pin.scene.grid && fallback.observations.find(o => o.id === pin.id && o.date === pin.scene.date);
-    const previous = cached?.classes && { cached, parent: fallback.grid };
-    let item;
+    const previous = cached?.classes && { cached, parent: fallback.grid, observed: !!observe };
+    let item, held;
+    function withdraw(why) {
+      held?.withdraw(why);
+      held = undefined;
+    }
     try {
       if (halted) throw halted;
       active.throwIfAborted();
@@ -1167,14 +1250,26 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
       if (reserve) checkRegionalReserve(budget, 1);
       if (geometry?.epsg !== pin.scene.epsg)
         geometry = await sceneGeometry(frame, pin.scene.epsg, columns, rows, active);
+      if (sourceScenes === undefined) held = recheck?.(pin.id);
       report.checked++;
       item = await readScene(pin, geometry, sampleSpacing, budget, active, texture, reserve,
-        sourceScenes !== undefined, ordinal + 1, previous);
+        sourceScenes !== undefined, ordinal + 1, { previous, held, withdraw });
       active.throwIfAborted();
       completed++;
     } catch (error) {
       signal?.throwIfAborted();
       if (inaccessible(error)) throw error;
+      const mismatch = error.code === "raster-grid" && error.incompatible;
+      if (observe && (mismatch || error.code === "raster-conflict")) {
+        active.throwIfAborted();
+        observe(pin.id);
+        throw new DOMException("The pinned scene changed.", "AbortError");
+      }
+      if (sourceScenes === undefined && mismatch) {
+        withdraw("The updated scene has an incompatible grid.");
+        excluded++;
+        continue;
+      }
       if (previous) {
         // A quota or retry stop prevents further network reads. Remaining
         // pins can only use their local samples for this display window.
@@ -1219,10 +1314,14 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
   else if (search.incomplete) report.stop += (report.stop ? " " : "") + "Catalog page incomplete. More scenes may exist.";
   if (!report.stop && report.available && report.checked === report.available)
     report.stop = "Reached the end of the eligible catalog entries.";
-  report.unavailable = !!firstError;
+  if (excluded) report.stop += excluded === 1 ? " 1 scene excluded for an incompatible grid." :
+    " " + excluded + " scenes excluded for incompatible grids.";
+  report.unavailable = !!firstError || excluded > 0;
   if (firstError) report.stop += " Some imagery was unavailable.";
   if (!loaded.length) {
-    onEmpty?.(satelliteReport(report) + " No usable imagery in this search.");
+    const notice = satelliteReport(report) + " No usable imagery in this search.";
+    onEmpty?.(notice);
+    if (excluded && !completed) throw sourceError(notice, "raster-grid");
     return null;
   }
   return displayScene(loaded, columns, rows, report, texture);

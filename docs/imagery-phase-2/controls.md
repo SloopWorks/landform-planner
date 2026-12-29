@@ -12,6 +12,8 @@ Open **Layers → Imagery choices**. The planner opens **Info → Terrain & data
 
 **Private projects** close when the browser caches a page for back or forward navigation or the planner session expires. Save project changes before navigating away. The planner returns to the example, removes the private view and shared marks from this tab, closes viewers and print preview, and cancels unfinished exports. The saved project remains intact. Choose **Projects** to reopen it after the planner checks your account and project access again. A provider declining or retiring one layer leaves the authorized property open.
 
+**Reference maps** are available under **Layers → Terrain rendering & reference maps**. Select a map, such as **Sentinel-2 imagery · 2021**, to request it for the current terrain. Changing studies, returning through browser history or losing access clears live reference maps and cancels pending requests. Select a map again after account verification. Local hillshade and rendering settings remain available. A provider refusal, retirement or rate limit stops requests for that map in the current study. Other available maps remain usable. Ordinary loading failures offer **Retry**.
+
 ## Review a lookup
 
 The property explorer names the initial imagery recipients before loading. Additional aerial and Sentinel-2 services appear in **Review lookup**. Check the recipient, bounds, purpose, period, remaining allowance and potential zoom reads. A Sentinel-2 search accepts up to 370 inclusive UTC days. Use the named **Search** button to send the request. Opening the disclosure, choosing a recipient or cancelling before Search sends nothing.

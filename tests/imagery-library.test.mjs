@@ -291,7 +291,8 @@ test("bounds apply before an analysis or satellite lookup, retaining the support
   const session = beginImagery(context, () => {});
   t.after(() => session.dispose());
   const {width, height} = context.dataset;
-  session.analysis = {sample: () => "analysis sample"};
+  const dispose = t.mock.fn();
+  session.analysis = {sample: () => "analysis sample", dispose};
   session.preference = {priority:"analysis"};
   assert.equal(session.probe(0,0), "analysis sample");
   assert.match(session.probe(width,0), /Outside the image/);
@@ -299,6 +300,8 @@ test("bounds apply before an analysis or satellite lookup, retaining the support
   context.satellite = {sample: () => "2026-06-01 · Vegetation"};
   assert.match(session.probe(0,0), /Overview pixel.*2026-06-01.*Vegetation/);
   assert.match(session.probe(0,height), /Outside the image/);
+  session.dispose();
+  assert.equal(dispose.mock.callCount(), 1);
 });
 
 test("the study owns one local view, never the saved overview or a second network lookup",async t=>{
@@ -760,4 +763,79 @@ for (const alpha of [false,undefined]) test("an unverified original stays separa
   assert.ok(session.items.length && !session.items.some(i=>i.overview));
   session.restore();
   assert.match(session.probe(20,30),/support unknown/i);
+});
+
+for (const revision of ["footprint","year","removed"]) {
+  test("the same delivery cannot keep a withdrawn NC " + revision + " at overview or zoom", async t => {
+    images(t);
+    let later = false;
+    const {context,hits} = study(t,{onQuery(id,features) {
+      if (!later) return;
+      if (id === "seams") features.shift();
+      if (id !== "nc-2024") return;
+      if (revision === "removed") { features.length = 0; return; }
+      for (const {attributes:a, geometry:g} of features) {
+        if (revision === "year") {
+          a.date = Date.UTC(2025,0,1);
+          a.name = a.name.replace("20260228","20250228");
+        } else for (const pt of g.rings[0]) if (pt[0] === primaryFrame.west) pt[0] += 256;
+      }
+    }});
+    const session = beginImagery(context,()=>{});
+    t.after(()=>session.dispose());
+    await session.ready();
+    await session.search("nc-2024");
+    const preference = {priority:"detail",date:"2026-02-28"};
+    const at = m => session.probe(m/.3048,80/.3048);
+    session.select(preference);
+    assert.equal(session.choice.covered,204800);
+    assert.match(at(80),/2026-02-28.*301/);
+    const old = session.view.request;
+    const version = session.version;
+    later = true;
+    await session.search("nc-2024");
+    assert.equal(session.choice.covered,0);
+    assert.equal(session.preference.date,preference.date);
+    assert.ok(session.version>version);
+    assert.ok(!session.mappedDays.has(preference.date));
+    assert.match(at(80),/No eligible/);
+    const count = hits.length;
+    await assert.rejects(old([0,0,100,100],192,context.signal),{name:"AbortError"});
+    assert.equal(hits.length,count);
+    if (revision === "footprint") {
+      session.select({priority:"detail",date:"2026-03-02"});
+      assert.equal(session.choice.covered,204800);
+      assert.match(at(380),/2026-03-02.*301/);
+    }
+    if (revision === "removed") assert.equal(session.items.length,0);
+  });
+}
+
+for (const status of [409,503]) test("stale NC zoom pin versus a temporary outage, HTTP " + status, async t=>{
+  images(t);
+  const {context,hits} = study(t,{refuse:3,status});
+  const session = beginImagery(context,()=>{});
+  t.after(()=>session.dispose());
+  await session.ready();
+  await session.search("nc-2024");
+  session.select({priority:"detail",date:"2026-02-28"});
+  assert.equal(hits.length,2);
+  const read = session.view.request;
+  const window = () => read([50,60,100,100].map(v=>v/.3048),400,context.signal);
+  if (status===409) {
+    await assert.rejects(window(),{name:"AbortError"});
+    assert.equal(session.choice.covered,0);
+    assert.equal(session.items.length,0);
+    assert.equal(session.mappedDays.size,0);
+    assert.equal(session.view.url,null);
+    assert.match(session.notice,/changed|withdrawn|no longer/i);
+    await assert.rejects(window(),{name:"AbortError"});
+    assert.equal(hits.length,3);
+    assert.equal(context.denied,undefined);
+  } else {
+    const crop = await window();
+    assert.match(crop.sample(80/.3048,80/.3048),/2026-02-28.*301.*fallback/i);
+    crop.close();
+    assert.equal(session.choice.covered,204800);
+  }
 });

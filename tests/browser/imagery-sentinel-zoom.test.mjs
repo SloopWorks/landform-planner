@@ -34,7 +34,7 @@ function raster(width, height, west, north, step, bands, data) {
   }));
 }
 
-function scene(date, scenario, previous) {
+function sceneRecord(date) {
   const id = "S2A_17PNK_" + date.replaceAll("-", "") + "_0_L2A";
   const path = "17/P/NK/" + date.slice(0, 4) + "/" + Number(date.slice(5, 7)) + "/" + id;
   const base = "s3://sentinel-cogs/sentinel-s2-l2a-cogs/" + path;
@@ -42,6 +42,10 @@ function scene(date, scenario, previous) {
     id, collection: "sentinel-2-l2a", properties: { datetime: date + "T16:00:00Z", "proj:epsg": frame.epsg },
     assets: { visual: { href: base + "/TCI.tif" }, scl: { href: base + "/SCL.tif" } },
   };
+  return { feature, path };
+}
+
+function scene(date, scenario, previous) {
   const mask = Uint8Array.from({ length: 221 * 12 }, (_, i) => {
     const x = (i % 221 - 110) * 20;
     if (scenario === "capped" || (scenario === "cloudy" && Math.abs(x) < 1600)) return 9;
@@ -53,7 +57,7 @@ function scene(date, scenario, previous) {
     return water ? 9 : 5;
   });
   const color = date === previous ? [10, 20, 250] : [250, 20, 10];
-  return { feature, path,
+  return { ...sceneRecord(date),
     scl: raster(221, 12, centerX - 2210, centerY + 120, 20, 1, mask),
     tci: raster(442, 24, centerX - 2210, centerY + 120, 10, 3,
       Uint8Array.from({ length: 442 * 24 * 3 }, (_, i) => color[i % 3])),
@@ -77,7 +81,7 @@ async function openStudy(t, scenario, width = 1280, previous = older) {
   });
   const dates = scenario === "capped"
     ? Array.from({ length: 12 }, (_, i) => "2026-05-" + (10 + i)) : [newer, previous];
-  const scenes = dates.map(date => scene(date, scenario, previous));
+  const scenes = Array.isArray(scenario) ? scenario : dates.map(date => scene(date, scenario, previous));
   const dem = raster(frame.columns, frame.rows, frame.west, frame.north, frame.spacing, 1,
     new Uint8Array(frame.columns * frame.rows).fill(105));
   await page.addInitScript(input => {
@@ -98,7 +102,7 @@ async function openStudy(t, scenario, width = 1280, previous = older) {
       if (file === "api/remote/gem") return range(route, dem);
       if (file === "api/remote/earth") {
         reads.push("catalog");
-        return route.fulfill({ json: { features: scenes.map(s => s.feature), numberMatched: scenario === "capped" ? 47 : 2 } });
+        return route.fulfill({ json: { features: scenes.map(s => s.feature), numberMatched: scenario === "capped" ? 47 : scenes.length } });
       }
       for (const s of scenes) {
         for (const kind of ["SCL", "TCI"]) {
@@ -280,6 +284,68 @@ for (const mode of ["Map", "3D"]) {
     assert.match(await surface.evaluate(el => el.imageCredits.join(" ")), /Copernicus Sentinel data 2025, 2026/);
   });
 }
+
+test("direct original zoom withdraws a changed Sentinel classification before the next project save", async t => {
+  // A complete, opaque original is initially eligible for a project JPEG.
+  // The ordinary narrow stripe fixtures already have gaps at their edges.
+  const cols = Math.ceil((frame.east - frame.west) / 20);
+  const rows = Math.ceil((frame.north - frame.south) / 20);
+  const mask = new Uint8Array(cols * rows).fill(5);
+  const classification = () => raster(cols, rows, frame.west, frame.north, 20, 1, mask);
+  const observation = {
+    ...sceneRecord(newer),
+    scl: classification(),
+    tci: raster(cols * 2, rows * 2, frame.west, frame.north, 10, 3, new Uint8Array(cols * rows * 12).fill(120)),
+  };
+  const { page, reads } = await openStudy(t, [observation]);
+  await page.click("#imagery-center");
+  const probe = page.locator("#satellite-probe");
+  assert.match(await probe.textContent(), /Overview pixel.*2026-06-02.*Non-vegetated/);
+  assert.match(await page.textContent("#satellite-status"), /^100%/);
+  const project = { id: crypto.randomUUID(), name: input.name, role: "owner", revision: 1, updatedAt: 1 };
+  let saved;
+  await page.route("**/api/v1/projects", route => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { projects: saved ? [project] : [] } });
+    saved = route.request().postDataJSON();
+    return route.fulfill({ json: { project } });
+  });
+  await page.route("**/api/v1/projects/*/room", route =>
+    route.fulfill({ json: { annotations: [], participants: [], layers: [], role: "owner", revision: 1 } }));
+  async function newProject() {
+    await page.click("#project-workspace");
+    await page.click(".wp-drawer [data-wp=create]");
+    return page.locator(".wp-drawer [name=finer]").count();
+  }
+  assert.equal(await newProject(), 1);
+  await page.click(".wp-drawer [data-wp=close]");
+
+  // The same three native columns now report cloud. They had clear
+  // overview centers, unlike the subpixel stripe in the other journeys.
+  const middle = Math.floor(cols / 2);
+  for (let i = middle; i < mask.length; i += cols) mask.fill(9, i - 1, i + 2);
+  observation.scl = classification();
+  const start = reads.length;
+  await page.locator("#zoom-in").evaluate(button => { for (let i = 0; i < 7; i++) button.click(); });
+  await page.waitForFunction(() => document.querySelector('#map [data-aerial-detail][aria-busy="false"]') ||
+    !document.querySelector('#satellite-date option[value="2026-06-02"]'));
+  assert.ok(reads.slice(start).includes(newer + " SCL"));
+  const notice = await page.textContent("#imagery-notice");
+  const coverage = await page.textContent("#satellite-status");
+  const sample = await probe.textContent();
+  assert.equal(await page.locator("#imagery-evidence h4").filter({ hasText: observation.feature.id }).count(), 0);
+  const days = await page.locator('#satellite-date option[value="2026-06-02"]').count();
+  const detail = await page.locator("#map [data-aerial-detail]").count();
+  const after = reads.length;
+  const finer = await newProject();
+  await page.click(".wp-drawer [data-form=save] [type=submit]");
+  await page.locator(".wp-drawer").getByText(/Project saved/).waitFor();
+  assert.deepEqual({ days, detail, finer, snapshot: !!saved.snapshot.grid.aerial, scene: !!saved.scene.image },
+    { days: 0, detail: 0, finer: 0, snapshot: false, scene: false });
+  assert.match(notice, /changed.*Search again/i);
+  assert.match(coverage, /No eligible|^0%/);
+  assert.match(sample, /No eligible sample/);
+  assert.equal(reads.length, after);
+});
 
 for (const failed of [older + " SCL", newer + " TCI"]) {
   test("original zoom preserves cached neighbours during the " + failed + " outage", async t => {

@@ -168,7 +168,8 @@ export async function handleFieldData(request, fetcher = globalThis.fetch) {
   const url = new URL(request.url);
   const path = /^\/api\/(reference|regional)\/([a-z0-9-]+)$/.exec(url.pathname);
   if (request.method !== "GET") return fail(405, "Use GET for map layers.");
-  const sources = path?.[1] === "reference" ? referenceLayers : regionalSources;
+  const reference = path?.[1] === "reference";
+  const sources = reference ? referenceLayers : regionalSources;
   /** @type {MapSource | null | undefined} */
   const source = path && sources.find((entry) => entry.id === path[2]);
   if (!source || source.protocol === "stac") return fail(404, "Unknown raster source.");
@@ -187,7 +188,8 @@ export async function handleFieldData(request, fetcher = globalThis.fetch) {
   try {
     const timeout = source.id === "satellite" ? 48000 : 17000;
     const response = await fetcher(upstream, { cache: "no-store", redirect: "manual", signal: AbortSignal.any([request.signal, AbortSignal.timeout(timeout)]) });
-    if (response.status === 429 || response.status === 503) return new UpstreamStatus(response).reply();
+    if (response.status === 429 || response.status === 503 || (reference && [401, 403, 410].includes(response.status)))
+      return new UpstreamStatus(response).reply();
     if (!response.ok) {
       await response.body?.cancel();
       return fail(response.status === 404 ? 404 : 502, "Raster provider unavailable.");

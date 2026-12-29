@@ -89,7 +89,10 @@ export class ImagerySession {
     this.preparing=!!(context.satellite || context.dataset.aerial);
     this.library=new StudyImages(context);
     this.library.onEvidenceChange=()=>{
-      if (this.active) this.paint("library");
+      if (this.active) {
+        this.notice=this.library.correction;
+        this.paint("library");
+      }
     };
     this.inside=fieldMask(context.site,this.grid);
     this.choice=chooseImagery(this.items,this.inside,this.preference);
@@ -97,6 +100,7 @@ export class ImagerySession {
     if(analysis && ncAnalysisWindow(context)) this.targets.push(analysis);
     context.signal.addEventListener("abort",this.dispose,{once:true});
     context.onDenied=this.revoke;
+    context.onSceneConflict=this.library.onSceneConflict;
     context.onLimit=error=>{
       if(!this.active) return;
       this.notice=failure(error);
@@ -106,7 +110,8 @@ export class ImagerySession {
 
   get targets(){return this.library.targets;}
   get items(){return this.library.items;}
-  get version(){return this.items.length+this.library.evidenceChanges;}
+  // Up to 32 observations can enter or leave after a corrected catalog.
+  get version(){return this.library.evidenceChanges * 33 + this.items.length;}
   get grid(){return this.library.grid;}
   get reports(){return this.library.reports;}
   get mappedDays(){return this.library.mappedDays;}
@@ -119,6 +124,12 @@ export class ImagerySession {
     return !this.context.site.privateProject && !this.context.denied && !this.lifetime.signal.aborted && !this.context.signal.aborted;
   }
 
+  private clearAnalysis() {
+    this.analysis?.dispose();
+    this.analysis=undefined;
+    this.library.analysisBytes=0;
+  }
+
   // An edited outline changes the denominator, never the registered frame.
   // Do not transfer a reviewed analysis window to a replacement outline.
   setSite(site:ImageryContext["site"]) {
@@ -127,8 +138,7 @@ export class ImagerySession {
     this.cancel();
     this.context.site=site;
     this.inside.set(fieldMask(site,this.grid));
-    this.analysis=undefined;
-    this.library.analysisBytes=0;
+    this.clearAnalysis();
     const i=this.targets.findIndex(t=>t.id==="nc-rgbn");
     if(i>=0)this.targets.splice(i,1);
     const source=imagerySource("nc-rgbn");
@@ -162,7 +172,7 @@ export class ImagerySession {
     this.library.clear();
     this.context.satellite=undefined;
     this.context.satelliteNotice=undefined;
-    this.analysis=undefined;
+    this.clearAnalysis();
     this.choice=chooseImagery([],this.inside,this.preference);
     this.view=neutral("Access ended");
     this.busy="";
@@ -178,12 +188,12 @@ export class ImagerySession {
     this.pending?.abort();
     const {context}=this;
     context.signal.removeEventListener("abort",this.dispose);
-    context.onDenied=context.onLimit=undefined;
+    context.onDenied=context.onLimit=context.onSceneConflict=undefined;
     context.satellite=undefined;
     context.satelliteNotice=undefined;
     context.reads?.abort();
     this.library.clear();
-    this.analysis=undefined;
+    this.clearAnalysis();
     this.view=undefined;
     this.busy="";
     sessions.delete(context.dataset);
@@ -206,15 +216,24 @@ export class ImagerySession {
           this.notice="No room for a four-band window in this study.";
           return;
         }
-        const image=await readNcAnalysis(context,signal);
+        const image=await readNcAnalysis(context,signal,undefined,pins=>{
+          if (this.analysis && this.analysis.pins!==pins) {
+            this.clearAnalysis();
+            this.paint("library");
+          }
+        });
         signal.throwIfAborted();
         if(image){
+          this.clearAnalysis();
           this.analysis=image;
           this.library.analysisBytes=image.bytes;
           this.original=false;
           this.preference={priority:"analysis"};
           this.notice=image.source+" · Relative greenness only. Uncalibrated.";
-        } else this.notice="No compatible four-band coverage for this area.";
+        } else {
+          this.clearAnalysis();
+          this.notice="No compatible four-band coverage for this area.";
+        }
       } else {
         await this.library.load(id,signal,period,automatic);
         signal.throwIfAborted();
@@ -222,12 +241,14 @@ export class ImagerySession {
         this.notice=this.library.evidenceChanges!==changes ? this.library.correction :
           added ? "Loaded "+added+(added===1?" observation.":" observations.") :
             (this.reports.at(-1) ?? "No new observations.");
-        if(added) this.original=false;
+        if(added>0) this.original=false;
       }
     } catch(error) {
       if(!this.active || this.pending!==controller) return;
       if(context.discovery.stopped && id !== "nc-rgbn") stopImageryReads(context,error);
-      if(this.active) this.notice=failure(error);
+      if (id==="nc-rgbn" && (error as {status?:number})?.status===409) this.clearAnalysis();
+      if(this.active) this.notice=failure(error) +
+        (id==="nc-rgbn" && this.analysis ? " The previous four-band result is still loaded." : "");
     } finally {
       if(this.pending===controller) {
         this.pending=undefined;
@@ -269,6 +290,8 @@ export class ImagerySession {
     if(!(x>=0 && x<d.width && y>=0 && y<d.height)) return "Outside the image.";
     if(this.analysisVisible) return this.analysisVisible.sample(x,y);
     if(this.original || !this.view) {
+      if(d.aerialClipped && !this.library.hasOriginalSample(x/d.width,y/d.height))
+        return "No clear sample · Original coverage no longer verified here.";
       if(satellite) return "Overview pixel · "+satellite.sample(x/d.width,y/d.height);
       if(!d.aerial) return "No original image.";
       if(this.context.overviewAlpha!==true) return "Original image · Local support unknown · " + (d.aerialCredit ?? "No coverage mask");
@@ -285,7 +308,8 @@ export class ImagerySession {
   // differently after the outline's coverage has been considered.
   private matchesStartingImage(contributorCount: number) {
     const { satellite } = this.context;
-    if (!satellite) return !this.library.originalMasked && this.items.every(item => item.overview);
+    if (this.library.originalMasked) return false;
+    if (!satellite) return this.items.every(item => item.overview);
     const { observations } = satellite;
     // A loaded scene can own no overview centres yet be the only clear
     // source at zoom. The original's short pin list is for Restore only.

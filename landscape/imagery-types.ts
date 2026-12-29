@@ -3,6 +3,7 @@ import type {
   ImageryItem,
   ImageryCatalog,
 } from "../shared/providers/imagery-contract.ts";
+import type { ImageryBudget } from "../shared/evidence/imagery-cooldown.ts";
 import type { Dataset, Site } from "./model.ts";
 import type { Frame } from "./inference-labels.ts";
 import type { SatelliteSupport } from "./imagery-support.ts";
@@ -71,11 +72,7 @@ export type AerialRead = {
   /** No flight map was returned with the first, incomplete catalog. */
   awaitingExposures?: boolean;
 };
-export type ImageryBudget = {
-  remaining: number;
-  requests: number;
-  stopped?: Error;
-};
+export type { ImageryBudget };
 export type SatelliteScene = {
   /** Exact catalog acquisition UTC, absent on historical in-memory pins. */
   instant?: string;

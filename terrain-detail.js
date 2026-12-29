@@ -414,7 +414,7 @@ window.LandformDetail = (() => {
         installed = image;
         unclip = clipOverview(layer, dataset, crop);
         // Keep a magnified masked sample distinct from its neighbors.
-        if (unclip) image.setAttribute("image-rendering", "pixelated");
+        if (unclip || dataset.live) image.setAttribute("image-rendering", "pixelated");
         layer.append(image);
         if (crop.credits?.length) svg.imageCredits = crop.credits;
         if (crop.contributors?.length) svg.imageContributors = crop.contributors;

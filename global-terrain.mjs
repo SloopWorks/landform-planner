@@ -4,7 +4,8 @@ import { workSlice } from "./landscape/cover-work.ts";
 import { projectedCenters } from "./landscape/imagery-projection.ts";
 import { mapPlane } from "./landscape/imagery-sampling.ts";
 import { borderIndex, cell, hasColor, nativeClass, nativeSupport, supportBytes, validColor } from "./landscape/imagery-support.ts";
-import { providerError, providerHeaders } from "./shared/evidence/transport.ts";
+import { imagerySupplier } from "./shared/evidence/imagery-cooldown.ts";
+import { ProviderError, providerError, providerHeaders } from "./shared/evidence/transport.ts";
 import { imageryNoData, validateImageryGrid } from "./shared/evidence/imagery-grid.ts";
 import { isByteFill, sentinelFill } from "./shared/providers/sentinel-contract.ts";
 
@@ -69,6 +70,12 @@ function rasterLimit(budget) {
 export async function rasterRequest(path, signal, budget, limit, headers, reserve) {
   signal?.throwIfAborted();
   if (budget?.stopped) throw budget.stopped;
+  const cooldowns = budget?.cooldowns;
+  const supplier = cooldowns && imagerySupplier(path);
+  const retryAt = supplier && cooldowns.get(supplier);
+  // A sibling's throttle costs no start and does not stop this budget.
+  if (retryAt && retryAt > Date.now())
+    throw new ProviderError("throttled", "Requests are temporarily limited. Try again later.", retryAt);
   function fail(error) {
     // Two responses can arrive in either order. A quota stop never hides
     // revoked access, and a session expiry requires the account check.
@@ -95,6 +102,11 @@ export async function rasterRequest(path, signal, budget, limit, headers, reserv
     headers: bind(path, headers), signal, redirect: "error", cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer",
   });
   const cancel = () => { void response.body?.cancel().catch(() => {}); };
+  const error = !response.ok || !response.body || (headers && response.status !== 206) ? providerError(response) : undefined;
+  // Overlapping reads can return a later deadline even after the first
+  // exhausted this budget. Only the originating budget stops permanently.
+  if (supplier && error?.retryAt != null)
+    cooldowns.set(supplier, Math.max(error.retryAt, cooldowns.get(supplier) ?? 0));
   if (signal?.aborted || (budget?.stopped && ![401, 403, 410].includes(response.status))) {
     cancel();
     signal?.throwIfAborted();
@@ -102,9 +114,8 @@ export async function rasterRequest(path, signal, budget, limit, headers, reserv
   }
   const size = Number(response.headers.get("Content-Length"));
   // A refusal or expired session takes precedence over any error-body length.
-  if (!response.ok || !response.body || (headers && response.status !== 206)) {
+  if (error) {
     cancel();
-    const error = providerError(response);
     if (response.status === 404 && !stopFallback(error)) return null;
     fail(Object.assign(error, { status: response.status }));
   }
@@ -611,7 +622,11 @@ function catalogPin(feature, period) {
     const fill = sentinelFill(fields, asset, key === "scl" ? 1 : 3);
     if (fill === null) conflict = true;
     else if (fill !== undefined) pin.scene[key === "scl" ? "maskNoData" : "rgbNoData"] = fill;
+    const itemBounds = fields["proj:bbox"], assetBounds = asset["proj:bbox"];
+    if (itemBounds !== undefined && assetBounds !== undefined && !sameProjectedBounds(itemBounds, assetBounds))
+      conflict = true;
     grids[key] = {
+      bounds: assetBounds ?? itemBounds,
       shape: asset["proj:shape"] ?? fields["proj:shape"],
       transform: asset["proj:transform"] ?? fields["proj:transform"],
     };
@@ -664,7 +679,7 @@ function sameClaim(a, b) {
     a.scene.maskNoData === b.scene.maskNoData && a.scene.rgbNoData === b.scene.rgbNoData &&
     ["visual", "scl"].every(key => {
       const x = a.grids[key], y = b.grids[key];
-      return vector(x.shape, y.shape) && vector(x.transform, y.transform);
+      return vector(x.shape, y.shape) && vector(x.transform, y.transform) && vector(x.bounds, y.bounds);
     });
 }
 
@@ -733,6 +748,27 @@ function sameFootprint(a, b) {
   return a.epoch === b.epoch && ["west", "north", "east", "south"].every(side => Math.abs(a[side] - b[side]) <= .001);
 }
 
+function sameProjectedBounds(a, b) {
+  return [a, b].every(box => Array.isArray(box) && box.length === 4 && box.every(Number.isFinite)) &&
+    a.every((v, i) => Math.abs(v - b[i]) <= .001);
+}
+
+// The SCL and TCI assets have the same outer edges but different cell
+// sizes. Check new claims against a retained grid even without a new TIFF.
+function matchesProjectedGrid(claim, frame, spacing) {
+  if (!claim) return true;
+  const { shape, transform, bounds } = claim;
+  const { west, south, east, north } = frame;
+  if (bounds !== undefined && !sameProjectedBounds(bounds, [west, south, east, north])) return false;
+  if (shape !== undefined && (!Array.isArray(shape) || shape.length !== 2 ||
+      !shape.every(Number.isSafeInteger) || Math.abs(shape[0] * spacing - (north - south)) > .001 ||
+      Math.abs(shape[1] * spacing - (east - west)) > .001)) return false;
+  if (transform === undefined) return true;
+  const expected = [spacing, 0, west, 0, -spacing, north, 0, 0, 1];
+  return Array.isArray(transform) && [6, 9].includes(transform.length) &&
+    transform.every((n, i) => n === expected[i]);
+}
+
 function registeredCrop(match, pin, mask) {
   const { base, grid, crop } = match;
   const { scene, grids } = pin;
@@ -752,14 +788,7 @@ function registeredCrop(match, pin, mask) {
   const fills = new Set([scene[key], reference.noData, grid.missing].filter(n => n != null));
   if (fills.size > 1) throw malformed();
   if (fills.size) scene[key] = grid.missing = fills.values().next().value;
-  const { shape, transform } = (mask ? grids?.scl : grids?.visual) ?? {};
-  if (shape !== undefined && (!Array.isArray(shape) || shape.length !== 2 ||
-      shape[0] !== frame.rows || shape[1] !== frame.columns)) throw malformed();
-  if (transform !== undefined) {
-    const expected = [spacing, 0, west, 0, -spacing, north, 0, 0, 1];
-    if (!Array.isArray(transform) || ![6, 9].includes(transform.length) ||
-        transform.some((n, i) => n !== expected[i])) throw malformed();
-  }
+  if (!matchesProjectedGrid(mask ? grids?.scl : grids?.visual, frame, spacing)) throw malformed();
   const footprint = { west, north, east: frame.east, south: frame.south, epoch: reference.epoch };
   if (scene.grid && !sameFootprint(scene.grid, footprint)) throw malformed();
   for (const image of new Set([base.image, grid.image])) {
@@ -1325,7 +1354,7 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
   // A confirmed change is evidence even if the budget runs out before
   // this scene's rasters. A missing declaration cannot relax a pinned fill.
   const retained = new Map();
-  for (const { id, scene } of search.records ?? []) {
+  for (const { id, scene, grids } of search.records ?? []) {
     const held = recheck?.(id);
     if (!held) continue;
     retained.set(id, held);
@@ -1333,9 +1362,11 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
     if (!old) continue;
     const changed = ["maskNoData", "rgbNoData"].some(key =>
       scene[key] !== undefined && scene[key] !== (old[key] ?? 0));
-    if (changed || (old.instant && old.instant !== scene.instant)) {
+    const shifted = old.grid && (!matchesProjectedGrid(grids.scl, old.grid, 20) ||
+      !matchesProjectedGrid(grids.visual, old.grid, 10));
+    if (changed || shifted || (old.instant && old.instant !== scene.instant)) {
       retained.delete(id);
-      held.withdraw("The acquisition or missing values changed. Earlier samples were withdrawn.");
+      held.withdraw("The acquisition, grid or missing values changed. Earlier samples were withdrawn.");
     } else {
       for (const key of ["maskNoData", "rgbNoData"])
         if (old[key] !== undefined) scene[key] ??= old[key];

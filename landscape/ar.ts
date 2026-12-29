@@ -164,6 +164,7 @@ export function openAR(
     registration: "aim" | "manual" | "flags" | "gps" = "aim";
   let offset: Pose | undefined, source: boolean | undefined, cam: Camera | undefined;
   let launch: AbortController | undefined;
+  let xrSurface: string | undefined;
   let xr: Awaited<ReturnType<typeof startXR>> | undefined;
   let placeAt: ReturnType<typeof drawLocator> | undefined;
   const phone = createPhone(video, update);
@@ -356,6 +357,12 @@ export function openAR(
     layers = arLayers(v, inputs);
     refreshRoutes();
     if (!closed) panel.refresh(v, layers, !!drawing);
+  }
+  function withdrawAtlas(id: string) {
+    // A starting or running spatial session holds its own tint and legend.
+    if (panel.selectedSurface() === id || xrSurface === id || layers.some((l) => l.id === "atlas-" + id))
+      return close();
+    panel.removeSurface(id);
   }
   function updateSharedMarks(sharedMarks: ARInputs["sharedMarks"]) {
     if (closed) return;
@@ -627,6 +634,7 @@ export function openAR(
   function xrEnd() {
     const task = launch;
     launch = undefined;
+    xrSurface = undefined;
     xr = undefined;
     immersive.hidden = true;
     task?.abort();
@@ -640,6 +648,7 @@ export function openAR(
     const x = box.left + box.width / 2,
       y = box.top + box.height / 2;
     const task = (launch = new AbortController());
+    xrSurface = panel.selectedSurface();
     const origin = sample(x, y) ?? ([x, y, marks.a[2]] as typeof marks.a);
     const report = (m: string) => {
       if (task === launch) q("#far-immersive p").textContent = m;
@@ -866,5 +875,5 @@ export function openAR(
   if (entry?.surface && entry.surface !== "aerial" && entry.surface !== "relief") panel.select(entry.surface);
   void backdrop();
   invalidate();
-  return { refresh, updateSharedMarks, close };
+  return { refresh, updateSharedMarks, withdrawAtlas, close };
 }

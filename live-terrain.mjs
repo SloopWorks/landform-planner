@@ -1,6 +1,7 @@
 import proj4 from "proj4";
 import { fromArrayBuffer } from "geotiff";
 import { tileDate } from "./landscape/imagery-date.ts";
+import { shareImageryCooldowns } from "./shared/evidence/imagery-cooldown.ts";
 import { coversImageryRegion } from "./shared/evidence/imagery-grid.ts";
 import { imagerySource } from "./shared/sources/imagery.ts";
 import { readNaipRecords } from "./shared/providers/naip-record.ts";
@@ -16,6 +17,7 @@ const maxDetailPixels = 1024;
 const usElevationRequestFloor = .75;
 const usImageryRequestFloor = .15;
 const detailProviders = new WeakMap();
+const originalImageryBudget = () => ({ remaining: 40 * 1024 * 1024, requests: 32 });
 
 function longitude(value) {
   return ((value + 180) % 360 + 360) % 360 - 180;
@@ -629,14 +631,21 @@ export async function loadLiveTerrain({ lat, lon, name, boundary, signal: parent
   };
   // This capability is returned to the live caller only. Never add it to
   // the site or dataset copied by projects, saved studies and other clients.
-  const optional = { remaining: 40 * 1024 * 1024, requests: 32 };
+  const optional = originalImageryBudget();
   const imageryContext = { dataset, site, frame, discovery: optional, domestic: useUS,
     zoom: { remaining: 64 * 1024 * 1024, requests: 32 },
     reads: new AbortController(), signal: parent ?? new AbortController().signal };
+  shareImageryCooldowns(optional, imageryContext.zoom);
   // Drop pinned provider handles, but keep the cancellation reason for
   // callers already holding the study. A closed study cannot start a read.
   imageryContext.signal.addEventListener("abort", () => {
-    if (detailProviders.has(dataset)) detailProviders.set(dataset, { closed: imageryContext.signal });
+    if (detailProviders.has(dataset)) {
+      detailProviders.set(dataset, { closed: imageryContext.signal });
+      // Grade and undo can retain the original survey. Retire its
+      // sharper-image option when present. Cancelling a pending first
+      // photo leaves the elevation-only survey descriptor unchanged.
+      if (dataset.detailSource?.imagerySpacing) delete dataset.detailSource;
+    }
   }, { once:true });
   registerDetail(dataset, frame, terrain, undefined, imageryContext);
   async function loadImagery(isCurrent = () => true, preview) {
@@ -764,9 +773,9 @@ function registerDetail(dataset, frame, terrain, imagery, context) {
       };
     } else if (imagery.scenes?.length) {
       const scenes = imagery.scenes;
-      readImagery = (crop, signal, pixels, budget) => {
+      readImagery = (crop, signal, pixels, budget, allowRecovery) => {
         // Every re-read can contradict a retained source. Only display
-        // requests have a zoom budget and may paint from cached samples.
+        // requests may paint from cached samples.
         const initial = context.satellite;
         const overview = initial && {
           grid: { ...frame, columns: initial.columns, rows: initial.rows },
@@ -775,7 +784,7 @@ function registerDetail(dataset, frame, terrain, imagery, context) {
         return loadGlobalImagery({
           frame: { ...crop, east: crop.west + crop.width, south: crop.north - crop.height },
           signal, scenes, pixels, nativeZoom: true, textureOnly: true, budget, overview,
-          onConflict: initial && context.onSceneConflict, allowRecovery: !!budget,
+          onConflict: initial && context.onSceneConflict, allowRecovery,
         });
       };
     }
@@ -1024,7 +1033,11 @@ export async function requestPropertyDetail(dataset, request, signal) {
       return registeredDetailElevation(data, demFrame);
     }),
     photoFrame && read(async active => {
-      const data = await readImagery(photoFrame, active, request.pixels, request.display ? context.zoom : undefined);
+      // A separately authorized project or analysis read retains its own
+      // per-operation allowance and observes the same supplier deadlines.
+      const budget = request.display ? context.zoom :
+        { ...originalImageryBudget(), cooldowns: context.discovery.cooldowns };
+      const data = await readImagery(photoFrame, active, request.pixels, budget, !!request.display);
       if (dataset.aerialClipped || (!request.display && data?.degraded)) {
         releaseImage(data?.image);
         return null;

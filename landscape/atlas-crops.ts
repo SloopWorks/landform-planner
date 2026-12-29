@@ -9,7 +9,8 @@ import {
   type Layout,
   type Values,
 } from "./atlas-crops-raster.ts";
-import { registerMap } from "./atlas-comparison.ts";
+import { registerMap, verifiedHls } from "./atlas-comparison.ts";
+import type { AtlasState } from "./atlas.ts";
 import { fields } from "./atlas-crops-fields.ts";
 import { sceneDate } from "../shared/evidence/hls.ts";
 import { ProviderError } from "../shared/evidence/transport.ts";
@@ -257,6 +258,24 @@ interface Scene {
   cloud: number;
   date: string;
 }
+
+export function hlsReference(a: AtlasState, frame: AtlasFrame, id = a.id) {
+  return id === "hls" && a.origin.hls !== "sample" && !verifiedHls(frame);
+}
+
+export function timelineDate(a: AtlasState, frame: AtlasFrame) {
+  return frame.date + (hlsReference(a, frame) ? " · Visual only" : "");
+}
+
+function vegetationSummary(verified: number, clear: number, references: number) {
+  if (!verified) return references ? "Visual only. Resized maps cannot establish coverage." : "No HLS dates found.";
+  const support = verified === 1
+    ? `${clear ? "Clear" : "No clear"} vegetation samples at study cell centers on the verified date.`
+    : `${clear} of ${verified} ${references ? "verified " : ""}dates have clear vegetation samples at study cell centers.`;
+  if (!references) return support + (verified > 1 ? " Compare similar seasons." : "");
+  return support + (references === 1 ? " One visual reference." : ` ${references} visual references.`);
+}
+
 async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer> {
   const plan = layout(frame, 30),
     now = new Date().getUTCFullYear();
@@ -298,9 +317,10 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
       plan,
       signal,
     );
+    // Resized pixels still paint the preview, but cannot establish clear support.
     const count = available(values).length;
-    const valid = Math.round((100 * count) / plan.indices.length);
     const native = !!observation;
+    const valid = native ? Math.round((100 * count) / plan.indices.length) : null;
     const chain = observation?.proof.processing;
     const details = chain && [
       chain.level, chain.version && "version " + chain.version,
@@ -312,13 +332,9 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
       summary:
         scene.id +
         " · " +
-        count +
-        " of " +
-        plan.indices.length +
-        " clear vegetation samples at study cell centers (" +
-        valid +
-        "%) · " +
-        (native ? "30 m native grid" : "Visual only. Native grid unverified.") +
+        (native
+          ? `${count} of ${plan.indices.length} clear vegetation samples at study cell centers (${valid}%) · 30 m native grid`
+          : "Visual only. Native grid unverified.") +
         (details ? " · Processing " + details : ""),
     };
     if (observation) registerMap(item, plan, dimensions, pixels, observation);
@@ -388,7 +404,9 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
     throw Error("No usable HLS image. Check scene identity, bands and grid registration.");
   const failed = first.failed + second.failed;
   const dates = items.map((x) => x.item.date);
-  const seen = items.filter((x) => x.count > 0);
+  const verified = items.filter((x) => x.native);
+  const clear = verified.filter((x) => x.count > 0).length;
+  const references = items.length - verified.length;
   const attempts = candidates.length + alternates.length;
   return {
     id: "hls",
@@ -400,23 +418,19 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
         ? " · Contains modified Copernicus Sentinel data " +
           [...new Set(dates.map((date) => date.slice(0, 4)))].join(", ")
         : ""),
-    evidence: "observed",
+    evidence: references && !verified.length ? "reference" : "observed",
     empty: !items.some((x) => x.count > 0 || x.ndmi !== null || x.mndwi !== null),
-    summary:
-      seen.length +
-      " of " +
-      items.length +
-      " dates have clear vegetation samples at study cell centers. Compare similar seasons.",
+    summary: vegetationSummary(verified.length, clear, references),
     note:
       "One scene per month. Prefer more clear NDVI centers, then more distinct NDMI and MNDWI readings. Cloud, shadow, snow, high aerosol and uncertain pixels stay blank. Water flags exclude NDVI greenness and NDMI vegetation moisture. MNDWI suggests possible water. It cannot establish flooding." +
       (attempts === limit ? " Scene limit reached." : "") +
-      (items.some((x) => !x.native)
-        ? " Visual references have no verified medians or change estimates."
+      (references
+        ? " Resized references can repeat pixels. They are excluded from clear sample counts, medians and change estimates."
         : "") +
       gap(catalogs.failed + failed),
     metrics: [
       ["Resolution", spacing(plan, 30)],
-      ["Dates with clear centers", String(seen.length)],
+      ["Dates with clear centers", verified.length ? String(clear) : "Unknown"],
       ["Scenes checked", attempts + " of " + limit + " allowed · " + alternates.length + " alternatives"],
     ],
     frames: items.map((x) => x.item),
@@ -424,7 +438,7 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
       { label: "Median greenness", unit: "NDVI", dates, values: items.map((x) => x.ndvi) },
       { label: "Median moisture", unit: "NDMI", dates, values: items.map((x) => x.ndmi) },
       { label: "Valid greenness samples", unit: "%", dates, values: items.map((x) => x.valid) },
-      ...(items.some((x) => x.native)
+      ...(verified.length
         ? [{ label: "Median water index", unit: "MNDWI", dates, values: items.map((x) => x.mndwi) }]
         : []),
     ],

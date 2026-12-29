@@ -3,6 +3,8 @@ import {
   imagePins,
   imageryPath,
   readImageryCatalog,
+  readImageryLimits,
+  type ImageryCatalog,
   type ImageryFrame,
   type ImageryPin,
 } from "../shared/providers/imagery-contract.ts";
@@ -21,12 +23,17 @@ function unexpected(response: Response) {
   throw Error("Unexpected imagery response.");
 }
 
+export type AerialCatalog = ImageryCatalog & {
+  records?: ReadonlyMap<number, string>;
+  limits?: ReturnType<typeof readImageryLimits>;
+};
+
 export async function readCatalog(
   id: string,
   frame: ImageryFrame,
   parent: AbortSignal,
   budget: ImageryBudget,
-) {
+): Promise<AerialCatalog | null> {
   const signal = focusedSignal(parent, 14_000);
   const response = await rasterRequest(
     imageryPath(id, frame),
@@ -48,7 +55,8 @@ export async function readCatalog(
   const records = id === "usgs-naip" || id === "fpac-naip"
     ? readNaipRecords(response.headers.get("X-Imagery-Records"), catalog.items.map(i => i.id))
     : undefined;
-  return records ? { ...catalog, records } : catalog;
+  const limits = readImageryLimits(response.headers.get("X-Imagery-Limits"), catalog);
+  return { ...catalog, ...(records && { records }), ...(limits && { limits }) };
 }
 
 // Reauthorize every crop. A provider-supplied URL or cached object ID by

@@ -19,7 +19,7 @@ import {
 import { embeddingLayer, type Embeddings } from "./atlas-embeddings.ts";
 import { importAtlas } from "./atlas-import.ts";
 import { signals } from "./atlas-signals.ts";
-import { cropHistory, loadCrop } from "./atlas-crops.ts";
+import { cropHistory, loadCrop, timelineDate } from "./atlas-crops.ts";
 import { invalidatesLayer, landCoverYears } from "./atlas-annual.ts";
 import {
   atlasImagery,
@@ -43,7 +43,7 @@ export function atlasControls(api: {
   render: (rebuild?: boolean) => void;
   active: () => boolean;
   denied: () => void;
-  invalidateOutputs?: (exportable: boolean) => void;
+  invalidateOutputs?: (exportable: boolean, id: string) => void;
   storm: (rain: number, hours: number) => void;
   visit: (p: XY) => void;
   pick: (x: number, y: number) => void;
@@ -317,7 +317,8 @@ export function atlasControls(api: {
           cancelAnimationFrame(nextHistoryPaint);
           nextHistoryPaint = 0;
         }
-        if (withdrawnExportable !== undefined && api.invalidateOutputs) api.invalidateOutputs(withdrawnExportable);
+        if (withdrawnExportable !== undefined && api.invalidateOutputs)
+          api.invalidateOutputs(withdrawnExportable, id);
         else if (api.active()) api.render();
       }
     }
@@ -584,7 +585,7 @@ export function atlasControls(api: {
       const label = el.closest("label")?.querySelector("output");
       const text =
         key === "index"
-          ? (images?.dates[controls.index].label ?? frames(a)[a.index].date)
+          ? (images?.dates[controls.index].label ?? timelineDate(a, frames(a)[a.index]))
           : key === "area-size"
             ? el.value + " " + v.u.symbol("ft")
             : el.value + "%";
@@ -595,13 +596,23 @@ export function atlasControls(api: {
       // A drag updates the map before the panel rebuilds on change.
       // Avoid showing the previous date’s comparison during that preview.
       if (key === "index") {
+        // Returning to the starting thumb position need not fire change.
+        const moved = el.value !== el.defaultValue;
         const report = el.closest(".pa-time")?.querySelector<HTMLElement>(".pa-comparison");
-        if (report) report.hidden = true;
-        if (images) {
-          const details = api.root.querySelector<HTMLElement>(".pa-image-details");
-          if (details) details.hidden = true;
+        if (report) report.hidden = moved;
+        if (images || a.id === "hls") {
           const current = api.root.querySelector<HTMLElement>(".pa-controls strong");
           if (current) current.textContent = text;
+        }
+        if (images) {
+          const details = api.root.querySelector<HTMLElement>(".pa-image-details");
+          if (details) details.hidden = moved;
+        } else if (a.id === "hls") {
+          // The map caption follows the drag. Each HLS chart has one slot per date.
+          const readings = ".pa-frame-summary, .pa-hls-probe, .pa-sample, .pa-check";
+          for (const node of api.root.querySelectorAll<HTMLElement>(readings)) node.hidden = moved;
+          for (const chart of api.root.querySelectorAll(".pa-chart"))
+            chart.querySelectorAll("i").forEach((bar, i) => bar.classList.toggle("focus", i === a.index));
         }
       }
       preview = requestAnimationFrame(() => {

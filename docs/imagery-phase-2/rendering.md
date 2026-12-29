@@ -57,6 +57,8 @@ The phone 3D run used 2,433,674 cumulative JPEG bytes, up from 669,873. Its larg
 
 ### Verified gaps at zoom
 
+A live overview can remain magnified after changing the acquisition, without reading another crop. Map and 3D use the nearest sample to keep a transparent cell clear of a neighboring photograph. The [fixed-zoom replay](../../tests/browser/imagery-seams.test.mjs) compares the actual screen with the terrain underneath one fifth of a cell into the gap on desktop and phone.
+
 A registered display crop can set `replace` when it already contains every permitted fallback for its window. In that case a transparent sample shows terrain, even if the stretched overview appears to cover the same point. The probe can report the gap from the crop's own lookup. A pending, displaced or failed neighbor keeps the permitted overview. Crops without this flag retain the earlier transparent overlay behavior.
 
 The first and final paints each carry four coverage flags in northwest, northeast, southwest and southeast order. An unsplit row or column owns both halves of its axis. Map clips only the overview under those completed replacements and preserves individual samples when magnified. The 3D shader uses the same flags over the registered texture. The displayed crops contribute distinct source credits in tile order. Only the active view holds these temporary labels, and clearing a crop removes its labels and clipping.

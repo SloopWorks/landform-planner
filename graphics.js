@@ -22,6 +22,10 @@ window.LandformGraphics = (() => {
     const base = dataset ? terrainBases.get(dataset) : sampleBase;
     svg.innerHTML = '<defs><pattern id="' + label + '" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><rect width="9" height="9" fill="#eee8cc" fill-opacity=".82"/><path d="M0 0V9" stroke="#b19762" stroke-width="2" opacity=".62"/></pattern></defs>'
       + base + '<g data-plan-marks></g><g data-map-marks></g><g class="map-profile-point" data-map-focus></g>';
+    if (dataset?.live) {
+      const aerial = svg.querySelector('[data-layer="aerial"] image');
+      if (aerial) aerial.style.imageRendering = "pixelated";
+    }
     svg.landformContourInterval = 10;
     svg.landformMetric = undefined;
   }
@@ -41,8 +45,10 @@ window.LandformGraphics = (() => {
     if (frame) {
       image.setAttribute("x", frame.left);
       image.setAttribute("y", frame.top);
-      image.style.imageRendering = "pixelated";
     }
+    // Keep a dated or masked preview out of the adjoining gap, even at
+    // a fixed zoom where switching the day starts no new detail request.
+    if (frame || dataset.live) image.style.imageRendering = "pixelated";
     image.setAttribute("width", frame?.width ?? dataset.width);
     image.setAttribute("height", frame?.height ?? dataset.height);
     image.setAttribute("preserveAspectRatio", "none");

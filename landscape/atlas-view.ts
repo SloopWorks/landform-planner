@@ -26,7 +26,7 @@ import { atlasSections } from "./legend-study-atlas.ts";
 import { envelope } from "./atlas-crops-raster.ts";
 import { importIds, importGuide } from "./atlas-import.ts";
 import { compareMaps, hlsNdvi, hlsProbe, verifiedHls } from "./atlas-comparison.ts";
-import { cropHistory, radarDay } from "./atlas-crops.ts";
+import { cropHistory, hlsReference, radarDay, timelineDate } from "./atlas-crops.ts";
 import { landCoverYears } from "./atlas-annual.ts";
 import { plantPanel } from "./atlas-life-plants.ts";
 import type { AtlasLayer } from "../shared/providers/atlas-contract.ts";
@@ -240,7 +240,7 @@ function timeline(v: ViewState) {
     list = frames(a),
     radar = a.id === "opera",
     f = current(a);
-  if (!f || (!radar && list.length <= 1)) return "";
+  if (!f || (!radar && a.id !== "hls" && list.length <= 1)) return "";
   const comparison = list[a.pin] && compareMaps(a.id, list[a.pin], f, areaBox(a));
   const area = !!comparison && (a.id === "hls" || a.id === "nlcd") && f.grid && list[a.pin]?.grid;
   const preview = radar
@@ -248,16 +248,16 @@ function timeline(v: ViewState) {
       (a.pin >= 0 ? " Visual comparison only. Both requests may show the same observation." : "")
     : "";
   const side = a.pin >= 0 ? (radar ? "Right preview" : e(f.date)) + " · " : "";
-  return `<section class="pa-time${radar ? " pa-radar" : ""}">
+  return `<section class="pa-time${radar ? " pa-radar" : a.id === "hls" ? " pa-hls" : ""}">
  ${dateControls(
    a,
-   list.map((f) => f.date),
+   list.map((f) => timelineDate(a, f)),
    radar,
  )}
  ${preview ? `<p>${e(preview)}</p>` : ""}
  ${area ? areaControls(v) : ""}
  ${comparison ? `<p class="pa-comparison">${e(comparison)}</p>` : ""}
- ${a.id === "alphaearth" ? "" : `<p>${side}${e(f.summary)}</p>`}</section>`;
+ ${a.id === "alphaearth" ? "" : `<p class="pa-frame-summary">${side}${e(f.summary)}</p>`}</section>`;
 }
 function imageryTimeline(v: ViewState, review: ImageryReview) {
   return `<section class="pa-imagery">
@@ -280,24 +280,31 @@ function imageryTimeline(v: ViewState, review: ImageryReview) {
     <p>Only in this live study. Saved copies use the original overview.</p>
   </section>`;
 }
-function bars(s: NonNullable<AtlasLayer["series"]>[number], start = 0, limit = 24, focus = -1) {
+function bars(
+  s: NonNullable<AtlasLayer["series"]>[number],
+  start = 0,
+  limit = 24,
+  focus = -1,
+  references?: Set<string>,
+) {
   const stop = Math.min(s.dates.length, start + limit),
-    vs = s.values.slice(start, stop),
+    vs = s.values.slice(start, stop).map((n, i) => references?.has(s.dates[i + start]) ? null : n),
     valid = vs.filter((x) => x !== null);
   if (!valid.length) return `<p>${e(s.label)} · no measurements</p>`;
   const min = Math.min(0, ...valid),
     max = Math.max(0, ...valid),
     delta = max - min || 1;
-  const labels = vs.map(
-    (n, i) => s.dates[i + start] + " · " + (n === null ? "Unknown" : fmt(n, 3) + " " + s.unit),
-  );
+  const labels = vs.map((n, i) => {
+    const date = s.dates[i + start];
+    return date + " · " + (references?.has(date) ? "Visual only" : n === null ? "Unknown" : fmt(n, 3) + " " + s.unit);
+  });
   const chart = vs.map(
     (n, i) =>
-      `<i title="${e(labels[i])}" class="${focus === i ? "focus" : ""}" style="bottom:${(100 * (Math.min(n ?? 0, 0) - min)) / delta}%;height:${n === null ? 0 : (Math.abs(n) * 100) / delta}%"></i>`,
+      `<i class="${focus === i ? "focus" : ""}" style="bottom:${(100 * (Math.min(n ?? 0, 0) - min)) / delta}%;height:${n === null ? 0 : (Math.abs(n) * 100) / delta}%"></i>`,
   );
-  return `<div class="pa-chart"><strong>${e(s.label)}</strong><span>${fmt(min, 2)} – ${fmt(max, 2)} ${e(s.unit)}</span><div role="img" aria-label="${e(labels.join(", "))}">${chart.map((x, i) => `<b class="${vs[i] === null ? "missing" : ""}">${x}</b>`).join("")}</div><small>${e(s.dates[start])}</small><small>${e(s.dates[stop - 1])}</small></div>`;
+  return `<div class="pa-chart"><strong>${e(s.label)}</strong><span>${fmt(min, 2)} – ${fmt(max, 2)} ${e(s.unit)}</span><div role="img" aria-label="${e(labels.join(", "))}">${chart.map((x, i) => `<b title="${e(labels[i])}" class="${vs[i] === null ? "missing" : ""}">${x}</b>`).join("")}</div><small>${e(s.dates[start])}</small><small>${e(s.dates[stop - 1])}</small></div>`;
 }
-function chartData(layer: AtlasLayer) {
+function chartData(layer: AtlasLayer, references?: Set<string>) {
   return `<details data-section="series-${layer.id}"><summary>Data table · ${layer.series!.some((s) => s.dates.length > 48) ? "latest 48 per series · export for all dates" : "all dates"}</summary><div class="pa-data">${layer
     .series!.map(
       (s) =>
@@ -305,7 +312,7 @@ function chartData(layer: AtlasLayer) {
           .slice(-48)
           .map(
             (d, i) =>
-              `<tr><th scope="row">${e(d)}</th><td>${e(s.values[i + Math.max(0, s.dates.length - 48)] ?? "—")}</td></tr>`,
+              `<tr><th scope="row">${e(d)}</th><td>${e(references?.has(d) ? "Visual only" : s.values[i + Math.max(0, s.dates.length - 48)] ?? "—")}</td></tr>`,
           )
           .join("")}</tbody></table>`,
     )
@@ -335,6 +342,9 @@ function charts(v: ViewState, l: AtlasLayer) {
        "",
      )}</div><p>Darker cells mark more reports within each row. Stripes mean missing data. Regional effort varies by month.</p></div>${chartData(l)}`;
   }
+  const references = l.id === "hls"
+    ? new Set(l.frames?.filter((f) => hlsReference(a, f)).map((f) => f.date))
+    : undefined;
   return (
     series
       .map((s) =>
@@ -343,9 +353,10 @@ function charts(v: ViewState, l: AtlasLayer) {
           Math.max(0, s.dates.length - 24),
           24,
           s.dates.indexOf(current(a)?.date ?? "") - Math.max(0, s.dates.length - 24),
+          references,
         ),
       )
-      .join("") + chartData(l)
+      .join("") + chartData(l, references)
   );
 }
 
@@ -416,7 +427,7 @@ export function atlasCaption(v: ViewState) {
     .join(" / ");
   const days = radar
     ? `<b class="pa-radar">${e(radarDay(dates, panes.length > 1))}</b>`
-    : dates && "<b>" + e(dates) + "</b>";
+    : dates && `<b${primary === "hls" ? ' class="pa-hls"' : ""}>${e(dates)}</b>`;
   return `<div><strong>${e(label)}${radar ? " preview" : ""}</strong>${days}</div>${radar ? "Observation day unverified.<br>" : ""}${probe ? `<small>${location} · ${e(probe)}</small>` : ""}${legend(a, true)}`;
 }
 function layers(v: ViewState) {
@@ -458,8 +469,8 @@ function focus(v: ViewState, l: AtlasLayer) {
   const samples = sides
     .map((frame, i) => {
       if (!frame) return "";
-      const text = hlsProbe(frame, p) || "Visual only. Native grid unverified.";
-      return "<p>" + (a.pin < 0 ? "Probe · " : i ? "Right · " : "Left · ") + e(text) + "</p>";
+      const text = hlsProbe(frame, p) || "Visual only";
+      return '<p class="pa-hls-probe">' + (a.pin < 0 ? "Probe · " : i ? "Right · " : "Left · ") + e(text) + "</p>";
     })
     .join("");
   const native = sides.some((frame) => frame && verifiedHls(frame));
@@ -490,6 +501,9 @@ export function atlasPanel(v: ViewState, places: [string, string][]) {
     l = a.layers[id],
     s = sources[id];
   const images = imageReview(a);
+  const evidence = id === "hls" && l?.evidence === "observed" && l.frames?.some((f) => hlsReference(a, f))
+    ? "Observed & reference"
+    : l?.evidence;
   const options: [string, string][] = menus[a.lens].map((k) => [k, sources[k].name]);
   if (!v.demo && hasAtlasImagery(a, v.site)) options.unshift(["imagery", "Study imagery"]);
   const issues = images ? [] : signals(v);
@@ -513,7 +527,7 @@ export function atlasPanel(v: ViewState, places: [string, string][]) {
    images
      ? ""
      : l
-       ? `<div class="pa-kicker">${e(l.evidence)} · ${e(l.scope)} · ${badge(a, id)}</div>
+       ? `<div class="pa-kicker">${e(evidence)} · ${e(l.scope)} · ${badge(a, id)}</div>
  ${a.lens === "water" && id === "usgs3dhp" ? water(v) : !["plants", "atlas14"].includes(id) ? `<h3 class="pa-description">${e(id === "alphaearth" ? current(a)?.summary : l.summary)}</h3>` : ""}
  ${timeline(v)}
  ${id === "plants" ? planting(v) : focus(v, l)}

@@ -33,11 +33,13 @@ A missing registration, incompatible pair or inadequate sample count leaves a re
 
 The [timeline](../../landscape/atlas-imagery.ts) and [temporary area](../../landscape/atlas-imagery-area.ts) belong to the active browser view. At most two comparison canvases are retained. Replacing the study or losing access clears the review. Preview images, date pins, quality masks and temporary boundaries stay out of printed maps, atlas downloads, saved studies, shared projects, AI, AR and Quest. The [original overview and separate project refinement](../decisions/006-imagery-views.md) keep their own destination rules.
 
+If a provider declines a refresh or retires a live HLS, OPERA or Annual NLCD map, the planner removes that map from the study and its layer menus. A browser Field AR or Site model view displaying that map closes, including any spatial session using it. Reopen the viewer to inspect another layer. Your planner account stays signed in and local captures remain available.
+
 From a Node 24 checkout with dependencies and Chromium installed, run the focused checks after the [isolation setup](plan.md).
 
 ```sh
 npm run build
-node --test --test-concurrency=1 tests/atlas-imagery.test.mjs tests/legend-study.test.mjs tests/browser/atlas-imagery.test.mjs tests/browser/property-atlas.test.mjs
+node --test --test-concurrency=1 tests/atlas-imagery.test.mjs tests/legend-study.test.mjs tests/browser/atlas-imagery.test.mjs tests/browser/property-atlas.test.mjs tests/browser/atlas-annual.test.mjs
 ```
 
 The imagery journeys use synthetic, routed responses, including split flight days, two satellite scenes on one UTC day, cloud masks, interval-only editions, clipped credit and access loss. They check rendered pixels, keyboard interaction, narrow layouts, map and 3D switching, print and an offline reopen. These fixtures cannot establish provider coverage, local ground accuracy or physical phone and headset behavior.

@@ -6,6 +6,8 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { chromium } from "playwright";
 import { openImagery } from "../fixtures/imagery-browser.mjs";
+import { gaussianFixture } from "../fixtures/gaussian.mjs";
+import { launchStereo, stereoSession } from "./fixtures/water-stereo.mjs";
 import { writeArrayBuffer } from "geotiff";
 import { gridCell, monthLengths } from "../../shared/evidence/climate.ts";
 import { hlsHeaders, hlsProof } from "../../shared/evidence/hls-grid.ts";
@@ -607,6 +609,97 @@ async function liveAtlasLayer(t, id, { status, packaged = false } = {}) {
   };
   return { page, panel, control, pending, capture, green, release, reads: () => reads };
 }
+
+async function openAtlasViewer(page, panel, field) {
+  if (field) {
+    await page.click("#view-ar");
+    await page.locator('.far [data-act="layers"]:visible').first().click();
+  } else await panel.locator('[data-do="model"]').click();
+  return page.locator(field ? "#far-tint" : "#sm-layer");
+}
+
+for (const [id, status, title, field] of [
+  ["hls", 403, "Greenness", true],
+  ["hls", 410, "Greenness", false],
+  ["opera", 410, "Radar water", true],
+  ["nlcd", 403, "Land cover", false],
+]) {
+  const name = field ? "Field AR" : "Site model";
+  test(id + " " + status + " withdraws the rendered Atlas layer from " + name, async (t) => {
+    const { page, panel, control, pending, release, reads } = await liveAtlasLayer(t, id, { status });
+    if (id === "nlcd") await control("nlcdYear").selectOption("2022");
+    await pending();
+    if (field) await page.setViewportSize({ width: 390, height: 844 });
+    const stereo = !field && id === "hls";
+    if (stereo) await page.evaluate(stereoSession);
+    const menu = await openAtlasViewer(page, panel, field);
+    const credit = "Atlas · " + title;
+    await menu.selectOption(id);
+    await page.locator(field ? "#far-legend" : ".sm-caption").filter({ hasText: credit }).waitFor();
+    const canvas = await page.locator(field ? ".far-gl" : ".capture-view canvas").elementHandle();
+    assert.ok(await canvas.evaluate(c => c.width > 0 && c.height > 0 && c.isConnected));
+    if (stereo) {
+      for (const eye of await launchStereo(page, "ar")) assert.ok(eye.alpha > 0);
+      await page.evaluate(() => waterSession.addEventListener("end", () => { window.ended = true; }));
+    }
+    const before = reads();
+    const refusal = page.waitForResponse(/\/api\/atlas\/crops\//);
+    release.resolve();
+    assert.equal((await refusal).status(), status);
+    await control("cancel").waitFor({ state: "detached" });
+    assert.ok(await canvas.evaluate(c => !c.isConnected && (!c.width ||
+      (c.getContext("webgl2") ?? c.getContext("webgl")).isContextLost())), "Discard the copied pixels");
+    if (stereo) assert.equal(await page.evaluate(() => window.ended), true);
+    assert.equal(await page.locator("dialog.far,dialog.site-model").count(), 0);
+    assert.equal(await control("layer:" + id).count(), 0);
+    assert.match(await panel.textContent(), status === 403 ? /declined access/i : /no longer available/i);
+    assert.equal(await page.locator("body[data-demo]").count(), 0);
+    assert.match(await page.getAttribute("#project-workspace", "title"), /@river$/);
+    await openAtlasViewer(page, panel, field);
+    assert.equal(await menu.locator('option[value="' + id + '"]').count(), 0);
+    assert.equal((await page.locator("dialog[open]").textContent()).includes(credit), false);
+    assert.equal(reads(), before, "Reopening the viewer must not repeat the refused lookup");
+  });
+}
+
+for (const field of [true, false]) {
+  test("an unselected HLS refusal keeps " + (field ? "Field AR" : "Site model") + " on relief", async (t) => {
+    const { page, panel, control, pending, release } = await liveAtlasLayer(t, "hls", { status: 403 });
+    await pending();
+    const menu = await openAtlasViewer(page, panel, field);
+    const relief = field ? "hillshade" : "relief";
+    const option = menu.locator('option[value="hls"]');
+    assert.equal(await option.count(), 1);
+    await menu.selectOption(relief);
+    release.resolve();
+    await control("cancel").waitFor({ state: "detached" });
+    assert.equal(await menu.inputValue(), relief);
+    assert.equal(await option.count(), 0);
+    assert.doesNotMatch(await page.textContent("dialog[open]"), /Atlas · Greenness/);
+  });
+}
+
+test("an Atlas refusal keeps a private Site model scene open and drops the old study choice", async (t) => {
+  const { page, panel, control, pending, release } = await liveAtlasLayer(t, "hls", { status: 403 });
+  await pending();
+  await panel.locator('[data-do="model"]').click();
+  await page.selectOption("#sm-layer", "hls");
+  await page.locator(".sm-caption").filter({ hasText: "Atlas · Greenness" }).waitFor();
+  await page.click('.site-model [data-site="capture"]');
+  await page.locator(".site-model input[type=file]").setInputFiles({
+    name: "synthetic.lfgauss", mimeType: "application/octet-stream", buffer: gaussianFixture(),
+  });
+  const caption = page.locator(".sm-caption").filter({ hasText: "Gaussian scene" });
+  await caption.waitFor();
+  release.resolve();
+  await control("cancel").waitFor({ state: "detached" });
+  assert.equal(await caption.isVisible(), true);
+  await page.click('.site-model [data-site="study"]');
+  assert.equal(await page.locator('#sm-layer option[value="hls"]').count(), 0);
+  assert.doesNotMatch(await page.textContent(".site-model"), /Atlas · Greenness/);
+  await page.click('.site-model [data-site="capture"]');
+  await caption.waitFor();
+});
 
 test("a hidden HLS refusal removes the cached 2D and 3D layer before Atlas returns", async (t) => {
   const { page, panel, pending, capture, green, release, reads } = await liveAtlasLayer(t, "hls", { status: 403 });

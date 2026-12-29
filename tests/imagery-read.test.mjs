@@ -138,3 +138,31 @@ test("the optional NAIP record list must match the exact validated item sequence
   assert.deepEqual([...result.records], [[201, revision], [202, revision]]);
   assert.deepEqual(result.items, [pin,next]);
 });
+
+test("optional NC limits cannot confuse an incomplete tile list and a missing flight year", async t => {
+  const delivery = "nc-2024";
+  const item = {...pin, year:2025, native:600 / 3937, date:null};
+  const data = {...catalog,delivery,items:[item],limited:true};
+  let limits;
+  t.mock.method(globalThis,"fetch", () => Response.json(data, {
+    headers: limits === undefined ? {} : { "X-Imagery-Limits": limits }
+  }));
+  const load = () => readCatalog(delivery,frame,signal,params());
+  assert.deepEqual(await load(),data,"legacy response");
+  for (limits of ["","2024","tiles","2025,tiles","2025,2025","2025,2026","tiles, 2025","2025,","02025","all"]) {
+    await assert.rejects(load(),/Unexpected imagery limits/);
+  }
+  limits = "2025";
+  assert.deepEqual((await load()).limits,{tiles:false,missing:new Set([2025])});
+  data.limited = false;
+  await assert.rejects(load(),/Unexpected imagery limits/);
+  data.limited = true;
+  data.exposures = [{date:"2025-02-28",rings:item.rings}];
+  await assert.rejects(load(),/Unexpected imagery limits/);
+  data.items = Array.from({length:12}, (_,i)=>({...item,id:201+i}));
+  limits = "tiles";
+  assert.deepEqual((await load()).limits,{tiles:true,missing:new Set()});
+  data.exposures = [];
+  limits = "tiles,2025";
+  assert.deepEqual((await load()).limits,{tiles:true,missing:new Set([2025])});
+});

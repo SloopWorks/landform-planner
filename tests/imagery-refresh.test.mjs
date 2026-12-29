@@ -303,3 +303,51 @@ test("zoom cannot resolve conflicting pins with identical IDs by array order", a
   assert.equal((await loadGlobalImagery({frame, scenes:[first,first]})).inspection.checked, 1);
   assert.equal(logs.requests.length, 5);
 });
+
+for (const stop of ["outage", "one catalog read"]) for (const change of [
+    "same", "shape", "mask affine", "color affine", "item bounds", "asset bounds"]) {
+  test("a repeated projected " + change + " claim is checked before a raster " + stop, async t => {
+    const a = feature(1);
+    let repeat = false;
+    const logs = install(t, [a], (_id, mask) => repeat ? new Response(null,{ status:503 }) : tiff(mask, mask ? 4 : 120));
+    const image = await loadGlobalImagery({ frame, ...period });
+    const { context } = studyImages(frame, image.inspection);
+    context.dataset.aerial = image.url;
+    const session = beginImagery(context, () => {});
+    t.after(() => session.dispose());
+    await session.ready();
+    repeat = true;
+    if (stop === "one catalog read") context.discovery.requests = 1;
+    const { scl, visual } = a.assets;
+    scl["proj:shape"] = [4,change === "shape" ? 5 : 4];
+    scl["proj:transform"] = [20,0,change === "mask affine" ? 2 : 0,0,-20,80];
+    visual["proj:transform"] = [10,0,change === "color affine" ? 2 : 0,0,-10,80,0,0,1];
+    a.properties["proj:bbox"] = change === "item bounds" ? [2,0,82,80] : [0,0,80,80];
+    visual["proj:bbox"] = change === "asset bounds" ? [0,0,80,81] : [0,0,80,80];
+    await session.search("sentinel-2",period);
+    assert.equal(session.choice.clear, change === "same" ? session.choice.total : 0);
+    assert.equal(!!context.dataset.aerialClipped, change !== "same");
+    assert.equal(logs.requests.length, stop === "outage" && !change.endsWith("bounds") ? 5 : 4);
+  });
+}
+
+test("projected bounds must agree with the decoded grid, duplicate assets and the item", async t => {
+  const a=feature(1), b=feature(1), good=feature(2);
+  const box=[0,0,80,80], shifted=[2,0,82,80];
+  let rows = [a];
+  const logs=install(t,()=>rows);
+  a.assets.visual["proj:bbox"]=a.assets.scl["proj:bbox"]=shifted;
+  await assert.rejects(loadGlobalImagery({frame}), {code:"raster-grid"});
+  a.assets.visual["proj:bbox"]=a.assets.scl["proj:bbox"]=box;
+  a.properties["proj:bbox"]=box;
+  b.properties["proj:bbox"]=shifted;
+  assert.equal((await loadGlobalImagery({frame})).coverage,1);
+  for (rows of [[a,b,good],[b,a,good]]) {
+    const before = logs.requests.length;
+    assert.deepEqual((await loadGlobalImagery({frame})).inspection.observations.map(o=>o.id),[good.id]);
+    assert.equal(logs.requests.length-before,3);
+  }
+  a.properties["proj:bbox"]=shifted;
+  rows=[a,good];
+  assert.deepEqual((await loadGlobalImagery({frame})).inspection.observations.map(o=>o.id),[good.id]);
+});

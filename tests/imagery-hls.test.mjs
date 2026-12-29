@@ -6,6 +6,7 @@ import { loadCrop } from "../landscape/atlas-crops.ts";
 import * as comparison from "../landscape/atlas-comparison.ts";
 import { signals } from "../landscape/atlas-signals.ts";
 import { atlasCaption, atlasPanel } from "../landscape/atlas-view.ts";
+import { atlasSections } from "../landscape/legend-study-atlas.ts";
 import { defaultsAtlas } from "../landscape/atlas.ts";
 import { hlsProof, hlsHeaders } from "../shared/evidence/hls-grid.ts";
 import { sceneDate } from "../shared/evidence/hls.ts";
@@ -467,33 +468,92 @@ test("HLS breaks NDVI ties by distinct native support for the other indices", as
   assert.equal((await load(site)).frames[0].date, january[0].date);
 });
 
+function resizedReference(bbox) {
+  const [west, south, east, north] = bbox.split(",").map(Number);
+  const bytes = writeArrayBuffer(new Uint16Array([1000, 3000, 2000, 0, 255]), {
+    width: 1, height: 1, SamplesPerPixel: 5,
+    BitsPerSample: Array(5).fill(16), SampleFormat: Array(5).fill(1),
+    PhotometricInterpretation: 1, GTRasterTypeGeoKey: 1, GTModelTypeGeoKey: 2, GeographicTypeGeoKey: 4326,
+    ModelPixelScale: [east - west, north - south, 0], ModelTiepoint: [0, 0, 0, west, north, 0],
+  });
+  return new Response(bytes, { headers: { "Content-Type": "image/tiff" } });
+}
+
 test("A complete legacy HLS reference leaves room for a native observation", async (t) => {
   let sample = water;
   const calls = fixture(t, {
     catalog: januaryOnly,
     response: (id, bbox) =>
       id === january[0].id ? new Response(null, { status: 404 }) : native(id, bbox, { sample: () => sample }),
-    reference: (bbox) => {
-      const [west, south, east, north] = bbox.split(",").map(Number);
-      const bytes = writeArrayBuffer(new Uint16Array([1000, 3000, 2000, 0, 255]), {
-        width: 1, height: 1, SamplesPerPixel: 5,
-        BitsPerSample: Array(5).fill(16), SampleFormat: Array(5).fill(1),
-        PhotometricInterpretation: 1, GTRasterTypeGeoKey: 1, GTModelTypeGeoKey: 2, GeographicTypeGeoKey: 4326,
-        ModelPixelScale: [east - west, north - south, 0], ModelTiepoint: [0, 0, 0, west, north, 0],
-      });
-      return new Response(bytes, { headers: { "Content-Type": "image/tiff" } });
-    },
+    reference: resizedReference,
   });
   const layer = await load();
   assert.deepEqual(calls.map(([kind]) => kind), ["scenes", "scenes", "hls-native", "hls", "hls-native"]);
   assert.equal(layer.frames[0].date, january[1].date);
   assert.deepEqual(layer.series.find((s) => s.unit === "MNDWI").values, [0.333]);
+  assert.deepEqual(layer.series.find((s) => s.unit === "%").values, [0]);
+  const v = probeView(base, layer, [12, 12]);
+  Object.assign(v.atlas, { index: 0, pin: -1 });
+  assert.match(atlasPanel(v, []), /class="pa-time.*0 of 16 clear vegetation samples.*30 m native grid/s);
   sample = cloudy;
   const legacy = await load();
   assert.equal(legacy.frames[0].date, january[0].date);
   assert.ok(legacy.frames[0].grid.values.every((n) => n === 0.5));
   assert.match(legacy.frames[0].summary, /visual only/i);
-  assert.equal(legacy.series[0].values[0], null);
+  assert.deepEqual(legacy.series.find((s) => s.unit === "%").values, [null]);
+  assert.ok(legacy.series.every((s) => s.values[0] === null));
+  assert.doesNotMatch(legacy.frames[0].summary, /clear vegetation samples|%/);
+  assert.equal(legacy.empty, false);
+  assert.match(legacy.summary, /Visual only/);
+  assert.equal(Object.fromEntries(legacy.metrics)["Dates with clear centers"], "Unknown");
+  v.atlas.layers.hls = legacy;
+  const panel = atlasPanel(v, []);
+  assert.match(panel, /class="pa-time.*HLS\.S30.*Visual only\. Native grid unverified/s);
+  assert.match(panel, /Valid greenness samples · no measurements/);
+  assert.doesNotMatch(panel, /100 ?%|clear vegetation samples|30 m native grid|Probe NDVI/);
+  assert.match(atlasCaption(v), /Probe · Visual only/);
+});
+
+test("Mixed HLS histories distinguish a resized preview from verified clear and masked dates", async (t) => {
+  const preview = scene(now - 1);
+  const mask = scene(now - 1, "032");
+  fixture(t, {
+    catalog: (year) => year === now ? [scene(year)] : [preview, mask],
+    response: (id, bbox) => id === preview.id
+      ? new Response(null, { status: 404 })
+      : native(id, bbox, { sample: () => id === mask.id ? cloudy : clear }),
+    reference: resizedReference,
+  });
+  const layer = await load();
+  const coverage = layer.series.find((s) => s.unit === "%");
+  assert.deepEqual(coverage.dates, [preview.date, mask.date, scene(now).date]);
+  assert.deepEqual(coverage.values, [null, 0, 100]);
+  assert.ok(layer.series.every((s) => s.values[0] === null));
+  assert.match(layer.summary, /1 of 2 verified dates.*One visual reference/i);
+  assert.equal(Object.fromEntries(layer.metrics)["Dates with clear centers"], "1");
+  const v = probeView(base, layer, [12, 12]);
+  v.atlas.index = 2;
+  const [left, right] = atlasSections(v.atlas);
+  assert.match(left.note, /Visual only.*native grid unverified/i);
+  assert.doesNotMatch(left.note, /Observed/);
+  assert.match(right.note, /Observed/);
+  assert.doesNotMatch(right.note, /Visual only/);
+  const panel = atlasPanel(v, []);
+  assert.match(panel, /Observed &amp; reference/);
+  assert.ok(panel.includes(preview.date + " · Visual only"));
+  assert.ok(panel.includes(preview.date + "</th><td>Visual only</td>"));
+  assert.ok(panel.includes(mask.date + "</th><td>0</td>"));
+  assert.ok(panel.includes(scene(now).date + "</th><td>100</td>"));
+  assert.ok(panel.includes(`aria-label="${preview.date} · Visual only, ${mask.date} · 0 %, ${scene(now).date} · 100 %"`));
+  assert.match(panel, /Left · Visual only.*Right · .*NDVI 0\.500/);
+  assert.match(panel, /Visual comparison only/);
+  assert.doesNotMatch(panel, /Mean change/);
+  v.atlas.index = 0;
+  v.atlas.pin = 2;
+  const selected = atlasPanel(v, []).match(/<p class="pa-frame-summary">(.*?)<\/p>/)[1];
+  assert.match(selected, /Visual only\. Native grid unverified/);
+  assert.doesNotMatch(selected, /clear vegetation samples/);
+  assert.match(atlasCaption(v), /0\.5 NDVI \/ Visual only/);
 });
 
 test("Refusals, throttling, retirement and cancellation stop HLS alternatives and legacy fallback", async (t) => {

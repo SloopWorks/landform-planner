@@ -1,7 +1,7 @@
 import type { LegendItem, LegendSection } from "./legend.ts";
 import type { AtlasGrid, AtlasFeature, AtlasLayer } from "../shared/providers/atlas-contract.ts";
 import { proposed, short, sources, type AtlasState } from "./atlas.ts";
-import { radarDay } from "./atlas-crops.ts";
+import { hlsReference, radarDay } from "./atlas-crops.ts";
 import { atlasInk, atlasPasses, featureInk } from "./atlas-paint.ts";
 import { imagePasses, imageReview } from "./atlas-imagery.ts";
 import { areaSelection, comparisonArea } from "./atlas-imagery-area.ts";
@@ -90,7 +90,9 @@ export function atlasSections(a: AtlasState, { passes } = atlasPasses(a), showOp
     if (!items.length) continue;
     const date = id === "opera" && frame ? radarDay(frame.date) : frame?.date;
     const title = [side, short[id] || sources[id]?.name || id, date].filter(Boolean).join(" · ");
-    const evidence = layer.evidence[0].toUpperCase() + layer.evidence.slice(1);
+    const evidence = frame && hlsReference(a, frame, id)
+      ? "Visual only. Native grid unverified"
+      : layer.evidence[0].toUpperCase() + layer.evidence.slice(1);
     const scope = layer.scope === "study" ? "" : layer.scope;
     const notes = [
       [evidence, scope, frame ? "" : layer.date, showOpacity ? a.opacity + "% opacity" : ""]

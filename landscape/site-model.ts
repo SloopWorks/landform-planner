@@ -115,6 +115,7 @@ export function siteModel(options: Options) {
   let guide: GuideStep[] | undefined;
   let dialog: HTMLDialogElement | undefined;
   let release: (() => void) | undefined;
+  let withdrawAtlas: ((id: string) => void) | undefined;
   let selected = "",
     overlay = "";
   let display: Display = "study";
@@ -253,6 +254,7 @@ export function siteModel(options: Options) {
       pickerGeneration++;
       file.onchange = null;
       dialog = release = undefined;
+      withdrawAtlas = undefined;
       if (display === "compare") display = "capture";
       refresh = () => {};
       paint++;
@@ -266,6 +268,19 @@ export function siteModel(options: Options) {
       root.remove();
     }
     release = close;
+    withdrawAtlas = (id) => {
+      const line = "atlas-" + id;
+      if (!catalog?.surfaces.has(id) && !vectors.some((l) => l.id === line)) return;
+      // A tabletop or point comparison has already copied the surface into
+      // vertex colors. End that viewer, retaining the tab's private imports.
+      if ((display === "study" || (display === "compare" && local)) && (selected === id || overlay === line))
+        return close();
+      // Discard inactive choices without interrupting a capture or a clip.
+      vectors = vectors.filter((l) => l.id !== line);
+      layerOptions();
+      for (const option of panel.querySelectorAll<HTMLOptionElement>("#sm-layer option,#sm-overlay option"))
+        if (option.value === id || option.value === line) option.remove();
+    };
     // Repeated native dialog cancellations can be non-cancelable. When a
     // file is open, Escape belongs to its inspector before the study itself.
     root.onkeydown = (event) => {
@@ -1393,6 +1408,7 @@ export function siteModel(options: Options) {
   return {
     open,
     close: () => release?.(),
+    withdrawAtlas: (id: string) => withdrawAtlas?.(id),
     reset,
     isOpen: () => !!dialog,
     refresh: (marks?: boolean) => refresh(marks),

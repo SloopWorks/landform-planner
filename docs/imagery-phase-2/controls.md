@@ -20,7 +20,7 @@ Open **Layers → Imagery choices**. The planner opens **Info → Terrain & data
 
 The property explorer names the initial imagery recipients before loading. Additional aerial and Sentinel-2 services appear in **Review lookup**. Check the recipient, bounds, purpose, period, remaining allowance and potential zoom reads. A Sentinel-2 search accepts up to 370 inclusive UTC days. Use the named **Search** button to send the request. Opening the disclosure, choosing a recipient or cancelling before Search sends nothing.
 
-If a North Carolina photograph loads while the flight service is unavailable, use **Review lookup** again to check for dates. Verifying the photograph with its first flight map can use another image read. Conflicting flight maps keep disputed areas undated.
+If a North Carolina photograph loads while the flight service is unavailable, use **Review lookup** again to check for dates. Verifying the photograph with its first flight map can use another image read. A later outage can leave previously checked dates in place. Conflicting flight maps keep disputed areas undated.
 
 **Cancel** stops a pending search. Changing the outline closes the review and refreshes eligible services. Changing a date, panning or opening the disclosure does not renew the study budgets. Search and acquisition share 32 reads and 40 MiB. Zoom has a separate 32 reads and 64 MiB. The first image and any automatic follow-up reads share 35 seconds. Each new reviewed lookup has its own 35 seconds within the remaining study budget. The NC four-band window uses up to two search reads totaling at most 5.25 MiB and has no zoom requests.
 

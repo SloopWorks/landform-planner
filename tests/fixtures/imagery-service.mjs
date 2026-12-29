@@ -168,7 +168,7 @@ export function imageryService(settings={}) {
         call.selected = +selected[1];
         features = features.filter(f => (f.attributes.OBJECTID ?? f.attributes.objectid) === call.selected);
       }
-      if(settings.onQuery) await settings.onQuery(delivery,features);
+      if(settings.onQuery) await settings.onQuery(delivery,features,{service,selected:call.selected});
       return record(JSON.stringify({features,spatialReference:{wkid:epsg},geometryType:"esriGeometryPolygon"}),
         "application/json",{...call,ids:features.map(x=>x.attributes.OBJECTID??x.attributes.objectid)});
     }

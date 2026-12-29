@@ -167,3 +167,21 @@ test("unmasked, empty, denied and retired requests never gain record metadata", 
   assert.equal(gone.headers.has(header), false);
   assert.equal(fixture.calls.length, 3);
 });
+
+for (const [row, id, invalid] of [
+  [fpac, 2**31+42, { ...fpac, QQDATE:null }],
+  [usgs, 42, { ...usgs, download_url:"https://example.invalid/" }],
+]) test("only ineligible duplicates are empty, an ambiguous eligible pin stops the query • " + id, async t => {
+  const fixture = provider(t,[invalid, { ...invalid }]);
+  const path = masked + "&sourceIds=" + id;
+  assert.equal((await get(path)).status,404);
+  assert.equal(fixture.calls.length,2);
+  for (const rows of [[row,invalid],[invalid,row],[row,row]]) {
+    fixture.rows=rows;
+    const response=await get(path);
+    assert.equal(response.status,502);
+    assert.equal(response.headers.has(header),false);
+  }
+  assert.equal(fixture.calls.length,5);
+  assert.ok(fixture.calls.every(url => url.pathname.endsWith("/query")));
+});

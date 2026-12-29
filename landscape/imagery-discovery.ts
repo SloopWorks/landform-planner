@@ -2,10 +2,11 @@ import { checkRegionalReserve, loadGlobalImagery, mapSatellitePlane, satelliteRe
 import { sampleAxis } from "./imagery-sampling.ts";
 import { projectedCenters } from "./imagery-projection.ts";
 import { supportBytes } from "./imagery-support.ts";
+import { shareImageryCooldowns } from "../shared/evidence/imagery-cooldown.ts";
 import { coversImageryFrame, intersectsImagery, type Footprint } from "../shared/evidence/imagery-grid.ts";
 import { imageryDeliveries, imagerySource } from "../shared/sources/imagery.ts";
-import { validImageryFrame, type ImageryCatalog, type ImageryFrame } from "../shared/providers/imagery-contract.ts";
-import { catalogByteLimit, imageByteLimit, readCatalog, readPinnedImage } from "./imagery-read.ts";
+import { validImageryFrame, type ImageryFrame } from "../shared/providers/imagery-contract.ts";
+import { catalogByteLimit, imageByteLimit, readCatalog, readPinnedImage, type AerialCatalog } from "./imagery-read.ts";
 import { clipAerial, decodeAerial, naipTiming, outsideFootprints } from "./imagery-raster.ts";
 import { imageGrid, mapPlane, planeLimit, retainedBytes, sampling } from "./imagery-window.ts";
 import type {
@@ -106,6 +107,7 @@ export class StudyImages {
   }
 
   constructor(context: ImageryContext) {
+    shareImageryCooldowns(context.discovery, context.zoom);
     this.context = context;
     const { frame, satellite } = context;
     const local = context.denied ? [] : imageryDeliveries.filter((d) =>
@@ -221,13 +223,13 @@ export class StudyImages {
     }
   }
 
-  private checkOriginal(catalog: ImageryCatalog & { records?: ReadonlyMap<number, string> }) {
+  private checkOriginal(catalog: AerialCatalog) {
     if (this.context.overviewService !== catalog.delivery || !this.originalPins.size) return;
     const { overviewNative, dataset } = this.context;
     const footprints: Footprint[] = [];
     for (const [id, revision] of this.originalPins) {
       const tile = catalog.items.find(i => i.id === id);
-      if (!tile && catalog.limited) continue;
+      if (!tile && (catalog.limits?.tiles ?? catalog.limited)) continue;
       const record = this.context.overviewRecords?.get(id);
       if (!tile || (revision && revision !== tile.revision) ||
           (record && catalog.records && record !== catalog.records.get(id)) ||
@@ -512,7 +514,7 @@ export class StudyImages {
       for (const [key, pin] of this.pins) {
         if (pin.delivery !== id) continue;
         const revision = revisions.get(pin.item.id);
-        if (revision === pin.item.revision || (!revision && catalog.limited)) continue;
+        if (revision === pin.item.revision || (!revision && (catalog.limits?.tiles ?? catalog.limited))) continue;
         const prior = this.items.find(o => o.id === key);
         if (prior) this.withdraw(prior,"The catalog changed. Earlier coverage and dates were withdrawn.");
       }
@@ -531,7 +533,12 @@ export class StudyImages {
       window.rows = Math.min(window.rows, this.grid.rows);
       return {
         delivery:id, item, frame:window,
-        awaitingExposures:d.region === "nc" && catalog.limited && catalog.items.length < 12 && !catalog.exposures.length,
+        // New responses identify the unavailable flight years. Older
+        // versions can only confirm a failure below the tile cap with
+        // no returned exposure information at all.
+        awaitingExposures:d.region === "nc" && item.year !== null && (catalog.limits
+          ? catalog.limits.missing.has(item.year)
+          : catalog.limited && catalog.items.length < 12 && !catalog.exposures.length),
         exposures:catalog.exposures.filter(e => Number(e.date.slice(0,4)) === item.year
           && intersectsImagery(this.grid,e.rings,item.rings)),
       };
@@ -544,10 +551,13 @@ export class StudyImages {
         const pin = this.pins.get(key);
         const prior = this.items.find(o => o.id === key);
         if (!pin || !prior || pin.item.revision !== read.item.revision) continue;
+        // A repeat with no flight service response is not an empty map.
+        // Keep the earlier agreement, including any existing disputes.
+        if (read.awaitingExposures) continue;
         // A failed first lookup supplied no date evidence. A complete
         // retry can verify the photograph and its first map together.
         // A complete empty map or a subsequent dispute closes this path.
-        if (pin.awaitingExposures && !catalog.limited) {
+        if (pin.awaitingExposures && (catalog.limits || !catalog.limited)) {
           if (read.exposures.length) recover.add(read);
           else pin.awaitingExposures = false;
         } else if (this.confirmExposures(prior,pin,read)) changed = true;

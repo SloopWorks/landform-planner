@@ -124,7 +124,11 @@ export function mount(api: Bridge) {
     },
   });
   const atlasUI = atlasControls({
-    invalidateOutputs: (exportable) => {
+    invalidateOutputs: (exportable, id) => {
+      // These inspectors can hold their own rendered copy even when the
+      // live map is ineligible for print, recording or export.
+      fieldAR?.withdrawAtlas(id);
+      models.withdrawAtlas(id);
       refreshAfterWithdrawal();
       if (exportable) api.invalidateAtlasOutputs?.();
     },

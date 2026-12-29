@@ -8,6 +8,8 @@
 
 A grade applies across the property. Showing or hiding a project layer changes the marks in view and leaves the ground alone. Changing the outline requires first clearing the proposal. The original survey remains intact. The separate **Field design → Drainage → Shape terrain** tools modify the field calculation on top of this working surface. Avoid applying one proposal twice.
 
+Applying a grade closes the live imagery session. The original survey keeps its eligible overview. Undo restores the survey without reopening provider access. [Save a sharper view](workspace.md#save-a-sharper-view-for-quest) before grading if the project needs that extra detail.
+
 A proposal is a planning scenario. Soil evidence, imagery and observed water levels are unchanged. Inspect reduced-resolution flow, grades and quantities on site before making decisions. Proposed heights are unsuitable for registration or field alignment. Field AR supports preview and tabletop, with camera alignment disabled. Applying or undoing a grade closes private Site model imports. Reopen those files on original terrain to compare against a surveyed reference.
 
 ## Model and limits

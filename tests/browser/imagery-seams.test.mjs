@@ -192,3 +192,52 @@ for (const width of [1280, 375]) test("NC strip and exact-day seam survive Map a
   });
   assert.deepEqual(requests.slice(before).map(url => url.pathname), Array(2).fill("/api/imagery/nc-2020/image"));
 });
+
+// Measure the rendered composite one fifth of a display cell inside each
+// side of the acquisition boundary. Reading the PNG alone misses filtering
+// by the SVG renderer between an opaque sample and its transparent neighbor.
+async function seamColors(surface) {
+  const png = await surface.screenshot();
+  return surface.evaluate(async (map, data) => {
+    const photo = map.querySelector('[data-layer="aerial"] image');
+    const image = new Image(), source = new Image();
+    image.src = "data:image/png;base64," + data;
+    source.src = photo.getAttribute("href");
+    await Promise.all([image.decode(), source.decode()]);
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(image, 0, 0);
+    const box = photo.getBoundingClientRect();
+    const center = box.left + box.width / 2 - map.getBoundingClientRect().left;
+    const pitch = box.width / source.width;
+    const y = Math.round(image.height * .42);
+    const at = x => [...ctx.getImageData(Math.floor(center + x * pitch), y, 1, 1).data];
+    return { west:at(-.2), east:at(.2), center, pitch, y };
+  }, png.toString("base64"));
+}
+
+for (const width of [1280,375]) test("fixed zoom keeps the exact-day preview out of adjacent gaps at " + width, async t => {
+  const {page,requests} = await openImagery(t,browser,{width, height:820, hasTouch:width===375});
+  await page.click("#atlas-info-tab");
+  await search(page, "nc-2024");
+  const surface = page.locator("#map");
+  await page.locator("#zoom-in").evaluate(btn => { for (let i=0; i<10; i++) btn.click(); });
+  await page.locator("#map[data-image-pitch]").waitFor();
+  const before = requests.length;
+  await page.selectOption("#satellite-date","2026-02-28");
+  const photo = surface.locator('[data-layer="aerial"] image');
+  await photo.waitFor();
+  const selected = await seamColors(surface);
+  assert.ok(selected.pitch > 5);
+  assert.equal(await surface.locator("[data-aerial-detail]").count(),0);
+  const box=await surface.boundingBox();
+  await page.mouse.click(box.x + selected.center + .2 * selected.pitch, box.y + selected.y);
+  assert.match(await page.textContent("#satellite-probe"), /No eligible sample/);
+  await photo.evaluate(el => el.style.visibility="hidden");
+  const terrain = await seamColors(surface);
+  assert.notDeepEqual(selected.west,terrain.west);
+  assert.deepEqual(selected.east,terrain.east);
+  assert.equal(requests.length,before);
+});

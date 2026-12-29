@@ -341,8 +341,9 @@ export function encodeCatalog(catalog: ImageryCatalog) {
 async function addExposures(catalog: ImageryCatalog, transport: Transport) {
   // Share one short, optional budget across the edition's four years.
   const signal = AbortSignal.any([transport.signal, AbortSignal.timeout(2000)]);
-  const years = new Set(catalog.items.map((i) => i.year!));
-  for (const year of years) {
+  const tilesLimited = catalog.limited;
+  const unanswered = new Set(catalog.items.map((i) => i.year!));
+  for (const year of unanswered) {
     const fields = seamFields[year - 2020];
     if (!fields) {
       catalog.limited = true;
@@ -363,6 +364,8 @@ async function addExposures(catalog: ImageryCatalog, transport: Transport) {
       );
       encodeCatalog(next);
       catalog = next;
+      // An empty validated layer is complete. A timeout leaves untried years in the set.
+      unanswered.delete(year);
     } catch (error) {
       transport.signal.throwIfAborted();
       if (
@@ -374,7 +377,9 @@ async function addExposures(catalog: ImageryCatalog, transport: Transport) {
       if (signal.aborted) break;
     }
   }
-  return catalog;
+  const limits = [...unanswered].sort((a, b) => a - b).map(String);
+  if (tilesLimited) limits.unshift("tiles");
+  return { catalog, limits: limits.join(",") };
 }
 
 export async function loadImageryCatalog(
@@ -383,7 +388,7 @@ export async function loadImageryCatalog(
   frame: ImageryFrame,
   transport: Transport,
   pins?: ImageryPin[],
-) {
+): Promise<{ catalog: ImageryCatalog; identities?: string; limits?: string } | undefined> {
   const records = await query(binding, frame, transport, pins);
   if (pins && records.length !== pins.length) return;
   const rows = records.map(({ attributes, geometry }) => {
@@ -412,7 +417,7 @@ export async function loadImageryCatalog(
   );
   if (pins && source.operation === "analysis" && new Set(rows.map((row) => row.group)).size !== 1) return;
   if (!pins && source.region === "nc" && source.operation === "display")
-    return { catalog: await addExposures(catalog, transport) };
+    return addExposures(catalog, transport);
   const identities = !pins && source.product === "usda-naip" && selected.length
     ? await naipRecords(source, binding, selected)
     : undefined;

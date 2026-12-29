@@ -185,19 +185,24 @@ async function queryCatalog(catalog, frame, relation, options) {
   if (!result || typeof result !== "object" || !("features" in result) || !Array.isArray(result.features)
       || result.features.length > 64 || ("exceededTransferLimit" in result && result.exceededTransferLimit !== false))
     throw new ProviderFailure(502);
-  const seen = new Set();
-  /** @type {Attributes[]} */
-  const rows = [];
+  /** @type {Map<number, Attributes>} */
+  const rows = new Map();
   for (const feature of result.features) {
     const row = feature?.attributes;
     if (Number.isSafeInteger(row?.OBJECTID) && row.OBJECTID > 0 && row.OBJECTID < fpacOffset
         && (!frame.sourceIds || frame.sourceIds.includes(row.OBJECTID))) {
-      if (seen.has(row.OBJECTID)) throw new ProviderFailure(502);
-      seen.add(row.OBJECTID);
-      rows.push(row);
+      const prior = rows.get(row.OBJECTID);
+      if (prior) {
+        // Ineligible NAIP rows never contribute a pin. Preserve the
+        // empty-catalog response when neither occurrence qualifies.
+        const eligible = catalog === fpacCatalog ? fpacSource : imagerySource;
+        if (catalog === elevationCatalog || eligible(prior) || eligible(row)) throw new ProviderFailure(502);
+        continue;
+      }
+      rows.set(row.OBJECTID, row);
     }
   }
-  return rows;
+  return [...rows.values()];
 }
 
 /** @param {unknown} milliseconds */

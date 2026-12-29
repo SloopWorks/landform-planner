@@ -605,6 +605,7 @@ test("abandoning a live study fences terrain detail even before its overview arr
     }
     const previous = calls;
     controller.abort();
+    assert.ok(!dataset.detailSource?.imagerySpacing);
     await assert.rejects(requestPropertyDetail(dataset, detailRequest), { name:"AbortError" });
     await assert.rejects(loadImagery(), { name:"AbortError" });
     assert.equal(calls, previous);

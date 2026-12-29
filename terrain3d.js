@@ -1354,7 +1354,7 @@ window.LandformTerrain3D = (() => {
 
     function photoFilter() {
       // Do not interpolate a neighboring observation into a masked sample.
-      const filter = photoView ? gl.NEAREST : gl.LINEAR;
+      const filter = photoView || meshDataset?.live ? gl.NEAREST : gl.LINEAR;
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
     }

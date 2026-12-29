@@ -216,3 +216,31 @@ export function readImageryCatalog(
   }
   return value;
 }
+
+// A v1 body can only say that some part of the catalog is incomplete.
+// New NC responses distinguish the tile cap from each missing flight map.
+// A year with a complete, empty response can still withdraw an earlier day.
+export function readImageryLimits(header: string | null, catalog: ImageryCatalog) {
+  if (header === null) return;
+  const source = imagerySource(catalog.delivery);
+  const fail = () => { throw Error("Unexpected imagery limits."); };
+  if (!catalog.limited || source?.region !== "nc" || source.operation !== "display" ||
+      !header || header.length > 25) fail();
+  const tokens = header.split(",");
+  const tiles = tokens[0] === "tiles";
+  if (tiles) {
+    if (catalog.items.length !== 12) fail();
+    tokens.shift();
+  }
+  const missing = new Set<number>();
+  let previous = 0;
+  for (const token of tokens) {
+    const year = Number(token);
+    if (!/^\d{4}$/.test(token) || year <= previous ||
+        !catalog.items.some(item => item.year === year) ||
+        catalog.exposures.some(entry => entry.date.startsWith(token))) fail();
+    missing.add(year);
+    previous = year;
+  }
+  return { tiles, missing };
+}

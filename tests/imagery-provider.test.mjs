@@ -48,6 +48,9 @@ const tile = {
   lowps: 0.5,
 };
 
+const ncTile = (year, objectid = 1) =>
+  feature({ ...tile, objectid, name: tile.name.replace("2025", String(year)), date: Date.UTC(year, 0, 1) });
+
 test("every catalog and pin requires current access before rate or provider work", async (t) => {
   let charges = 0;
   const upstream = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 502 }));
@@ -215,7 +218,9 @@ test("untrusted ArcGIS responses are rejected without exposing provider content"
 test("bounded discovery is repeatable and reports omitted records", async (t) => {
   const rows = Array.from({ length: 13 }, (_, i) => feature({ ...naip, OBJECTID: i + 1 }));
   t.mock.method(globalThis, "fetch", async () => catalog(rows.reverse()));
-  const a = await (await load(path("usgs-naip"))).json();
+  const result = await load(path("usgs-naip"));
+  assert.equal(result.headers.get("X-Imagery-Limits"), null);
+  const a = await result.json();
   const b = await (await load(path("usgs-naip"))).json();
   assert.equal(a.items.length, 12);
   assert.equal(a.limited, true);
@@ -228,10 +233,7 @@ test("NC dates come from matching exposure layers, separately from the tile year
   t.mock.method(globalThis, "fetch", async (input) => {
     const url = new URL(input);
     calls.push(url);
-    if (url.pathname.includes("ImageServer"))
-      return catalog([
-        feature({ ...tile, name: tile.name.replace("20250228", year + "0228"), date: Date.UTC(year, 0, 1) }),
-      ]);
+    if (url.pathname.includes("ImageServer")) return catalog([ncTile(year)]);
     const date = year >= 2024 ? Date.UTC(year, 1, 14) : "2/14/" + year + " 12:00:00 PM";
     return catalog([feature({ [url.searchParams.get("outFields")]: date })]);
   });
@@ -240,6 +242,7 @@ test("NC dates come from matching exposure layers, separately from the tile year
     const result = await load(path(id));
     assert.equal(result.status, 200);
     const data = await result.json();
+    assert.equal(result.headers.get("X-Imagery-Limits"), null);
     assert.equal(data.items[0].year, year);
     assert.equal(data.items[0].date, null);
     assert.deepEqual(data.exposures, [{ date: year + "-02-14", rings: footprint() }]);
@@ -255,6 +258,50 @@ test("NC dates come from matching exposure layers, separately from the tile year
   assert.equal(calls.length, 12);
 });
 
+test("NC display limits separate omitted tiles, unanswered years and complete empty layers", async (t) => {
+  const rows = Array.from({ length: 13 }, (_, i) => ncTile(2020 + (i % 4), i + 1));
+  let outage = true;
+  t.mock.method(globalThis, "fetch", async (input) => {
+    const { pathname } = new URL(input);
+    if (pathname.includes("ImageServer")) return catalog(rows);
+    if (pathname.endsWith("/14/query")) return catalog([feature({ dm: "2/14/2023" })]);
+    if (outage && !pathname.endsWith("/12/query")) return new Response(null, { status: 502 });
+    return catalog([]);
+  });
+  for (const expected of ["tiles,2020,2022", "tiles"]) {
+    const response = await load(path("nc-2020"));
+    assert.equal(response.headers.get("X-Imagery-Limits"), expected);
+    const data = await response.json();
+    assert.deepEqual(data, {
+      version: 1,
+      delivery: "nc-2020",
+      frame,
+      items: data.items,
+      exposures: [{ date: "2023-02-14", rings: footprint() }],
+      limited: true,
+    });
+    assert.equal(data.items.length, 12);
+    outage = false;
+  }
+});
+
+test("NC display limits stay off analysis catalogs and pinned images", async (t) => {
+  const rows = Array.from({ length: 13 }, (_, i) => ncTile(2025, i + 1));
+  t.mock.method(globalThis, "fetch", async (input) => {
+    const { pathname, searchParams } = new URL(input);
+    if (pathname.endsWith("/exportImage")) return tiff();
+    if (pathname.includes("MapServer")) return catalog([]);
+    return catalog(searchParams.get("where").includes(" IN ") ? [rows[0]] : rows);
+  });
+  const analysis = await load(path("nc-rgbn"));
+  assert.equal((await analysis.json()).limited, true);
+  assert.equal(analysis.headers.get("X-Imagery-Limits"), null);
+  const { items } = await (await load(path("nc-2024"))).json();
+  const image = await load(path("nc-2024", frame, pins([items[0]])));
+  assert.equal(image.status, 200);
+  assert.equal(image.headers.get("X-Imagery-Limits"), null);
+});
+
 test("failed NC seamlines withhold the day, but refusals and cooldowns stop discovery", async (t) => {
   let seam;
   t.mock.method(globalThis, "fetch", async (url) =>
@@ -267,7 +314,9 @@ test("failed NC seamlines withhold the day, but refusals and cooldowns stop disc
     catalog([], frame, { exceededTransferLimit: true }),
     Response.json({ padding: "x".repeat(512 * 1024) }),
   ]) {
-    const data = await (await load(path("nc-2024"))).json();
+    const response = await load(path("nc-2024"));
+    assert.equal(response.headers.get("X-Imagery-Limits"), "2025");
+    const data = await response.json();
     assert.equal(data.limited, true);
     assert.equal(data.items.length, 1);
     assert.deepEqual(data.exposures, []);
@@ -279,6 +328,8 @@ test("failed NC seamlines withhold the day, but refusals and cooldowns stop disc
   ]) {
     const result = await load(path("nc-2024"));
     assert.equal(result.status, seam.status === 502 ? 503 : 403);
+    assert.equal(result.headers.get("X-Imagery-Limits"), null);
+    assert.equal(result.headers.get("Retry-After"), seam.headers.get("Retry-After"));
     assert.doesNotMatch(await result.text(), /private/);
   }
 });
@@ -448,19 +499,34 @@ test("cancelled pin checks stop before export even with a late catalog response"
   assert.equal(result.ok, false);
 });
 
+test("cancelling the NC catalog during a flight lookup stops all remaining reads", async (t) => {
+  const controller = new AbortController();
+  const upstream = t.mock.method(globalThis, "fetch", async (input) => {
+    if (new URL(input).pathname.includes("ImageServer")) return catalog([ncTile(2025), ncTile(2024, 2)]);
+    controller.abort();
+    return catalog([]);
+  });
+  const result = await load(path("nc-2024"), { signal: controller.signal });
+  assert.equal(result.status, 504);
+  assert.equal(result.headers.get("X-Imagery-Limits"), null);
+  assert.equal(upstream.mock.callCount(), 2);
+});
+
 test("an optional NC exposure deadline keeps the primary catalog", async (t) => {
   const expiry = new AbortController();
   const original = AbortSignal.timeout;
   t.mock.method(AbortSignal, "timeout", (ms) => (ms === 12000 ? original(ms) : expiry.signal));
-  t.mock.method(globalThis, "fetch", async (input) => {
+  const upstream = t.mock.method(globalThis, "fetch", async (input) => {
     if (new URL(input).pathname.includes("MapServer")) {
       expiry.abort();
       return catalog([feature({ imagedate: Date.UTC(2025, 1, 14) })]);
     }
-    return catalog([feature(tile)]);
+    return catalog([ncTile(2025), ncTile(2024, 2)]);
   });
   const result = await load(path("nc-2024"));
   assert.equal(result.status, 200);
+  assert.equal(upstream.mock.callCount(), 2);
+  assert.equal(result.headers.get("X-Imagery-Limits"), "2024,2025");
   const data = await result.json();
   assert.equal(data.limited, true);
   assert.equal(data.items[0].date, null);

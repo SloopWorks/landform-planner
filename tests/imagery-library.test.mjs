@@ -939,20 +939,20 @@ for (const first of ["unavailable", "complete empty"]) {
     phase = "recovery";
     fail[301] = 503;
     await search();
-    assert.equal(library.items[0],initial);
+    assert.ok(library.items[0] === initial);
     assert.equal(choice(dated).covered,0);
     delete fail[301];
     await search();
     assert.equal(library.items.length,1);
     assert.equal(choice().covered,total);
     if (first === "complete empty") {
-      assert.equal(library.items[0],initial);
+      assert.ok(library.items[0] === initial);
       assert.equal(hits.length,before+2);
       assert.equal(choice(dated).covered,0);
       return;
     }
     assert.equal(hits.length,before+4);
-    assert.notEqual(library.items[0],initial);
+    assert.ok(library.items[0] !== initial);
     assert.equal(choice(dated).covered,total/2);
     assert.match(imageryProbe(library.items,choice(),50),/2026-02-28/);
     assert.equal(library.mappedDays.size,2);
@@ -967,3 +967,74 @@ for (const first of ["unavailable", "complete empty"]) {
     assert.equal(hits.length,before+6);
   });
 }
+
+test("a flight service outage after an NC lookup cannot erase or expand an earlier exposure", async t => {
+  let phase = "ok";
+  const {library, signal, choice, hits} = study(t,{onQuery(id, features) {
+    if (id !== "seams") return;
+    if (phase === "outage") throw Error("Flight lookup unavailable.");
+    if (phase === "empty") features.length = 0;
+  }});
+  const exact = {priority:"detail", date:"2026-02-28"};
+  await library.load("nc-2024",signal);
+  const initial = choice(exact);
+  assert.equal(initial.covered, initial.total/2);
+  const before = hits.length;
+  const days = library.items[0].days;
+  for (phase of ["outage", "ok"]) {
+    await library.load("nc-2024",signal);
+    assert.ok(library.items[0].days === days);
+    assert.equal(choice(exact).covered, initial.covered);
+    assert.equal(library.mappedDays.size,2);
+    if (phase === "outage") assert.match(library.reports.at(-1),/incomplete/);
+  }
+  for (phase of ["empty", "outage", "ok"]) {
+    await library.load("nc-2024",signal);
+    assert.equal(choice(exact).covered,0);
+    assert.equal(library.mappedDays.size,0);
+  }
+  assert.equal(hits.length,before+5);
+});
+
+for (const first of ["ok","outage"]) test("NC checks each flight year independently of the tile list, first " + first, async t => {
+  let phase = first, tile;
+  const {library, signal, choice, hits} = study(t,{onQuery(id, features, {service,selected}) {
+    if (id === "nc-2024") {
+      if (!selected) {
+        tile = structuredClone(features[0]);
+        Object.assign(tile.attributes,{ objectid:302, date:Date.UTC(2025,0,1),
+          name:tile.attributes.name.replace("20260228","20250228") });
+      }
+      if (!selected || selected === 302) features.push(tile);
+      if (phase === "deleted") features.splice(0,1);
+    }
+    if (id !== "seams") return;
+    if (service.includes("/16/query")) {
+      if (phase === "deleted" || phase === "empty") throw Error("2025 unavailable");
+      for (const f of features) f.attributes = { imagedate:Date.UTC(2025,1,5) };
+    } else if (phase === "outage") throw Error("2026 unavailable");
+    else if (phase === "empty") features.length = 0;
+  }});
+  const load = () => library.load("nc-2024", signal);
+  const exact = date => choice({priority:"detail",date}).covered;
+  const recent = "2026-02-28", old = "2025-02-05";
+  await load();
+  assert.equal(library.items.length,2);
+  const total = choice().total;
+  assert.equal(exact(recent), first === "ok" ? total/2 : 0);
+  assert.equal(exact(old), total);
+  const before = hits.length;
+  phase = first === "ok" ? "outage" : "ok";
+  await load();
+  assert.equal(exact(recent),total/2,"a flight service failure cannot erase verified dates or block a fresh recheck");
+  assert.equal(exact(old),total);
+  assert.equal(hits.length,before + (first === "ok" ? 1 : 2));
+  phase = "empty";
+  await load();
+  assert.equal(exact(recent),0,"a complete empty 2026 layer withdraws the old day");
+  assert.equal(exact(old),total,"unavailable 2025 layer preserves the confirmed flight map");
+  phase = "deleted";
+  await load();
+  assert.deepEqual(library.items.map(o=>o.id),["nc-2024:302"],"an unrelated outage cannot keep a deleted tile");
+  assert.equal(exact(old),total);
+});

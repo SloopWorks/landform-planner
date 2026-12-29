@@ -52,28 +52,28 @@ async function releases(signal: AbortSignal) {
   try {
     const response = await read("/feedback/releases", signal);
     const data = await response.json();
-    if (
-      data?.product === product &&
-      data.channel === channel &&
-      data.build === feedbackBuild &&
-      Array.isArray(data.releases)
-    )
+    if (data?.product === product && data.channel === channel && Array.isArray(data.releases)) {
+      if (data.build !== feedbackBuild) return { feed, stale: true, unavailable: true };
       feed.releases = data.releases;
+      return { feed, stale: false, unavailable: false };
+    }
   } catch {
-    // An unavailable public feed never grants or disables private delivery.
+    // Recheck on the next launch. The release service never grants delivery.
   }
-  return feed;
+  return { feed, stale: false, unavailable: true };
 }
 
-async function grant(profile: string | undefined, signal: AbortSignal): Promise<string | undefined> {
+async function grant(profile: string | undefined, signal: AbortSignal) {
   if (!profile) return;
   try {
     const response = await read("/feedback/session", signal, "same-origin");
     const data = await response.json();
-    if (data?.enabled !== true || typeof data.session !== "string" || !/^[\w-]{43}$/.test(data.session))
-      return;
+    if (data?.enabled !== true) return;
+    if (data.build !== feedbackBuild) return { stale: true };
+    if (typeof data.session !== "string" || !/^[\w-]{43}$/.test(data.session)) return;
     const current = await request<Me>("/me", "GET", undefined, signal);
-    if (current.access === "full" && current.user?.id === profile) return data.session;
+    if (current.access === "full" && current.user?.id === profile)
+      return { stale: false, session: data.session as string };
   } catch {
     // Missing, disabled or unverifiable credentials only permit preview.
   }
@@ -82,7 +82,6 @@ async function grant(profile: string | undefined, signal: AbortSignal): Promise<
 
 export function mountFeedback(owner: () => string | undefined) {
   let scope = new AbortController();
-  let feed: ReturnType<typeof releases> | undefined;
   let active: ReturnType<typeof createSession> | undefined;
   let opening = false;
   const storage = new Map<string, string>();
@@ -99,15 +98,14 @@ export function mountFeedback(owner: () => string | undefined) {
     scope = new AbortController();
     active?.revoke();
     active = undefined;
-    feed = undefined;
     storage.clear();
     notice(false);
   }
 
   async function options(signal: AbortSignal) {
-    const history = await (feed ??= releases(signal));
+    const history = await releases(signal);
     signal.throwIfAborted();
-    return { product, channel, installed: feedbackBuild, storage, feed: history };
+    return { product, channel, installed: feedbackBuild, storage, ...history };
   }
 
   async function showNotice() {
@@ -126,7 +124,7 @@ export function mountFeedback(owner: () => string | undefined) {
     const status = button.nextElementSibling!;
     status.textContent = "Opening feedback…";
     try {
-      const [template, settings, session] = await Promise.all([
+      const [template, settings, permission] = await Promise.all([
         editor(signal),
         options(signal),
         grant(profile, signal),
@@ -138,6 +136,12 @@ export function mountFeedback(owner: () => string | undefined) {
         (button === info && document.querySelector("dialog[open]"))
       )
         return;
+      if (settings.stale || permission?.stale) {
+        notice(false);
+        status.textContent = "The planner has changed. Reload this page to open feedback and updates.";
+        return;
+      }
+      const session = permission?.session;
       active = createSession({
         ...settings,
         submit: session
@@ -156,12 +160,15 @@ export function mountFeedback(owner: () => string | undefined) {
             }
           : undefined,
       });
+      notice(!!active.notice);
       openFeedback({
         template,
         session: active,
         trigger: button,
         categories,
-        privacyHint: "Leave out addresses, names and private property details, including in images.",
+        updatesUnavailable: settings.unavailable,
+        privacyHint:
+          "Leave out addresses, names and private property details. An authorized reviewer can read your note and PNG for 7 days.",
         onRead: () => notice(false),
         onClose: () => {
           active = undefined;

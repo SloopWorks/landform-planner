@@ -73,6 +73,7 @@ test("only invited web sessions get a grant and a rotation clears the old grant"
     (await call("session", { headers: { cookie } })).json();
   const current = await grant();
   assert.equal(current.enabled, true);
+  assert.equal(current.build, feedbackBuild);
   assert.match(current.session, /^[\w-]{43}$/);
   assert.notEqual(current.session, await credential(env, "w".repeat(43)));
   assert.equal(

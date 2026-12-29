@@ -297,7 +297,7 @@ export async function handleWebFeedback(request: Request, config: FeedbackServic
       return json(403);
     if (url.pathname === "/feedback/session" && request.method === "GET") {
       const session = keys && gateway && (await config.session());
-      return json(200, session ? { enabled: true, session } : { enabled: false });
+      return json(200, session ? { enabled: true, session, build: config.build } : { enabled: false });
     }
     if (url.pathname !== "/feedback/report" || request.method !== "POST") return json(404);
     if (!keys || !gateway) return json(403);

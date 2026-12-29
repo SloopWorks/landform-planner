@@ -72,7 +72,8 @@ async function planner(t, { width = 1200, signedIn = false, enabled = true } = {
             receipts: ["rpt_" + "a".repeat(32)],
           },
         });
-      if (file === "feedback/session") return route.fulfill({ json: { enabled, session: grant } });
+      if (file === "feedback/session")
+        return route.fulfill({ json: { enabled, session: grant, build: feedbackBuild } });
       if (file === "feedback/report") {
         assert.equal(request.method(), "POST");
         assert.equal(request.headers()["x-feedback-action"], "submit");
@@ -137,7 +138,7 @@ test("Info offers guests private preview, general history and a scoped unread no
   await frame.locator("#review").click();
   assert.ok(await frame.locator("#send").isHidden());
   assert.ok(await frame.locator("#unread").isHidden());
-  assert.deepEqual(calls, ["feedback/releases"]);
+  assert.deepEqual(calls, Array(3).fill("feedback/releases"));
 });
 
 test("an invited profile reviews only explicit details and retries the same report", async (t) => {
@@ -146,6 +147,7 @@ test("an invited profile reviews only explicit details and retries the same repo
   await launch.getByText("New").waitFor();
   await capture("info");
   await launch.click();
+  assert.match(await frame.locator("#privacy").innerText(), /authorized reviewer.*PNG for 7 days/);
   await frame.locator("#area").selectOption("3d");
   await frame.locator("#symptom").selectOption("slow_or_stuck");
   await frame.locator("#description").fill("The zoom control stopped responding.");
@@ -232,4 +234,51 @@ test("account changes erase the draft and a disabled session never enables Send"
     .getByText(/Couldn’t open/)
     .waitFor();
   assert.equal(await page.locator(".swip-feedback").count(), 0);
+});
+
+test("each launch refreshes history and rejects stale deployment grants without retry loops", async (t) => {
+  const { page, frame, launch } = await planner(t, { signedIn: true });
+  await page.locator("#atlas-info-tab").click();
+  await launch.getByText("New").waitFor();
+  await page.route("**/feedback/releases", (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  await launch.click();
+  await frame.locator("#updatesTab").click();
+  await frame
+    .locator("#updates")
+    .getByText(/unavailable/)
+    .waitFor({ timeout: 4000 });
+  await frame.locator("#closeDialog").click();
+  await launch.click();
+  await frame.locator("#updatesTab").click();
+  await frame.locator("article strong").waitFor();
+  await frame.locator("#closeDialog").click();
+  await page.route(
+    "**/feedback/session",
+    (route) =>
+      route.fulfill({
+        json: { enabled: true, session: grant, build: feedbackBuild + 1 },
+      }),
+    { times: 1 },
+  );
+  await launch.click();
+  await page
+    .locator("#atlas-info .feedback-status")
+    .getByText(/Reload/)
+    .waitFor();
+  assert.equal(await page.locator(".swip-feedback").count(), 0);
+  await launch.click();
+  await frame.locator("#area").selectOption("map");
+  await frame.locator("#symptom").selectOption("wrong_result");
+  await frame.locator("#description").fill("Reviewed note");
+  await frame.locator("#review").click();
+  await page.route("**/feedback/report", (route) => route.fulfill({ status: 429, json: {} }), { times: 1 });
+  await frame.locator("#send").click();
+  await page.route("**/feedback/report", (route) => route.fulfill({ status: 400, json: {} }), { times: 1 });
+  await frame.getByRole("button", { name: "Try again" }).click();
+  await frame
+    .locator("#failure")
+    .getByText(/Reload/)
+    .waitFor();
+  assert.ok(await frame.locator("#send").isHidden());
+  assert.equal(await frame.locator("#preview").innerText(), "Reviewed note");
 });

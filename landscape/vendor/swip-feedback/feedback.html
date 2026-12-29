@@ -668,8 +668,13 @@ article img { margin-top:12px }
       try { if (!generalOnly) await config.onReceipt?.(id); } catch {
         if (!session.signal.aborted) $("receipt").textContent += " · Couldn’t save this receipt on this device.";
       }
-    } catch {
+    } catch (error) {
       if (generation === token) {
+        if (dialog && error?.name === "DataError") {
+          $("failure").textContent = "The report wasn’t accepted. Save any text you need. Reload the app before starting a new report.";
+          $("send").hidden = $("edit").hidden = true;
+          return;
+        }
         draft.controller = new AbortController();
         $("failure").textContent = simulated ? "Simulated interruption. Try again with the same report." :
           "We couldn’t confirm delivery. Retry this report when you’re online.";
@@ -733,7 +738,8 @@ article img { margin-top:12px }
       $("updates").append(card);
       markMatches(entry, card, generation).catch(() => {});
     }
-    if (seen.size === 0) $("updates").append(node("p","No updates yet."));
+    if (seen.size === 0) $("updates").append(node("p",config.updatesUnavailable ?
+      "Updates are unavailable. Close this panel and reopen it to try again." : "No updates yet."));
   }
 
   window.disposeFeedback = () => {

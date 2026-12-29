@@ -1,10 +1,10 @@
 {
   "format": "swip-feedback/v1",
   "version": "1.1.0",
-  "revision": "c0193bc6c256e067fb9f35ac99525547fa16e95e",
+  "revision": "8b6546c4057cd81564dc51d9cec4d2647d0eb79a",
   "sha256": {
-    "feedback.html": "4da01994557aab7dbc86fb88093aadc570eb91eaaec43850162ceebb618ed3ce",
-    "host.mjs": "a93cd75f9a2f9e995c98c8a25c97627cfb9ba1a151ecf2695384bf5ee9196e3e",
-    "worker.ts": "2365b05ba74ff83f29915300ee2e372459bf8b0a738a447cd86426c1861b9ba6"
+    "feedback.html": "9f3e7881461d330cf27153279c2a7e88a3048959be343010715068a60927e39d",
+    "host.mjs": "e6a0170067282ff12638c7b0c43e44106313598e17700c937c14f68d266a6902",
+    "worker.ts": "80cdce15c83484bfc3d6eb1e045f16fe89bd37689ed7525271b7b0e0c01ec456"
   }
 }

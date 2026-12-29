@@ -87,6 +87,8 @@ export async function submitFeedback(form, signal, session = "") {
     headers:{"X-Feedback-Action":"submit", ...(session && {"X-Feedback-Session":session})},
   });
   if (session && [401,403].includes(response.status)) throw new DOMException("Session expired", "NotAllowedError");
+  if (session && response.status >= 400 && response.status < 500 && ![408,425,429].includes(response.status))
+    throw new DOMException("Report rejected", "DataError");
   if (!response.ok) throw new Error("Feedback unavailable");
   return response.json();
 }
@@ -98,11 +100,12 @@ export async function submitFeedback(form, signal, session = "") {
  * @param {{template:string,session:ReturnType<typeof createSession>,trigger?:HTMLElement,
  * view?:"feedback"|"updates",accent?:"ocean"|"forest",
  * categories?:Record<"areas"|"bug"|"feedback",Record<string,string>>,
- * privacyHint?:string,simulate?:boolean,onRead?:()=>void,onClose?:()=>void}} options
+ * privacyHint?:string,simulate?:boolean,updatesUnavailable?:boolean,onRead?:()=>void,onClose?:()=>void}} options
  */
 export function openFeedback({template, session, trigger = document.activeElement,
                               view = "feedback", accent = "forest", categories = undefined,
-                              privacyHint = "", simulate = false, onRead = () => {}, onClose = () => {}}) {
+                              privacyHint = "", simulate = false, updatesUnavailable = false,
+                              onRead = () => {}, onClose = () => {}}) {
   session.signal.throwIfAborted();
   if (!template.includes("<!--CONFIG-->")) throw new Error("Missing editor");
   const dialog = document.createElement("dialog");
@@ -125,7 +128,7 @@ export function openFeedback({template, session, trigger = document.activeElemen
   }
   frame.feedbackConfig = {
     ...session.config, view, accent, categories, privacyHint, simulate, close,
-    unread:!!session.notice,
+    unread:!!session.notice, updatesUnavailable,
     onRead() {
       session.dismiss();
       onRead();

@@ -1,4 +1,4 @@
-import { feedbackBuild } from "../../shared/feedback-build.ts";
+import { feedbackBuild, feedbackHistory } from "../../shared/feedback-build.ts";
 import type { Bindings, Session } from "./http.ts";
 import { digest, reply } from "./http.ts";
 import { authenticate } from "./sessions.ts";
@@ -11,6 +11,7 @@ const origin = "https://landform-planner-explorer.patjackson52.workers.dev";
 // Ship general notes with the actual browser build. No account or report
 // identifiers are included, even when a change came from a private report.
 const releases = [
+  ...feedbackHistory,
   {
     id: "2026122901",
     version: "2026.12.29",
@@ -45,7 +46,7 @@ export async function feedback(request: Request, env: Bindings) {
       // This opaque value binds a form to its original invitation and web
       // session. It can neither identify the user nor authorize a request alone.
       return digest(
-        JSON.stringify(["feedback-v1", user.digest, env.EMAIL_SECRET]),
+        JSON.stringify(["feedback-v1", feedbackBuild, user.digest, env.EMAIL_SECRET]),
       );
     },
     async admit() {

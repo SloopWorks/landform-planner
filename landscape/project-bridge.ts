@@ -67,14 +67,46 @@ function routes(room: Room | null) {
       ]
     : [];
 }
+function overlaps(a: DOMRect, b: DOMRect, padding: number) {
+  return (
+    a.x < b.x + b.width + padding &&
+    b.x < a.x + a.width + padding &&
+    a.y < b.y + b.height + padding &&
+    b.y < a.y + a.height + padding
+  );
+}
+
+// The sample address normally sits to the right of its dot. Mirror that
+// offset if a flag covers it, or move below the dot near the left edge.
+function placeAddress(map: SVGSVGElement, label: SVGTextElement, symbols: DOMRect[], padding: number) {
+  const box = label.getBBox();
+  const dot = map.querySelector<SVGCircleElement>(".map-address-point");
+  if (!dot || !box.width || !symbols.some((s) => overlaps(box, s, padding))) return box;
+  const left = 2 * dot.cx.baseVal.value - box.x - box.width;
+  const mirrored = new DOMRect(left, box.y, box.width, box.height);
+  if (left >= map.viewBox.baseVal.x + padding && !symbols.some((s) => overlaps(mirrored, s, padding))) {
+    label.setAttribute("dx", String(left - box.x));
+    box.x = left;
+  } else {
+    const below = dot.cy.baseVal.value + dot.r.baseVal.value + padding;
+    label.setAttribute("dy", String(below - box.y));
+    box.y = below;
+  }
+  return box;
+}
+
 export function plotRoom(map: SVGSVGElement, team: ReturnType<typeof routes>, scale: number) {
   map.querySelector("[data-project-room]")?.remove();
+  const addressLabel = map.querySelector<SVGTextElement>(".map-address-label");
+  addressLabel?.removeAttribute("dx");
+  addressLabel?.removeAttribute("dy");
   if (!team.length) return;
   const ns = "http://www.w3.org/2000/svg";
   const group = document.createElementNS(ns, "g");
   group.setAttribute("data-project-room", "");
   group.setAttribute("pointer-events", "none");
   const labels: SVGTextElement[] = [];
+  const symbols: DOMRect[] = [];
   for (const { id, points, marker, label, color, transient } of team) {
     const [x, y] = points[0];
     const item = document.createElementNS(ns, "g");
@@ -96,6 +128,11 @@ export function plotRoom(map: SVGSVGElement, team: ReturnType<typeof routes>, sc
     }
     const mark = document.createElementNS(ns, marker ? "circle" : "polyline");
     if (marker) {
+      symbols.push(
+        transient
+          ? new DOMRect(x - 7 * scale, y - 7 * scale, 14 * scale, 14 * scale)
+          : new DOMRect(x - 5 * scale, y - 28 * scale, 24 * scale, 33 * scale),
+      );
       mark.setAttribute("cx", String(x));
       mark.setAttribute("cy", String(y));
       mark.setAttribute("r", String((transient ? 7 : 5) * scale));
@@ -118,21 +155,15 @@ export function plotRoom(map: SVGSVGElement, team: ReturnType<typeof routes>, sc
   map.append(group);
   // Measure once in SVG coordinates. Account for the white halos without
   // shifting the flags or changing the geometry used for selection.
-  const address = map.querySelector<SVGTextElement>(".map-address-label")?.getBBox();
-  const occupied = address?.width ? [address] : [];
   const padding = 3 * scale;
+  const address = addressLabel && placeAddress(map, addressLabel, symbols, padding);
+  const occupied = address?.width ? [address] : [];
   labels
     .map((label) => label.getBBox())
     .forEach((box, index) => {
       const start = box.y;
       for (const other of occupied.sort((a, b) => a.y - b.y)) {
-        if (
-          box.x < other.x + other.width + padding &&
-          other.x < box.x + box.width + padding &&
-          box.y < other.y + other.height + padding &&
-          other.y < box.y + box.height + padding
-        )
-          box.y = other.y + other.height + padding;
+        if (overlaps(box, other, padding)) box.y = other.y + other.height + padding;
       }
       if (box.y > start) labels[index].setAttribute("dy", String(box.y - start));
       occupied.push(box);

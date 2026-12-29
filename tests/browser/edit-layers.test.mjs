@@ -243,6 +243,14 @@ test("author locally, opt into sharing, inspect and edit across visible project 
         assert.ok(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top,
           "The address and mark labels must stay separate");
     }
+    const address = await map.locator(".map-address-label").boundingBox();
+    const flag = await map.locator("[data-edit-mark] path").first().boundingBox();
+    assert.ok(address.x + address.width <= flag.x || flag.x + flag.width <= address.x ||
+      address.y + address.height <= flag.y || flag.y + flag.height <= address.y,
+      "The flag must not obscure the address");
+    await shown.filter({ hasText: "New graft" }).click();
+    await edit.locator("h2").getByText("New graft").waitFor();
+    await act("back");
   };
   for (const width of [1320, 360]) {
     await page.setViewportSize({ width, height: 815 });

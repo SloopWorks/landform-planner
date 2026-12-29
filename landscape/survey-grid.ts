@@ -25,9 +25,8 @@ export function hasGrid(d: Dataset): d is Grid {
     Number.isInteger(columns) &&
     Number.isInteger(rows) &&
     Math.min(columns, rows) >= 2 &&
-    Math.max(columns, rows) <= 2500 &&
     Number.isFinite(spacing) &&
-    spacing >= 0.05 &&
+    spacing > 0 &&
     Math.abs(d.width - columns * spacing) < 0.01 &&
     Math.abs(d.height - rows * spacing) < 0.01 &&
     (noData === undefined || Number.isFinite(noData)) &&
@@ -42,5 +41,13 @@ export function hasGrid(d: Dataset): d is Grid {
 }
 
 export function hasSurvey(d?: Dataset): d is Survey {
-  return !!d && !d.proposedGrade && hasGrid(d) && d.elevationOffset !== undefined;
+  // Offline imports can be longer or finer than grade and project v1 allow.
+  return (
+    !!d &&
+    !d.proposedGrade &&
+    hasGrid(d) &&
+    d.elevationOffset !== undefined &&
+    d.spacing >= 0.05 &&
+    Math.max(d.columns, d.rows) <= 2500
+  );
 }

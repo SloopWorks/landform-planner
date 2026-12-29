@@ -27,6 +27,8 @@ window.LandformTerrain3D = (() => {
     uniform mat4 uCamera;
     uniform mediump float uExaggeration;
     uniform vec2 uShadeScale;
+    uniform vec4 uAerialFrame;
+    varying vec2 vAerialUV;
     varying vec2 vShadeUV;
     varying vec3 vNormal;
     varying vec2 vUV;
@@ -40,6 +42,7 @@ window.LandformTerrain3D = (() => {
       vNormal = vec3(aNormal.x * uExaggeration, aNormal.y, aNormal.z * uExaggeration);
       vHeight = aPosition.y;
       vUV = aUV;
+      vAerialUV = (aUV - uAerialFrame.xy) / uAerialFrame.zw;
       vShadeUV = aPosition.xz * uShadeScale + 0.5;
       vWall = aWall;
       vGround = aGround;
@@ -67,6 +70,7 @@ window.LandformTerrain3D = (() => {
     uniform sampler2D uShade;
     uniform bool uCanopy;
     uniform bool uCloud;
+    varying vec2 vAerialUV;
     varying vec2 vShadeUV;
     uniform float uRelief;
     uniform float uCutLevel;
@@ -95,8 +99,10 @@ window.LandformTerrain3D = (() => {
         // zero is north, as in the map and the detail sampler.
         vec2 row = uv.y < 0.5 ? uDetailReplaced.xy : uDetailReplaced.zw;
         bool replaced = inside && (uv.x < 0.5 ? row.x : row.y) > 0.5;
-        if (uUseAerial && !replaced) {
-          vec4 texel = texture2D(uAerial, vUV);
+        // A cropped analysis has no support beyond its outer pixel edges.
+        if (uUseAerial && !replaced && all(greaterThanEqual(vAerialUV, vec2(0.0))) &&
+            all(lessThan(vAerialUV, vec2(1.0)))) {
+          vec4 texel = texture2D(uAerial, vAerialUV);
           surface = mix(surface, texel.rgb, texel.a);
           light = mix(light, 0.89 + 0.14 * sunlight, texel.a);
         }
@@ -673,7 +679,7 @@ window.LandformTerrain3D = (() => {
       surface = program(gl, vertexSource, fragmentSource,
         [["aPosition", 3, 0], ["aNormal", 3, 3], ["aUV", 2, 6], ["aWall", 1, 8], ["aGround",1,9]],
         ["uCamera", "uExaggeration", "uUseAerial", "uUseSlope", "uHillshade", "uRelief", "uAerial", "uFieldSurface", "uHasFieldSurface","uDetail","uDetailFrame","uUseDetail","uDetailContours","uContourInterval","uXray",
-          "uDetailReplaced", "uCutLevel", "uCanopy", "uCloud", "uShade", "uShadeScale", "uReview", "uReviewFrame", "uUseReview"]);
+          "uAerialFrame", "uDetailReplaced", "uCutLevel", "uCanopy", "uCloud", "uShade", "uShadeScale", "uReview", "uReviewFrame", "uUseReview"]);
       solid = program(gl, `attribute vec3 aPosition; attribute vec4 aColor;
         uniform mat4 uCamera; uniform float uExaggeration; varying lowp vec4 vColor;
         void main(){gl_Position=uCamera*vec4(aPosition.x,aPosition.y*uExaggeration,aPosition.z,1.0);vColor=aColor;}`,
@@ -1160,6 +1166,11 @@ window.LandformTerrain3D = (() => {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, photo);
       gl.uniform1i(mu.uAerial, 0);
+      const frame = photoView?.frame;
+      if (frame) {
+        const { width: w, height: h } = meshDataset;
+        gl.uniform4f(mu.uAerialFrame, frame.left / w, frame.top / h, frame.width / w, frame.height / h);
+      } else gl.uniform4f(mu.uAerialFrame, 0, 0, 1, 1);
       const review = settings.landscape?.review;
       gl.activeTexture(gl.TEXTURE4);
       gl.bindTexture(gl.TEXTURE_2D, reviewTexture);

@@ -127,11 +127,7 @@ function pairedMaps(id: string, left: AtlasFrame, right: AtlasFrame, box?: reado
   const { columns, rows, width, height, top, left: west } = a.plan.grid;
   let total = 0,
     paired = 0,
-    changed = 0,
-    difference = 0,
-    largest = 0,
-    transition = 0;
-  const counts = new Map<number, number>();
+    difference = 0;
   const pixels = new Set<number>();
   for (const i of a.plan.indices) {
     if (box) {
@@ -146,35 +142,26 @@ function pairedMaps(id: string, left: AtlasFrame, right: AtlasFrame, box?: reado
     if (a.pixels[i] === noPixel || a.pixels[i] !== b.pixels[i])
       return "Visual comparison only. Grid registration differs.";
     paired++;
-    if (pixels.has(a.pixels[i])) continue;
+    // The annual export identifies the pixel on the resized map. Only
+    // native HLS offsets can establish distinct source observations.
+    if (id !== "hls" || pixels.has(a.pixels[i])) continue;
     pixels.add(a.pixels[i]);
-    if (id === "hls") difference += y - x;
-    else if (x !== y) {
-      changed++;
-      const key = x * 256 + y;
-      const count = (counts.get(key) ?? 0) + 1;
-      counts.set(key, count);
-      if (count > largest) {
-        largest = count;
-        transition = key;
-      }
-    }
+    difference += y - x;
   }
   if (!total) return "No sample centers here. Try a larger area.";
+  const coverage =
+    paired + " of " + total + (box ? " selected" : " study") + (total === 1 ? " sample" : " samples");
+  if (id === "nlcd")
+    return (
+      coverage +
+      " classified on both maps. Visual comparison only. Resized maps can repeat a native pixel, so the amount of change is unknown."
+    );
   const count = pixels.size;
   const support =
-    paired +
-    " of " +
-    total +
-    (box ? " selected" : " study") +
-    " samples paired. " +
-    count +
-    " distinct " +
-    (id === "hls" ? "native" : "delivered") +
-    (count === 1 ? " pixel. " : " pixels. ");
+    coverage + " paired. " + count + " distinct native " + (count === 1 ? "pixel. " : "pixels. ");
   if (paired < 4 || paired * 2 < total) return support + "Too few common samples to measure change.";
   if (count < 4) return support + "Too few distinct map pixels to measure change.";
-  return { a, b, support, count, difference, changed, largest, transition };
+  return { support, count, difference };
 }
 
 export function comparableHls(left: AtlasFrame, right: AtlasFrame, box?: readonly number[]) {
@@ -184,33 +171,13 @@ export function comparableHls(left: AtlasFrame, right: AtlasFrame, box?: readonl
 export function compareMaps(id: string, left: AtlasFrame, right: AtlasFrame, box?: readonly number[]) {
   const result = pairedMaps(id, left, right, box);
   if (typeof result === "string") return result;
-  const { a, b, support, count, difference, changed, largest, transition } = result;
-  if (id === "hls") {
-    const delta = Number((difference / count).toFixed(3));
-    return (
-      support +
-      "Mean change from left to right " +
-      (delta > 0 ? "+" : "") +
-      delta.toFixed(3) +
-      " NDVI. Image alignment remains unknown. Check fixed landmarks, crop stage and shadows."
-    );
-  }
-  const label = (grid: AtlasGrid, code: number) => grid.legend.find((c) => c.value === code)?.label;
+  const { support, count, difference } = result;
+  const delta = Number((difference / count).toFixed(3));
   return (
     support +
-    changed +
-    " changed class (" +
-    ((100 * changed) / count).toFixed(1) +
-    "%)." +
-    (changed
-      ? " Top change, left to right · " +
-        label(a.grid, transition >> 8) +
-        " → " +
-        label(b.grid, transition & 255) +
-        " (" +
-        largest +
-        "). Check mapped edges in the field."
-      : " Narrow features can be missed.") +
-    " Native cell support is unknown."
+    "Mean change from left to right " +
+    (delta > 0 ? "+" : "") +
+    delta.toFixed(3) +
+    " NDVI. Image alignment remains unknown. Check fixed landmarks, crop stage and shadows."
   );
 }

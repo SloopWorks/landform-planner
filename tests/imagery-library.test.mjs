@@ -839,3 +839,80 @@ for (const status of [409,503]) test("stale NC zoom pin versus a temporary outag
     assert.equal(session.choice.covered,204800);
   }
 });
+
+function naipMosaic(t,{single=false,change,refuse,status,onCatalog}) {
+  let repeat=false;
+  const {context,hits}=study(t,{refuse,status,onQuery(id,features) {
+    if (id!=="usgs-naip") return;
+    for (let i=features.length-1;i>=0;i--) {
+      const row=features[i], oid=row.attributes.OBJECTID;
+      if (oid===100 || (oid===202 && (single || (repeat && change==="remove")))) features.splice(i,1);
+      else if (oid===202 && repeat && change==="revision")
+        for (const point of row.geometry.rings[0]) if (point[0]===primaryFrame.west+256) point[0]+=128;
+    }
+    onCatalog?.(features);
+  }});
+  Object.assign(context.dataset,{aerial:"blob:fixture",aerialDate:"2023-06-12",aerialCredit:"Original NAIP"});
+  Object.assign(context,{overviewService:"usgs-naip",overviewPins:single?[202]:[201,202],overviewNative:.3,overviewSampling:1,overviewAlpha:true});
+  const before=globalThis.Image;
+  t.after(()=>{globalThis.Image=before;});
+  globalThis.Image=class{naturalWidth=512;naturalHeight=512;async decode(){}};
+  images(t,{drawImage(){},getImageData(_x,_y,w,h){return {data:new Uint8ClampedArray(w*h*4).fill(255)};}});
+  const session=beginImagery(context,()=>{});
+  t.after(()=>session.dispose());
+  const check=guardProjectImage(context.dataset);
+  const refresh=()=>{repeat=true;return session.search("usgs-naip");};
+  return {session,check,hits,context,refresh};
+}
+
+for (const change of ["single missing on startup","remove","revision","409 on discovery","409 on zoom","503 on refresh"]) {
+  test("a USGS overview depends on every original tile, " + change, async t=>{
+    const single=change.startsWith("single");
+    const refused=change.includes(" on ") && !single;
+    const {session,check,context,refresh}=naipMosaic(t,{single,change,
+      refuse:refused?(change.endsWith("discovery")?3:4):undefined,status:parseInt(change)});
+    await session.ready();
+    if (!single && !change.endsWith("discovery")) {
+      assert.equal(context.dataset.aerialClipped,undefined);
+      assert.equal(session.choice.covered,session.choice.total);
+      assert.doesNotThrow(check);
+      if (change.endsWith("zoom")) {
+        const read=session.view.request;
+        await assert.rejects(read([320,120,410,180].map(v=>v/.3048),400,context.signal),{name:"AbortError"});
+      } else await refresh();
+    }
+    if (change.startsWith("503")) {
+      assert.doesNotThrow(check);
+      assert.equal(session.choice.covered,session.choice.total);
+      assert.ok(session.items.some(o=>o.overview));
+      return;
+    }
+    assert.throws(check,/changed/i);
+    assert.equal(context.dataset.aerialClipped,true);
+    assert.ok(!session.items.some(o=>o.overview));
+    assert.equal(session.choice.covered,session.choice.total*(change==="revision"?.75:.5));
+    assert.match(session.probe(50/.3048,230/.3048),/usgs-naip:201/);
+    assert.match(session.probe(320/.3048,230/.3048),/No eligible|No clear/);
+    session.restore();
+    assert.match(session.probe(320/.3048,230/.3048),/no longer verified/i);
+    assert.equal((await projectImage(context.dataset)).image,undefined);
+  });
+}
+
+test("a composite NAIP footprint can have overlapping tiles and an uncovered strip", async t=>{
+  const {session,context}=naipMosaic(t,{onCatalog(features) {
+    for(const row of features) {
+      const dx=row.attributes.OBJECTID===201?64:-48;
+      for(const point of row.geometry.rings[0]) if (point[0]>primaryFrame.west) point[0]+=dx;
+    }
+  }});
+  await session.ready();
+  const overview=session.items.find(o=>o.overview);
+  assert.equal(overview.rgba[(300*640+300)*4+3],255,"a real overlap is not a parity hole");
+  assert.equal(overview.rgba[(300*640+610)*4+3],0);
+  assert.equal(session.choice.covered,session.choice.total*(512-48)/512);
+  assert.equal(context.dataset.aerialClipped,true);
+  session.restore();
+  assert.match(session.probe(485/.3048,250/.3048),/No clear sample/);
+  assert.match(session.probe(260/.3048,250/.3048),/Tile date/);
+});

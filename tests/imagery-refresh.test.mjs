@@ -155,3 +155,140 @@ for (const conflict of ["SCL","color","grid"]) {
     assert.doesNotMatch(at(session),/Vegetation/);
   });
 }
+
+for (const split of [false,true]) for (const reverse of [false,true]) {
+  test("incompatible duplicate grids cannot schedule Sentinel reads, split " + split + ", reversed " + reverse, async t=>{
+    const a=feature(1), b=feature(1), c=feature(2);
+    b.assets.scl["proj:transform"]=[20,0,2,0,-20,80];
+    if (split) b.properties["eo:cloud_cover"]=0;
+    const [first,second]=reverse?[b,a]:[a,b];
+    const logs=install(t, url=>split
+      ? url.searchParams.get("bbox").startsWith("-180") ? [first,c] : [second,a]
+      : [first,c,second,a]);
+    const area=split ? {...frame,lon:180,toGeographic:(x,y)=>[179.9996+x/1e5,-33+y/1e5]} : frame;
+    const image=await loadGlobalImagery({frame:area});
+    assert.deepEqual(image.inspection.observations.map(o=>o.id),[c.id]);
+    assert.equal(image.inspection.checked,1);
+    assert.match(image.inspection.stop,/conflicting.*ID/i);
+    assert.equal(logs.requests.length,split?4:3);
+    assert.ok(!logs.requests.some(u=>u.pathname.includes(a.id)));
+  });
+}
+
+test("conflicting scene identities invalidate an earlier acquisition and leave the selected day empty",async t=>{
+  let repeat=false;
+  const a=feature(1), b=feature(1);
+  b.properties.datetime=day+"T18:23:41.782Z";
+  const log=install(t,()=>repeat?[a,b]:[a]);
+  const initial=await loadGlobalImagery({frame,...period});
+  const context=studyImages(frame,initial.inspection).context;
+  context.dataset.aerial=initial.url;
+  const session=beginImagery(context,()=>{});
+  t.after(()=>session.dispose());
+  await session.ready();
+  session.select({priority:"recent",date:day});
+  assert.equal(session.choice.clear,64);
+  repeat=true;
+  await session.search("sentinel-2",period);
+  assert.equal(session.choice.clear,0);
+  assert.equal(session.view.url,null);
+  assert.equal(session.preference.date,day);
+  assert.equal(context.dataset.aerialClipped,true);
+  assert.match(session.notice,/conflicting.*ID/i);
+  assert.equal(log.requests.length,4);
+});
+
+test("identical scene claims deduplicate even when timestamps and transform lengths use equivalent forms",async t=>{
+  const a=feature(1), b=feature(1);
+  a.assets.scl["proj:transform"]=[20,0,0,0,-20,80];
+  b.assets.scl["proj:transform"]=[20,0,0,0,-20,80,0,0,1];
+  b.properties.datetime=day+"T11:23:41.782+01:00";
+  const logs=install(t,[a,b]);
+  const image=await loadGlobalImagery({frame});
+  assert.equal(image.inspection.checked,1);
+  assert.equal(logs.requests.length,3);
+});
+
+test("the analysis probe abstains without calling a verified clear RGB sample cloudy", async t => {
+  install(t,[feature(1)]);
+  const image = await loadGlobalImagery({ frame });
+  const { context } = studyImages(frame, image.inspection);
+  const session = beginImagery(context, () => {});
+  t.after(() => session.dispose());
+  await session.ready();
+  assert.match(session.probe(10,10), /Vegetation/);
+  session.select({ priority: "analysis" });
+  assert.match(session.probe(10,10), /RGB.*calibrated/);
+  assert.doesNotMatch(session.probe(10,10), /No clear|Vegetation/);
+});
+
+for (const asset of ["visual", "scl"]) for (const field of ["datetime", "gsd", "platform", "proj:code"]) {
+  test("the " + asset + " " + field + " must agree with the Sentinel acquisition before scheduling", async t => {
+    const a = feature(1), b = feature(1), good = feature(2);
+    b.assets[asset][field] = { datetime: day + "T10:23:41.782000001Z", gsd: 60,
+      platform: "sentinel-2b", "proj:code": "EPSG:32755" }[field];
+    const logs = install(t, [a, b, good]);
+    const image = await loadGlobalImagery({ frame });
+    assert.deepEqual(image.inspection.observations.map(o => o.id), [good.id]);
+    assert.equal(logs.requests.length, 3);
+    assert.match(image.inspection.stop, /conflicting.*ID/i);
+  });
+}
+
+test("equivalent metadata agrees. A submillisecond conflict removes both claims in either order", async t => {
+  const a = feature(1), b = feature(1), good = feature(2);
+  Object.assign(a.assets.scl, { datetime: day + "T11:23:41.782000000+01:00", gsd: 20 });
+  Object.assign(a.assets.visual, { datetime: a.properties.datetime, gsd: 10, platform: "sentinel-2a" });
+  let entries = [a, b, good];
+  const logs = install(t, () => entries);
+  const image = await loadGlobalImagery({ frame });
+  assert.equal(image.inspection.checked, 2);
+  assert.equal(logs.requests.length, 5);
+  b.properties.datetime = day + "T10:23:41.782000999Z";
+  for (entries of [[a,b,good],[b,a,good]]) {
+    const start = logs.requests.length;
+    const next = await loadGlobalImagery({ frame });
+    assert.deepEqual(next.inspection.observations.map(o => o.id), [good.id]);
+    assert.equal(logs.requests.length - start, 3);
+  }
+});
+
+for (const change of ["asset date", "asset resolution", "item instant"]) {
+  test("a rechecked " + change + " conflict withdraws the original even without a replacement", async t => {
+    const a = feature(1);
+    let repeat = false;
+    const logs = install(t, [a], (_id, mask) => repeat ? new Response(null,{status:503}) : tiff(mask, mask ? 4 : 120));
+    const image = await loadGlobalImagery({ frame, ...period });
+    const { context } = studyImages(frame, image.inspection);
+    context.dataset.aerial = image.url;
+    const session = beginImagery(context, () => {});
+    t.after(() => session.dispose());
+    await session.ready();
+    repeat = true;
+    if (change === "asset date") a.assets.scl.datetime = "2024-06-30T10:23:41.782Z";
+    else if (change === "asset resolution") a.assets.visual.gsd = 20;
+    else a.properties.datetime = day + "T10:23:41.782000001Z";
+    await session.search("sentinel-2",period);
+    assert.equal(session.choice.clear, 0);
+    assert.equal(context.dataset.aerialClipped, true);
+    if (change !== "item instant") assert.equal(logs.requests.length, 4);
+  });
+}
+
+test("zoom cannot resolve conflicting pins with identical IDs by array order", async t => {
+  const logs = install(t,[feature(1)]);
+  const first = (await loadGlobalImagery({frame})).scenes[0];
+  assert.equal(first.instant, day + "T10:23:41.782000000Z");
+  for (const edit of [
+    { instant: day + "T10:23:41.782000001Z" },
+    { instant: "2024-06-03T10:23:41.782Z" },
+    { grid: { ...first.grid, east:first.grid.east + 20 } },
+  ]) {
+    const second = { ...first, ...edit };
+    for (const scenes of [[first, second], [second, first]])
+      await assert.rejects(loadGlobalImagery({frame, scenes}), { code:"raster-grid" });
+  }
+  assert.equal(logs.requests.length, 3);
+  assert.equal((await loadGlobalImagery({frame, scenes:[first,first]})).inspection.checked, 1);
+  assert.equal(logs.requests.length, 5);
+});

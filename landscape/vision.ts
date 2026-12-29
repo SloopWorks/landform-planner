@@ -39,6 +39,7 @@ function catalog<T>(library: T[], row: T) {
   return n < 0 ? library.push(row) - 1 : n;
 }
 export function assembleJob(fusion: Fusion, data: Evidence): VisionJob {
+  fusion.checkImage();
   const soils: VisionJob["soils"] = [],
     rocks: VisionJob["rocks"] = [];
   const { columns, rows, image, cellFeet } = fusion.request;
@@ -108,7 +109,9 @@ export function canReplay(site: Site, e: Evidence) {
     JSON.stringify(site.dataset.studyArea) === JSON.stringify(site.boundary)
   );
 }
-function openDesk(job: VisionJob, signal: AbortSignal): Promise<unknown> {
+function openDesk(job: VisionJob, signal: AbortSignal, checkImage: () => void): Promise<unknown> {
+  signal.throwIfAborted();
+  checkImage();
   const popup = window.open(
     desktopOrigin + "/#" + encodeURIComponent(location.origin),
     "_blank",
@@ -135,6 +138,12 @@ function openDesk(job: VisionJob, signal: AbortSignal): Promise<unknown> {
     const receive = (event: MessageEvent) => {
       if (event.source !== popup || event.origin !== desktopOrigin) return;
       if (event.data?.type === "landform-ready" && !sent) {
+        // The original can be corrected while the companion is starting.
+        try {
+          checkImage();
+        } catch {
+          return abort();
+        }
         sent = true;
         clearTimeout(connect);
         popup.postMessage({ type: "landform-grid", job }, desktopOrigin);
@@ -168,8 +177,17 @@ export class VisionSession {
     this.controller = undefined;
     this.progress = this.error = "";
   }
+  private discardStale(site?: Site) {
+    try {
+      this.prepared?.fusion.checkImage(site);
+      return false;
+    } catch {
+      this.reset();
+      return true;
+    }
+  }
   download() {
-    if (!this.prepared) return;
+    if (!this.prepared || this.discardStale()) return;
     const url = URL.createObjectURL(
       new Blob([JSON.stringify(this.prepared.job)], { type: "application/json" }),
     );
@@ -190,6 +208,7 @@ export class VisionSession {
     layers: readonly AtlasLayer[] = [],
   ) {
     if (this.controller) return;
+    if (this.discardStale(site)) return refresh();
     if (action === "atlas") {
       const current = this.prepared;
       if (!current?.optionalFacts?.length) return;
@@ -206,6 +225,7 @@ export class VisionSession {
     this.error = "";
     const status = (s: string) => {
       signal.throwIfAborted();
+      this.prepared?.fusion.checkImage(site);
       this.progress = s;
       refresh();
     };
@@ -243,17 +263,20 @@ export class VisionSession {
         let raw: unknown;
         if (action === "connect") {
           status("Confirm the image in the local review window. Keep this tab open.");
-          raw = await openDesk(prepared.job, signal);
+          raw = await openDesk(prepared.job, signal, prepared.fusion.checkImage);
         } else {
           if (!file || file.size > 100000) throw Error("Choose a result JSON file under 100 KB.");
           raw = JSON.parse(await file.text());
         }
+        signal.throwIfAborted();
+        prepared.fusion.checkImage(site);
         result = await verifiedReport(raw, prepared.job);
       }
       status("Refining boundaries from source pixels…");
       const { fusion } = prepared;
       const refined = await refineFusion(fusion, result.prediction.labels, signal);
       signal.throwIfAborted();
+      fusion.checkImage(site);
       this.prepared = undefined;
       const { width, height, columns, rows } = fusion.frame;
       refresh({
@@ -277,6 +300,7 @@ export class VisionSession {
       if (this.controller === job) {
         this.controller = undefined;
         this.progress = "";
+        this.discardStale(site);
         refresh();
       }
     }

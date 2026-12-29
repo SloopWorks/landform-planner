@@ -140,6 +140,10 @@ test("a conflicting scene, footprint, grid or band prevents both crop and fallba
     (f) => (f.properties.platform = "landsat-9"),
     (f) => (f.properties.datetime = "2024-02-29T15:40:22+01:00"),
     (f) => (f.properties.datetime = "2024-03-01T15:40:22Z"),
+    (f) => {
+      f.properties.start_datetime = f.properties.datetime = "2024-02-29T15:40:22.0002Z";
+      f.properties.end_datetime = "2024-02-29T15:40:22.0001Z";
+    },
     (f) => (f.properties.gsd = 10),
     (f) => (f.properties.version = "2.1"),
     (f) => (f.properties["proj:epsg"] = 32717),
@@ -173,6 +177,53 @@ test("a conflicting scene, footprint, grid or band prevents both crop and fallba
     assert.equal(result.status, 502, String(change));
     assert.equal(result.headers.has("X-Landform-HLS-Reference"), false);
     assert.equal(calls, 1);
+  }
+});
+
+test("S30 asset identity must match the observation before a crop or visual fallback", async (t) => {
+  const feature = item();
+  feature.properties.start_datetime = feature.properties.datetime;
+  feature.properties.end_datetime = "2024-02-29T15:40:24Z";
+  feature.properties.version = "2.0";
+  feature.properties["processing:level"] = "L2";
+  feature.assets.B11["processing:version"] = "A";
+  Object.assign(feature.assets.B04, {
+    version: "v2.0", platform: "SENTINEL-2A", instruments: ["MSI"],
+    datetime: "2024-02-29T15:40:22Z", start_datetime: feature.properties.datetime,
+    end_datetime: "2024-02-29T15:40:24.000Z", "sci:doi": "10.5067/HLS/HLSS30.002",
+    "processing:level": "L2",
+  });
+  let candidate = feature;
+  const upstream = t.mock.method(globalThis, "fetch", async (url) =>
+    String(url).includes("/stac/") ? Response.json(candidate) : tiff(),
+  );
+  assert.equal((await execute()).status, 200);
+  assert.equal(upstream.mock.callCount(), 2);
+  for (const [band, key, conflict] of [
+    ["Fmask", "datetime", "2024-03-01T15:40:22Z"],
+    ["B04", "datetime", "2024-02-29T15:40:23Z"],
+    ["B04", "datetime", "2024-02-29T15:40:22.00001Z"],
+    ["B03", "datetime", null],
+    ["B04", "version", "2.1"],
+    ["B8A", "platform", "sentinel-2b"],
+    ["B11", "instruments", ["oli"]],
+    ["Fmask", "sci:doi", "10.5067/HLS/HLSL30.002"],
+    ["B03", "start_datetime", "2024-02-28T15:40:22Z"],
+    ["B04", "end_datetime", "2024-02-29T15:40:25Z"],
+    ["B8A", "processing:level", "L1"],
+    ["B04", "processing:version", "B"],
+    ["B11", "proj:epoch", 2021],
+  ]) {
+    for (const missingGrid of [false, true]) {
+      candidate = structuredClone(feature);
+      candidate.assets[band][key] = conflict;
+      if (missingGrid) delete candidate.properties["proj:transform"];
+      const before = upstream.mock.callCount();
+      const result = await execute();
+      assert.equal(result.status, 502, band + " " + key);
+      assert.equal(result.headers.has("X-Landform-HLS-Reference"), false);
+      assert.equal(upstream.mock.callCount(), before + 1);
+    }
   }
 });
 

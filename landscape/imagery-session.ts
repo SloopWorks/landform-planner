@@ -40,21 +40,17 @@ export function beginImagery(context: ImageryContext, update: Update) {
   return session;
 }
 
-function localAnalysis(image:NcAnalysis,d:Dataset) {
-  const {frame:f} = image;
-  const source=document.createElement("canvas"), result=document.createElement("canvas");
-  source.width=f.columns;
-  source.height=f.rows;
-  const scale = Math.min(1024/d.width,1024/d.height,f.columns/f.width,f.rows/f.height);
-  result.width=Math.max(1,Math.round(d.width*scale));
-  result.height=Math.max(1,Math.round(d.height*scale));
-  const ctx=result.getContext("2d"), original=source.getContext("2d");
-  if(!ctx || !original) throw Error("Analysis display unavailable.");
-  original.putImageData(new ImageData(new Uint8ClampedArray(image.paint()),f.columns,f.rows),0,0);
-  ctx.imageSmoothingEnabled=false;
-  const dx=result.width/d.width, dy=result.height/d.height;
-  ctx.drawImage(source, f.left*dx,f.top*dy,f.width*dx,f.height*dy);
-  return {...neutral("Relative greenness · "+image.year+" · uncalibrated"),url:result.toDataURL("image/png"),credit:image.credit};
+function localAnalysis(image:NcAnalysis):ImageryView {
+  // A small outline can still contain 1,024 distinct columns. Keep the
+  // probe grid intact and place its outer edges in each renderer.
+  const {frame, credit} = image;
+  const canvas=document.createElement("canvas");
+  canvas.width=frame.columns;
+  canvas.height=frame.rows;
+  const ctx=canvas.getContext("2d");
+  if(!ctx) throw Error("Analysis display unavailable.");
+  ctx.putImageData(new ImageData(new Uint8ClampedArray(image.paint()),frame.columns,frame.rows),0,0);
+  return {...neutral("Relative greenness · "+image.year+" · uncalibrated"),url:canvas.toDataURL("image/png"),credit,frame};
 }
 
 function failure(error:unknown){
@@ -289,6 +285,7 @@ export class ImagerySession {
     const {dataset:d,satellite}=this.context;
     if(!(x>=0 && x<d.width && y>=0 && y<d.height)) return "Outside the image.";
     if(this.analysisVisible) return this.analysisVisible.sample(x,y);
+    if(this.preference.priority==="analysis") return this.choice.reason;
     if(this.original || !this.view) {
       if(d.aerialClipped && !this.library.hasOriginalSample(x/d.width,y/d.height))
         return "No clear sample · Original coverage no longer verified here.";
@@ -384,7 +381,7 @@ export class ImagerySession {
       this.view=neutral(p.priority==="analysis"?"Analysis · no matching evidence":"No matching image");
       try {
         const finest=finestSpacing(library,p,selected);
-        if(this.analysisVisible) this.view=localAnalysis(this.analysisVisible,this.context.dataset);
+        if(this.analysisVisible) this.view=localAnalysis(this.analysisVisible);
         else if(selected.length || Number.isFinite(finest)) {
           const {columns,rows}=this.grid;
           const day=p.date ? " · "+p.date : "";

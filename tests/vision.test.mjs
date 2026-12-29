@@ -369,7 +369,7 @@ test("atlas opt-in admits only dated public study aggregates and binds them to t
     [],
   );
   const session = new VisionSession();
-  session.prepared = { fusion: {}, job, optionalFacts: facts };
+  session.prepared = { fusion: { checkImage() {} }, job, optionalFacts: facts };
   const toggle = () => session.handle("atlas", null, null, null, null, () => {});
   assert.equal(session.prepared.job.atlas, undefined);
   await toggle();

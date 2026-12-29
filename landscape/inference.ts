@@ -1,5 +1,6 @@
 import { analysisPhoto } from "./spectral.ts";
 import { workSlice } from "./cover-work.ts";
+import { guardModelImage } from "./imagery-regions.ts";
 import { fitForest, type Samples } from "./inference-forest.ts";
 import { samples, type Frame } from "./inference-labels.ts";
 import { bounds, coverNames, groundValue, type Edits, type Evidence, type Site } from "./model.ts";
@@ -39,8 +40,9 @@ export async function overview(
   signal.throwIfAborted();
   const dataset = site.dataset;
   if (!dataset?.aerial) throw new Error("This site has no registered aerial image.");
-  const original = dataset.aerial;
-  const path = localPhoto(original);
+  const checkImage = guardModelImage(site);
+  checkImage();
+  const path = localPhoto(dataset.aerial);
   const image = new Image();
   const cancel = () => image.removeAttribute("src");
   signal.addEventListener("abort", cancel, { once: true });
@@ -54,8 +56,7 @@ export async function overview(
     signal.removeEventListener("abort", cancel);
   }
   signal.throwIfAborted();
-  if (site.dataset !== dataset || dataset.aerial !== original)
-    throw new DOMException("The study image changed.", "AbortError");
+  checkImage();
   const { width, height } = dataset;
   const sourceWidth = image.naturalWidth / width;
   const sourceHeight = image.naturalHeight / height;
@@ -212,9 +213,11 @@ export async function infer(
   signal: AbortSignal,
 ): Promise<Inference> {
   signal.throwIfAborted();
+  const checkImage = e.photo ? undefined : guardModelImage(site);
   const { frame, rgba, bands } = e.photo
     ? analysisPhoto(e.photo)
     : { ...(await overview(site, signal)), bands: undefined };
+  checkImage?.();
   const { valid, total, train, test } = await samples(frame, site.boundary, rgba, e, edits, signal);
   const { features, withHeight } = await photoFeatures(
     frame,
@@ -240,6 +243,7 @@ export async function infer(
     }
   }
   signal.throwIfAborted();
+  checkImage?.();
   const { validation, note } = compare(train, test, codes);
   const sparse = train.some((g) => g.pixels.length < 32);
   return {

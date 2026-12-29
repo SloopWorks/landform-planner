@@ -326,20 +326,14 @@ function model(v: ViewState): Signal[] {
       p,
     );
     if (!name) continue;
-    const before =
-      reference && !analog
-        ? category(
-            history?.find((f) => f.date === reference),
-            p,
-          )
-        : null;
+    // Resized annual classes can describe the current map. They do not
+    // verify a period change or the native cells behind the model result.
     signals.push({
       operation: analog ? "reference-similarity-v1" : "period-change-v1",
       inputs: [
         { id: "alphaearth", date: frame.date },
         ...(reference ? [{ id: "alphaearth", date: reference }] : []),
         { id: key, date: frame.date },
-        ...(before && reference ? [{ id: key, date: reference }] : []),
       ],
       title: frame.date + " · compare satellite evidence",
       source: key,
@@ -348,8 +342,9 @@ function model(v: ViewState): Signal[] {
         key.toUpperCase() +
         " shows " +
         name +
-        (before ? " after " + before + " in " + reference : "") +
-        ". Check imagery from matching seasons.",
+        " in " +
+        frame.date +
+        " for visual context. Check imagery from matching seasons.",
     });
     break;
   }

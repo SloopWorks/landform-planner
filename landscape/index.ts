@@ -3,6 +3,7 @@ export { bindProviderProfile, providerHeaders } from "../shared/evidence/transpo
 export { hasRegionalImagery } from "./imagery-discovery.ts";
 export { mountImageryPanel, appendImageryAttribution } from "./imagery-panel.ts";
 export { beginImagery, imagerySession, imageryView, previewImagery } from "./imagery-session.ts";
+import { modelImage } from "./imagery-regions.ts";
 import { permitted, excluded, atlasFor } from "./evidence.ts";
 import { tracePointOnStudy, type FlowChecks, type TraceStart } from "./flow-inspector.ts";
 import { siteModel } from "./site-model.ts";
@@ -68,6 +69,7 @@ export const offline = readOffline();
 interface Bridge {
   demo?: boolean;
   expireSession?: () => void;
+  invalidateAtlasOutputs?: () => void;
   localKey: (name: string) => string;
   arInputs: () => ARInputs;
   flowChecks?: () => FlowChecks | undefined;
@@ -122,6 +124,10 @@ export function mount(api: Bridge) {
     },
   });
   const atlasUI = atlasControls({
+    invalidateOutputs: (exportable) => {
+      refreshAfterWithdrawal();
+      if (exportable) api.invalidateAtlasOutputs?.();
+    },
     denied: () => {
       demo = true;
       loading?.abort();
@@ -186,7 +192,7 @@ export function mount(api: Bridge) {
   const vision = new VisionSession();
   let replay = false;
   function review(action: string, file?: File) {
-    if (!site.dataset?.aerial || (demo && action !== "example")) return;
+    if (!modelImage(site.dataset) || (demo && action !== "example")) return;
     if (pending) return;
     if (vision.controller) return;
     if (action === "prepare" || action === "focus") initialize(atlas, siteFrame(state()));
@@ -234,7 +240,7 @@ export function mount(api: Bridge) {
     maps.analysisPhoto = false;
   }
   async function analyze() {
-    if (modelJob || pending || !site.dataset?.aerial) return;
+    if (modelJob || pending || !modelImage(site.dataset)) return;
     const job = (modelJob = new AbortController());
     analysisError = "";
     refresh();
@@ -602,7 +608,7 @@ export function mount(api: Bridge) {
     const el = input(".ls-status");
     if (el) {
       el.textContent = s;
-      if (maps.mode === "subsurface") el.hidden = !s;
+      if (maps.mode === "subsurface" || maps.mode === "atlas") el.hidden = !s;
     }
   }
   function store(next: Edits, regen = false) {
@@ -990,6 +996,7 @@ export function mount(api: Bridge) {
             generation = atlas,
             demoAtStart = demo;
           const missing = excluded(atlas, "offline");
+          if (surveyDataset(site.dataset)?.aerialClipped) missing.unshift("original imagery (coverage changed)");
           await saveOffline(
             state(),
             drawings,
@@ -1098,6 +1105,10 @@ export function mount(api: Bridge) {
   };
   function discardLiveAtlas() {
     if (!atlasUI.discardLive(atlas)) return false;
+    refreshAfterWithdrawal();
+    return true;
+  }
+  function refreshAfterWithdrawal() {
     id("atlas-caption").replaceChildren();
     if (enabled && plan && maps.mode === "atlas") {
       surface = undefined;
@@ -1105,7 +1116,6 @@ export function mount(api: Bridge) {
       if (root.hidden) rebuild(state());
       refresh();
     }
-    return true;
   }
   let wasHidden = root.hidden;
   const refreshTab = () => {

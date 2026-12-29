@@ -1,3 +1,4 @@
+import { modelImage } from "./imagery-regions.ts";
 import { probeReport, thresholdChoices } from "./flow-inspector.ts";
 import { groundPanel } from "./groundwater-view.ts";
 import { atlasPanel } from "./atlas-view.ts";
@@ -325,7 +326,7 @@ export function markup(v: ViewState, shares: { code: number; pct: number }[]) {
       : k === "index"
         ? !!e.photo
         : k === "ai" || k === "online"
-          ? !!site.dataset?.aerial && !(k === "online" && site.dataset.localImport)
+          ? !!modelImage(site.dataset) && !(k === "online" && site.dataset?.localImport)
           : k === "wetness" || k === "landforms"
             ? !!site.dataset
             : k === "geology"

@@ -316,11 +316,17 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
         (native ? "30 m native grid" : "Visual only. Native grid unverified."),
     };
     if (observation) registerMap(item, plan, dimensions, pixels, observation);
-    // Apply one vote per supported cell to each date's summaries as well.
+    // A repeated study center cannot give a native cell another vote in
+    // either a median or the monthly tie-break. Each index has its own mask.
     const seen = new Set<number>();
+    let secondary = 0;
     const unique = plan.indices.filter((i) => {
       if (seen.has(pixels[i])) return false;
       seen.add(pixels[i]);
+      if (water) {
+        if (moisture[i] !== null) secondary++;
+        if (water[i] !== null) secondary++;
+      }
       return true;
     });
     const center = (v: Values) => (native ? median(unique.map((i) => v[i])) : null);
@@ -328,6 +334,8 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
       item,
       native,
       count,
+      secondary,
+      complete: native && count === plan.indices.length && secondary === 2 * unique.length,
       valid,
       ndvi: center(values),
       ndmi: center(moisture),
@@ -345,17 +353,28 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
     "maps",
   );
   const winners = new Map(first.items.map((row) => [row.item.date.slice(0, 7), row]));
-  const coverage = (s: Scene) => winners.get(s.date.slice(0, 7))?.count ?? -1;
+  const current = (s: Scene) => winners.get(s.date.slice(0, 7));
+  const coverage = (s: Scene) => {
+    const row = current(s);
+    if (!row) return -1;
+    return row.native ? row.count : 0;
+  };
   const limit = 24;
   const alternates = candidates
-    .flatMap(([, s]) => (s && coverage(s) < plan.indices.length ? [s] : []))
+    .flatMap(([, s]) => (s && !current(s)?.complete ? [s] : []))
     .sort((a, b) => coverage(a) - coverage(b))
     .slice(0, limit - candidates.length);
   const second = await batch(alternates, read, signal, "maps");
   for (const row of second.items) {
     const key = row.item.date.slice(0, 7);
     const old = winners.get(key);
-    if (!old || (row.native === old.native ? row.count > old.count : row.native && row.count > 0))
+    // Preserve the initial cloud and scene-ID order on equal support.
+    if (
+      !old ||
+      (row.native === old.native
+        ? row.count > old.count || (row.count === old.count && row.secondary > old.secondary)
+        : row.native && (row.count > 0 || row.secondary > 0))
+    )
       winners.set(key, row);
   }
   const items = [...winners.values()].sort((a, b) => a.item.date.localeCompare(b.item.date));
@@ -383,7 +402,7 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
       items.length +
       " dates have clear vegetation samples at study cell centers. Compare similar seasons.",
     note:
-      "One scene per month. Cloud, shadow, snow, high aerosol and uncertain pixels stay blank. Water flags exclude NDVI greenness and NDMI vegetation moisture. MNDWI suggests possible water. It cannot establish flooding." +
+      "One scene per month. Prefer more clear NDVI centers, then more distinct NDMI and MNDWI readings. Cloud, shadow, snow, high aerosol and uncertain pixels stay blank. Water flags exclude NDVI greenness and NDMI vegetation moisture. MNDWI suggests possible water. It cannot establish flooding." +
       (attempts === limit ? " Scene limit reached." : "") +
       (items.some((x) => !x.native)
         ? " Visual references have no verified medians or change estimates."

@@ -7,6 +7,7 @@ import { webMercatorUnit } from "./cover-raster.ts";
 import { bounds } from "./model.ts";
 import { workSlice } from "./cover-work.ts";
 import { cropRoot } from "./atlas-crops-raster.ts";
+import { rasterRequest } from "../global-terrain.mjs";
 
 // Only the maximum zoom retains the detail available in this PMTiles v3
 // derivative. Fetch the root, the leaf for each tile and its compressed MVT.
@@ -37,14 +38,19 @@ async function block(start: number, length: number, signal: AbortSignal) {
     length > 1024 * 1024
   )
     throw Error("Invalid field archive range.");
-  const response = await fetch(cropRoot + "csb", {
-    headers: { Range: "bytes=" + start + "-" + (start + length - 1) },
-    signal,
-    redirect: "error",
-  });
-  if (response.status !== 206 || Number(response.headers.get("Content-Length")) !== length)
+  // Preserve both the requested byte range and the active tab's profile.
+  const end = start + length - 1;
+  const response = await rasterRequest(
+    cropRoot + "csb", signal, undefined, length, { Range: "bytes=" + start + "-" + end },
+  );
+  if (!response || Number(response.headers.get("Content-Length")) !== length ||
+      !response.headers.get("Content-Range")?.startsWith("bytes " + start + "-" + end + "/")) {
+    void response?.body?.cancel().catch(() => {});
     throw Error("Field tiles unavailable.");
-  return new Uint8Array(await response.arrayBuffer());
+  }
+  const data = new Uint8Array(await response.arrayBuffer());
+  if (data.length !== length) throw Error("Incomplete field archive range.");
+  return data;
 }
 async function inflate(data: Uint8Array<ArrayBuffer>) {
   const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream("gzip"));

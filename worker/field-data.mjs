@@ -1,6 +1,7 @@
 // @ts-check
 import { readBytes, SourceTooLarge } from "../shared/providers/response.ts";
 import { UpstreamStatus } from "./providers/atlas-response.ts";
+import { checkAerialError, checkAerialStatus } from "./providers/imagery-http.ts";
 import proj4 from "proj4";
 import { wmsMapUrl, referenceLayers, regionalSources } from "../field-data.mjs";
 
@@ -188,22 +189,25 @@ export async function handleFieldData(request, fetcher = globalThis.fetch) {
   try {
     const timeout = source.id === "satellite" ? 48000 : 17000;
     const response = await fetcher(upstream, { cache: "no-store", redirect: "manual", signal: AbortSignal.any([request.signal, AbortSignal.timeout(timeout)]) });
-    if (response.status === 429 || response.status === 503 || (reference && [401, 403, 410].includes(response.status)))
+    const arcgis = reference ? !source.wms : source.protocol === "arcgis";
+    if (arcgis) checkAerialStatus(response, "access");
+    if (response.status === 429 || response.status === 503 || ((reference || arcgis) && [401, 403, 410].includes(response.status)))
       return new UpstreamStatus(response).reply();
     if (!response.ok) {
       await response.body?.cancel();
       return fail(response.status === 404 ? 404 : 502, "Raster provider unavailable.");
     }
-    const limit = 14 * 1024 * 1024;
+    const type = response.headers.get("Content-Type") ?? "";
+    const errorLimit = 512 * 1024;
+    const limit = arcgis && /json|html|text\//i.test(type) ? errorLimit : 14 * 1024 * 1024;
     if (!response.body || Number(response.headers.get("Content-Length")) > limit) {
       void response.body?.cancel().catch(() => {});
       throw new SourceTooLarge();
     }
     const bytes = await readBytes(response.body, limit);
     if (!bytes.length) throw new SourceTooLarge();
-    const type = response.headers.get("Content-Type") ?? "";
     let start = 0;
-    if (/multipart/i.test(type)) {
+    if (!arcgis && /multipart/i.test(type)) {
       // OGC WCS 1.1 may wrap the GeoTIFF in a MIME envelope.
       start = -1;
       for (let i = 0; i < Math.min(bytes.length - 4, 12000); i++) {
@@ -222,6 +226,9 @@ export async function handleFieldData(request, fetcher = globalThis.fetch) {
       (body[0] === 73 && body[1] === 73 && [42, 43].includes(body[2]) && !body[3]) ||
       (body[0] === 77 && body[1] === 77 && !body[2] && [42, 43].includes(body[3]));
     const isPng = body[0] === 137 && body[1] === 80 && body[2] === 78 && body[3] === 71;
+    // ArcGIS can put a refusal in a 200 response, even with a raster MIME.
+    if (arcgis && !isPng && !isTiff && body.length <= errorLimit)
+      checkAerialError(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body)));
     if (isPng) {
       if (body.length < 24 || body[12] !== 73 || body[13] !== 72 || body[14] !== 68 || body[15] !== 82)
         return fail(502, "Invalid PNG header.");
@@ -237,6 +244,7 @@ export async function handleFieldData(request, fetcher = globalThis.fetch) {
     if (warp) headers["X-Landform-Warp"] = JSON.stringify(warp);
     return new Response(body, { headers });
   } catch (error) {
+    if (error instanceof UpstreamStatus) return error.reply();
     if (error instanceof SourceTooLarge) return fail(502, "Raster exceeds the supported transfer size.");
     return fail(502, "The raster provider could not be reached.");
   }

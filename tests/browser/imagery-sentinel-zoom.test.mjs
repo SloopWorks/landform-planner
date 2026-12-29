@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { writeArrayBuffer } from "geotiff";
+import { decodeStudy } from "../../landscape/offline-codec.ts";
 import { makeArea, makeFrame } from "../../live-terrain.mjs";
 
 const origin = "https://sentinel.test";
@@ -285,7 +288,7 @@ for (const mode of ["Map", "3D"]) {
   });
 }
 
-test("direct original zoom withdraws a changed Sentinel classification before the next project save", async t => {
+async function changingStudy(t) {
   // A complete, opaque original is initially eligible for a project JPEG.
   // The ordinary narrow stripe fixtures already have gaps at their edges.
   const cols = Math.ceil((frame.east - frame.west) / 20);
@@ -302,6 +305,22 @@ test("direct original zoom withdraws a changed Sentinel classification before th
   const probe = page.locator("#satellite-probe");
   assert.match(await probe.textContent(), /Overview pixel.*2026-06-02.*Non-vegetated/);
   assert.match(await page.textContent("#satellite-status"), /^100%/);
+  async function correct() {
+    // The same three native columns now report cloud. They had clear
+    // overview centers, unlike the subpixel stripe in the other journeys.
+    const middle = Math.floor(cols / 2);
+    for (let i = middle; i < mask.length; i += cols) mask.fill(9, i - 1, i + 2);
+    observation.scl = classification();
+    const start = reads.length;
+    await page.locator("#zoom-in").evaluate(button => { for (let i = 0; i < 7; i++) button.click(); });
+    await page.waitForFunction(() => !document.querySelector('#satellite-date option[value="2026-06-02"]'));
+    assert.ok(reads.slice(start).includes(newer + " SCL"));
+  }
+  return { page, reads, probe, observation, correct };
+}
+
+test("direct original zoom withdraws a changed Sentinel classification before the next project save", async t => {
+  const { page, reads, probe, observation, correct } = await changingStudy(t);
   const project = { id: crypto.randomUUID(), name: input.name, role: "owner", revision: 1, updatedAt: 1 };
   let saved;
   await page.route("**/api/v1/projects", route => {
@@ -319,16 +338,7 @@ test("direct original zoom withdraws a changed Sentinel classification before th
   assert.equal(await newProject(), 1);
   await page.click(".wp-drawer [data-wp=close]");
 
-  // The same three native columns now report cloud. They had clear
-  // overview centers, unlike the subpixel stripe in the other journeys.
-  const middle = Math.floor(cols / 2);
-  for (let i = middle; i < mask.length; i += cols) mask.fill(9, i - 1, i + 2);
-  observation.scl = classification();
-  const start = reads.length;
-  await page.locator("#zoom-in").evaluate(button => { for (let i = 0; i < 7; i++) button.click(); });
-  await page.waitForFunction(() => document.querySelector('#map [data-aerial-detail][aria-busy="false"]') ||
-    !document.querySelector('#satellite-date option[value="2026-06-02"]'));
-  assert.ok(reads.slice(start).includes(newer + " SCL"));
+  await correct();
   const notice = await page.textContent("#imagery-notice");
   const coverage = await page.textContent("#satellite-status");
   const sample = await probe.textContent();
@@ -341,10 +351,99 @@ test("direct original zoom withdraws a changed Sentinel classification before th
   await page.locator(".wp-drawer").getByText(/Project saved/).waitFor();
   assert.deepEqual({ days, detail, finer, snapshot: !!saved.snapshot.grid.aerial, scene: !!saved.scene.image },
     { days: 0, detail: 0, finer: 0, snapshot: false, scene: false });
+  assert.equal(saved.snapshot.grid.imageryCoverage, undefined);
+  assert.equal(saved.snapshot.grid.imageryContributions, undefined);
   assert.match(notice, /changed.*Search again/i);
   assert.match(coverage, /No eligible|^0%/);
   assert.match(sample, /No eligible sample/);
   assert.equal(reads.length, after);
+});
+
+test("corrected Sentinel coverage cancels a pending offline save and preserves the survey without disputed imagery", async t => {
+  const { page, observation, correct } = await changingStudy(t);
+  await page.click("#imagery-original");
+  const original = page.locator('#map [data-layer="aerial"] image:not([data-aerial-detail])');
+  const url = await original.getAttribute("href");
+  assert.ok(url?.startsWith("blob:") || url?.startsWith("data:image/"));
+  assert.match(await page.textContent("#terrain-quality"), /Clear overview coverage.*100(?:\.0)?%/);
+  const printed = page.locator('#sheet-map [data-layer="aerial"] image');
+  await page.click("#atlas-landscape-tab");
+  await page.click("#view-map");
+  const hold = Promise.withResolvers();
+  t.after(() => hold.resolve());
+  await page.route("**/app.js", async route => {
+    await hold.promise;
+    return route.fulfill({ path: fileURLToPath(new URL("../../dist/app.js", import.meta.url)) });
+  });
+  // Open the sheet before the changed classification reaches the browser.
+  let printedBefore;
+  await page.route(origin + "/api/global/sentinel/" + observation.path + "/SCL.tif", async route => {
+    await page.click("#print-button");
+    printedBefore = await printed.count();
+    return range(route, observation.scl);
+  }, { times: 1 });
+  const downloads = [];
+  page.on("download", file => downloads.push(file));
+  await Promise.all([page.waitForRequest("**/app.js"), page.click("#ls-save:enabled")]);
+  try {
+    await correct();
+  } finally {
+    hold.resolve();
+  }
+  assert.equal(printedBefore, 1);
+  assert.ok(await page.isVisible("#sheet-map"));
+  assert.equal(await printed.count(), 0);
+  assert.match(await page.textContent("#sheet-quality"), /Omitted.*coverage changed/i);
+  await page.click("#back-from-print");
+  await page.locator("#ls-save:enabled").waitFor();
+  const status = page.locator("#landscape-tools .ls-status");
+  assert.match(await status.textContent(), /changed.*save again/i);
+  assert.equal(downloads.length, 0);
+
+  // The local reference keeps the same URL, but lost its clear status.
+  await page.click("#atlas-info-tab");
+  assert.ok((await original.getAttribute("href")) === url);
+  assert.match(await page.textContent("#map-mode-label"), /visual reference/i);
+  assert.match(await page.textContent("#terrain-quality"), /visual reference/i);
+  assert.doesNotMatch(await page.textContent("#terrain-quality"), /Clear overview coverage|Overview pixels by acquisition/);
+  await page.click("#print-button");
+  assert.equal(await printed.count(), 0);
+  assert.match(await page.textContent("#sheet-quality"), /Omitted.*coverage changed/i);
+  assert.doesNotMatch(await page.textContent("#sheet-quality"), /Clear overview coverage|Overview pixels by acquisition/);
+  await page.click("#back-from-print");
+  await page.click("#atlas-landscape-tab");
+  const [file] = await Promise.all([page.waitForEvent("download"), page.click("#ls-save:enabled")]);
+  assert.equal(downloads.length, 1);
+  assert.match(await status.textContent(), /Excluded.*original imagery.*coverage changed/i);
+  const dir = await mkdtemp(join(tmpdir(), "landform-sentinel-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "study.html");
+  await file.saveAs(path);
+  const html = await readFile(path, "utf8");
+  const payload = /<script[^>]*\bid="landform-study-snapshot"[^>]*>([\s\S]*?)<\/script>/.exec(html);
+  const { site: { dataset }, baseLayers } = decodeStudy(payload[1]);
+  assert.equal(baseLayers.terrainSurface, "relief");
+  assert.equal(baseLayers.aerial, false);
+  assert.ok(dataset.aerial === undefined);
+  assert.equal(dataset.imageryCoverage, undefined);
+  assert.equal(dataset.imageryContributions, undefined);
+  assert.equal(dataset.elevations.length, frame.columns * frame.rows);
+  assert.ok(dataset.elevations.every(z => z === Math.fround(105 / .3048)));
+
+  const reopened = await browser.newPage({ offline: true, serviceWorkers: "block" });
+  t.after(() => reopened.close());
+  const errors = [];
+  reopened.on("pageerror", error => errors.push(error.message));
+  await reopened.context().route(/^https?:/, route => {
+    errors.push(route.request().url());
+    return route.abort();
+  });
+  await reopened.goto(pathToFileURL(path).href);
+  await reopened.locator("#ls-save:enabled").waitFor();
+  assert.equal(await reopened.textContent("#site-title"), input.name);
+  assert.equal(await reopened.locator('#map [data-layer="aerial"] image').count(), 0);
+  assert.ok(await reopened.isDisabled("#layer-aerial"));
+  assert.deepEqual(errors, []);
 });
 
 for (const failed of [older + " SCL", newer + " TCI"]) {

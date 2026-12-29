@@ -1,6 +1,6 @@
 import { fineSurvey } from "../shared/survey.ts";
 import type { Snapshot } from "../shared/schema.ts";
-import type { Dataset } from "./model.ts";
+import { copySurvey, type Dataset } from "./model.ts";
 import { base64 } from "./offline-codec.ts";
 import { hasSurvey } from "./survey-grid.ts";
 
@@ -16,8 +16,8 @@ export function encodeGrid(d: Dataset, aerial?: string) {
     throw Error("This elevation format cannot be saved.");
   elevationRange(d.elevations);
   return {
-    ...d,
-    aerial,
+    ...copySurvey(d),
+    aerial: d.aerialClipped ? undefined : aerial,
     samples: base64(new Uint8Array(d.elevations.buffer, d.elevations.byteOffset, d.elevations.byteLength)),
   };
 }

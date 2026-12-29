@@ -222,6 +222,23 @@ test("rejects remote URLs, missing evidence and stale fits", async () => {
   await assert.rejects(infer(site, emptyEvidence(), labels(), controller.signal), { name: "AbortError" });
 });
 
+for (const stage of ["before decode", "during decode", "after decode"])
+  test("a correction " + stage + " blocks inference even when the original URL is unchanged", async () => {
+    const dataset = { ...site.dataset };
+    const correct = () => Object.defineProperty(dataset, "aerialClipped", { value: true });
+    const seen = installPhoto((x, y) => {
+      if (!x && !y && stage === "after decode") correct();
+      return colors(x);
+    });
+    if (stage === "before decode") correct();
+    const pending = infer({ ...site, dataset }, emptyEvidence(), labels(), signal());
+    if (stage === "during decode") correct();
+    await assert.rejects(pending, /changed|registered/);
+    if (stage === "before decode") assert.equal(seen.path, undefined);
+    if (stage !== "after decode") assert.equal(seen.crop, undefined);
+    assert.equal(dataset.aerial, photo);
+  });
+
 test("sparse labels skip comparisons and partial height coverage falls back to RGB and texture", async () => {
   installPhoto();
   const data = emptyEvidence();

@@ -354,7 +354,7 @@ window.LandformFieldTools = (() => {
     // The renderer keeps this restriction until the last temporary image
     // has actually left the framebuffer, including during a scene change.
     const temporary = () => canvas.dataset.previewOnly === "true";
-    const restriction = "Restore Original overview in Info and hide any live preview or restricted layer in Atlas before saving a 3D view.";
+    const restriction = "Choose Relief or an eligible Original overview in Info and hide restricted layers in Atlas before saving a 3D view.";
     let captureGeneration = 0;
     function captureFrameSource() {
       const frame = document.createElement("canvas");

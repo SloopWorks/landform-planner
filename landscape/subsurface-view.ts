@@ -1,3 +1,4 @@
+import { modelImage } from "./imagery-regions.ts";
 import { btn, escape, fmt, rows, select, swatch } from "./markup.ts";
 import {
   atDepth,
@@ -152,7 +153,7 @@ function context(v: ViewState) {
  <p>Surveyed horizons represent a soil component. Terrain indices and saturation are models. Regional geology has no depth axis. Field logs describe individual points.</p>
  ${check ? `<p><strong>AI-inferred cover · ${escape(check.name)}</strong>. ${escape(check.notes.join(" "))}</p>` : ""}
  <p>Imagery can highlight field checks. It cannot locate a buried layer.</p>
- ${btn("mode:geology", "Geology") + btn("mode:wetness", "Wetness") + (v.site.dataset?.aerial && !v.site.dataset.localImport ? btn("mode:online", "Review imagery") : "")}
+ ${btn("mode:geology", "Geology") + btn("mode:wetness", "Wetness") + (modelImage(v.site.dataset) && !v.site.dataset?.localImport ? btn("mode:online", "Review imagery") : "")}
  </details>`;
 }
 function centerEstimates(v: ViewState) {

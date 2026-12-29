@@ -23,6 +23,10 @@ async function projectService(page, pendingPost) {
     return route.fulfill({ json: { project } });
   });
   await page.route("**/api/v1/projects/" + project.id, route => {
+    if (route.request().method() === "GET") {
+      const {snapshot, notes} = writes.at(-1);
+      return route.fulfill({json:{project,snapshot,notes:notes ?? ""}});
+    }
     assert.equal(route.request().method(), "PUT");
     writes.push(route.request().postDataJSON());
     project.revision++;
@@ -263,4 +267,34 @@ for (const sharper of [false,true]) test("save twice with a single missing PNG p
   }
   assert.ok(await page.locator("#satellite-review").evaluate(panel => panel.hidden));
   assert.match(await page.getAttribute('#map [data-layer="aerial"] image',"href"),/^blob:/);
+});
+
+for (const finer of [false,true]) test("a note after reopening preserves the exact JPEG, finer " + finer, async t=>{
+  const {page,requests} = await openImagery(t,browser,{overviewTexture:true});
+  const writes = await projectService(page);
+  const drawer = key => page.locator('.wp-drawer [data-wp="' + key + '"]').first().click();
+  await page.click("#project-workspace");
+  await drawer("create");
+  if (finer) await page.check(".wp-drawer [name=finer]");
+  await page.click(".wp-drawer [data-form=save] [type=submit]");
+  await page.locator(".wp-drawer").getByText(finer ? /Project saved.*Finer image saved/ : /Project saved/).waitFor();
+  const approved = writes[0].snapshot.grid.aerial;
+  assert.match(approved,/^data:image\/jpeg;base64,/);
+  assert.ok(approved === writes[0].scene.image);
+  const reads = requests.length;
+  await drawer("close");
+  await page.click("#atlas-property-menu > summary");
+  await page.click("#farm-button");
+  await page.click("#project-workspace");
+  await drawer("open");
+  await page.click(".wp-confirm [data-wp=confirm]");
+  await page.locator(".wp-drawer").getByText(/Project opened/).waitFor();
+  await drawer("edit");
+  await page.fill(".wp-drawer [name=notes]","Only the note changed");
+  await page.click(".wp-drawer [data-form=save] [type=submit]");
+  await page.locator(".wp-drawer").getByText(/Project updated/).waitFor();
+  assert.equal(writes[1].notes,"Only the note changed");
+  assert.ok(approved === writes[1].snapshot.grid.aerial, "Reopening changed the approved grid JPEG");
+  assert.ok(approved === writes[1].scene.image, "Reopening changed the approved scene JPEG");
+  assert.equal(requests.length,reads);
 });

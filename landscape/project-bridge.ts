@@ -16,7 +16,7 @@ import { snapshotSchema, type Snapshot } from "../shared/schema.ts";
 import { loadStudy } from "./study.ts";
 import { studyGeology } from "./geology-study.ts";
 import { buildScene } from "./project-scene.ts";
-import { canRefine, guardProjectImage, projectImage, retainProjectImage } from "./project-imagery.ts";
+import { canRefine, guardProjectImage, projectImage, restoreProjectImage, retainProjectImage } from "./project-imagery.ts";
 
 type Inputs = Pick<
   Snapshot,
@@ -327,6 +327,7 @@ export function connectWorkspace(host: Host) {
           ? host.bundled
           : undefined;
       if (s.kind !== "sample" && !dataset) throw Error("The base survey is unavailable.");
+      if (s.grid && dataset) restoreProjectImage(dataset);
       const site: ProjectSite = {
         ...s.site,
         dataset,

@@ -19,7 +19,7 @@ The planner can identify the winning sample among the eligible observations it a
 
 Check [source, delivery and operation](sources.md) separately. Opening another recipient's review sends nothing. Confirm a named lookup to share a study rectangle, which can reveal the property. The hosted Worker checks the invitation and current session before provider access. The study cancels stale reads on replacement, account change, access loss and the first successful private save. An ordinary gap, provider refusal, rate limit and expired session have different recovery paths.
 
-The display preview has no project, AI, print, offline or field destination. The original can still use its existing permitted paths. A sharper project JPEG requires a separate save choice, a complete registered frame and a valid original grant. The project omits imagery with known gaps because JPEG would hide them. The original stays in the open tab and the saved property retains its dates and coverage. The 3D camera discards a recording if a restricted layer arrives. It waits for an exportable frame before allowing capture again. [Project operations](../project-service.md) and [the workspace](../workspace.md) explain first save, offline access and account changes. There is no new snapshot, project, scene or Quest schema.
+The display preview has no project, AI, print, offline or field destination. The original can still use its existing permitted paths. A sharper project JPEG requires a separate save choice, a complete registered frame and a valid original grant. The project omits imagery with known gaps because JPEG would hide them. Ordinary gaps leave the original visible in the open tab and the saved property retains the available dates and coverage. If the catalog or a quality check contradicts the original, it becomes a [visual reference](controls.md). New copies omit that image and its disputed coverage. The 3D camera discards a recording if a restricted layer arrives. It waits for an exportable frame before allowing capture again. [Project operations](../project-service.md) and [the workspace](../workspace.md) explain first save, offline access and account changes. There is no new snapshot, project, scene or Quest schema.
 
 The optional **Reference maps** in Layers include a separate 2021 Sentinel-2 composite. Select a map for the current study. An old preference cannot request it on another study. Changing accounts or returning through browser history clears the overlay. The [controls guide](controls.md) covers retry and refusal.
 
@@ -34,8 +34,8 @@ npm ci
 npm run typecheck
 npm run build
 python3 explorations/data-sources/catalog/check.py
-LANDFORM_OFFLINE_BROWSER=1 node --test --test-concurrency=2 tests/imagery-*.test.mjs tests/atlas-*.test.mjs tests/nc-imagery.test.mjs tests/project-imagery.test.mjs tests/live-terrain.test.mjs tests/reference-imagery-worker.test.mjs
-LANDFORM_OFFLINE_BROWSER=1 node --test --test-concurrency=2 tests/browser/imagery-*.test.mjs tests/browser/atlas-*.test.mjs tests/browser/project-imagery-staging.test.mjs tests/browser/terrain-progress.test.mjs tests/offline-browser.test.mjs
+LANDFORM_OFFLINE_BROWSER=1 node --test --test-concurrency=2 tests/imagery-*.test.mjs tests/atlas-*.test.mjs tests/nc-imagery.test.mjs tests/project-{imagery,evidence}.test.mjs tests/live-terrain.test.mjs tests/global-terrain.test.mjs tests/reference-imagery-worker.test.mjs
+LANDFORM_OFFLINE_BROWSER=1 node --test --test-concurrency=2 tests/browser/imagery-*.test.mjs tests/browser/atlas-*.test.mjs tests/browser/project-imagery-staging.test.mjs tests/browser/nc-imagery.test.mjs tests/browser/terrain-progress.test.mjs tests/offline-browser.test.mjs
 node scripts/imagery-benchmark/optics.mjs
 node scripts/imagery-benchmark/overview-codecs.mjs
 node scripts/imagery-benchmark/transfer.mjs

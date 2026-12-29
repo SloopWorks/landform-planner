@@ -4,6 +4,7 @@ import type {
   ImageryCatalog,
 } from "../shared/providers/imagery-contract.ts";
 import type { Dataset, Site } from "./model.ts";
+import type { Frame } from "./inference-labels.ts";
 import type { SatelliteSupport } from "./imagery-support.ts";
 import type { XY } from "./types.ts";
 
@@ -74,6 +75,8 @@ export type ImageryBudget = {
   stopped?: Error;
 };
 export type SatelliteScene = {
+  /** Exact catalog acquisition UTC, absent on historical in-memory pins. */
+  instant?: string;
   date: string;
   rgb: string;
   mask: string;
@@ -147,6 +150,7 @@ export type ViewCrop = {
 };
 export type ImageryView = {
   url: string | null; // null hides all other imagery
+  frame?: Frame; // local feet at pixel edges, omitted for the full survey
   label: string;
   legend?: string;
   fallback?: boolean;

@@ -1,7 +1,28 @@
 import { imageryRegionPoint } from "../shared/evidence/imagery-grid.ts";
 import { imagerySource } from "../shared/sources/imagery.ts";
+import { surveyDataset } from "./grade.ts";
 import { bounds, inRing, type Site, type Dataset } from "./model.ts";
 import type { XY } from "./types.ts";
+
+// A confirmed correction can leave the old URL visible as a reference.
+// The unmodified survey owns this flag, including under a grade proposal.
+function originalSurvey(dataset?: Dataset) {
+  const survey = surveyDataset(dataset);
+  return !survey?.aerialClipped && survey?.aerial === dataset?.aerial ? survey : undefined;
+}
+
+export function modelImage(dataset?: Dataset) {
+  return originalSurvey(dataset)?.aerial;
+}
+
+export function guardModelImage(site: Site) {
+  const { dataset } = site;
+  const original = dataset?.aerial;
+  return (current = site) => {
+    if (!original || current !== site || site.dataset !== dataset || modelImage(dataset) !== original)
+      throw new DOMException("The study image changed. Reload the study before review.", "AbortError");
+  };
+}
 
 // RGB identifies the original registered overview only. Regional display
 // previews and four-band observations never become exportable model inputs.
@@ -27,7 +48,7 @@ export function imagerySources(site: Site) {
     /^EPSG:3261[78]$/.test(d.crs ?? "")
       ? source
       : undefined;
-  return { display, analysis };
+  return { display: originalSurvey(d) ? display : undefined, analysis };
 }
 
 export const maxSide = 1024;

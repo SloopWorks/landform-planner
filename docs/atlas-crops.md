@@ -20,7 +20,7 @@ Check the classified sample count, release and retrieval date before interpretin
 
 The browser checks geographic map exports against the requested rectangle. A single north-up, top-left GeoTIFF must identify WGS 84 longitude and latitude in degrees and use pixel areas. The outer edges and accumulated scale error must agree within 0.00000001° or 1% of the finer pixel spacing, whichever is smaller. An exact pixel edge belongs to the cell east or south of it. The east and south edges of the entire image fall outside coverage.
 
-Conflicting datum, ellipsoid, units, orientation or transform metadata invalidates the map. If a map specifies a coordinate epoch, the other year needs the same epoch for a change estimate over the full study or a selected area. When neither declares one, the epoch remains unknown. These checks establish grid agreement only. Inspect fixed landmarks before interpreting changes.
+Conflicting datum, ellipsoid, units, orientation or transform metadata invalidates the map. If a map specifies a coordinate epoch, the other year needs the same epoch to count display centers classified in both years over the full study or a selected area. When neither declares one, the epoch remains unknown. These checks establish grid agreement only. Resized annual maps can repeat a source pixel, so Landform withholds change counts, percentages and transitions. Inspect fixed landmarks before interpreting visual differences.
 
 The live image service has separate reuse terms. Landform uses these maps in the current study only and excludes them from Atlas exports, offline files and shared summaries. The packaged example has its own saved series. Loading a live year starts a separate series.
 
@@ -28,9 +28,11 @@ The live image service has separate reuse terms. Landform uses these maps in the
 
 In **Fields → NASA HLS vegetation indices**, load the live layer and choose **Compare**. Set the earlier date on the left. Use **Inspect map center** or move the probe to read each date and its quality flag. The map shows greenness. Where native observations are verified, the probe also shows a vegetation moisture index and a possible surface water signal. A water flag hides vegetation readings. Missing bands, uncertain pixels and zero denominators leave gaps. A gap in one index can coexist with a valid reading in another.
 
+Each month uses one acquisition. When two native maps have the same number of clear NDVI samples, the [monthly selection](imagery-phase-2/indices.md#choose-an-observation) favors the one with more usable NDMI and MNDWI readings. A blank greenness map can still have water readings. Check the probe and chart.
+
 For a smaller area, choose **Around probe**, adjust **Side length** and press **Use this area**. The comparison counts sample centers inside both the square and the study outline. Moving the probe or divider keeps that selection fixed. **Study outline** restores the original area. The charts still summarize the full study on each date.
 
-The change estimate averages right minus left NDVI once per distinct common 30 m product pixel. Each date must have the same verified S30 tile, release and grid. Choose the same calendar month with day numbers at most 14 apart. At least half the selected samples must pair, with four or more distinct pixels. A resized map or an old saved study permits visual comparison only. For Annual NLCD, class transitions count distinct delivered map pixels. The service does not establish how many original cells they represent.
+The change estimate averages right minus left NDVI once per distinct common 30 m product pixel. Each date must have the same verified S30 tile, release and grid. Choose the same calendar month with day numbers at most 14 apart. At least half the selected samples must pair, with four or more distinct pixels. A resized map or an old saved study permits visual comparison only.
 
 Check landmarks, cloud shadows, growth stage and recent harvest before interpreting a change. MNDWI can highlight water, mixed edges or dark surfaces. Confirm the shoreline on the ground. These values cannot establish flooding, water depth or crop stress.
 

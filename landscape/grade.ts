@@ -193,6 +193,8 @@ export function replayGrade(
       elevationSpacing: spacing,
     },
   };
+  // Keep the visual-only restriction across edits without serializing it.
+  if (source.aerialClipped) Object.defineProperty(derived, "aerialClipped", { value: true, configurable: true });
   proposals.set(derived, { source, strokes, info });
   return derived;
 }

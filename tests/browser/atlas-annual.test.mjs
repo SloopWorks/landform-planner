@@ -202,14 +202,19 @@ test("invited Atlas · independent years, late history, interruption and targete
   const settled = () => control("cancel").waitFor({ state: "detached" });
   const caption = page.locator("#atlas-caption");
   const output = panel.locator(".pa-controls strong");
-  const area = async () => {
+  const area = async (annual = false) => {
     const report = panel.locator(".pa-comparison");
     const full = await report.innerText();
     await act("inspect-center");
     await act("around");
     await act("apply-area");
     assert.match(await panel.locator(".pa-area-status").innerText(), /Fixed area/);
-    const part = /(\d+) of (\d+) selected samples/.exec(await report.innerText());
+    const subset = await report.innerText();
+    const part = /(\d+) of (\d+) selected samples/.exec(subset);
+    if (annual) {
+      assert.match(subset, /visual comparison only.*native/i);
+      assert.doesNotMatch(subset, /%|changed class|top change|→/i);
+    }
     assert.ok(part && Number(part[1]) > 0 && Number(part[2]) < 320);
     await act("outline");
     assert.equal(await report.innerText(), full);
@@ -219,7 +224,9 @@ test("invited Atlas · independent years, late history, interruption and targete
     assert.equal(await control("pin").locator("option:checked").innerText(), "2023");
     assert.equal(await output.innerText(), "2025");
     const text = await panel.locator(".pa-time").innerText();
-    assert.match(text, /320 of 320.*changed class/);
+    const report = await panel.locator(".pa-comparison").innerText();
+    assert.match(report, /320 of 320 study samples.*visual comparison only.*native/i);
+    assert.doesNotMatch(report, /%|changed class|top change|→/i);
     assert.match(text, /Right side/);
     assert.match(text, /2025 · 30 m source/);
   };
@@ -264,7 +271,7 @@ test("invited Atlas · independent years, late history, interruption and targete
   await control("compare").waitFor();
   await act("compare");
   await compare();
-  await area();
+  await area(true);
   assert.deepEqual(requests, [2023, 2025]);
   const split = control("split");
   await split.evaluate((el) => {

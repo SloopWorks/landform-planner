@@ -198,8 +198,11 @@ test("annual comparison keeps coordinate epochs local and requires agreement acr
     assert.doesNotMatch(JSON.stringify(frames), /2018\.5|epoch/i);
     for (const region of [undefined, [0, 0, 197, 197]]) {
       const result = compareMaps("nlcd", ...frames, region);
-      if (value === 2018.5) assert.match(result, region ? /4 changed class/ : /16 changed class/);
-      else assert.match(result, /visual comparison only.*epoch/i);
+      if (value === 2018.5) {
+        assert.match(result, region ? /4 of 4 selected samples/ : /16 of 16 study samples/);
+        assert.match(result, /visual comparison only.*native/i);
+        assert.doesNotMatch(result, /changed class|%|→/i);
+      } else assert.match(result, /visual comparison only.*epoch/i);
     }
   }
 });

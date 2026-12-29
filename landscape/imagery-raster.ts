@@ -71,11 +71,29 @@ function scanGrid(grid: ImageryFrame) {
 
 // The initial PNG can have a different number of cells than the later TIFF
 // request. Test both its original centers and the comparison grid's centers.
-export function outsideFootprint(
-  grid: ImageryFrame, rings: Footprint, clear: (start: number, end: number) => void,
+export function outsideFootprints(
+  grid: ImageryFrame, footprints: Footprint[], clear: (start: number, end: number) => void,
 ) {
-  const { outside } = scanGrid(grid);
-  for (let row = 0; row < grid.rows; row++) outside(row, rings, clear);
+  const { outside, spans } = scanGrid(grid);
+  if (footprints.length === 1) {
+    for (let row = 0; row < grid.rows; row++) outside(row, footprints[0], clear);
+    return;
+  }
+  // Rings within a tile use parity. Across tiles use a union, since two
+  // overlapping flights still cover the overlap. Retain just one row.
+  const covered = new Uint8Array(grid.columns);
+  for (let row = 0; row < grid.rows; row++) {
+    covered.fill(0);
+    const offset = row * grid.columns;
+    for (const rings of footprints)
+      spans(row, rings, (start, end) => covered.fill(1, start - offset, end - offset));
+    for (let x = 0; x < covered.length;) {
+      if (covered[x]) { x++; continue; }
+      const start = x;
+      while (x < covered.length && !covered[x]) x++;
+      clear(offset + start, offset + x);
+    }
+  }
 }
 
 function maskRows(

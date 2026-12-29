@@ -55,15 +55,20 @@ export async function openImagery(t,browser,{width=1280,height=820,region="nc",s
   const spacing={on:2,nb:2,ib:15}[region];
   const internationalFrame=spacing?makeFrame(makeArea(input),spacing):undefined;
   const {provider,log}=imageryService({internationalFrame,...settings,overviewImage:async (width,height,color,type)=>{
-    const bytes=await drawing.evaluate(({width,height,color,type,gap})=>{
+    const bytes=await drawing.evaluate(({width,height,color,type,gap,texture})=>{
       const image=document.createElement("canvas");
       image.width=width; image.height=height;
       const ctx=image.getContext("2d");
       ctx.fillStyle="rgb("+color.join(",")+")";
       ctx.fillRect(0,0,width,height);
+      // Uniform blocks can survive a second JPEG encode byte-for-byte.
+      if (texture) for (let x=0;x<width;x+=7) {
+        ctx.fillStyle="rgb("+x%233+",50,122)";
+        ctx.fillRect(x,0,3,height);
+      }
       if (gap) ctx.clearRect(2,2,1,1);
       return image.toDataURL(type,.95).split(",")[1];
-    },{width,height,color,type,gap:settings.overviewGap});
+    },{width,height,color,type,gap:settings.overviewGap,texture:settings.overviewTexture});
     return Buffer.from(bytes,"base64");
   }});
   const analysis=ncProvider(settings.nc);

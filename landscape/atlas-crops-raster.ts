@@ -262,6 +262,9 @@ export async function occurrence(plan: Layout, signal: AbortSignal) {
       samples: [0],
       interleave: true,
       signal,
+    }).catch((error: unknown) => {
+      // GeoTIFF can wrap an expired or refused range in a generic error.
+      throw match.client.failure ?? error;
     });
     for (const i of part) {
       const k = pixelIndex(grid, crop, positions, i);

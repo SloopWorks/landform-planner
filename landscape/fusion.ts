@@ -1,6 +1,7 @@
 import { workSlice } from "./cover-work.ts";
 import { fusionPhoto, type Photo } from "./fusion-image.ts";
 import { centerIndex, training } from "./fusion-labels.ts";
+import { guardModelImage } from "./imagery-regions.ts";
 import { fitForest } from "./inference-forest.ts";
 import { labelMask, stamp } from "./inference-labels.ts";
 import { photoFeatures, type Inference } from "./inference.ts";
@@ -27,6 +28,7 @@ interface Request {
 /** Only request is for the online service. The working pixels, spatial reference,
  * outline mask and mapped or user training labels stay in the browser. */
 export interface Fusion extends Photo {
+  checkImage: (current?: Site) => void;
   request: Request;
   valid: Uint8Array;
   mask: Uint8Array;
@@ -102,8 +104,10 @@ export async function prepareFusion(
   focus?: XY,
   embedded = false,
 ): Promise<Fusion> {
+  const checkImage = guardModelImage(site);
   const photo = await fusionPhoto(site, e.photo, signal, focus, embedded);
   signal.throwIfAborted();
+  checkImage();
   const { frame, rgba, bands } = photo;
   const valid = new Uint8Array(frame.columns * frame.rows);
   stamp(frame, valid, [site.boundary], 1);
@@ -139,7 +143,8 @@ export async function prepareFusion(
     throw new Error("No visible image centers in this area. Try another location.");
   const mask = await labelMask(frame, e, edits, signal);
   signal.throwIfAborted();
-  const fusion: Fusion = { ...photo, request, height, valid, mask, total };
+  checkImage();
+  const fusion: Fusion = { ...photo, request, height, valid, mask, total, checkImage };
   request.image = markedImage(fusion);
   return fusion;
 }
@@ -150,9 +155,11 @@ export async function refineFusion(
   signal: AbortSignal,
 ): Promise<Inference & { source: string }> {
   signal.throwIfAborted();
+  fusion.checkImage();
   const { frame, source, rgba, valid, bands, height, mask } = fusion;
   const { groups, accepted } = await training(fusion, labels, signal);
   signal.throwIfAborted();
+  fusion.checkImage();
   const codes = new Uint8Array(valid.length);
   const votes = new Float32Array(valid.length).fill(NaN);
   const results = {
@@ -190,6 +197,7 @@ export async function refineFusion(
     }
   }
   signal.throwIfAborted();
+  fusion.checkImage();
   return {
     ...results,
     trainedCodes: groups.map((g) => g.code),

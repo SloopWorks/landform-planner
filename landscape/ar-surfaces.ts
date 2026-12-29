@@ -1,3 +1,4 @@
+import { modelImage } from "./imagery-regions.ts";
 import { atlasPainter } from "./atlas-paint.ts";
 import { frameFor, short, sources } from "./atlas.ts";
 import { slicePainter } from "./subsurface-section.ts";
@@ -20,7 +21,7 @@ export function imageAsset(v: ViewState, key: "aerial" | "hillshade" | "slope") 
   if (key === "aerial") {
     // The map can be showing a temporary preview even when there is no
     // registered original. Only the simulated field has a fixed backdrop.
-    const file = dataset ? dataset.aerial : "assets/forsyth-aerial.jpg";
+    const file = dataset ? modelImage(dataset) : "assets/forsyth-aerial.jpg";
     if (!file) return;
     return (
       (window as Window & { LandformAerialTextures?: Record<string, string> }).LandformAerialTextures?.[

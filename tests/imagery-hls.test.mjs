@@ -77,8 +77,9 @@ function fixture(t, options = {}) {
     const [kind, key] = url.pathname.split("/").slice(-2);
     calls.push([kind, key]);
     if (kind === "scenes") return Response.json(options.catalog?.(+key) ?? [scene(+key)]);
-    if (kind !== "hls-native") throw Error("Unexpected fallback.");
     const bbox = url.searchParams.get("bbox");
+    if (kind === "hls" && options.reference) return options.reference(bbox);
+    if (kind !== "hls-native") throw Error("Unexpected fallback.");
     return (
       options.response?.(key, bbox) ??
       native(key, bbox, { sample: () => (key.includes("." + now) ? clear : earlier) })
@@ -274,15 +275,18 @@ test("Same-grid lighting gain preserves the ratio, overlapping tile identities c
   assert.match(compare(layer), /same tile/);
 });
 
+function monthlyScenes(year, months = 12) {
+  return Array.from({ length: months }, (_, i) => {
+    const day = 1 + (Date.UTC(year, i, 1) - Date.UTC(year, 0, 1)) / 86400000;
+    return [scene(year, String(day).padStart(3, "0")), scene(year, String(day + 1).padStart(3, "0"), 1)];
+  }).flat();
+}
+
 test("Two years of candidates never exceed 24 scene reads and report the stop", async (t) => {
   const clock = Date.UTC(now, 11, 31, 23);
   t.mock.method(Date, "now", () => clock);
   const calls = fixture(t, {
-    catalog: (year) =>
-      Array.from({ length: 12 }, (_, i) => {
-        const day = 1 + (Date.UTC(year, i, 1) - Date.UTC(year, 0, 1)) / 86400000;
-        return [scene(year, String(day).padStart(3, "0")), scene(year, String(day + 1).padStart(3, "0"), 1)];
-      }).flat(),
+    catalog: monthlyScenes,
     response: (id, bbox) => native(id, bbox, { sample: () => [1000, 3000, 2000, 4000, 2, 255] }),
   });
   const layer = await load();
@@ -390,6 +394,106 @@ test("A second low-cloud acquisition can remove gaps but never fills another dat
   calls.length = 0;
   assert.equal((await load()).frames[0].date, first.date);
   assert.equal(calls.filter(([k]) => k === "hls-native").length, 1);
+});
+
+const cloudy = [1000, 3000, 2000, 4000, 2, 255];
+const water = [1000, 3000, 2000, 4000, 32, 255];
+const noSwir = [1000, 3000, -9999, 4000, 0, 255];
+const january = [scene(now - 1), scene(now - 1, "002", 5)];
+const januaryOnly = (year) => (year === now - 1 ? january.toReversed() : []);
+
+test("The last HLS attempt favors a cloudy month over a missing secondary band", async (t) => {
+  t.mock.method(Date, "now", () => Date.UTC(now, 11, 31, 23));
+  const february = scene(now - 1, "032");
+  const calls = fixture(t, {
+    catalog: (year) => monthlyScenes(year, year === now ? 11 : 12),
+    response: (id, bbox) =>
+      native(id, bbox, {
+        sample: () => (id === january[0].id ? noSwir : id === february.id ? cloudy : clear),
+      }),
+  });
+  const layer = await load();
+  assert.equal(layer.frames.length, 23);
+  assert.equal(calls.length, 26);
+  assert.deepEqual(calls.at(-1), ["hls-native", scene(now - 1, "033").id]);
+  assert.deepEqual(layer.frames.slice(0, 2).map((f) => f.date), [january[0].date, scene(now - 1, "033").date]);
+});
+
+for (const [label, first, alternate, winner, expected] of [
+  ["clear water", cloudy, water, 1, [null, null, 0.333]],
+  ["saturated red", cloudy, [12000, 3000, 2000, 4000, 0, 255], 1, [null, 0.2, 0.333]],
+  ["NDMI alone", cloudy, [-9999, 3000, 2000, -9999, 0, 255], 1, [null, 0.2, null]],
+  ["equal NDVI, missing SWIR", noSwir, clear, 1, [0.5, 0.2, 0.333]],
+  ["NDVI takes precedence", noSwir, water, 0, [0.5, null, null]],
+  ["matching measurements", water, water, 0, [null, null, 0.333]],
+]) {
+  test("HLS keeps a single supported monthly observation for " + label, async (t) => {
+    const calls = fixture(t, {
+      catalog: januaryOnly,
+      response: (id, bbox) => native(id, bbox, { sample: () => (id === january[0].id ? first : alternate) }),
+    });
+    const layer = await load();
+    assert.deepEqual(layer.frames.map((f) => f.date), [january[winner].date]);
+    assert.equal(layer.empty, false);
+    for (const [index, unit] of ["NDVI", "NDMI", "MNDWI"].entries()) {
+      const series = layer.series.find((s) => s.unit === unit);
+      assert.deepEqual(series.dates, [january[winner].date]);
+      assert.deepEqual(series.values, [expected[index]]);
+    }
+    assert.deepEqual(
+      calls.filter(([kind]) => kind === "hls-native").map(([, id]) => id),
+      january.map((s) => s.id),
+    );
+  });
+}
+
+test("HLS breaks NDVI ties by distinct native support for the other indices", async (t) => {
+  // The first two columns share a pixel in each row. The third is distinct.
+  // Two repeated water readings lose to two distinct ones. Four repeats
+  // over two pixels tie two distinct readings, keeping the lower-cloud date.
+  let first = (x, y) => x < 590130 && y > 3985500;
+  let second = (x) => x >= 590130;
+  fixture(t, {
+    catalog: januaryOnly,
+    response: (id, bbox) =>
+      native(id, bbox, {
+        sample: (x, y) => ((id === january[0].id ? first : second)(x, y) ? water : cloudy),
+      }),
+  });
+  const site = study(76, 46, 590128);
+  assert.equal((await load(site)).frames[0].date, january[1].date);
+  first = second;
+  second = (x) => x < 590130;
+  assert.equal((await load(site)).frames[0].date, january[0].date);
+});
+
+test("A complete legacy HLS reference leaves room for a native observation", async (t) => {
+  let sample = water;
+  const calls = fixture(t, {
+    catalog: januaryOnly,
+    response: (id, bbox) =>
+      id === january[0].id ? new Response(null, { status: 404 }) : native(id, bbox, { sample: () => sample }),
+    reference: (bbox) => {
+      const [west, south, east, north] = bbox.split(",").map(Number);
+      const bytes = writeArrayBuffer(new Uint16Array([1000, 3000, 2000, 0, 255]), {
+        width: 1, height: 1, SamplesPerPixel: 5,
+        BitsPerSample: Array(5).fill(16), SampleFormat: Array(5).fill(1),
+        PhotometricInterpretation: 1, GTRasterTypeGeoKey: 1, GTModelTypeGeoKey: 2, GeographicTypeGeoKey: 4326,
+        ModelPixelScale: [east - west, north - south, 0], ModelTiepoint: [0, 0, 0, west, north, 0],
+      });
+      return new Response(bytes, { headers: { "Content-Type": "image/tiff" } });
+    },
+  });
+  const layer = await load();
+  assert.deepEqual(calls.map(([kind]) => kind), ["scenes", "scenes", "hls-native", "hls", "hls-native"]);
+  assert.equal(layer.frames[0].date, january[1].date);
+  assert.deepEqual(layer.series.find((s) => s.unit === "MNDWI").values, [0.333]);
+  sample = cloudy;
+  const legacy = await load();
+  assert.equal(legacy.frames[0].date, january[0].date);
+  assert.ok(legacy.frames[0].grid.values.every((n) => n === 0.5));
+  assert.match(legacy.frames[0].summary, /visual only/i);
+  assert.equal(legacy.series[0].values[0], null);
 });
 
 test("Refusals, throttling, retirement and cancellation stop HLS alternatives and legacy fallback", async (t) => {

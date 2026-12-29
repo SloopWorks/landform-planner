@@ -22,7 +22,16 @@ const spectra = {
 } as const;
 const band = z.record(z.string(), z.unknown()).refine((b) => Object.keys(b).length > 0);
 // Preserve extension fields until checkBand has checked each declaration.
-const grid = z.looseObject({
+const observation = z.looseObject({
+  datetime: hlsUtc,
+  start_datetime: hlsUtc.optional(),
+  end_datetime: hlsUtc.optional(),
+  platform: z.string().regex(/^sentinel-2[abc]?$/i),
+  instruments: z.tuple([z.string().regex(/^msi$/i)]).optional(),
+  version: z.enum(["v2.0", "2.0"]).optional(),
+  "sci:doi": z.string().regex(/^10\.5067\/HLS\/HLSS30\.002$/i).optional(),
+  "processing:level": z.string().min(1).optional(),
+  "processing:version": z.string().min(1).optional(),
   bands: z.tuple([band]).optional(),
   "raster:bands": z.tuple([band]).optional(),
   gsd: z.literal(30).optional(),
@@ -36,6 +45,7 @@ const grid = z.looseObject({
   "proj:bbox": z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
   // No WKT, custom datum or alternative CRS interpretation on this route.
   "proj:wkt2": z.never().optional(),
+  "proj:epoch": z.never().optional(),
   "proj:projjson": z.never().optional(),
   "proj:geometry": z.never().optional(),
   "proj:centroid": z.never().optional(),
@@ -50,23 +60,13 @@ const metadata = z.object({
     z.object({ type: z.literal("MultiPolygon"), coordinates: z.array(polygon).min(1).max(16) }),
   ]),
   bbox: z.tuple([z.number(), z.number(), z.number(), z.number()]),
-  properties: grid.extend({
+  properties: observation.extend({
     "eo:bands": z.array(band).min(1).max(32).optional(),
-    datetime: hlsUtc,
-    start_datetime: hlsUtc.optional(),
-    end_datetime: hlsUtc.optional(),
-    platform: z.string().regex(/^sentinel-2[abc]?$/i),
-    instruments: z.tuple([z.string().regex(/^msi$/i)]).optional(),
-    version: z.enum(["v2.0", "2.0"]).optional(),
-    "sci:doi": z
-      .string()
-      .regex(/^10\.5067\/HLS\/HLSS30\.002$/i)
-      .optional(),
     "eo:cloud_cover": z.number().min(0).max(100).optional(),
   }),
   assets: z.record(z.string(), z.unknown()),
 });
-const asset = grid.extend({
+const asset = observation.partial({ datetime: true, platform: true }).extend({
   href: z.string().max(2048),
   roles: z
     .array(z.string())
@@ -80,6 +80,15 @@ const asset = grid.extend({
 });
 function requireMatch(matches: boolean) {
   if (!matches) throw Error("Conflicting S30 metadata.");
+}
+
+// Date.parse truncates sub-millisecond digits. Equal UTC instants can have
+// different precision, but even a small contradiction invalidates the pair.
+function instant(utc: string) {
+  const [seconds, fraction = ""] = utc.slice(0, -1).split(".");
+  let digits = fraction.length;
+  while (digits && fraction[digits - 1] === "0") digits--;
+  return seconds.padEnd(19, ":00") + "." + fraction.slice(0, digits);
 }
 
 function checkBand(name: keyof typeof spectra, ...sources: (Record<string, unknown> | undefined)[]) {
@@ -197,9 +206,9 @@ export function nativeHlsItem(data: unknown, scene: string, bbox: string): HlsPr
     if (
       !p.start_datetime ||
       !p.end_datetime ||
-      Date.parse(p.start_datetime) !== Date.parse(p.datetime) ||
+      instant(p.start_datetime) !== instant(p.datetime) ||
       !p.end_datetime.startsWith(info.date + "T") ||
-      Date.parse(p.end_datetime) < Date.parse(p.datetime)
+      instant(p.end_datetime) < instant(p.datetime)
     )
       throw Error("Unexpected S30 interval.");
   }
@@ -223,6 +232,9 @@ export function nativeHlsItem(data: unknown, scene: string, bbox: string): HlsPr
     requireMatch(typeof name === "string" && Object.hasOwn(item.assets, name));
   const grids = hlsBands.map((name) => {
     const value = asset.parse(item.assets[name]);
+    requireMatch(!value.platform || value.platform.toLowerCase() === p.platform.toLowerCase());
+    for (const key of ["datetime", "start_datetime", "end_datetime"] as const)
+      if (value[key]) requireMatch(instant(value[key]) === instant(p[key] ?? p.datetime));
     // A basename is evidence about band identity, never a fetch destination.
     const url = new URL(value.href);
     requireMatch(url.protocol === "https:" && url.pathname.endsWith("/" + scene + "." + name + ".tif"));
@@ -239,6 +251,11 @@ export function nativeHlsItem(data: unknown, scene: string, bbox: string): HlsPr
     );
     return value;
   });
+
+  // The software or level declaration is separate from the S30 product
+  // version. When present it must be consistent across all five inputs.
+  for (const key of ["processing:level", "processing:version"] as const)
+    requireMatch(new Set([p, ...grids].map((value) => value[key]).filter(Boolean)).size <= 1);
 
   const epsg = (info.tile[3] >= "N" ? 32600 : 32700) + Number(info.tile.slice(1, 3));
   let origin: [number, number] | undefined;

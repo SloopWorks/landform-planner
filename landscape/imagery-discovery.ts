@@ -2,11 +2,11 @@ import { checkRegionalReserve, loadGlobalImagery, mapSatellitePlane, satelliteRe
 import { sampleAxis } from "./imagery-sampling.ts";
 import { projectedCenters } from "./imagery-projection.ts";
 import { supportBytes } from "./imagery-support.ts";
-import { coversImageryFrame, intersectsImagery } from "../shared/evidence/imagery-grid.ts";
+import { coversImageryFrame, intersectsImagery, type Footprint } from "../shared/evidence/imagery-grid.ts";
 import { imageryDeliveries, imagerySource } from "../shared/sources/imagery.ts";
-import { validImageryFrame, type ImageryFrame } from "../shared/providers/imagery-contract.ts";
+import { validImageryFrame, type ImageryCatalog, type ImageryFrame } from "../shared/providers/imagery-contract.ts";
 import { catalogByteLimit, imageByteLimit, readCatalog, readPinnedImage } from "./imagery-read.ts";
-import { clipAerial, decodeAerial, naipTiming, outsideFootprint } from "./imagery-raster.ts";
+import { clipAerial, decodeAerial, naipTiming, outsideFootprints } from "./imagery-raster.ts";
 import { imageGrid, mapPlane, planeLimit, retainedBytes, sampling } from "./imagery-window.ts";
 import type {
   AerialRead, ImageryContext, ImageryObservation, SatelliteInspection, SatelliteScene,
@@ -90,7 +90,12 @@ export class StudyImages {
   correction = "";
   originalMasked = false;
   onEvidenceChange?: () => void;
-  private originalSupport?: { url: string; columns: number; rows: number; gaps?: Uint8Array };
+  // The original PNG can be a mosaic. A later tile correction can
+  // contradict it even before any separate TIFF has been retained.
+  private readonly originalPins = new Map<number, string | undefined>();
+  private originalSupport?: {
+    url: string; columns: number; rows: number; gaps?: Uint8Array; footprints?: Footprint[];
+  };
   analysisBytes = 0;
   get remainingBytes() {
     const s = this.context.satellite;
@@ -112,6 +117,7 @@ export class StudyImages {
   }
 
   clear() {
+    this.originalPins.clear();
     this.originalSupport = undefined;
     this.originalMasked = false;
     this.correction = "";
@@ -137,19 +143,37 @@ export class StudyImages {
     this.onEvidenceChange?.();
   }
 
-  // Remove confirmed conflicts from every consumer, even when no new
-  // image can be loaded. A cancelled request or service outage is not proof.
-  withdraw(item: ImageryObservation, why: string) {
+  private remove(item: ImageryObservation) {
     const index = this.items.indexOf(item);
     if (index === -1) return;
     this.items.splice(index, 1);
     this.scenes.delete(item.id);
     if (this.pins.delete(item.id)) this.rebuildFlights();
-    if (item.overview || this.context.satellite?.observations.some(o => o.id === item.id)) {
-      this.originalSupport = undefined;
-      this.originalMasked = true;
-      this.markOriginalClipped();
-    }
+  }
+
+  private dropOriginal() {
+    // A flattened color mosaic does not identify the source of each
+    // pixel. Keep the independently verified tiles, including neighbors.
+    const overview = this.items.find(o => o.overview);
+    if (overview) this.remove(overview);
+    this.originalPins.clear();
+    this.originalSupport = undefined;
+    this.originalMasked = true;
+    this.markOriginalClipped();
+  }
+
+  private originalTile(read?: AerialRead) {
+    return !!read && this.context.overviewService === read.delivery && this.originalPins.has(read.item.id);
+  }
+
+  // Remove confirmed conflicts from every consumer, even when no new
+  // image can be loaded. A cancelled request or service outage is not proof.
+  withdraw(item: ImageryObservation, why: string) {
+    if (!this.items.includes(item)) return;
+    const constituent = this.originalTile(this.pins.get(item.id));
+    this.remove(item);
+    if (item.overview || constituent || this.context.satellite?.observations.some(o => o.id === item.id))
+      this.dropOriginal();
     this.correct(item.id + " · " + why);
   }
 
@@ -187,11 +211,28 @@ export class StudyImages {
     }
   }
 
-  private bindOriginal(item: ImageryObservation, read: AerialRead) {
-    this.pins.set(item.id, read);
+  private checkOriginal(catalog: ImageryCatalog) {
+    if (this.context.overviewService !== catalog.delivery || !this.originalPins.size) return;
+    const { overviewNative, dataset } = this.context;
+    const footprints: Footprint[] = [];
+    for (const [id, revision] of this.originalPins) {
+      const tile = catalog.items.find(i => i.id === id);
+      if (!tile && catalog.limited) continue;
+      if (!tile || (revision && revision !== tile.revision) ||
+          (overviewNative && overviewNative !== tile.native) ||
+          (dataset.aerialDate && dataset.aerialDate !== tile.date)) {
+        this.dropOriginal();
+        this.correct("The catalog changed. The original is available for reference only.");
+        return;
+      }
+      this.originalPins.set(id, tile.revision);
+      footprints.push(tile.rings);
+    }
+    const item = this.items.find(o => o.overview);
     const original = this.originalSupport;
-    const {rings} = read.item;
-    if (!original || coversImageryFrame(this.grid, [rings])) return;
+    if (footprints.length !== this.originalPins.size || !item || !original || original.footprints ||
+        coversImageryFrame(this.grid, footprints)) return;
+    original.footprints = footprints;
     const { columns, rows } = original;
     // A new pin is bound only while there is room for another comparison
     // plane. Preserve that limit even for an unusually small display grid.
@@ -200,12 +241,12 @@ export class StudyImages {
       this.originalSupport = undefined;
       item.rgba.fill(0);
     } else {
-      outsideFootprint({ ...this.grid, columns, rows }, rings, (first, end) => {
+      outsideFootprints({ ...this.grid, columns, rows }, footprints, (first, end) => {
         const gaps = original.gaps ??= new Uint8Array(bytes);
         for (let i = first; i < end; i++) gaps[i >> 3] |= 1 << (i & 7);
       });
       this.applyOriginalGaps(item.rgba, this.grid.columns, this.grid.rows);
-      outsideFootprint(this.grid, rings, (first, end) => item.rgba.fill(0, first * 4, end * 4));
+      outsideFootprints(this.grid, footprints, (first, end) => item.rgba.fill(0, first * 4, end * 4));
     }
     this.originalMasked = true;
     this.markOriginalClipped();
@@ -248,8 +289,13 @@ export class StudyImages {
     if (!mask || this.context.dataset.aerial !== mask.url) return;
     const {columns,rows} = mask;
     const source = {...this.grid, columns, rows};
+    const clip = (plane: ImageryObservation) => {
+      if (mask.footprints) outsideFootprints(grid, mask.footprints,
+        (first, end) => plane.rgba.fill(0, first * 4, end * 4));
+      return plane;
+    };
     if (columns <= this.grid.columns && rows <= this.grid.rows)
-      return mapPlane(item, this.grid.columns, this.grid.rows, grid, this.grid, {source});
+      return clip(mapPlane(item, this.grid.columns, this.grid.rows, grid, this.grid, {source}));
     // Decode only the local, already authorized blob. No second full-resolution
     // plane lives beyond this crop or consumes a slot in a later lookup.
     const original = await this.decodeOriginal(signal);
@@ -258,7 +304,7 @@ export class StudyImages {
         columns !== original.columns || rows !== original.rows) return;
     this.applyOriginalGaps(original.rgba, columns, rows);
     const delivered = Math.max(sampling(source),this.context.overviewSampling || 0,item.native || 0);
-    return mapPlane({...item,rgba:original.rgba,delivered},columns,rows,grid,source);
+    return clip(mapPlane({...item,rgba:original.rgba,delivered},columns,rows,grid,source));
   }
 
   // Only the already-authorized, decoded live image can be used as fallback.
@@ -269,6 +315,7 @@ export class StudyImages {
     if (this.context.denied || this.context.signal.aborted) return;
     if (satellite) return this.addSatellite(satellite, signal);
     if (!dataset.aerial) return;
+    if (overviewService) for (const id of overviewPins ?? []) this.originalPins.set(id, undefined);
     if (this.context.overviewAlpha !== true) {
       this.reports.push("The original image has no verified coverage mask. View it separately with Original overview.");
       return;
@@ -419,7 +466,7 @@ export class StudyImages {
         recheck: (id: string) => {
           const prior = this.scenes.has(id) ? this.items.find(o => o.id === id) : undefined;
           if (!prior) return;
-          return {support:prior.support, withdraw:(why: string) => {
+          return {support:prior.support, instant:this.scenes.get(id)?.instant, withdraw:(why: string) => {
             checkAccess();
             this.withdraw(prior, why);
           }};
@@ -446,6 +493,7 @@ export class StudyImages {
     const catalog = await readCatalog(id,requested,signal,budget);
     checkAccess();
     if (catalog) {
+      this.checkOriginal(catalog);
       // Read the entire returned set before admitting a replacement. A
       // truncated response cannot establish that an omitted tile was removed.
       const revisions = new Map(catalog.items.map(i => [i.id, i.revision]));
@@ -510,7 +558,7 @@ export class StudyImages {
       if (prior) {
         if (this.pins.has(key) || !prior.overview) continue;
         if (prior.recordDate === item.date && prior.native === item.native) {
-          this.bindOriginal(prior, read);
+          this.pins.set(prior.id, read);
           continue;
         }
         this.withdraw(prior,"Catalog metadata changed. The original is available for reference only.");
@@ -538,6 +586,10 @@ export class StudyImages {
       } catch(error) {
         checkAccess();
         if (budget.stopped || stopFallback(error)) throw error;
+        if ((error as {status?:number})?.status === 409 && this.originalTile(read)) {
+          this.dropOriginal();
+          this.correct("The original tile changed. Search again to check its replacement.");
+        }
         failed++;
       }
     }

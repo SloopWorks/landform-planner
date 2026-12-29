@@ -2,8 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fusionCellCenter, prepareFusion, refineFusion } from "../landscape/fusion.ts";
 import { fusionPhoto } from "../landscape/fusion-image.ts";
+import { replayGrade } from "../landscape/grade.ts";
+import { imagerySources } from "../landscape/imagery-regions.ts";
 import { emptyEvidence, emptyEdits, groundValue } from "../landscape/model.ts";
 import { decodeStudy } from "../landscape/study.ts";
+import { assembleJob, VisionSession } from "../landscape/vision.ts";
+import { desktopOrigin, fingerprint } from "../landscape/vision-contract.ts";
 
 const signal = () => new AbortController().signal;
 const rect = (x, y, w, h) => [
@@ -229,6 +233,136 @@ test("cancellation releases transient detail and suppresses fallback and stale f
   assert.equal(seen.closed, 2);
   assert.equal(seen.overview, undefined);
   await assert.rejects(refineFusion(fusion, [], ctrl.signal), { name: "AbortError" });
+});
+
+function correct(dataset) {
+  Object.defineProperty(dataset, "aerialClipped", { value: true, configurable: true });
+}
+
+test("original source metadata can precede a usable model image", async (t) => {
+  const seen = browser(t);
+  const site = live();
+  delete site.dataset.aerial;
+  assert.equal(imagerySources(site).display.id, "usda-naip");
+  await assert.rejects(fusionPhoto(site, undefined, signal()), /registered/);
+  assert.deepEqual(seen.requests, []);
+});
+
+test("a correction before the decoded fallback returns invalidates that crop", async (t) => {
+  const site = live();
+  browser(t, (x, y) => {
+    if (!x && !y) correct(site.dataset);
+    return colors(x);
+  });
+  delete globalThis.LandformDetail;
+  await assert.rejects(fusionPhoto(site, undefined, signal()), { name: "AbortError" });
+});
+
+test("a corrected survey withdraws model imagery under a grade without withdrawing the separate NC lookup", async (t) => {
+  const seen = browser(t);
+  const site = live();
+  site.center = { lat: 36, lon: -80 };
+  const original = Object.assign(site.dataset, {
+    columns: 100,
+    rows: 80,
+    elevations: new Int16Array(8000),
+    elevationOffset: 0,
+    crs: "EPSG:32617",
+    planningAllowed: true,
+    source: { class: "bare-earth", nativeSpacing: 1 },
+  });
+  const points = [[72, 90], [80, 100]];
+  site.dataset = replayGrade(site, [{ points, radius: 8, delta: 1 }], () => 0);
+  assert.equal(imagerySources(site).display.id, "usda-naip");
+  correct(original);
+  assert.equal(site.dataset.aerial, original.aerial);
+  assert.equal(imagerySources(site).analysis.id, "nc-rgbn");
+  assert.equal(imagerySources(site).display, undefined);
+  await assert.rejects(fusionPhoto(site, undefined, signal()), /changed|registered/);
+  assert.deepEqual(seen.requests, []);
+  assert.equal(seen.overview, undefined);
+});
+
+for (const mode of ["detail", "fallback"])
+  test("correcting the original while waiting for " + mode + " stops model preparation", async (t) => {
+    const seen = browser(t);
+    const site = live();
+    const request = globalThis.LandformDetail.request;
+    globalThis.LandformDetail.request = async (...args) => {
+      const detail = mode === "detail" ? await request(...args) : null;
+      correct(site.dataset);
+      return detail;
+    };
+    await assert.rejects(prepareFusion(site, emptyEvidence(), emptyEdits(), signal()), { name: "AbortError" });
+    assert.equal(seen.closed, mode === "detail" ? 1 : 0);
+    assert.equal(seen.overview, undefined);
+    assert.equal(seen.format, undefined);
+  });
+
+async function prepareReview(t) {
+  browser(t);
+  const site = live(),
+    e = emptyEvidence(),
+    session = new VisionSession();
+  const update = t.mock.fn(() => !!session.prepared);
+  const act = (key, file) => session.handle(key, site, e, emptyEdits(), [80, 95], update, file);
+  await act("focus");
+  assert.ok(session.prepared, session.error);
+  return { session, site, e, act, update };
+}
+
+test("a corrected original invalidates prepared pixels, label refinement and job download", async (t) => {
+  const { session, site, e } = await prepareReview(t);
+  const { fusion } = session.prepared;
+  correct(site.dataset);
+  assert.throws(() => assembleJob(fusion, e), { name: "AbortError" });
+  await assert.rejects(refineFusion(fusion, [], signal()), { name: "AbortError" });
+  const create = t.mock.method(URL, "createObjectURL", () => assert.fail("Exposed a stale review job"));
+  session.download();
+  assert.equal(create.mock.callCount(), 0);
+  assert.equal(session.prepared, undefined);
+});
+
+test("a corrected original never goes to a local reviewer awaiting its handshake", async (t) => {
+  const { session, site, act } = await prepareReview(t);
+  const sent = [];
+  const popup = { postMessage: (item) => sent.push(item.type) };
+  globalThis.window = Object.assign(new EventTarget(), { open: () => popup });
+  const connected = act("connect");
+  try {
+    assert.ok(session.controller);
+    correct(site.dataset);
+    const ready = { source: popup, origin: desktopOrigin, data: { type: "landform-ready" } };
+    window.dispatchEvent(Object.assign(new Event("message"), ready));
+    assert.deepEqual(sent, ["landform-cancel"]);
+  } finally {
+    session.cancel();
+    await connected;
+  }
+});
+
+test("a matching file read during an imagery correction cannot restore a stale review", async (t) => {
+  const { session, site, act, update } = await prepareReview(t);
+  const digest = await fingerprint(session.prepared.job);
+  const file = Promise.withResolvers();
+  const pending = act("import", { size: 100, text: () => file.promise });
+  const previous = update.mock.callCount();
+  correct(site.dataset);
+  const report = {
+    version: 1,
+    digest,
+    engine: "Codex",
+    model: "fixture",
+    created: "2026-01-03T00:00:00Z",
+    prediction: { labels: [], checks: [], summary: "Fixture", limits: "Fixture" },
+  };
+  file.resolve(JSON.stringify(report));
+  await pending;
+  for (const call of update.mock.calls.slice(previous)) {
+    assert.equal(call.result, false, "Do not repaint the withdrawn preview");
+    assert.equal(call.arguments[0], undefined, "Do not apply a result to withdrawn imagery");
+  }
+  assert.equal(session.prepared, undefined);
 });
 
 test("Transou analysis uses only the packaged RGB+NIR without disclosing a registered crop", async (t) => {

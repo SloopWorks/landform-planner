@@ -4,7 +4,7 @@ import { surveyDataset } from "./grade.ts";
 import { overview } from "./inference.ts";
 import type { Dataset, Site } from "./model.ts";
 import { analysisPhoto, type Multispectral } from "./spectral.ts";
-import { imagerySources, maxSide, windowArea } from "./imagery-regions.ts";
+import { guardModelImage, imagerySources, maxSide, windowArea } from "./imagery-regions.ts";
 import type { Frame } from "./inference-labels.ts";
 import type { XY } from "./types.ts";
 
@@ -69,6 +69,7 @@ async function liveDetail(
   area: Area,
   provider: NonNullable<Host["LandformDetail"]>,
   signal: AbortSignal,
+  checkImage: () => void,
 ) {
   const { left, top, width, height } = area;
   const requested = [left, top, left + width, top + height];
@@ -84,6 +85,7 @@ async function liveDetail(
   );
   try {
     signal.throwIfAborted();
+    checkImage();
     if (!detail?.image || !requested.every((v, i) => detail.bounds[i] === v)) return null;
     const { width: columns, height: rows } = detail.image;
     const pitch = dataset.detailSource!.imagerySpacing!;
@@ -116,6 +118,8 @@ export async function fusionPhoto(
   const dataset = site.dataset as Aerial | undefined;
   if (!dataset?.aerial || dataset.localImport)
     throw new Error("Load a study with registered aerial imagery.");
+  const checkImage = guardModelImage(site);
+  checkImage();
   const host = globalThis as unknown as Host;
   if (surveyDataset(dataset) === host.LandformTransou || embedded) {
     if (!photo || dataset.crs !== "EPSG:6543" || !dataset.extent)
@@ -144,17 +148,18 @@ export async function fusionPhoto(
     detail.overviewImagerySpacing &&
     Math.max(area.width, area.height) / maxSide < 0.99 * detail.overviewImagerySpacing
   ) {
-    const original = dataset.aerial;
-    const result = await liveDetail(dataset, area, host.LandformDetail, signal).catch((error) => {
+    const result = await liveDetail(dataset, area, host.LandformDetail, signal, checkImage).catch((error) => {
       // A provider outage can leave the registered overview usable. A
       // refusal invalidates this request even if its blob still decodes.
       if (imageryStopped(error)) throw error;
       return null;
     });
     signal.throwIfAborted();
-    if (site.dataset !== dataset || dataset.aerial !== original)
-      throw new DOMException("The study image changed.", "AbortError");
+    checkImage();
     if (result) return { ...result, source: source + " · detail" + date };
   }
-  return { ...(await overview(site, signal, area, maxSide)), source: source + " · overview" + date };
+  const fallback = await overview(site, signal, area, maxSide);
+  signal.throwIfAborted();
+  checkImage();
+  return { ...fallback, source: source + " · overview" + date };
 }

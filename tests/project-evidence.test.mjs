@@ -297,3 +297,19 @@ test("a prepared project rechecks map evidence and the workspace after staging a
   view.site.savedEvidence = next.snapshot.evidence;
   assert.throws(prior.assertCurrent, /evidence changed/i);
 });
+
+test("a disputed overview leaves no unqualified coverage, shares or JPEG in a new project", async () => {
+  const { view, bridge } = study();
+  const d = view.site.dataset;
+  Object.assign(d, { aerial: "blob:overview", aerialDate: "2023-01-02", aerialType: "Satellite imagery",
+    aerialCredit: "Example", aerialNativeSpacing: 10, aerialPartial: true });
+  Object.defineProperty(d, "aerialClipped", { value: true });
+  const { snapshot, scene } = await bridge.capture();
+  for (const key of ["aerial", "aerialType", "aerialCredit", "aerialDate", "aerialNativeSpacing",
+    "aerialClipped", "aerialPartial", "imageryCoverage", "imageryContributions"])
+    assert.equal(snapshot.grid[key], undefined, key);
+  assert.equal(scene.image, undefined);
+  assert.ok(snapshot.grid.samples);
+  assert.equal(d.aerial, "blob:overview");
+  assert.equal(d.imageryContributions.length, 2);
+});

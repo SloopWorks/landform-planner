@@ -60,6 +60,13 @@ export function retainProjectImage(
   return true;
 }
 
+// Called only with the result of parsing a saved project grid. Reopening
+// creates a new dataset, but a note edit must not recompress its JPEG.
+export function restoreProjectImage(dataset: Dataset) {
+  const source = dataset.aerial;
+  if (source) acceptedImages.set(dataset, { source, url: source, refined: false });
+}
+
 // A focused crop can never stand in for the entire project. Give the user
 // this option only when the full frame can improve on the current overview.
 export function canRefine(dataset?: Dataset): boolean {
@@ -135,9 +142,9 @@ export async function projectImage(
   assertCurrent();
   const source = dataset?.aerial;
   if (!source || !dataset) return { image: undefined, refined: false };
+  if (dataset.aerialClipped) return { image: undefined, refined: false };
   const stored = imagerySession(dataset) ? undefined : acceptedImages.get(dataset);
   if (stored?.source === source) return { image: stored.url, refined: stored.refined };
-  if (dataset.aerialClipped) return { image: undefined, refined: false };
   if (requestDetail && canRefine(dataset)) {
     const image = await refined(dataset, assertCurrent).catch((error) => {
       if (imageryStopped(error)) throw error;

@@ -20,7 +20,7 @@ On a live study turn on **Layers → Aerial imagery** and open **Imagery choices
 
 The [Sentinel classification](https://sentiwiki.copernicus.eu/web/s2-processing) uses a 20 m grid alongside 10 m true color. The browser keeps only vegetation, non-vegetated ground and water. Unsupported values, defects, shadows, clouds, cirrus and snow leave gaps. Residual haze and classification errors are possible. A display color cannot supply a reflectance measurement. For calibrated bands and conditions on change, see [HLS in Property atlas](imagery-phase-2/indices.md).
 
-An exact day keeps real gaps in Map and 3D, including when zoomed. A missing fine tile can fall back only to visible pixels from eligible observations. Temporary images, the local comparison area and per-pixel records expire with the live study. Print, saved studies, model preparation and project imagery keep the original eligible inputs. Saved overview percentages cannot reconstruct the pixel masks.
+An exact day keeps real gaps in Map and 3D, including when zoomed. A missing fine tile can fall back only to visible pixels from eligible observations. Temporary images, the local comparison area and per-pixel records expire with the live study. Print, saved studies, model preparation and project imagery keep the original eligible inputs. Saved overview percentages cannot reconstruct the pixel masks. If a catalog or classification correction contradicts a live original, the planner labels it **Visual reference only**, discards pending jobs and results based on it, and withholds it from new reviews. The same restriction applies after a grade or undo. The planner cannot recall previously delivered files.
 
 ## Where AI could help next
 

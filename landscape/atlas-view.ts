@@ -1,3 +1,4 @@
+import { modelImage } from "./imagery-regions.ts";
 import { provenance, evidenceStatus, regionalAvailability, excluded } from "./evidence.ts";
 import { btn, rows, toggle, select, escape as e, fmt } from "./markup.ts";
 import {
@@ -473,7 +474,7 @@ function focus(v: ViewState, l: AtlasLayer) {
    l.id === "alphaearth"
      ? `<div class="pa-buttons">${action("peak", a.anchor ? "Find match" : "Find peak") + action("analog", "Match this spot") + action("change", "Change", `aria-pressed="${!a.anchor}"`)}</div>
  <p>${a.anchor ? "The gold square marks your reference. Find the closest match in the model at least 50 m away." : "Use the probe to find similar places in the annual satellite model."}</p>
- ${v.site.dataset?.aerial && !v.site.dataset?.localImport ? btn("mode:online", "Review aerial imagery with AI →") : ""}`
+ ${modelImage(v.site.dataset) && !v.site.dataset?.localImport ? btn("mode:online", "Review aerial imagery with AI →") : ""}`
      : ""
  }`;
 }

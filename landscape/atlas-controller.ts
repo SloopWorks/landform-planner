@@ -1,5 +1,5 @@
 import { retryWatershed } from "./atlas-vectors.ts";
-import { atlasFor, regionalAvailability } from "./evidence.ts";
+import { atlasFor, permitted, regionalAvailability } from "./evidence.ts";
 import {
   initialize,
   provider,
@@ -43,6 +43,7 @@ export function atlasControls(api: {
   render: (rebuild?: boolean) => void;
   active: () => boolean;
   denied: () => void;
+  invalidateOutputs?: (exportable: boolean) => void;
   storm: (rain: number, hours: number) => void;
   visit: (p: XY) => void;
   pick: (x: number, y: number) => void;
@@ -60,6 +61,9 @@ export function atlasControls(api: {
     timer: number | undefined,
     preview = 0,
     nextHistoryPaint = 0;
+  // These two range readers bypass the Atlas GET queue. Carry their
+  // refusals and cooldowns across cancellation within the same study.
+  const rangeStops = new Map<string, ProviderError>();
   const state = () => api.state().atlas;
   const top = () => {
     api.root.parentElement!.scrollTop = 0;
@@ -90,6 +94,7 @@ export function atlasControls(api: {
     cancelAnimationFrame(nextHistoryPaint);
     nextHistoryPaint = 0;
     study.abort();
+    rangeStops.clear();
     study = new AbortController();
     task = requestScope(study.signal);
   };
@@ -201,6 +206,7 @@ export function atlasControls(api: {
         !now.demo
       );
     };
+    let withdrawnExportable: boolean | undefined;
     a.pending.push(id);
     delete a.errors[id];
     api.render();
@@ -249,6 +255,8 @@ export function atlasControls(api: {
       else {
         const load = provider(id);
         if (!load || (a.offline && id !== "plants")) return;
+        const blocked = rangeStops.get(id);
+        if (blocked && (blocked.retryAt === undefined || blocked.retryAt > Date.now())) throw blocked;
         const unavailable = regionalAvailability(id, f.toGeo(f.left + f.width / 2, f.top + f.height / 2));
         if (unavailable) throw Error(unavailable);
         layer =
@@ -274,7 +282,11 @@ export function atlasControls(api: {
       }
       commit(layer, pack);
     } catch (e) {
-      if (invalidatesLayer(e) ? sameAtlas() : current()) {
+      // A cooldown on a range source also belongs to the study across grading.
+      const withdrawn = invalidatesLayer(e);
+      const rangeStop = (id === "csb" || id === "jrc") && e instanceof ProviderError &&
+        (withdrawn || e.retryAt !== undefined);
+      if (withdrawn || rangeStop ? sameAtlas() : current()) {
         if (e instanceof ProviderError && e.sessionExpired) {
           // The session cleanup needs the live origins and pending requests
           // to invalidate both the map and terrain before the browser reloads.
@@ -285,7 +297,11 @@ export function atlasControls(api: {
         }
         // A provider can decline access while the planner account remains
         // valid. The shared queue has already stopped its sibling requests.
-        if (invalidatesLayer(e) && a.origin[id] === "live") removeLive(a, id);
+        if (rangeStop) rangeStops.set(id, e);
+        if (withdrawn && a.origin[id] === "live") {
+          withdrawnExportable = permitted(a, id, "export");
+          removeLive(a, id);
+        }
         const retry =
           e instanceof ProviderError && e.retryAt !== undefined
             ? " Retry after " + new Date(e.retryAt).toLocaleTimeString() + "."
@@ -301,7 +317,8 @@ export function atlasControls(api: {
           cancelAnimationFrame(nextHistoryPaint);
           nextHistoryPaint = 0;
         }
-        if (api.active()) api.render();
+        if (withdrawnExportable !== undefined && api.invalidateOutputs) api.invalidateOutputs(withdrawnExportable);
+        else if (api.active()) api.render();
       }
     }
   }

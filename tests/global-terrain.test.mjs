@@ -153,7 +153,8 @@ test("Sentinel texture keeps clear RGB pixels aligned and masks cloud and NoData
   // The older view can fill clear gaps only. Count original and new pixels
   // separately and keep unsupported cells transparent.
   const first = image.scenes[0];
-  const older = { ...first, date: "2024-06-17", rgb: first.rgb.replace("20240627", "20240617"),
+  const older = { ...first, date: "2024-06-17", instant: "2024-06-17T00:06:14.703Z",
+    rgb: first.rgb.replace("20240627", "20240617"),
     mask: first.mask.replace("20240627", "20240617") };
   const filled = await loadGlobalImagery({frame, pixels: 4, scenes: [first, older]});
   assert.equal(filled.totalPixels, 16);

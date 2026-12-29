@@ -72,7 +72,9 @@ async function study(t, { frame = primaryFrame, original = 100, ids = twelve, in
       id, revision: "a".repeat(64), native: delivery.native ?? .3, year, date: national ? day : null, rings,
     }));
     const exposures = national ? [] : [{ date: year + "-02-01", rings }];
-    const body = JSON.stringify({ version: 1, delivery: delivery.id, frame: grid, items, exposures, limited: false });
+    // A capped page can omit the overview without proving its withdrawal.
+    const limited = national && ids.length === 12 && !ids.includes(original);
+    const body = JSON.stringify({ version: 1, delivery: delivery.id, frame: grid, items, exposures, limited });
     bytes += body.length;
     return new Response(body, { headers: { "Content-Type": "application/json" } });
   });
@@ -185,7 +187,7 @@ test("the automatic catalog and each image must fit at their response ceilings",
 test("an automatic USGS lookup outside regional coverage has the full study allowance", async t => {
   const frame = makeFrame(makeArea({ lat: 40, lon: -104 }), 2);
   assert.equal(hasRegionalImagery(frame), false);
-  const { library, discovery, automatic, calls } = await study(t, { frame, ids: [1,2] });
+  const { library, discovery, automatic, calls } = await study(t, { frame, ids: [1,2,100] });
   discovery.requests = 3;
   discovery.remaining = 5 * MiB;
   await automatic();

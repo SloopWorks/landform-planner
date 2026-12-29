@@ -20,7 +20,7 @@ const frame = {
   toGeo: (x, y) => [-80 + x / 98500, 36 - y / 98500],
 };
 const signal = () => new AbortController().signal;
-function crop(values, bands = 1, offset = 0, missing, size = 4, anchor = 0) {
+function crop(values, bands = 1, offset = 0, missing, size = 4, anchor = 0, extent = [0.004, 0.004]) {
   return writeArrayBuffer(values, {
     ...(missing === undefined ? {} : { GDAL_NODATA: String(missing) + "\0" }),
     width: size,
@@ -29,14 +29,65 @@ function crop(values, bands = 1, offset = 0, missing, size = 4, anchor = 0) {
     BitsPerSample: Array(bands).fill(bands > 1 ? 16 : 8),
     SampleFormat: Array(bands).fill(1),
     PhotometricInterpretation: 1,
-    ModelPixelScale: [0.004 / size, 0.004 / size, 0],
+    ModelPixelScale: [extent[0] / size, extent[1] / size, 0],
     ModelTiepoint: [anchor, 0, 0, -80 + offset, 36, 0],
     GTRasterTypeGeoKey: 1,
     GTModelTypeGeoKey: 2,
     GeographicTypeGeoKey: 4326,
   });
 }
-test("Annual NLCD compares only registered common samples and names a mapped transition", async (t) => {
+function coverageOnly(report, count) {
+  assert.match(report, count);
+  assert.match(report, /visual comparison only.*repeat.*native pixel/i);
+  assert.doesNotMatch(report, /%|changed class|top change|→|distinct (delivered|native)/i);
+}
+
+for (const origin of [0, 8]) {
+  test("46 m annual maps cannot establish native support at source origin " + origin, async (t) => {
+    // The four 23 m delivery centers can all fall in one 30 m cell, or
+    // each can fall in its own. The two exports look identical either way.
+    const side = 46 / 0.3048;
+    const extent = [0.00051, 0.000414];
+    const small = {
+      ...frame,
+      width: side,
+      height: side,
+      boundary: [
+        [0, 0],
+        [side, 0],
+        [side, side],
+        [0, side],
+      ],
+      toGeo: (x, y) => [-80 + (extent[0] * x) / side, 36 - (extent[1] * y) / side],
+    };
+    const cells = [11.5, 34.5].map((m) => Math.floor((m - origin) / 30));
+    const original = cells.flatMap((y) => cells.map((x) => y * 2 + x));
+    assert.equal(new Set(original).size, origin === 0 ? 4 : 1);
+    t.mock.method(globalThis, "fetch", async (path) => {
+      const year = +/nlcd\/(\d+)/.exec(path)[1];
+      const source = new Uint8Array(4).fill(year === 2020 ? 41 : 81);
+      const values = Uint8Array.from(original, (i) => source[i]);
+      return new Response(crop(values, 1, 0, undefined, 2, 0, extent), {
+        headers: {
+          "Content-Type": "image/tiff",
+          "X-Landform-Annual-Year": String(year),
+          "X-Landform-Annual-Item": String(year - 1980),
+          "X-Landform-Annual-Release": "1.0",
+        },
+      });
+    });
+    const previous = await loadCrop("nlcd", small, signal(), { year: 2020 });
+    const {
+      frames: [left, right],
+    } = await loadCrop("nlcd", small, signal(), { year: 2021, previous });
+    assert.deepEqual(left.grid.values, [41, 41, 41, 41]);
+    assert.deepEqual(right.grid.values, [81, 81, 81, 81]);
+    coverageOnly(compareMaps("nlcd", left, right), /4 of 4 study samples/);
+    coverageOnly(compareMaps("nlcd", left, right, [0, 0, side, side]), /4 of 4 selected samples/);
+  });
+}
+
+test("Annual NLCD shows paired coverage only for aligned, compatible years", async (t) => {
   let offset = 0,
     anchor = 0,
     release = "1.0",
@@ -59,21 +110,20 @@ test("Annual NLCD compares only registered common samples and names a mapped tra
   const later = () => loadCrop("nlcd", frame, signal(), { previous: first, year: 2021 });
   const [left, right] = (await later()).frames;
   const report = compareMaps("nlcd", left, right);
-  assert.match(report, /12 of 16/);
-  assert.match(report, /3 changed class/);
-  assert.match(report, /12 distinct delivered pixels/);
-  assert.match(compareMaps("nlcd", left, right, [0, 0, 394, 197]), /7 of 8.*3 changed class/);
-  assert.match(compareMaps("nlcd", left, right, [49.25, 147.75, 394, 246.25]), /4 of 4.*0 changed class/);
+  coverageOnly(report, /12 of 16/);
+  coverageOnly(compareMaps("nlcd", left, right, [0, 0, 98.5, 98.5]), /0 of 1 selected sample classified/);
+  coverageOnly(compareMaps("nlcd", left, right, [98.5, 0, 197, 98.5]), /1 of 1 selected sample classified/);
+  coverageOnly(compareMaps("nlcd", left, right, [0, 0, 394, 197]), /7 of 8/);
+  coverageOnly(compareMaps("nlcd", left, right, [49.25, 147.75, 394, 246.25]), /4 of 4/);
   assert.match(compareMaps("nlcd", left, right, [0, 0, 40, 40]), /no sample centers/i);
   assert.match(compareMaps("nlcd", left, right, [0, 0, NaN, 40]), /invalid area/i);
-  assert.match(report, /Deciduous forest → Pasture or hay/);
-  assert.match(compareMaps("nlcd", right, left), /Pasture or hay → Deciduous forest/);
+  coverageOnly(compareMaps("nlcd", right, left), /12 of 16/);
   assert.match(compareMaps("nlcd", left, left), /different dates/);
   assert.match(compareMaps("nlcd", left, structuredClone(right)), /visual/i);
   right.grid.left += 98.5;
   assert.match(compareMaps("nlcd", left, right), /registration/i);
   clear = 6;
-  assert.match(compareMaps("nlcd", ...(await later()).frames), /5 of 16.*too few/i);
+  coverageOnly(compareMaps("nlcd", ...(await later()).frames), /5 of 16/);
   clear = 16;
   for (release of ["1.1", ""]) assert.match(compareMaps("nlcd", ...(await later()).frames), /release/i);
   anchor = 1;
@@ -83,7 +133,7 @@ test("Annual NLCD compares only registered common samples and names a mapped tra
   await assert.rejects(later(), /grid/);
 });
 
-test("Annual NLCD counts a repeated delivered map pixel only once", async (t) => {
+test("Annual NLCD never treats repeated delivered samples as distinct observations", async (t) => {
   t.mock.method(globalThis, "fetch", async (path) => {
     const year = +/nlcd\/(\d+)/.exec(path)[1];
     const values = Uint8Array.of(year === 2020 ? 41 : 81, 41, 41, 41);
@@ -98,11 +148,8 @@ test("Annual NLCD counts a repeated delivered map pixel only once", async (t) =>
   });
   const previous = await loadCrop("nlcd", frame, signal(), { year: 2020 });
   const layer = await loadCrop("nlcd", frame, signal(), { year: 2021, previous });
-  assert.match(
-    compareMaps("nlcd", ...layer.frames),
-    /16 of 16.*4 distinct delivered pixels.*1 changed class \(25\.0%\).*native cell support is unknown/i,
-  );
-  assert.match(compareMaps("nlcd", ...layer.frames, [0, 0, 197, 197]), /4 of 4.*too few distinct/i);
+  coverageOnly(compareMaps("nlcd", ...layer.frames), /16 of 16/);
+  coverageOnly(compareMaps("nlcd", ...layer.frames, [0, 0, 197, 197]), /4 of 4/);
 });
 
 test("Legacy resized HLS stays visual even with scene and date headers", async (t) => {

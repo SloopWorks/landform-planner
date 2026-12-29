@@ -26,7 +26,7 @@ window.LandformGraphics = (() => {
     svg.landformMetric = undefined;
   }
 
-  function addAerial(svg, dataset, url = dataset.aerial) {
+  function addAerial(svg, dataset, url = dataset.aerial, frame) {
     // A future print or remount needs the new base. Keep overlays, drawing
     // handles and the current viewBox intact on the already mounted map.
     terrainBases.delete(dataset);
@@ -38,8 +38,13 @@ window.LandformGraphics = (() => {
     const layer = document.createElementNS(svg.namespaceURI, "g");
     layer.dataset.layer = "aerial";
     const image = document.createElementNS(svg.namespaceURI, "image");
-    image.setAttribute("width", dataset.width);
-    image.setAttribute("height", dataset.height);
+    if (frame) {
+      image.setAttribute("x", frame.left);
+      image.setAttribute("y", frame.top);
+      image.style.imageRendering = "pixelated";
+    }
+    image.setAttribute("width", frame?.width ?? dataset.width);
+    image.setAttribute("height", frame?.height ?? dataset.height);
     image.setAttribute("preserveAspectRatio", "none");
     image.setAttribute("href", url);
     layer.append(image);

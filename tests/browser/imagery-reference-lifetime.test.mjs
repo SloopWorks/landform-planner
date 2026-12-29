@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright";
 import worker from "../../worker/index.mjs";
+import { handleFieldData } from "../../worker/field-data.mjs";
 import { openImagery } from "../fixtures/imagery-browser.mjs";
 
 let browser;
@@ -336,4 +337,33 @@ test("changing studies clears a reference sheet over the packaged example withou
   await frame(page);
   assert.deepEqual(await inspect(page), clean);
   assert.deepEqual(bound, ["river"]);
+});
+
+test("ArcGIS reference refusals clear old prints and cannot be retried as outages", async t => {
+  const { page } = await study(t);
+  for (const [id, refusal] of [
+    ["us-contour-2", () => new Response(null, {status:498})],
+    ["us-contour-5", () => new Response(null, {status:499})],
+    ["places", () => Response.json({error:{code:403}})],
+  ]) {
+    await page.check(input(id));
+    await page.waitForFunction(() => window.referenceState().map);
+    await preview(page);
+    await page.click("#layers-button");
+    await page.click(".ft-open");
+    await page.uncheck(input(id));
+    const upstream = t.mock.fn(refusal);
+    await page.route(source(id),async route => {
+      const result = await handleFieldData(new Request(route.request().url()),upstream);
+      await route.fulfill({status:result.status, body:await result.text()});
+    });
+    const [response] = await Promise.all([page.waitForResponse(source(id)), page.check(input(id))]);
+    assert.equal(response.status(),403,id);
+    await page.locator(input(id) + ":disabled").waitFor();
+    await frame(page);
+    assert.deepEqual(await inspect(page), clean);
+    await page.click(".ft-reset");
+    assert.equal(await page.isDisabled(input(id)),true);
+    assert.equal(upstream.mock.callCount(),1);
+  }
 });

@@ -25,6 +25,8 @@ export interface Dataset {
   aerialDate?: string | null;
   aerialType?: string | null;
   aerialCredit?: string | null;
+  aerialNativeSpacing?: number | null;
+  aerialPartial?: boolean;
   /** Live only, non-enumerable. The verified footprint excludes part of the original. */
   aerialClipped?: boolean;
   live?: boolean;
@@ -44,6 +46,17 @@ export interface Dataset {
   studyArea?: Ring;
   localImport?: boolean;
 }
+// A flattened image cannot reproduce a correction held in the live library.
+// Keep the original and its credit in memory for visual reference only.
+export function copySurvey(d: Dataset): Dataset {
+  const copy = { ...d };
+  if (d.aerialClipped) {
+    for (const key of ["aerial", "aerialCredit", "aerialType", "aerialDate", "aerialNativeSpacing",
+      "aerialPartial", "aerialClipped", "imageryCoverage", "imageryContributions"] as const) delete copy[key];
+  }
+  return copy;
+}
+
 export interface Site {
   savedEvidence?: import("../shared/evidence/receipt.ts").SavedEvidence;
   privateProject?: boolean;

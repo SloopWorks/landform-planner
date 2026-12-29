@@ -1,3 +1,4 @@
+import { modelImage } from "./imagery-regions.ts";
 import { overviewDate } from "./imagery-date.ts";
 import { escape, rows } from "./markup.ts";
 import { coverNames } from "./model.ts";
@@ -114,7 +115,7 @@ export function studyPanel(
         <div class="sm-actions">${button("land", "Explore 3D") + (field ? button("field", "Field AR") : "")}</div>
         <h3>Bring in data</h3>
         ${button("atlas", "Property atlas & imports")}
-        ${dataset?.aerial && (!s.demo || s.data.online || (canReplay(site, s.data) && !s.edits.patches.length)) ? `${button("review", s.demo ? "View saved image review" : "Review aerial imagery")} ` : ""}
+        ${modelImage(dataset) && (!s.demo || s.data.online || (canReplay(site, s.data) && !s.edits.patches.length)) ? `${button("review", s.demo ? "View saved image review" : "Review aerial imagery")} ` : ""}
         ${
           !s.demo && !offline
             ? `<details class="sm-change"><summary>Change study area</summary><p>A new study clears the local capture.</p>

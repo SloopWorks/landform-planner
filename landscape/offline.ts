@@ -1,6 +1,6 @@
-import { atlasFor } from "./evidence.ts";
+import { atlasFor, permitted } from "./evidence.ts";
 import { gradeStrokes, replayGrade, surveyDataset } from "./grade.ts";
-import type { Dataset, Site, Transform } from "./model.ts";
+import { copySurvey, type Dataset, type Site, type Transform } from "./model.ts";
 import type { ViewState } from "./view.ts";
 import type { OfflineState } from "./offline-codec.ts";
 import { exceedsOfflineLimit } from "./offline-limits.ts";
@@ -189,19 +189,25 @@ export async function saveOffline(
   if (v.pending || v.atlas?.pending.length) throw new Error("Wait for the site layers to finish loading.");
   const signal = AbortSignal.timeout(30000);
   const base = surveyDataset(v.site.dataset);
-  const dataset = base && { ...base };
+  const original = base?.aerial, clipped = base?.aerialClipped;
+  const dataset = base && copySurvey(base);
   const baseLayers: OfflineState["baseLayers"] = { terrainSurface: input("terrain-surface").value };
   for (const box of document.querySelectorAll<HTMLInputElement>('input[type="checkbox"][id^="layer-"]'))
     baseLayers[box.id.slice(6)] = box.checked;
   // A transient swipe uses a neutral underlay. Persist the user's actual
   // base choice with the permitted overview, even at zero swipe opacity.
   if (savedBase) Object.assign(baseLayers, savedBase);
+  if (clipped) {
+    if (baseLayers.terrainSurface === "aerial") baseLayers.terrainSurface = "relief";
+    if (baseLayers.aerial) Object.assign(baseLayers, { aerial: false, hillshade: true });
+  }
   const state: OfflineState = {
     version: 1,
     site: { ...v.site, dataset },
     drawings,
     gradeStrokes: gradeStrokes(v.site.dataset),
-    data: { ...v.data, terrain: undefined, terrainError: undefined },
+    data: { ...v.data, terrain: undefined, terrainError: undefined,
+      ...(clipped && { inference: undefined, online: undefined }) },
     edits: v.edits,
     maps: v.maps,
     probe: v.probe,
@@ -218,13 +224,22 @@ export async function saveOffline(
     interval: input("plan-interval").value,
     exaggeration: input("exaggeration").value,
   };
+  // A refresh can withdraw or replace a layer in the same Atlas while
+  // the shell loads. Keep the original identities before credit rewriting.
+  const included = Object.keys(state.atlas?.layers ?? {}).map(id => ({
+    id, layer: v.atlas.layers[id], origin: v.atlas.origin[id],
+  }));
   const finish = prepareStudy(state);
   const [shell, aerial, drawingFiles] = await Promise.all([
     planner(!dataset, signal),
     dataset?.aerial ? overview(dataset.aerial, signal) : undefined,
     encodeDrawingFiles(drawings, files),
   ]);
-  if (!current() || base?.aerial !== dataset?.aerial || v.atlas?.pending.length)
+  if (
+    !current() || base?.aerial !== original || base?.aerialClipped !== clipped || v.atlas?.pending.length ||
+    included.some(({ id, layer, origin }) =>
+      v.atlas.layers[id] !== layer || v.atlas.origin[id] !== origin || !permitted(v.atlas, id, "offline"))
+  )
     throw Error("The active study changed. Review it and save again.");
   // Serialize only the clean shell. Put the inert study parts directly in
   // the download Blob to avoid copying large videos through the HTML parser.

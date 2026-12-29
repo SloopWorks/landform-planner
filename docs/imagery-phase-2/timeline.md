@@ -22,10 +22,10 @@ The displayed area measures the clipped polygon. Coverage counts grid centers in
 
 ## Measure only with compatible maps
 
-For measurements, use [Greenness or Land cover in Fields](../property-atlas.md#compare-two-dates). **Compare** offers the same area controls on paired grids. The [comparison code](../../landscape/atlas-comparison.ts) uses each registered grid’s own centers. At least four paired samples, half the selected centers and four distinct common pixels are required. Repeated samples count once toward the distinct pixel threshold.
+In [Fields](../property-atlas.md#compare-two-dates), **Compare** offers the same area controls on paired grids. The [comparison code](../../landscape/atlas-comparison.ts) uses each registered grid’s own centers.
 
-- HLS requires compatible native S30 evidence from the same tile and calendar month, with day numbers at most 14 apart. The result is the mean right-minus-left NDVI over distinct common native pixels. Check the band and mask evidence at the probe.
-- Annual land cover requires two verified years and different assets from the same release. It reports class changes on distinct delivered pixels. Native cell support remains unknown.
+- HLS requires compatible native S30 evidence from the same tile and calendar month, with day numbers at most 14 apart. At least half the selected centers must have valid pairs across four or more distinct native pixels. The result is the mean right-minus-left NDVI, counting each paired pixel once. Check the band and mask evidence at the probe.
+- Annual land cover requires two verified years and different assets from the same release to report display centers classified on both maps. In a [46 m square](../../tests/atlas-comparison.test.mjs), four 23 m display pixels can come from one 30 m source cell or four. The resized maps omit the original cell identifiers, so the comparison stays visual.
 
 A missing registration, incompatible pair or inadequate sample count leaves a reason in place of a change estimate. RGB photographs never supply those measurements.
 

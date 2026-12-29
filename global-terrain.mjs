@@ -509,7 +509,18 @@ function sentinelRoute(href) {
   }
 }
 
-function checkedPin({ rgb, mask, date, epsg, grid } = {}) {
+// Normalise offsets and trailing zeroes without losing a provider's
+// submillisecond precision to the JavaScript Date representation.
+function acquisitionInstant(value) {
+  if (typeof value !== "string") return;
+  const match = /^20\d\d-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.(\d{1,9}))?(?:Z|[+-]\d\d:\d\d)$/.exec(value);
+  if (!match || !validDay(value.slice(0, 10))) return;
+  const ms = Date.parse(value);
+  if (!(ms <= Date.now())) return;
+  return new Date(ms).toISOString().slice(0, 19) + "." + (match[1] ?? "").padEnd(9, "0") + "Z";
+}
+
+function checkedPin({ rgb, mask, date, epsg, grid, instant } = {}) {
   if (typeof rgb !== "string" || !rgb.startsWith(sentinelPrefix) || rgb.length > 160) return;
   const [zone, band, square, year, month, id, file, ...extra] = rgb.slice(sentinelPrefix.length).split("/");
   const pin = identity(id);
@@ -518,6 +529,11 @@ function checkedPin({ rgb, mask, date, epsg, grid } = {}) {
       year !== pin.year || (month !== pin.month && month !== String(+pin.month)) ||
       date !== pin.date || epsg !== pin.epsg) return;
   const scene = { rgb, mask, date, epsg };
+  if (instant !== undefined) {
+    const utc = acquisitionInstant(instant);
+    if (!utc || utc.slice(0, 10) !== date) return;
+    scene.instant = utc;
+  }
   if (grid !== undefined) {
     if (!grid || ![grid.west, grid.north, grid.east, grid.south].every(Number.isFinite) ||
         !(grid.east > grid.west && grid.north > grid.south) ||
@@ -535,27 +551,34 @@ function epsgNumber(value) {
 
 function catalogPin(feature, period) {
   if ((period.start || feature?.collection !== undefined) && feature?.collection !== "sentinel-2-l2a") return;
-  const fields = feature?.properties, time = fields?.datetime;
-  if (typeof time !== "string" || !/^20\d\d-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)$/.test(time) ||
-      !validDay(time.slice(0, 10)) || !(Date.parse(time) <= Date.now())) return;
+  const fields = feature?.properties, instant = acquisitionInstant(fields?.datetime);
+  if (!instant) return;
   const epsg = epsgNumber(fields["proj:epsg"] ?? fields["proj:code"]);
   if (fields["proj:code"] !== undefined && epsgNumber(fields["proj:code"]) !== epsg) return;
   const pin = checkedPin({
-    date: new Date(time).toISOString().slice(0, 10), epsg,
+    date: instant.slice(0, 10), epsg, instant,
     rgb: sentinelRoute(feature.assets?.visual?.href), mask: sentinelRoute(feature.assets?.scl?.href),
   });
   if (!pin || feature.id !== pin.id) return;
   const grids = {};
+  const platform = "sentinel-2" + pin.id[2].toLowerCase();
+  const differentPlatform = value => value !== undefined &&
+    (typeof value !== "string" || value.toLowerCase() !== platform);
+  let conflict = differentPlatform(fields.platform);
   for (const key of ["visual", "scl"]) {
     const asset = feature.assets[key];
-    if (["proj:epsg", "proj:code"].some(k => asset[k] !== undefined && epsgNumber(asset[k]) !== epsg)) return;
+    if ((asset.datetime !== undefined && acquisitionInstant(asset.datetime) !== instant) ||
+        (asset.gsd !== undefined && asset.gsd !== (key === "scl" ? 20 : 10)) ||
+        differentPlatform(asset.platform) ||
+        ["proj:epsg", "proj:code"].some(k => asset[k] !== undefined && epsgNumber(asset[k]) !== epsg))
+      conflict = true;
     grids[key] = {
       shape: asset["proj:shape"] ?? fields["proj:shape"],
       transform: asset["proj:transform"] ?? fields["proj:transform"],
     };
   }
   const cloud = fields["eo:cloud_cover"];
-  return { ...pin, grids, cloud: Number.isFinite(cloud) && cloud >= 0 && cloud <= 100 ? cloud : 101 };
+  return { ...pin, grids, conflict, cloud: Number.isFinite(cloud) && cloud >= 0 && cloud <= 100 ? cloud : 101 };
 }
 
 function frameToUtm(frame, epsg) {
@@ -577,13 +600,36 @@ function pinnedScenes(scenes, period) {
   for (const scene of scenes) {
     const pin = scene && checkedPin(scene);
     if (!pin) throw sourceError("The pinned acquisition does not match its assets.", "raster-grid");
-    if (requested(pin, period)) pins.set(pin.id, pin);
+    if (!requested(pin, period)) continue;
+    // checkedPin rebuilds each scene in canonical order from verified fields.
+    const previous = pins.get(pin.id);
+    if (previous && JSON.stringify(previous.scene) !== JSON.stringify(pin.scene))
+      throw sourceError("Two zoom pins disagree about the same scene.", "raster-grid");
+    pins.set(pin.id, pin);
   }
   return { candidates: [...pins.values()].sort(byDay) };
 }
 
+// Deduplicate across the entire response before scheduling any raster. A
+// scene with two different registrations must not win by order or cloud rank.
+function sameClaim(a, b) {
+  function vector(x, y) {
+    if (x === y) return true;
+    if (!Array.isArray(x) || !Array.isArray(y)) return false;
+    if (x.length === 9 && y.length === 6) return vector(y, x);
+    if (x.length !== y.length && !(x.length === 6 && y.length === 9 &&
+        y[6] === 0 && y[7] === 0 && y[8] === 1)) return false;
+    return x.every((n, i) => Number.isFinite(n) && n === y[i]);
+  }
+  return a.scene.instant === b.scene.instant && a.scene.mask === b.scene.mask && a.scene.rgb === b.scene.rgb &&
+    ["visual", "scl"].every(key => {
+      const x = a.grids[key], y = b.grids[key];
+      return vector(x.shape, y.shape) && vector(x.transform, y.transform);
+    });
+}
+
 async function chooseScenes(frame, signal, budget, period, reserve) {
-  const pins = new Map();
+  const pins = new Map(), conflicts = new Set();
   const counts = { returned: 0, rejected: 0, filtered: 0, duplicates: 0 };
   // Match the Worker's whole-second lower bound. Legacy automatic responses
   // can contain older observations. Explicit UTC bounds remain strict.
@@ -614,8 +660,13 @@ async function chooseScenes(frame, signal, budget, period, reserve) {
         if (!requested(pin, period)) { counts.filtered++; continue; }
         earlier ||= !period.start && Date.parse(feature.properties.datetime) < since;
         const previous = pins.get(pin.id);
-        if (previous) counts.duplicates++;
-        if (!previous || pin.cloud < previous.cloud) pins.set(pin.id, pin);
+        if (previous || conflicts.has(pin.id)) counts.duplicates++;
+        if (conflicts.has(pin.id)) continue;
+        if (pin.conflict || (previous && !sameClaim(previous, pin))) {
+          pins.delete(pin.id);
+          conflicts.add(pin.id);
+          counts.rejected++;
+        } else if (!previous || pin.cloud < previous.cloud) pins.set(pin.id, pin);
       }
     } catch (error) {
       signal.throwIfAborted();
@@ -623,9 +674,9 @@ async function chooseScenes(frame, signal, budget, period, reserve) {
       failure = error;
     }
   }
-  if (!pins.size && failure) throw failure;
+  if (!pins.size && !conflicts.size && failure) throw failure;
   const sorted = [...pins.values()].sort((a, b) => a.cloud - b.cloud || byDay(a, b));
-  return { candidates: sorted.slice(0, maxScenes), available: pins.size, catalog: counts,
+  return { candidates: sorted.slice(0, maxScenes), available: pins.size, catalog: counts, conflicts,
     limited: limited || pins.size > maxScenes, incomplete, earlier, failure };
 }
 
@@ -1171,7 +1222,7 @@ export function satelliteReport(s) {
  * A live native zoom can observe a conflict and repaint before this read aborts.
  * @param {{frame: object, signal?: AbortSignal, onProgress?: (text:string) => void,
  *   onEmpty?: (notice:string) => void, onPreview?: (view:object) => void, scenes?: object[], pixels?: number, textureOnly?: boolean,
- *   recheck?: (id:string) => {support?: import("./landscape/imagery-support.ts").SatelliteSupport|null, withdraw:(why:string)=>void}|undefined,
+ *   recheck?: (id:string) => {instant?: string, support?: import("./landscape/imagery-support.ts").SatelliteSupport|null, withdraw:(why:string)=>void}|undefined,
  *   onConflict?: (id:string) => void,
  *   nativeZoom?: boolean, finalGrid?: boolean, overview?: { grid: object, observations: object[] }, planeBytes?: number, reserveRegional?: boolean, start?: string, end?: string, date?: string, acquisition?: string,
  *   budget?: {remaining:number, requests?:number, stopped?:Error}}} options
@@ -1219,7 +1270,11 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
     ? await chooseScenes(frame, active, budget, period, reserve)
     : pinnedScenes(sourceScenes, period);
   active.throwIfAborted();
-  const { candidates, limited } = search;
+  const { candidates, limited, conflicts } = search;
+  for (const id of conflicts ?? []) {
+    signal?.throwIfAborted();
+    recheck?.(id)?.withdraw("Conflicting catalog records for this scene ID. Search again to verify it.");
+  }
   const texture = textureOnly && candidates.length ? {
     rgba: new Uint8ClampedArray(cells * 4), provenance: new Uint16Array(cells), pins: candidates.sort(byDay),
   } : undefined;
@@ -1250,7 +1305,11 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
       if (reserve) checkRegionalReserve(budget, 1);
       if (geometry?.epsg !== pin.scene.epsg)
         geometry = await sceneGeometry(frame, pin.scene.epsg, columns, rows, active);
-      if (sourceScenes === undefined) held = recheck?.(pin.id);
+      if (sourceScenes === undefined) {
+        held = recheck?.(pin.id);
+        if (held?.instant && pin.scene.instant !== held.instant)
+          withdraw("The catalog acquisition time changed. Earlier samples were withdrawn.");
+      }
       report.checked++;
       item = await readScene(pin, geometry, sampleSpacing, budget, active, texture, reserve,
         sourceScenes !== undefined, ordinal + 1, { previous, held, withdraw });
@@ -1309,14 +1368,16 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
     }
   }
   signal?.throwIfAborted();
-  if (!loaded.length && firstError && firstError.code !== "raster-missing") throw firstError;
+  if (!loaded.length && firstError && firstError.code !== "raster-missing" && !conflicts?.size) throw firstError;
   if (limited) report.stop += (report.stop ? " " : "") + "Catalog limit of 12 scenes reached. More may exist.";
   else if (search.incomplete) report.stop += (report.stop ? " " : "") + "Catalog page incomplete. More scenes may exist.";
   if (!report.stop && report.available && report.checked === report.available)
     report.stop = "Reached the end of the eligible catalog entries.";
   if (excluded) report.stop += excluded === 1 ? " 1 scene excluded for an incompatible grid." :
     " " + excluded + " scenes excluded for incompatible grids.";
-  report.unavailable = !!firstError || excluded > 0;
+  if (conflicts?.size) report.stop += conflicts.size === 1 ? " Conflicting records for one scene ID excluded." :
+    " Conflicting records for " + conflicts.size + " scene IDs excluded.";
+  report.unavailable = !!firstError || excluded > 0 || !!conflicts?.size;
   if (firstError) report.stop += " Some imagery was unavailable.";
   if (!loaded.length) {
     const notice = satelliteReport(report) + " No usable imagery in this search.";

@@ -3,6 +3,8 @@ import { fieldScale, usSurveyArea, type Bounds } from "../shared/providers/soils
 import { lifeRegion } from "../shared/providers/atlas-life-region.ts";
 import type { AtlasLayer } from "../shared/providers/atlas-contract.ts";
 import type { XY } from "../shared/providers/types.ts";
+import { UpstreamStatus } from "./providers/atlas-response.ts";
+import { checkAerialError, checkAerialStatus } from "./providers/imagery-http.ts";
 
 const gbifEndpoint = "https://api.gbif.org/v1/occurrence/search";
 const beeLab = "f519367d-6b9d-411c-b319-99424741e7de";
@@ -50,9 +52,12 @@ class RateLimit extends Error {
 }
 
 async function bounded(url: string, signal: AbortSignal, limit: number, init: RequestInit = {}) {
-  const r = await fetch(url, { ...init, signal, redirect: "manual" });
+  signal.throwIfAborted();
+  const r = await fetch(url, { ...init, signal, cache: "no-store", redirect: "manual" });
+  if (url.startsWith(evt + "?") || url.startsWith(weedView + "?")) checkAerialStatus(r, "access");
+  if ([401, 403, 410].includes(r.status)) throw new UpstreamStatus(r);
   if (!r.ok || !r.body || Number(r.headers.get("content-length")) > limit) {
-    await r.body?.cancel();
+    void r.body?.cancel().catch(() => {});
     if (r.status === 429) throw new RateLimit(r.headers.get("Retry-After"));
     throw Error("Source unavailable.");
   }
@@ -138,7 +143,7 @@ export async function transouSpecies(signal: AbortSignal) {
   return series;
 }
 
-async function calendar(id: string, box: Bounds, signal: AbortSignal, headers: Headers): Promise<AtlasLayer> {
+async function calendar(id: string, box: Bounds, signal: AbortSignal): Promise<AtlasLayer> {
   const bees = id === "bees";
   const data = await occurrences(box, id, signal);
   const metrics: [string, string][] = [];
@@ -203,7 +208,6 @@ async function calendar(id: string, box: Bounds, signal: AbortSignal, headers: H
         } catch (e) {
           if (!(e instanceof RateLimit)) throw e;
           note += " GBIF limited requests. Some group rows are unavailable. Retry later.";
-          headers.set("Cache-Control", "no-store");
           break;
         }
       }
@@ -262,6 +266,7 @@ async function ecological(box: Bounds, signal: AbortSignal): Promise<AtlasLayer>
       body: JSON.stringify({ query, format: "JSON+COLUMNNAME" }),
     }),
   );
+  checkAerialError(result);
   const table = Object.keys(result).length ? array(result.Table) : [];
   check(!Object.keys(result).length || table.length > 0);
   if (table.length) check(array(table[0]).join(",") === "ecoclassid,ecoclassname,ecositestatus,compname");
@@ -305,7 +310,7 @@ async function invasives(box: Bounds, signal: AbortSignal): Promise<AtlasLayer> 
     resultRecordCount: "8",
   });
   const data = row(await json(weedView + "?" + params, signal));
-  check(!data.error);
+  checkAerialError(data);
   const metrics: [string, string][] = array(data.features)
     .slice(0, 8)
     .map((item) => {
@@ -435,7 +440,7 @@ export async function handleAtlasLife(request: Request): Promise<Response> {
   const keys = id === "edit" ? ["box"] : id === "landfire" ? ["box", "size"] : ["cell"];
   if ([...q].length !== keys.length || !keys.every((k) => q.has(k))) return error(400);
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(13000)]);
-  const headers = new Headers({ "Cache-Control": "public, max-age=21600" });
+  const headers = new Headers({ "Cache-Control": "no-store" });
   try {
     let layer: AtlasLayer;
     if (id === "edit" || id === "landfire") {
@@ -456,11 +461,13 @@ export async function handleAtlasLife(request: Request): Promise<Response> {
           adjustAspectRatio: "false",
         });
         const bytes = await bounded(evt + "?" + params, signal, 512000);
-        check(
-          bytes.length > 8 &&
-            ((bytes[0] === 73 && bytes[1] === 73 && bytes[2] === 42) ||
-              (bytes[0] === 77 && bytes[1] === 77 && bytes[3] === 42)),
-        );
+        const tiff = bytes.length > 8 &&
+          ((bytes[0] === 73 && bytes[1] === 73 && bytes[2] === 42 && bytes[3] === 0) ||
+            (bytes[0] === 77 && bytes[1] === 77 && bytes[2] === 0 && bytes[3] === 42));
+        if (!tiff) {
+          checkAerialError(JSON.parse(new TextDecoder().decode(bytes)));
+          return error(503);
+        }
         headers.set("Content-Type", "image/tiff");
         return new Response(bytes, { headers });
       }
@@ -475,10 +482,11 @@ export async function handleAtlasLife(request: Request): Promise<Response> {
           ? await invasives(box, signal)
           : id === "phenology"
             ? await flowers(box, signal)
-            : await calendar(id, box, signal, headers);
+            : await calendar(id, box, signal);
     }
     return Response.json(layer, { headers });
   } catch (e) {
+    if (e instanceof UpstreamStatus) return e.reply();
     if (e instanceof RateLimit)
       return Response.json(
         { message: "The provider is temporarily limiting requests. Retry later." },

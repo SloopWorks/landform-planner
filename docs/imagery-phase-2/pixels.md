@@ -10,6 +10,8 @@ The browser requests `mask=1` from the [US imagery route](interfaces.md#aerial-r
 
 If there are gaps, the browser retains one bit per original sample to identify them. An intersecting catalog pin with matching service, ID, record date and native spacing can remove more samples. Clip both the original centers and the new comparison centers to its footprint, including interior holes. The displayed preview and Atlas then use a permitted neighbor or leave a gap. Restoring the raw original does not restore support at a clipped point. In that case only the separately checked preview can request sharper detail. No photographic accuracy follows from a matching footprint or an opaque pixel.
 
+The original can contain several locked tiles. The browser tracks every listed ID and the revision from its first matching record. Within each tile, interior rings can form holes. Across tiles, coverage is the union of the footprints. Apply that union to the original, comparison grid and cached crops. If a complete catalog omits a constituent, even on the first check, the flattened image can no longer supply verified pixels. A revised constituent or a failed revision check has the same effect. Preserve the separately verified neighbors. A truncated catalog or an outage alone cannot establish a withdrawal.
+
 ## Reading a window
 
 The [Worker](../../worker/providers/imagery.ts) requests a projected nearest-neighbor TIFF with a fixed band order and LZ77 compression. [Esri's Export Image reference](https://developers.arcgis.com/rest/services-reference/enterprise/export-image/) describes the options. The returned file still has to pass the [TIFF reader](../../landscape/imagery-tiff.ts). A response can be unavailable even when its catalog record is eligible.

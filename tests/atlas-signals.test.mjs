@@ -244,7 +244,19 @@ test("annual vectors reference the correct period and distinguish similarity fro
     },
     nlcd: layer(["2017", 1, "Pasture"], ["2020", 2, "Crop"], ["2025", 3, "Developed"]),
   });
-  assert.match(signals(v)[0].body, /0.172 since 2017.*Crop.*Pasture/);
+  for (const map of ["nlcd", "cdl"]) {
+    if (map === "cdl") {
+      v.atlas.layers.cdl = v.atlas.layers.nlcd;
+      delete v.atlas.layers.nlcd;
+    }
+    const note = signals(v)[0];
+    assert.match(note.body, /0\.172 since 2017.*Crop in 2020 for visual context/i);
+    assert.doesNotMatch(note.body, /Pasture|after/i);
+    assert.deepEqual(
+      note.inputs.filter((o) => o.id === map),
+      [{ id: map, date: "2020" }],
+    );
+  }
   v.atlas.layers.alphaearth.frames[0].grid.unit = "similarity";
   assert.match(signals(v)[0].body, /Similarity.*2025 reference.*Crop/);
   v.atlas.index = 1;

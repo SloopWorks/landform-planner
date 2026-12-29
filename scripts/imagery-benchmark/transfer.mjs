@@ -175,7 +175,11 @@ export async function transferBenchmark(root = here) {
   try {
     globalThis.fetch = () => { throw Error("Unexpected request outside a fixture"); };
     globalThis.document = { createElement: canvas };
-    globalThis.Image = class { async decode() {} };
+    globalThis.Image = class {
+      naturalWidth = primaryFrame.columns;
+      naturalHeight = primaryFrame.rows;
+      async decode() {}
+    };
     globalThis.ImageData = class { constructor(data) { this.data = data; } };
     const { default: worker } = await read("worker/index.mjs");
     const { loadGlobalImagery, rasterRequest } = await read("global-terrain.mjs");

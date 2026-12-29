@@ -300,6 +300,79 @@ test("DC credit follows clipped sides and reset by Hide all layers", async (t) =
   assert.equal(await page.locator(".pa-imagery").count(), 0);
 });
 
+test("a restored page drops Study imagery from both maps before enabling capture", async (t) => {
+  const { page, requests } = await openImagery(t, browser, { region: "ct" });
+  await lookup(page, "ct-2016");
+  await openTimeline(page);
+  await control(page, "index").press("Home");
+  await control(page, "opacity").press("End");
+  const flight = colors[402];
+  assert.deepEqual(await stamp(page), [[...flight, 255], [...flight, 255]]);
+  await page.click("#view-terrain");
+  const capture = () => page.locator("#ft-snapshot, #ft-record").evaluateAll((buttons) => buttons.map((b) => b.disabled));
+  const terrain = (rgb) => page.locator("#terrain-3d").evaluate(async (canvas, rgb) => {
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const gl = canvas.getContext("webgl");
+    const pixels = new Uint8Array(64 * 64 * 4);
+    gl.readPixels(canvas.width / 2 - 32, canvas.height / 2 - 32, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    let matches = 0;
+    for (let i = 0; i < pixels.length; i += 4)
+      if (rgb.every((value, j) => Math.abs(value - pixels[i + j]) < 25)) matches++;
+    return matches / (64 * 64);
+  }, rgb);
+  assert.ok((await terrain(flight)) > 0.5);
+  assert.deepEqual(await capture(), [true, true]);
+  assert.match(await page.textContent("#map-credit"), /CT ECO/);
+  const before = requests.length;
+  const account = page.waitForResponse("**/api/v1/me");
+  const pending = await page.evaluate(async () => {
+    dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    await Promise.resolve();
+    return [...document.querySelectorAll("#ft-snapshot, #ft-record")].map((b) => b.disabled);
+  });
+  assert.deepEqual(pending, [true, true], "The last restricted frame still blocks capture");
+  await account;
+  await page.locator('#terrain-3d[data-aerial-status="ready"]:not([data-preview-only])').waitFor();
+  assert.deepEqual(await capture(), [false, false]);
+  assert.ok((await terrain(colors[100])) > 0.5, "The camera sees the original overview");
+  assert.equal(await terrain(flight), 0);
+  assert.match(await page.textContent("#map-credit"), /National Agriculture Imagery Program/);
+  assert.doesNotMatch(await page.textContent("#atlas-caption"), /Connecticut|2016/);
+  assert.equal(await page.locator(".pa-imagery, #map [data-landscape] canvas").count(), 0);
+  await page.click("#view-map");
+  assert.equal(await page.locator("#map [data-landscape] canvas").count(), 0);
+  const original = await mapPixels(page);
+  assert.ok(colors[100].every((v, i) => Math.abs(v - original.left[i]) <= 3));
+  assert.deepEqual(original.left, original.right);
+  assert.equal(requests.length, before);
+});
+
+test("a changed account clears a restored Atlas overview before reload", async (t) => {
+  const { page, requests } = await openImagery(t, browser);
+  await openTimeline(page);
+  await page.click("#view-terrain");
+  await page.locator("#terrain-3d[data-preview-only]").waitFor();
+  await page.route(page.url(), (route) => route.fulfill({ contentType: "text/html", body: "<p>Reloaded</p>" }));
+  await page.route("**/api/v1/me", (route) => route.fulfill({
+    json: { access: "full", user: { id: "brook", name: "Brook", handle: "brook", units: "imperial" } },
+  }));
+  const before = requests.length;
+  await page.evaluate(() => {
+    addEventListener("beforeunload", () => {
+      const stale = document.querySelectorAll(
+        "#map [data-layer=aerial] image, #map [data-landscape] canvas, .pa-imagery, #map-credit:not([hidden])",
+      );
+      sessionStorage.setItem("stale-atlas", String(stale.length));
+    });
+    dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  });
+  await page.getByText("Reloaded", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("stale-atlas")), "0");
+  assert.equal(requests.length, before);
+});
+
 test("retirement clears paused or hidden imagery controls, pins, previews and credits", async (t) => {
   const { page, requests } = await openImagery(t, browser, {
     intercept: (u) => (u.pathname.includes("/nc-2024/") ? new Response(null, { status: 410 }) : null),

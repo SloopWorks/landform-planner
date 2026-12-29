@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { defaultsAtlas, provider } from "../landscape/atlas.ts";
 import { atlasFor, permitted } from "../landscape/evidence.ts";
 import { bindProviders } from "../landscape/atlas-providers.ts";
+import activeWorker from "../worker/index.mjs";
 import { registerProviders } from "../worker/providers/remote.ts";
 import { defineSources, sourceFor } from "../shared/sources/atlas.ts";
 import { controlledFetch, providerError, requestScope } from "../shared/evidence/transport.ts";
@@ -14,6 +15,7 @@ const scene = "HLS.S30.T17SNV.2024060T154021.v2.0";
 const paths = {
   hls: ["scenes/2024", "hls-native/" + scene, "hls/" + scene],
   opera: ["radar", "opera/2024-06-01"],
+  nlcd: ["nlcd/2025", "nlcd/1985"],
 };
 const crop = (name) => "/api/atlas/crops/" + name + "?bbox=-80,36,-79.99,36.01";
 for (const [id, names] of Object.entries(paths)) {
@@ -41,7 +43,7 @@ for (const [id, names] of Object.entries(paths)) {
     assert.ok(permitted(state,id,"export"));
     assert.ok(provider(id));
   });
-  test(id+" catalog, legacy and native paths cannot outlive a retired source", async () => {
+  test(id+" routes cannot outlive a retired source", async () => {
     const descriptor=sourceFor(id);
     assert.ok(descriptor);
     let calls=0;
@@ -70,7 +72,7 @@ for (const [id, names] of Object.entries(paths)) {
     for(const name of names) assert.equal((await registerProviders([adapter])(route(name))).status,200);
     assert.equal(calls,names.length);
   });
-  test(id + " retirement stops later reads through every alias for this study", async (t) => {
+  test(id + " retirement stops later reads through every route for this study", async (t) => {
     const retired = registerProviders([], defineSources([]).lookup);
     const requests = [];
     t.mock.method(globalThis, "fetch", async (path) => {
@@ -85,17 +87,20 @@ for (const [id, names] of Object.entries(paths)) {
     assert.equal(requests.length, 1);
   });
 }
-test("After authorization a retired alias reports access loss even when the raster quota is exhausted", async (t) => {
-  // Simulate a new Worker with HLS disabled and OPERA removed while an older tab remains open.
+// Simulate the registration change visible to a tab opened on an older release.
+async function retiredWorker(state) {
   const remote = new URL("../worker/providers/remote.ts", import.meta.url);
   const registry = new URL("../shared/sources/atlas.ts", import.meta.url);
-  const entry = new URL("../worker/index.mjs?retired", import.meta.url);
+  const entry = new URL("../worker/index.mjs?" + state, import.meta.url);
   const fixture = `
     import { registerProviders as bind } from "${remote}";
     import { sourceFor } from "${registry}";
     export * from "${remote}";
-    export const registerProviders = adapters => bind(adapters, id =>
-      id === "opera" ? undefined : id === "hls" ? { ...sourceFor(id), enabled: false } : sourceFor(id));
+    const crops = new Set(${JSON.stringify(Object.keys(paths))});
+    export const registerProviders = adapters => bind(adapters, id => {
+      if (!crops.has(id)) return sourceFor(id);
+      return "${state}" === "removed" ? undefined : { ...sourceFor(id), enabled: false };
+    });
   `;
   const hook = registerHooks({
     resolve(specifier, context, next) {
@@ -104,26 +109,58 @@ test("After authorization a retired alias reports access loss even when the rast
     },
   });
   const { default: worker } = await import(entry).finally(() => hook.deregister());
-  const upstream = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
-  const limit = t.mock.fn(async () => ({ success: false }));
-  const env = { LOCAL_TERRAIN: "1", RASTER_RATE: { limit } };
-  for (const name of Object.values(paths).flat()) {
-    const url = "http://localhost" + crop(name);
-    assert.equal((await worker.fetch(new Request(url), { RASTER_RATE: { limit } })).status, 401);
-    const crossSite = new Request(url, { headers: { Origin: "https://other.invalid" } });
-    assert.equal((await worker.fetch(crossSite, env)).status, 403);
-    const response = await worker.fetch(new Request(url), env);
-    assert.equal(response.status, 410, name);
-    assert.equal(response.headers.get("Cache-Control"), "private, no-store");
-    assert.equal(response.headers.has("Retry-After"), false);
-    if (name.startsWith("hls-native/")) assert.equal(hlsVisualFallback(response), false);
+  return worker;
+}
+
+for (const state of ["disabled", "removed"]) {
+  test("A " + state + " crop delivery reports retirement after authorization even with exhausted quota", async (t) => {
+    const worker = await retiredWorker(state);
+    const upstream = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
+    const limit = t.mock.fn(async () => ({ success: false }));
+    const env = { LOCAL_TERRAIN: "1", RASTER_RATE: { limit } };
+    for (const name of Object.values(paths).flat()) {
+      const url = "http://localhost" + crop(name);
+      assert.equal((await worker.fetch(new Request(url), { RASTER_RATE: { limit } })).status, 401);
+      const crossSite = new Request(url, { headers: { Origin: "https://other.invalid" } });
+      assert.equal((await worker.fetch(crossSite, env)).status, 403);
+      assert.equal((await worker.fetch(new Request(url, { method: "POST" }), env)).status, 405);
+      const response = await worker.fetch(new Request(url), env);
+      assert.equal(response.status, 410, name);
+      assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+      assert.equal(response.headers.has("Retry-After"), false);
+      if (name.startsWith("hls-native/")) assert.equal(hlsVisualFallback(response), false);
+    }
+    assert.equal(limit.mock.callCount(), 0);
+    const active = new Request("http://localhost" + crop("nlcd/2025"));
+    assert.equal((await activeWorker.fetch(active, env)).status, 429);
+    assert.equal(limit.mock.callCount(), 1);
+    assert.equal(upstream.mock.callCount(), 0);
+  });
+}
+
+test("an upstream NLCD 404 stays a provider error and leaves other years available", async t => {
+  const upstream = t.mock.method(globalThis, "fetch", async address => {
+    const url = new URL(address);
+    if (url.pathname.endsWith("/query")) {
+      const year = Number(url.searchParams.get("where").match(/Year=(\d+)/)[1]);
+      if (year === 2023) return new Response("private", { status: 404 });
+      return Response.json({ features: [{ attributes: { OBJECTID: 82, Year: year } }] });
+    }
+    if (url.searchParams.get("mosaicRule").includes("Year=2024")) return new Response("private", { status: 404 });
+    return new Response(Uint8Array.of(73, 73, 42, 0));
+  });
+  const read = year => activeWorker.fetch(new Request("http://localhost" + crop("nlcd/" + year)), { LOCAL_TERRAIN: "1" });
+  for (const year of [2023, 2024]) {
+    const result = await read(year);
+    assert.equal(result.status, 502);
+    assert.equal(providerError(result).reason, "unavailable");
+    assert.equal(result.headers.get("Cache-Control"), "private, no-store");
+    assert.doesNotMatch(await result.text(), /private/);
   }
-  assert.equal(limit.mock.callCount(), 0);
-  const active = new Request("http://localhost" + crop("nlcd/2025"));
-  assert.equal((await worker.fetch(active, env)).status, 429);
-  assert.equal(limit.mock.callCount(), 1);
-  assert.equal(upstream.mock.callCount(), 0);
+  assert.equal((await read(2025)).status, 200);
+  assert.equal(upstream.mock.callCount(), 5);
 });
+
 test("Refreshing a restricted published sample stops before any other crop request or write",()=>{
   for(const id of ["nlcd","hls","opera"]){
     const script = new URL("../scripts/atlas-crops-refresh.mjs",import.meta.url);

@@ -2,6 +2,7 @@ import { imagerySource } from "../shared/sources/imagery.ts";
 import { chooseImagery } from "./imagery-choice.ts";
 import { StudyImages, type Period } from "./imagery-discovery.ts";
 import { imageryProbe, paintedImage, tileDate } from "./imagery-inspect.ts";
+import { sampleAxis } from "./imagery-sampling.ts";
 import type {
   ImageryChoice, ImageryContext, ImageryPreference, ImageryView,
 } from "./imagery-types.ts";
@@ -250,14 +251,15 @@ export class ImagerySession {
 
   probe(x:number,y:number) {
     if(!this.active) return "";
-    if(this.analysisVisible) return this.analysisVisible.sample(x,y);
     const {dataset:d,satellite}=this.context;
+    if(!(x>=0 && x<d.width && y>=0 && y<d.height)) return "Outside the image.";
+    if(this.analysisVisible) return this.analysisVisible.sample(x,y);
     if(this.original || !this.view) {
       if(satellite) return "Overview pixel · "+satellite.sample(x/d.width,y/d.height);
       if(!d.aerial) return "No original image.";
+      if(!this.library.hasOriginalSample(x/d.width,y/d.height)) return "No clear sample.";
       return "Overview pixel · "+tileDate(d.aerialDate)+" · "+(d.aerialCredit || "Clarity unknown");
     }
-    if(!(x>=0 && x<d.width && y>=0 && y<d.height)) return "Outside the image.";
     const {columns,rows}=this.grid;
     const index=Math.floor(y/d.height*rows)*columns+Math.floor(x/d.width*columns);
     return imageryProbe(this.items,this.choice,index,this.preference);
@@ -269,15 +271,24 @@ export class ImagerySession {
   private matchesStartingImage() {
     const { satellite } = this.context;
     if (!satellite) return this.items.every(item => item.overview);
-    if (satellite.observations.length !== this.items.length ||
-        satellite.columns !== this.grid.columns || satellite.rows !== this.grid.rows) return false;
+    const { observations } = satellite;
+    if (observations.length !== this.items.length ||
+        observations.some((item, i) => item.id !== this.items[i].id)) return false;
+    // A regional lookup can reserve a larger comparison grid. Compare the
+    // winners at its centres with the original image before any clipping.
+    const { columns, rows } = this.grid;
+    const x = sampleAxis(satellite.columns, columns);
+    const y = sampleAxis(satellite.rows, rows);
     const { source } = this.choice;
-    for (let i = 0; i < source.length; i++) {
-      let winner = 255;
-      for (let j = 0; j < satellite.observations.length; j++) {
-        if (satellite.observations[j].rgba[i * 4 + 3]) { winner = j; break; }
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < columns; col++) {
+        const alpha = 4 * (y[row] * satellite.columns + x[col]) + 3;
+        let winner = 255;
+        for (let j = 0; j < observations.length; j++) {
+          if (observations[j].rgba[alpha]) { winner = j; break; }
+        }
+        if (source[row * columns + col] !== winner) return false;
       }
-      if (source[i] !== winner) return false;
     }
     return true;
   }
@@ -310,7 +321,7 @@ export class ImagerySession {
             credit:[...new Set(selected.map(i=>i.credit))].join(" · "),
             imagerySpacing:Number.isFinite(finest)?finest/.3048:null,
             overviewImagerySpacing:sampling(this.grid)/.3048,
-            request:zoomRead(library,this.choice,p,this.selected.signal),
+            request:zoomRead(library,this.choice,p,this.selected.signal,finest),
           };
         }
       } catch {

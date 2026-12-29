@@ -310,9 +310,16 @@ test("unknown and misplaced pilot requests never dispatch upstream", async (t) =
   assert.equal(calls, 0);
 });
 
+test("a missing year from a registered NLCD adapter stays a 404", async () => {
+  const adapter = { ...sourceFor("nlcd"), load: async () => new Response(null, { status: 404 }) };
+  const request = new Request("https://example.test/api/atlas/crops/nlcd/2025?bbox=-80,35,-79.99,35.01");
+  assert.equal((await registerProviders([adapter])(request)).status, 404);
+});
+
 test("retired pilot IDs remain unavailable when both metadata and adapter are removed", async () => {
   const empty = registerProviders([], defineSources([]).lookup);
-  for (const path of ["crops/nlcd/2025", "vectors/hydrobasins", "vectors/wbd", "climate/gridmet"]) {
+  assert.equal((await empty(new Request("https://example.test/api/atlas/crops/nlcd/2025"))).status, 410);
+  for (const path of ["climate/nlcd", "vectors/hydrobasins", "vectors/wbd", "climate/gridmet"]) {
     assert.equal((await empty(new Request("https://example.test/api/atlas/" + path))).status, 404);
   }
 });

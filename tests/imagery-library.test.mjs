@@ -108,10 +108,14 @@ test("pre-abort and late cancellation never populate observations",async t=>{
   assert.equal(library.pins.size,0);
 });
 
-function images(t){
+function images(t, drawing = {}){
   const before={document:globalThis.document,ImageData:globalThis.ImageData};
   globalThis.ImageData=class{constructor(data){this.data=data}};
-  globalThis.document={createElement:()=>{const canvas={toDataURL:()=>"data:image/png,local",getContext:()=>({putImageData:image=>{canvas.image=image;}})};return canvas;}};
+  globalThis.document = {createElement: () => {
+    const canvas = {toDataURL: () => "data:image/png,local"};
+    canvas.getContext = () => ({...drawing, putImageData: image => {canvas.image = image;}});
+    return canvas;
+  }};
   t.after(()=>Object.assign(globalThis,before));
 }
 
@@ -173,6 +177,128 @@ test("no pan or forced crop after view cancellation or zoom refusal",async t=>{
 });
 
 import {beginImagery,imageryView,imagerySession} from "../landscape/imagery-session.ts";
+function partialOriginal(t, decode = async () => {}) {
+  const setup = study(t);
+  const { context } = setup;
+  const { columns, rows } = context.frame;
+  Object.assign(context.dataset, { aerial: "blob:partial", aerialDate: "2025-06-18", aerialCredit: "Fixture NAIP" });
+  const before = globalThis.Image;
+  t.after(() => { globalThis.Image = before; });
+  globalThis.Image = class {
+    naturalWidth = columns;
+    naturalHeight = rows;
+    decode = decode;
+  };
+  images(t, {
+    drawImage() {},
+    getImageData(_x, _y, w, h) {
+      const data = new Uint8ClampedArray(w * h * 4).fill(255);
+      for (let i = 0; i < w * h; i++) {
+        const x = Math.floor(((i % w) + .5) * columns / w);
+        const y = Math.floor((Math.floor(i / w) + .5) * rows / h);
+        if (x >= 257 || y === rows - 1) data[4*i + 3] = x === 257 ? 127 : 0;
+      }
+      return { data };
+    },
+  });
+  return setup;
+}
+
+test("original probes distinguish adjacent PNG pixels in one preview cell, including after restore", async t => {
+  const {context, hits} = partialOriginal(t);
+  const {width, height} = context.dataset;
+  const session = beginImagery(context, () => {});
+  t.after(() => session.dispose());
+  const check = () => {
+    // Both locations share one 640-wide comparison cell, but have different
+    // support in the 512-wide PNG. Fractional alpha is not an opaque sample.
+    const at = x => session.probe(x / 512 * width, height / 2);
+    assert.match(at(256.95), /Overview pixel.*Tile date 2025-06-18.*local day unknown.*Fixture NAIP/);
+    assert.match(at(257.05), /No clear sample/);
+    assert.match(at(400), /No clear sample/);
+    assert.doesNotMatch(at(400), /pixel|2025|Fixture/);
+    assert.match(session.probe(0, height * .999), /No clear sample/);
+    for (const [x,y] of [[-1,0],[0,-1],[width,0],[0,height],[NaN,0],[0,Infinity]])
+      assert.match(session.probe(x,y), /Outside the image/);
+  };
+  await session.ready();
+  assert.equal(session.grid.columns, 640);
+  check();
+  await session.search("usgs-naip");
+  assert.match(session.probe(.75 * width, .5 * height), /usgs-naip:202/);
+  const calls = hits.length;
+  session.restore();
+  check();
+  assert.equal(hits.length, calls);
+  context.dataset.aerial = "blob:changed";
+  assert.match(session.probe(0,0), /No clear sample/);
+  context.onDenied(403);
+  assert.equal(session.probe(0,0), "");
+});
+
+test("an unavailable or pending original decode cannot supply a point or date", async t => {
+  const gate = Promise.withResolvers();
+  const {context} = partialOriginal(t, () => gate.promise);
+  const session = beginImagery(context, () => {});
+  t.after(() => session.dispose());
+  const ready = session.ready();
+  assert.match(session.probe(0,0), /No clear sample/);
+  gate.reject(Error("decode failed"));
+  await ready;
+  session.restore();
+  assert.match(session.probe(0,0), /No clear sample/);
+  assert.doesNotMatch(session.probe(0,0), /pixel|2025|Fixture/);
+});
+
+test("revocation during original decode cannot restore the image or its mask", async t => {
+  const gate = Promise.withResolvers();
+  const {context, hits} = partialOriginal(t, () => gate.promise);
+  context.overviewService = "usgs-naip";
+  const session = beginImagery(context, () => {});
+  t.after(() => session.dispose());
+  const ready = session.ready();
+  context.onDenied(403);
+  gate.resolve();
+  await ready;
+  assert.equal(session.items.length, 0);
+  assert.equal(session.probe(0,0), "");
+  assert.equal(hits.length, 0);
+});
+
+test("original support consumes a bit per delivered pixel and is released on clear", async t => {
+  const {context, library, signal} = partialOriginal(t);
+  await library.addOriginal(signal);
+  const {columns, rows} = context.frame;
+  const required = retainedBytes(library.items) + Math.ceil(columns * rows / 8);
+  assert.equal(planeLimit - library.remainingBytes, required);
+  assert.equal(library.hasOriginalSample(0,0), true);
+  library.clear();
+  assert.equal(library.remainingBytes, planeLimit);
+  assert.equal(library.hasOriginalSample(0,0), false);
+
+  const tight = new StudyImages(context);
+  tight.analysisBytes = planeLimit - required + 1;
+  await tight.addOriginal(signal);
+  assert.equal(tight.items.length, 0);
+  assert.equal(tight.hasOriginalSample(0,0), false);
+  assert.match(tight.reports.at(-1), /limit/);
+});
+
+test("bounds apply before an analysis or satellite lookup, retaining the supported satellite day", t => {
+  const {context} = study(t);
+  const session = beginImagery(context, () => {});
+  t.after(() => session.dispose());
+  const {width, height} = context.dataset;
+  session.analysis = {sample: () => "analysis sample"};
+  session.preference = {priority:"analysis"};
+  assert.equal(session.probe(0,0), "analysis sample");
+  assert.match(session.probe(width,0), /Outside the image/);
+  session.restore();
+  context.satellite = {sample: () => "2026-06-01 · Vegetation"};
+  assert.match(session.probe(0,0), /Overview pixel.*2026-06-01.*Vegetation/);
+  assert.match(session.probe(0,height), /Outside the image/);
+});
+
 test("the study owns one local view, never the saved overview or a second network lookup",async t=>{
   images(t);
   const {context,hits}=study(t);
@@ -278,7 +404,7 @@ test("Ontario imagery has a regional display grid while Sentinel retains its own
       const classes=new Uint8Array(93*93).fill(4);
       classes[0]=9;
       satellite.observations.push({id:"scene"+i,classes,rgba,native:10,delivered:10});
-      satellite.scenes.push({date:"2025-06-01"});
+      satellite.scenes.push({date:"2025-06-01",epsg:frame.epsg,grid:{...frame,epoch:null}});
     }
     const library=new StudyImages({...context,domestic:false,frame,satellite});
     assert.ok(library.targets.some(d=>d.id==="on-swoop-2025"));

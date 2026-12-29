@@ -1934,22 +1934,22 @@
   }
 
   function stopImagery(discard = false) {
-    if (!imageryTask) {
-      if (discard) {
-        // The previous account can have a review of a packaged or project
-        // image even when no live provider task is active.
-        fieldWorkspace?.field.clearCaptures?.();
-        landscape?.revokeImagery(true);
-        clearPrintImages();
-        exitPreview();
-      }
+    const task = imageryTask;
+    if (!task && !discard) return;
+    // After pagehide the provider task is gone, but a live overview may
+    // still belong to the previous account. Leave packaged and saved files intact.
+    const dataset = task?.dataset ?? state.site.dataset;
+    if (!task && (!dataset?.live || state.site.privateProject)) {
+      fieldWorkspace?.field.clearCaptures?.();
+      landscape?.revokeImagery(true);
+      clearPrintImages();
+      exitPreview();
       return;
     }
-    const { dataset, controller, session } = imageryTask;
     imageryTask = pendingImagery = undefined;
     window.LandformLandscape?.previewImagery?.(dataset);
-    session?.dispose();
-    controller.abort();
+    task?.session?.dispose();
+    task?.controller.abort();
     if (discard) {
       clearLiveImage(dataset);
       exitPreview();
@@ -1960,7 +1960,12 @@
     imageryStatus.delete(dataset);
     imageryPoint = null;
     imageryPanel?.update(undefined, false);
-    if (state.site.dataset === dataset) paintImagery(dataset);
+    if (state.site.dataset === dataset) {
+      // A cached page can resume with the same study. Drop the Atlas composite
+      // before the next draw can mark the original overview safe to capture.
+      landscape?.imageryChanged();
+      paintImagery(dataset);
+    }
   }
 
   function expiredSession(error) {
@@ -2324,10 +2329,8 @@
           delete dataset.detailSource;
           delete dataset.satelliteOverview;
           delete dataset.aerialAlternative;
-          landscape.clearStudyImagery();
           stopImagery(!keepOriginal && !!dataset.aerial);
           renderTerrainInfo(dataset);
-          landscape.imageryChanged();
         }
         farmSession = null;
         landscape.projectSaved();

@@ -33,9 +33,9 @@ export function registerProviders(adapters: readonly Adapter[], lookup = sourceF
       adapter.family !== family ||
       adapter.route !== source.route
     ) {
-      // A 404 on hls-native invites an older Worker's visual fallback.
-      // Retirement must close every alias of the same live imagery source.
-      return reject(family === "crops" && (id === "hls" || id === "opera") ? 410 : 404);
+      // Retirement closes all years and aliases before quota. A 404 on
+      // hls-native would invite an older Worker's visual fallback.
+      return reject(family === "crops" && (id === "hls" || id === "opera" || id === "nlcd") ? 410 : 404);
     }
     const coords = source.support === "cell" ? [q.get("lon"), q.get("lat")] : q.get("bbox")?.split(",");
     if (

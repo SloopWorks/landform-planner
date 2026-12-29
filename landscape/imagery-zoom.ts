@@ -1,4 +1,4 @@
-import { classificationLabel, loadGlobalImagery } from "../global-terrain.mjs";
+import { classificationLabel, clipSatelliteCoverage, loadGlobalImagery } from "../global-terrain.mjs";
 import { intersectsImagery } from "../shared/evidence/imagery-grid.ts";
 import { imagerySource } from "../shared/sources/imagery.ts";
 import { validImageryFrame, type ImageryFrame } from "../shared/providers/imagery-contract.ts";
@@ -65,12 +65,12 @@ async function refine(library:StudyImages, index:number, grid:ImageryFrame, pixe
   if (scene) {
     const [lon,lat] = context.frame.toGeographic((grid.west+grid.east)/2,(grid.south+grid.north)/2);
     const image = await loadGlobalImagery({
-      frame:{...context.frame,...grid,lon,lat}, pixels, scenes:[scene], nativeZoom:true, signal, budget:context.zoom,
+      frame:{...context.frame,...grid,lon,lat}, pixels, scenes:[scene], nativeZoom:true, finalGrid:true, signal, budget:context.zoom,
       overview:{ grid:library.grid, observations:[item] },
     });
     const data = image?.inspection;
-    if (data?.observations[0]?.id === item.id)
-      return mapPlane(data.observations[0],data.columns,data.rows,grid);
+    if (data?.observations[0]?.id === item.id && data.columns === grid.columns && data.rows === grid.rows)
+      return data.observations[0];
   }
   return undefined;
 }
@@ -156,10 +156,13 @@ async function cachedWindow(library: StudyImages, item: ImageryObservation, grid
   const base = library.grid;
   const prior = mapPlane(item,base.columns,base.rows,grid,base);
   const pin = library.pins.get(item.id);
-  return pin ? clipAerialWindow(prior,pin,grid,pause,true) : prior;
+  if (pin) return clipAerialWindow(prior,pin,grid,pause,true);
+  const scene = library.scenes.get(item.id);
+  return scene ? clipSatelliteCoverage(prior,scene,{...library.context.frame,...grid},library.context.signal) : prior;
 }
 
-export function zoomRead(library: StudyImages, choice: ImageryChoice, preference: ImageryPreference, owner: AbortSignal) {
+export function zoomRead(library: StudyImages, choice: ImageryChoice, preference: ImageryPreference,
+  owner: AbortSignal, displaySpacing = Infinity) {
   return async (bounds:number[],pixels:number,parent:AbortSignal):Promise<ViewCrop> => {
     const {context} = library;
     const signal = AbortSignal.any([owner,parent,context.signal,...(context.reads ? [context.reads.signal] : [])]);
@@ -169,7 +172,11 @@ export function zoomRead(library: StudyImages, choice: ImageryChoice, preference
     if (!grid) throw Error("Invalid imagery window.");
     const pause = workSlice(signal);
     const {inputs, masked} = await windowInputs(library,choice,preference,grid,bounds,pause);
-    const pitch = Math.min(masked,...inputs.filter(i => i.target).map(i => i.item.native!));
+    // All parts of a split display share one pitch. An adjacent flight can
+    // set it even where this part contains only coarser imagery. Evaluate
+    // masks here so the renderer never has to move their edges by resizing.
+    const pitch = Math.min(masked, inputs.length ? displaySpacing : Infinity,
+      ...inputs.filter(i => i.target).map(i => i.item.native!));
     if (!Number.isFinite(pitch)) return {bounds};
     const window = imageGrid(grid,pixels,pitch);
     const {columns,rows} = window;
@@ -185,7 +192,9 @@ export function zoomRead(library: StudyImages, choice: ImageryChoice, preference
       await pause();
       let plane: ImageryObservation | undefined;
       let unavailable = false;
-      if (target && step < item.delivered*.99) {
+      // A native-pitch scene may still have to be checked on a finer
+      // aerial grid whose centers do not coincide with the scene grid.
+      if ((target || library.scenes.has(item.id)) && step < item.delivered*.99) {
         try {
           if (!context.zoom.stopped) plane = await refine(library,index,window,pixels,signal,pause);
         } catch(error) {

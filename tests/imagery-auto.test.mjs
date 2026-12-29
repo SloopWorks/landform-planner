@@ -36,7 +36,11 @@ async function study(t, { frame = primaryFrame, original = 100, ids = twelve, in
     overviewPins: [original], overviewNative: .3, overviewSampling: 1 };
   const library = new StudyImages(context);
   const before = { Image: globalThis.Image, document: globalThis.document, ImageData: globalThis.ImageData };
-  globalThis.Image = class { async decode() {} };
+  globalThis.Image = class {
+    naturalWidth = frame.columns;
+    naturalHeight = frame.rows;
+    async decode() {}
+  };
   globalThis.ImageData = class {};
   globalThis.document = { createElement: () => ({ toDataURL: () => "data:image/png,synthetic", getContext: () => ({
     drawImage() {}, putImageData() {}, getImageData: (_x, _y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4).fill(255) }),

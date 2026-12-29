@@ -12,7 +12,7 @@ import { groundControls } from "./groundwater-controller.ts";
 import { groundDefaults, groundPainter, groundScene } from "./groundwater.ts";
 import { groundCaption } from "./groundwater-view.ts";
 import { atlasControls } from "./atlas-controller.ts";
-import { atlasImagery, atlasImageryCredit, clearAtlasImagery, releaseAtlasImages } from "./atlas-imagery.ts";
+import { atlasImagery, atlasImageryCredit, clearAtlasImagery } from "./atlas-imagery.ts";
 import { defaultsAtlas, proposed, initialize, siteFrame } from "./atlas.ts";
 import { atlasCaption } from "./atlas-view.ts";
 import { atlasPainter } from "./atlas-paint.ts";
@@ -1103,10 +1103,9 @@ export function mount(api: Bridge) {
       id("atlas-caption").hidden = true;
       id("gw-caption").hidden = true;
       atlasUI.pause(atlas);
-      if (atlasImagery(atlas)) {
-        releaseAtlasImages(atlas);
-        surface = undefined;
-      }
+      // A pending refresh may replace or revoke any Atlas layer while hidden.
+      // Recompose both views from the remaining layers when the tab returns.
+      if (maps.mode === "atlas") surface = undefined;
       id("ss-probe").hidden = true;
       controls.cancel();
       api.restorePlan();
@@ -1236,11 +1235,10 @@ export function mount(api: Bridge) {
       });
     },
     map(svg: SVGElement, printFlow = false) {
-      if (panelOnly() && !active()) {
+      if (panelOnly() && (!active() || svg.hasAttribute("hidden"))) {
         svg.querySelector("[data-landscape]")?.remove();
         return;
       }
-      if (panelOnly() && svg.hasAttribute("hidden") && enabled) return;
       if (enabled && surface && maps.mode === "atlas" && svg.id === "sheet-map") {
         const v = printState();
         surfaceLayer(site, data, maps, edits, v.water, v.checks, probe, atlasPainter(v)).map(svg, printFlow);

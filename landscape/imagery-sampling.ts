@@ -18,6 +18,12 @@ export function containsFrame(parent: ImageryFrame, grid: ImageryFrame) {
     && grid.west < grid.east && grid.south < grid.north;
 }
 
+// Which original sample supplies each output centre on one axis?
+export function sampleAxis(size: number, count: number, offset = 0, span = size) {
+  return Uint32Array.from({ length: count }, (_, i) =>
+    Math.min(size - 1, Math.floor(offset + ((i + 0.5) * span) / count)));
+}
+
 // For registered, identical bounds or a contained crop of the parent. Keep the source
 // sample and its classification together. Never average values across holes.
 export function mapPlane(
@@ -48,8 +54,8 @@ export function mapPlane(
   const top = parent ? (parent.north - grid.north) * dy : 0;
   const w = parent ? (grid.east - grid.west) * dx : width;
   const h = parent ? (grid.north - grid.south) * dy : height;
-  const x = Uint32Array.from({ length: columns }, (_, col) =>
-    Math.min(width - 1, Math.floor(left + ((col + 0.5) * w) / columns)));
+  const x = sampleAxis(width, columns, left, w);
+  const y = sampleAxis(height, rows, top, h);
   const count = columns * rows;
   const rgba = new Uint8ClampedArray(count * 4);
   const classes = item.classes && new Uint8Array(count);
@@ -58,10 +64,9 @@ export function mapPlane(
     index: new Uint8Array(count),
   };
   for (let row = 0; row < rows; row++) {
-    const y = Math.min(height - 1, Math.floor(top + ((row + 0.5) * h) / rows)) * width;
     for (let col = 0; col < columns; col++) {
       const j = row * columns + col,
-        i = y + x[col];
+        i = y[row] * width + x[col];
       for (let k = 0; k < 4; k++) rgba[4 * j + k] = item.rgba[4 * i + k];
       if (classes) classes[j] = item.classes![i];
       if (days) days.index[j] = item.days!.index[i];

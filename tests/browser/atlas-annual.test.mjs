@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { chromium } from "playwright";
+import { openImagery } from "../fixtures/imagery-browser.mjs";
 import { writeArrayBuffer } from "geotiff";
 import { gridCell, monthLengths } from "../../shared/evidence/climate.ts";
 import { hlsHeaders, hlsProof } from "../../shared/evidence/hls-grid.ts";
@@ -40,6 +41,12 @@ function annualMap(url, year) {
       "X-Landform-Annual-Item": String(year - 1980),
       "X-Landform-Annual-Release": "synthetic",
     },
+  };
+}
+
+function greennessScene(year) {
+  return {
+    json: [{ id: "HLS.S30.T17SNA." + year + "001T000000.v2.0", date: year + "-01-01", cloud: 0 }],
   };
 }
 
@@ -163,10 +170,7 @@ test("invited Atlas · independent years, late history, interruption and targete
     if (scenes) {
       hlsReads++;
       if (refused) return route.fulfill({ status: 403 });
-      const year = scenes[1];
-      return route.fulfill({
-        json: [{ id: "HLS.S30.T17SNA." + year + "001T000000.v2.0", date: year + "-01-01", cloud: 0 }],
-      });
+      return route.fulfill(greennessScene(scenes[1]));
     }
     const hls = /^api\/atlas\/crops\/hls-native\/([\w.]+)$/.exec(file);
     if (hls) {
@@ -516,4 +520,85 @@ test("invited Atlas · independent years, late history, interruption and targete
   await refresh("gridmet");
   await page.locator("body[data-demo]").waitFor({ state: "attached" });
   assert.doesNotMatch(await panel.innerText(), /Synthetic watershed|Incomplete year/);
+});
+
+test("a hidden HLS refusal removes the cached 2D and 3D layer before Atlas returns", async (t) => {
+  const browser = await chromium.launch({
+    args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader", "--disable-accelerated-2d-canvas"],
+  });
+  t.after(() => browser.close());
+  const { page } = await openImagery(t, browser);
+  const release = Promise.withResolvers();
+  let refuse = false, reads = 0;
+  t.after(() => release.resolve());
+  await page.route(new URL("/api/atlas/crops/**", page.url()).href, async (route) => {
+    reads++;
+    const url = new URL(route.request().url());
+    const file = url.pathname.slice(1);
+    const scenes = /^api\/atlas\/crops\/scenes\/(\d{4})$/.exec(file);
+    if (scenes) {
+      if (refuse) {
+        await release.promise;
+        return route.fulfill({ status: 403 });
+      }
+      return route.fulfill(greennessScene(scenes[1]));
+    }
+    const hls = /^api\/atlas\/crops\/hls-native\/([\w.]+)$/.exec(file);
+    if (hls) return route.fulfill(greennessMap(url, hls[1]));
+    return route.abort();
+  });
+  await page.click("#open-atlas");
+  const panel = page.locator("#landscape-tools .pa");
+  const control = (key) => panel.locator('[data-atlas="' + key + '"]').first();
+  const refresh = async () => {
+    const details = panel.locator('[data-section="pa-credit-hls"]');
+    if ((await details.count()) && !(await details.evaluate((el) => el.open)))
+      await details.locator("summary").click();
+    await control("load:hls").click();
+  };
+  const capture = () => page.locator("#ft-snapshot, #ft-record").evaluateAll((buttons) => buttons.map((b) => b.disabled));
+  const green = (terrain) => page.evaluate(async (terrain) => {
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const source = terrain ? document.getElementById("terrain-3d") : new Image();
+    if (!terrain) {
+      source.src = document.querySelector("#map image[data-landscape]").getAttribute("href");
+      await source.decode();
+    }
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.drawImage(source, source.width / 2 - 32, source.height / 2 - 32, 64, 64, 0, 0, 64, 64);
+    const pixels = ctx.getImageData(0, 0, 64, 64).data;
+    let matches = 0;
+    for (let i = 0; i < pixels.length; i += 4)
+      if (pixels[i + 1] > Math.max(pixels[i], pixels[i + 2]) + 30) matches++;
+    return matches / (64 * 64);
+  }, terrain);
+  await control("lens:field").click();
+  await control("id").selectOption("hls");
+  await refresh();
+  await control("cancel").waitFor({ state: "detached" });
+  await control("opacity").press("End");
+  await page.click("#view-map");
+  refuse = true;
+  const response = page.waitForResponse(/\/crops\/scenes\//);
+  await refresh();
+  await control("cancel").waitFor();
+  assert.ok((await green(false)) > 0.5);
+  await page.click("#view-terrain");
+  await page.selectOption("#terrain-surface", "relief");
+  assert.ok((await green(true)) > 0.5);
+  assert.deepEqual(await capture(), [true, true]);
+  await page.click("#atlas-info-tab");
+  await panel.waitFor({ state: "hidden" });
+  release.resolve();
+  assert.equal((await response).status(), 403);
+  assert.ok((await green(true)) < 0.05);
+  const before = reads;
+  await page.click("#atlas-landscape-tab");
+  await panel.getByRole("alert").filter({ hasText: /declined access/i }).waitFor();
+  assert.doesNotMatch(await page.textContent("#atlas-caption"), /Greenness|NDVI/);
+  assert.deepEqual(await capture(), [false, false]);
+  assert.ok((await green(true)) < 0.05, "The capture must exclude the refused live HLS layer");
+  await page.click("#view-map");
+  assert.ok((await green(false)) < 0.05, "The cached map must exclude the refused live HLS layer");
+  assert.equal(reads, before);
 });

@@ -70,6 +70,43 @@ test("actual overview decode stays available for recent, detail, date, season an
   assert.equal(requests.length,initial);
 });
 
+test("restoring a partial USGS PNG shows its tile date only on opaque ground", async t => {
+  const encoder = await browser.newPage({offline:true,serviceWorkers:"block"});
+  t.after(() => encoder.close());
+  await encoder.context().route(/^https?:/, route => route.abort());
+  const {page, requests} = await openImagery(t,browser,{intercept: async url => {
+    if (url.pathname !== "/api/us/imagery") return;
+    const data = await encoder.evaluate(([width,height]) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const paint = canvas.getContext("2d");
+      paint.fillStyle = "#668833";
+      paint.fillRect(0,0,Math.floor(.4 * width),height);
+      return canvas.toDataURL("image/png").split(",")[1];
+    }, ["columns","rows"].map(key => Number(url.searchParams.get(key))));
+    return new Response(Buffer.from(data,"base64"), {headers:{
+      "Content-Type":"image/png", "X-Imagery-Coverage":"partial", "X-Imagery-Delivery":"usgs-naip",
+      "X-Raster-Source-Ids":"100", "X-Imagery-Native-Meters":"1", "X-Acquisition-Date":"2025-06-18",
+    }});
+  }});
+  const count = requests.length;
+  assert.equal((await mapPixels(page)).right[3],255);
+  await page.click("#atlas-info-tab");
+  await page.click("#imagery-center");
+  assert.match(await page.textContent("#satellite-probe"), /2023-06-12/);
+  await page.click("#imagery-original");
+  const {left,right} = await mapPixels(page);
+  assert.equal(left[3],255);
+  assert.equal(right[3],0);
+  assert.match(await page.textContent("#satellite-probe"), /No clear sample/);
+  assert.doesNotMatch(await page.textContent("#satellite-probe"), /pixel|2025/);
+  const rect = await page.locator('#map [data-layer="aerial"] image').first().boundingBox();
+  await page.mouse.click(rect.x + .25 * rect.width, rect.y + .5 * rect.height);
+  assert.match(await page.textContent("#satellite-probe"), /Overview pixel.*Tile date 2025-06-18.*local day unknown/);
+  assert.equal(requests.length,count);
+});
+
 test("NC day gaps survive a Map detail reread and 3D, with no new provider on local changes",async t=>{
   const {page,requests,log}=await openImagery(t,browser);
   await review(page,"nc-2024");

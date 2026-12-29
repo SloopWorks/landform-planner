@@ -1,4 +1,4 @@
-import { checkRegionalReserve, loadGlobalImagery, satelliteReport, stopFallback } from "../global-terrain.mjs";
+import { checkRegionalReserve, clipSatelliteCoverage, loadGlobalImagery, satelliteReport, stopFallback } from "../global-terrain.mjs";
 import { intersectsImagery } from "../shared/evidence/imagery-grid.ts";
 import { imageryDeliveries, imagerySource } from "../shared/sources/imagery.ts";
 import { validImageryFrame, type ImageryFrame } from "../shared/providers/imagery-contract.ts";
@@ -61,12 +61,13 @@ export class StudyImages {
   readonly scenes = new Map<string, SatelliteScene>();
   readonly reports: string[] = [];
   readonly mappedDays = new Set<string>();
+  private originalSupport?: { url: string; columns: number; rows: number; gaps?: Uint8Array };
   analysisBytes = 0;
   get remainingBytes() {
     const s = this.context.satellite;
     const copied = s && (s.columns !== this.grid.columns || s.rows !== this.grid.rows);
     const planes = copied ? [...s.observations, ...this.items] : this.items;
-    return planeLimit - this.analysisBytes - retainedBytes(planes);
+    return planeLimit - this.analysisBytes - retainedBytes(planes) - (this.originalSupport?.gaps?.byteLength ?? 0);
   }
 
   constructor(context: ImageryContext) {
@@ -82,15 +83,24 @@ export class StudyImages {
   }
 
   clear() {
+    this.originalSupport = undefined;
     this.items.length = this.targets.length = this.reports.length = 0;
     this.pins.clear();
     this.mappedDays.clear();
     this.scenes.clear();
   }
 
+  // The restored blob has its own sample centers. A later catalog pin or
+  // resampled comparison plane cannot establish support at this point.
+  hasOriginalSample(u: number, v: number) {
+    const mask = this.originalSupport;
+    if (!mask || mask.url !== this.context.dataset.aerial || !(u >= 0 && u < 1 && v >= 0 && v < 1)) return false;
+    const i = Math.floor(v * mask.rows) * mask.columns + Math.floor(u * mask.columns);
+    return !mask.gaps || !(mask.gaps[i >> 3] & (1 << (i & 7)));
+  }
+
   // Only the already-authorized, decoded live image can be used as fallback.
-  // A JPEG has no reliable per-pixel quality mask. Do not grant it a measured
-  // registration, a guessed flight day or an analytical role.
+  // Opaque pixels establish support, never clarity or a local flight day.
   async addOriginal(signal: AbortSignal) {
     const { dataset, satellite, overviewService, overviewPins, overviewNative, overviewSampling } = this.context;
     if (satellite || !dataset.aerial || !dataset.live || !dataset.aerial.startsWith("blob:")) return;
@@ -99,30 +109,48 @@ export class StudyImages {
     source.src = dataset.aerial;
     await source.decode();
     signal.throwIfAborted();
-    if (this.context.denied || source.src !== dataset.aerial) return;
+    if (this.context.denied || this.context.signal.aborted || source.src !== dataset.aerial) return;
+    const { naturalWidth: columns, naturalHeight: rows } = source;
+    if (!Number.isInteger(columns) || !Number.isInteger(rows) || columns < 1 || rows < 1 ||
+        columns > this.context.frame.columns || rows > this.context.frame.rows) return;
     const canvas = document.createElement("canvas");
-    const {columns, rows} = this.grid;
     canvas.width = columns;
     canvas.height = rows;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(source, 0, 0, columns, rows);
-    const rgba = ctx.getImageData(0, 0, columns, rows).data;
-    canvas.width = canvas.height = 0;
+    let rgba;
+    try {
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(source, 0, 0);
+      rgba = ctx.getImageData(0, 0, columns, rows).data;
+    } finally {
+      canvas.width = canvas.height = 0;
+    }
+    // Fully opaque images need no extra plane. Otherwise retain one bit per
+    // delivered pixel, including holes too small for the comparison grid.
+    let gaps: Uint8Array | undefined;
+    for (let i = 0; i < columns * rows; i++) {
+      if (rgba[4 * i + 3] === 255) continue;
+      gaps ??= new Uint8Array(Math.ceil(columns * rows / 8));
+      gaps[i >> 3] |= 1 << (i & 7);
+    }
+    const required = 4 * this.grid.columns * this.grid.rows + (gaps?.byteLength ?? 0);
+    if (required > this.remainingBytes || this.items.length >= 32) {
+      this.reports.push(memory);
+      return;
+    }
     const id = overviewService && overviewPins?.length === 1 ?
       overviewService + ":" + overviewPins[0] : "original";
     const date = dataset.aerialDate;
-    this.items.push({
+    this.items.push(mapPlane({
       id, overview:true, label:"Original aerial overview",
       product:"aerial", credit: dataset.aerialCredit || "Original imagery",
       ...naipTiming(overviewService, date && /^\d{4}-\d\d-\d\d$/.test(date) ? date : null),
       native: overviewNative ?? null,
       delivered: Math.max(sampling(this.grid), overviewSampling || 0, overviewNative || 0),
       rgba, registration:"grid",
-      // An absent mask is disclosed in the description. Its absence is
-      // not itself an observed defect in this image.
-    });
+    }, columns, rows, this.grid));
+    this.originalSupport = {url: source.src, columns, rows, gaps};
   }
 
   private get room() {
@@ -139,7 +167,10 @@ export class StudyImages {
         this.reports.push(memory);
         break;
       }
-      this.items.push(mapPlane(item, s.columns, s.rows, this.grid));
+      const mapped = mapPlane(item, s.columns, s.rows, this.grid);
+      if (mapped.rgba !== item.rgba)
+        clipSatelliteCoverage(mapped,s.scenes[i],{...this.context.frame,...this.grid},this.context.signal);
+      this.items.push(mapped);
       this.scenes.set(item.id, s.scenes[i]);
     }
   }

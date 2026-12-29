@@ -14,13 +14,13 @@ const frame = {
   toGeographic: (x, y) => [150 + x / 1e5, -33 + y / 1e5],
 };
 
-function feature(day, copy = 0) {
+function feature(day, copy = 0, tile = "56/H/KH", epsg = 32756) {
   const dd = String(day).padStart(2, "0");
-  const id = "S2A_56HKH_202406" + dd + "_" + copy + "_L2A";
-  const base = "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/56/H/KH/2024/6/" + id;
+  const id = "S2A_" + tile.replaceAll("/", "") + "_202406" + dd + "_" + copy + "_L2A";
+  const base = "https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/" + tile + "/2024/6/" + id;
   return {
     id, collection: "sentinel-2-l2a",
-    properties: { datetime: "2024-06-" + dd + "T10:23:41.782Z", "proj:epsg": 32756, "eo:cloud_cover": day },
+    properties: { datetime: "2024-06-" + dd + "T10:23:41.782Z", "proj:epsg": epsg, "eo:cloud_cover": day },
     assets: { visual: { href: base + "/TCI.tif" }, scl: { href: base + "/SCL.tif" } },
   };
 }
@@ -678,3 +678,92 @@ test("original pin recovery retains only compatible cached samples with their ow
   }
   assert.deepEqual(observations.map(o => [o.rgba,o.classes]), original);
 });
+
+test("a spent zoom allowance cannot expand the last clear center beyond a Sentinel tile", async t => {
+  const grid = {...frame,east:120,north:120,columns:4,rows:4};
+  const logs = install(t,[feature(1)]);
+  const first = await loadGlobalImagery({frame:grid,pixels:4});
+  const starts = logs.requests.length;
+  const library = studyImages(grid,first.inspection);
+  const {site,signal,zoom} = library.context;
+  const pref = {priority:"recent",date:"2024-06-01"};
+  const choice = chooseImagery(library.items,fieldMask(site,library.grid),pref);
+  zoom.stopped = Object.assign(Error("spent"),{code:"raster-limit"});
+  const crop = await zoomRead(library,choice,pref,signal)([60,60,100,80].map(m=>m/.3048),32,signal);
+  assert.match(crop.sample(75/.3048,75/.3048),/Vegetation.*Overview fallback/);
+  assert.match(crop.sample(85/.3048,75/.3048),/No eligible/);
+  assert.deepEqual([...logs.displays.at(-1).filter((_,i)=>i%4===3)], [255,255,0,0,255,255,0,0]);
+  assert.equal(logs.requests.length,starts);
+  crop.close();
+  const original = await loadGlobalImagery({
+    frame:{...grid,west:60,east:100,north:60,south:40}, pixels:32,
+    scenes:first.scenes, textureOnly:true, nativeZoom:true, budget:zoom,
+    overview:{grid,observations:first.inspection.observations},
+  });
+  assert.equal(original.degraded,true);
+  assert.equal(original.coverage,.5);
+  assert.match(original.sample(.375,.5),/Vegetation.*Overview fallback/);
+  assert.match(original.sample(.625,.5),/No clear sample/);
+  assert.equal(logs.requests.length,starts);
+});
+
+for (const [pixels, fail, eastOnly = false] of [[17,false],[17,true],[52,false],[17,false,true],[52,false,true]]) {
+  test("an aerial display uses the actual Sentinel centers, overview " + pixels +
+    ", colour unavailable " + fail + ", adjacent flight only " + eastOnly, async t => {
+    const { primaryFrame, imageryService } = await import("./fixtures/imagery-service.mjs");
+    const { default: worker } = await import("../worker/index.mjs");
+    const { west, north } = primaryFrame;
+    const grid = {...primaryFrame,lat:36,lon:-80.4,
+      toGeographic:(x,y)=>[-80.4+(x-west)/1e5,36+(y-north)/1e5]};
+    const scene = feature(1,0,"17/S/PA",grid.epsg);
+    let outage = false;
+    const logs = install(t,[scene],(_,mask) => !mask && outage ? new Response(null,{status:503}) :
+      tiff(mask, mask ? i => i % 26 === 1 ? 9 : 4 : 122,52,{
+        ProjectedCSTypeGeoKey:32617, ModelTiepoint:[0,0,0,west,north,0],
+      }));
+    const first = await loadGlobalImagery({frame:grid,pixels});
+    const context = {...studyImages(grid,first.inspection).context,domestic:true};
+    context.dataset.aerial = first.url;
+    const { ImagerySession } = await import("../landscape/imagery-session.ts");
+    const session = new ImagerySession(context, () => {});
+    await session.ready();
+    assert.ok(session.grid.columns > pixels);
+    assert.equal(session.view, undefined, "Reserve the finer display grid for actual changes");
+    assert.equal(logs.displays.length,1);
+    t.after(() => session.dispose());
+    const remote = globalThis.fetch;
+    const {provider} = imageryService({
+      frame:primaryFrame,
+      onQuery(id, features) {
+        if (eastOnly && id === "usgs-naip")
+          features.splice(0, features.length, ...features.filter(f => f.attributes.OBJECTID === 202));
+      },
+    });
+    t.mock.method(globalThis, "fetch", (raw,init) => {
+      if (String(raw).startsWith("/api/global/sentinel/")) return remote(raw,init);
+      if (!String(raw).startsWith("/api/")) return provider(raw,init);
+      return worker.fetch(new Request("http://127.0.0.1"+raw,init),{LOCAL_TERRAIN:"1"},{});
+    });
+    await session.search("usgs-naip");
+    assert.equal(session.items.length,eastOnly ? 2 : 4);
+    outage = fail;
+    session.select({priority:"recent"});
+    for (const left of [3,16]) {
+      // The east flight can set the display pitch for the entire screen,
+      // even if the western piece has only one coarser optical observation.
+      const crop = await session.view.request([left,20,left+40,40].map(m=>m/.3048),40,context.signal);
+      assert.equal(crop.image.width,40);
+      const row = logs.displays.at(-1);
+      for (let i=0; i<40; ++i) {
+        const x = left+i+.5;
+        const cloud = x >= 20 && x < 40;
+        const probe = crop.sample(x/.3048,25/.3048);
+        const gap = eastOnly ? /No clear sample.*Cloud/ : /usgs-naip:/;
+        assert.match(probe, cloud ? gap : /Sentinel-2.*Vegetation/, "x = "+x+" m · "+probe);
+        assert.equal(row[4*i]===122,!cloud);
+        assert.equal(row[4*i+3],eastOnly && cloud ? 0 : 255);
+      }
+      crop.close();
+    }
+  });
+}

@@ -691,6 +691,35 @@ function sceneIndex({ grid, crop }, positions, i) {
   return x >= 0 && x < crop.width && y >= 0 && y < crop.height ? y * crop.width + x : -1;
 }
 
+function inaccessible(error) {
+  return error.reason === "denied" || error.reason === "retired" || [401, 403, 410].includes(error.status);
+}
+
+function insideScene(grid, east, north) {
+  return east >= grid.west && east < grid.east && north <= grid.north && north > grid.south;
+}
+
+// A registered overview center is evidence at that center. Its display cell
+// can cross a tile edge. Clip every resampled copy, even with no reads left.
+export function clipSatelliteCoverage(plane, scene, frame, signal) {
+  const tile = scene.grid;
+  if (!tile) {
+    plane.rgba.fill(0);
+    plane.classes?.fill(255);
+    return plane;
+  }
+  if (frame.epsg === scene.epsg && frame.west >= tile.west && frame.east <= tile.east &&
+      frame.south >= tile.south && frame.north <= tile.north) return plane;
+  const project = frameToUtm(frame, scene.epsg);
+  visitGrid(frame, frame.columns, frame.rows, (i, x, y) => {
+    const [east, north] = project(x, y);
+    if (insideScene(tile, east, north)) return;
+    plane.rgba.fill(0, 4*i, 4*i+4);
+    if (plane.classes) plane.classes[i] = 255;
+  }, signal);
+  return plane;
+}
+
 // Original-view detail keeps only the scene, quality class and validity of
 // the displayed texel. Bits 0–7 are SCL, bit 8 marks valid colour, bit 9
 // marks a clear fill after a rejected sample. The remaining bits index
@@ -735,7 +764,7 @@ function recoverScene(pin, geometry, window, previous, texture, ordinal) {
     const j = 4 * i;
     if (texture?.rgba[j+3]) continue;
     const x = positions[2*i], y = positions[2*i+1];
-    const inside = x >= grid.west && x < grid.east && y > grid.south && y <= grid.north;
+    const inside = insideScene(grid, x, y);
     const code = inside ? (verified?.[i] ?? classes[i]) : 255;
     // Do not borrow a neighbouring land pixel to represent water or vice versa.
     const valid = clearClasses.has(code) && code === classes[i] && rgba[j+3] === 255;
@@ -769,8 +798,7 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
   // The pinned native bounds are already known. Never magnify an
   // overview cell into a window beyond the edge of the original tile.
   const grid = scene.grid;
-  if (grid && !indices.some(i => positions[2*i] >= grid.west && positions[2*i] < grid.east &&
-      positions[2*i+1] <= grid.north && positions[2*i+1] > grid.south))
+  if (grid && !indices.some(i => insideScene(grid, positions[2*i], positions[2*i+1])))
     return result(grid, Math.max(10, sampleSpacing));
 
   const masked = await openCrop(scene.mask, positions, indices, budget, signal, reserve);
@@ -940,15 +968,18 @@ export function satelliteReport(s) {
  * A preview is a local, revocable view and never changes the original dataset.
  * @param {{frame: object, signal?: AbortSignal, onProgress?: (text:string) => void,
  *   onEmpty?: (notice:string) => void, onPreview?: (view:object) => void, scenes?: object[], pixels?: number, textureOnly?: boolean,
- *   nativeZoom?: boolean, overview?: { grid: object, observations: object[] }, planeBytes?: number, reserveRegional?: boolean, start?: string, end?: string, date?: string, acquisition?: string,
+ *   nativeZoom?: boolean, finalGrid?: boolean, overview?: { grid: object, observations: object[] }, planeBytes?: number, reserveRegional?: boolean, start?: string, end?: string, date?: string, acquisition?: string,
  *   budget?: {remaining:number, requests?:number, stopped?:Error}}} options
  */
 export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, onEmpty, scenes: sourceScenes, pixels = 768,
-  textureOnly = false, nativeZoom = false, overview, planeBytes = maxPlaneBytes, reserveRegional = false, start, end, date, acquisition,
+  textureOnly = false, nativeZoom = false, finalGrid = false, overview, planeBytes = maxPlaneBytes, reserveRegional = false, start, end, date, acquisition,
   budget = { remaining: 40 * 1024 * 1024, requests: 32 } }) {
   validateFrame(frame);
   signal?.throwIfAborted();
-  if (budget?.stopped) throw budget.stopped;
+  const fallback = nativeZoom && sourceScenes !== undefined && overview;
+  // A spent display allowance may still need an exact clip of previously
+  // authorized samples. Access loss always invalidates that permission.
+  if (budget?.stopped && (!fallback || inaccessible(budget.stopped))) throw budget.stopped;
   const period = searchPeriod(start, end, date, acquisition);
   if (!Number.isSafeInteger(pixels) || pixels < 2 || pixels > 1024)
     throw sourceError("The image window is too large.", "raster-limit");
@@ -958,9 +989,16 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
   // centers once, without decimating a padded or rounded-up intermediate.
   const axis = length => Math.min(pixels, Math.max(2,
     nativeZoom ? Math.floor(length / step + 1e-8) : Math.ceil(length / step)));
-  const columns = axis(width), rows = axis(height);
+  // A mixed aerial window can have sub-metre output pixels. Evaluate the
+  // actual source cell at each output center once. Rounding to an intermediate
+  // 10 m window and then resizing it can move the classification boundary.
+  if (finalGrid && (!nativeZoom || textureOnly || sourceScenes?.length !== 1 ||
+      frame.columns > pixels || frame.rows > pixels))
+    throw sourceError("Invalid display grid for a pinned scene.", "raster-grid");
+  const columns = finalGrid ? frame.columns : axis(width);
+  const rows = finalGrid ? frame.rows : axis(height);
   const cells = columns * rows;
-  const sampleSpacing = Math.max(width / columns, height / rows);
+  const sampleSpacing = Math.max(10, width / columns, height / rows);
   const reserve = reserveRegional && !textureOnly && sourceScenes === undefined;
   const capacity = Math.floor(Math.min(planeBytes, maxPlaneBytes) / (5 * cells)) - (reserve ? regionalReserve.planes : 0);
   if (!textureOnly && (!Number.isSafeInteger(planeBytes) || capacity < 1))
@@ -980,7 +1018,6 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
   } : undefined;
   const loaded = [];
   const report = { start: period.start, end: period.end, available: search.available ?? candidates.length, checked: 0, stop: "" };
-  const fallback = nativeZoom && sourceScenes !== undefined && overview;
   const outputGrid = { ...frame, columns, rows };
   let geometry, firstError = search.failure, painted = 0, completed = 0, halted;
   for (const [ordinal, pin] of candidates.entries()) {
@@ -1008,7 +1045,7 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
       completed++;
     } catch (error) {
       signal?.throwIfAborted();
-      if (error.reason === "denied" || error.reason === "retired") throw error;
+      if (inaccessible(error)) throw error;
       if (previous) {
         // A quota or retry stop prevents further network reads. Remaining
         // pins can only use their local samples for this display window.

@@ -1,4 +1,4 @@
-import type { Horizon, SoilComponent, SoilProperty, SoilRange } from "../landscape/types.ts";
+import type { Horizon, SoilComponent, SoilProperty, SoilRange } from "../shared/providers/types.ts";
 
 type Row = Record<string, unknown>;
 type Query = (limit: number, sql: string) => Promise<Row[]>;

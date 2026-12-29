@@ -363,6 +363,7 @@ export function markAttachments(
         const details = fieldFile(row, mark).field;
         if (details?.placement !== "mark" && details?.bearing) return details.bearing;
       }
+      return undefined;
     },
     capturedFile(id: string) {
       return pending.get(id)?.field ? local.get(id) : undefined;

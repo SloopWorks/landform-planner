@@ -1,6 +1,6 @@
 import type { ViewState } from "./view.ts";
 import { bounds } from "./model.ts";
-import type { ARPath, ARLayer } from "./ar-contract.ts";
+import type { ARPath, ARLayer } from "../shared/ar-contract.ts";
 import { arLayers, type ARExtras } from "./ar-layers.ts";
 import { imageAsset, readImage, chooseLayers } from "./ar-surfaces.ts";
 import {

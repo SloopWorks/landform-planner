@@ -5,7 +5,7 @@ import type {
   AquiferData,
   WellData,
   GroundAquifer,
-} from "./groundwater-contract.ts";
+} from "../shared/providers/groundwater-contract.ts";
 import type { Frame, XY, GroundwaterScene } from "./types.ts";
 import type { SlicePainter } from "./paint.ts";
 import type { Collection, localRecords } from "./groundwater-nc.ts";

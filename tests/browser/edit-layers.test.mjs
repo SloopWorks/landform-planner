@@ -232,6 +232,25 @@ test("author locally, opt into sharing, inspect and edit across visible project 
   assert.equal(await map.locator("[data-project-room]").count(), 0);
   await page.click("#back-to-editor");
   assert.deepEqual(await shown.allTextContents(), ["New graft", "Equipment pad"]);
+  const assertLabels = async () => {
+    const labels = await map.locator(".map-address-label, [data-project-room] text").evaluateAll((nodes) =>
+      nodes.map((node) => node.getBoundingClientRect().toJSON()),
+    );
+    assert.equal(labels.length, 3);
+    for (const [index, a] of labels.entries()) {
+      assert.ok(a.width > 0 && a.height > 0);
+      for (const b of labels.slice(index + 1))
+        assert.ok(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top,
+          "The address and mark labels must stay separate");
+    }
+  };
+  for (const width of [1320, 360]) {
+    await page.setViewportSize({ width, height: 815 });
+    await assertLabels();
+    await page.click("#zoom-in");
+    await assertLabels();
+    await page.click("#zoom-out");
+  }
   await page.click("#atlas-edit-tab");
 
   await page.setViewportSize({ width: 360, height: 815 });

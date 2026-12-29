@@ -171,7 +171,8 @@ class Renderer {
     }
     static constexpr int legendTexture = 2, firstAvatar = 3, avatarCount = 12;
     static constexpr int pointerBuffer = 7, pointerArray = 5;
-    GLuint textures[firstAvatar + avatarCount]{}, buffers[pointerBuffer + 1]{}, arrays[pointerArray + 1]{};
+    static constexpr int pathBuffer = 8, pathArray = 6;
+    GLuint textures[firstAvatar + avatarCount]{}, buffers[pathBuffer + 1]{}, arrays[pathArray + 1]{};
     Json lastHUD, lastLegend;
     bool visible = false;
     struct Update {
@@ -232,6 +233,7 @@ class Renderer {
         });
     }
     int count = 0;
+    size_t pathCount = 0;
     vector<Label> names;
     std::array<string, avatarCount> cached;
     static void attr(GLuint slot, int n, int step, size_t offset, int divisor = 0) {
@@ -291,6 +293,7 @@ class Renderer {
         segments(1, 2);
         segments(2, 3);
         segments(pointerArray, pointerBuffer);
+        segments(pathArray, pathBuffer);
         glBindVertexArray(0);
         // One reusable faceted crown, one small instance per supported canopy cluster.
         upload(buffers[4], CoverModel::tree());
@@ -366,6 +369,10 @@ class Renderer {
             count = all.size();
             upload(buffers[2], all);
             world.vectorsDirty = false;
+        }
+        if (auto paths = world.takeAnnotationPaths()) {
+            upload(buffers[pathBuffer], *paths);
+            pathCount = paths->size();
         }
         upload(buffers[3], world.dynamic, GL_ARRAY_BUFFER, GL_STREAM_DRAW);
         upload(buffers[pointerBuffer], world.pointers, GL_ARRAY_BUFFER, GL_STREAM_DRAW);
@@ -459,6 +466,8 @@ class Renderer {
         };
         if (world.showVectors())
             strokes(pose, 1, count);
+        if (world.showMarks())
+            strokes(pose, pathArray, pathCount);
         strokes(view, 2, world.dynamic.size());
         glBindVertexArray(0);
         glEnable(GL_BLEND);

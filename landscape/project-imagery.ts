@@ -1,11 +1,5 @@
 import type { Dataset } from "./model.ts";
 
-type StudyImage = Dataset & {
-  detailSource?: {
-    imagerySpacing?: number | null;
-    overviewImagerySpacing?: number | null;
-  };
-};
 type Detail = {
   bounds: number[];
   image?: ImageBitmap | HTMLCanvasElement;
@@ -32,7 +26,7 @@ function provider() {
 
 // A focused crop can never stand in for the entire project. Give the user
 // this option only when the full frame can improve on the current overview.
-export function canRefine(dataset?: StudyImage): boolean {
+export function canRefine(dataset?: Dataset): boolean {
   if (dataset?.aerial && cache.get(dataset)?.source === dataset.aerial) return false;
   const native = dataset?.detailSource?.imagerySpacing;
   const overview = dataset?.detailSource?.overviewImagerySpacing;
@@ -60,9 +54,10 @@ function encode(image: HTMLImageElement | ImageBitmap | HTMLCanvasElement, check
     const url = canvas.toDataURL("image/jpeg", quality);
     if (url.startsWith("data:image/jpeg;base64,/9j/") && url.length <= 2400000) return url;
   }
+  return undefined;
 }
 
-async function refined(dataset: StudyImage, source: string) {
+async function refined(dataset: Dataset, source: string) {
   const bounds = [0, 0, dataset.width, dataset.height];
   const signal = AbortSignal.timeout(7000);
   const detail = await provider()?.request(
@@ -95,7 +90,7 @@ async function refined(dataset: StudyImage, source: string) {
   }
 }
 
-export async function projectImage(dataset?: StudyImage, requestDetail = false) {
+export async function projectImage(dataset?: Dataset, requestDetail = false) {
   const source = dataset?.aerial;
   if (!source || !dataset) return { image: undefined, refined: false };
   const stored = cache.get(dataset);

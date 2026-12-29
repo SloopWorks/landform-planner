@@ -228,4 +228,5 @@ export async function identity(
       return reply({ ok: true });
     }
   }
+  return undefined;
 }

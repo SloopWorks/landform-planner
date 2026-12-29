@@ -5,6 +5,8 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
     "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "resolveJsonModule": true,
     "noUncheckedSideEffectImports": true,
     "allowUnreachableCode": false,
     "allowUnusedLabels": false,
@@ -13,12 +15,12 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "allowJs": true,
-    "types": ["node"],
+    "types": [],
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
     "lib": ["DOM", "DOM.Iterable", "ES2023"]
   },
-  "include": ["shared/**/*.ts", "landscape/**/*.ts", "worker/**/*.ts", "desktop/**/*.ts"]
+  "include": ["shared/**/*.ts", "landscape/**/*.ts", "terrain.js"]
 }

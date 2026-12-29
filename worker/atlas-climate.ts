@@ -1,4 +1,5 @@
-import type { AtlasLayer } from "../landscape/atlas-contract.ts";
+import { readText } from "../shared/providers/response.ts";
+import type { AtlasLayer } from "../shared/providers/atlas-contract.ts";
 import { stations } from "./atlas-stations.ts";
 const months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
 const ids = ["atlas14", "prism", "gridmet", "econet", "mtbs", "wqp"];
@@ -33,21 +34,11 @@ export async function climate(
       },
       ...(body ? { method: "POST", body: new URLSearchParams(body) } : {}),
     });
-    if (!response.ok || !response.body) return invalid();
-    const reader = response.body.getReader(),
-      decoder = new TextDecoder();
-    let n = 0,
-      s = "";
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if ((n += value.byteLength) > 1400000) {
-        void reader.cancel();
-        return invalid();
-      }
-      s += decoder.decode(value, { stream: true });
+    if (!response.ok || !response.body) {
+      void response.body?.cancel().catch(() => {});
+      return invalid();
     }
-    return s + decoder.decode();
+    return readText(response.body, 1_400_000);
   }
   const base = { id, scope: "regional", date: date(), evidence: "modeled" } as const;
   const box = (km: number) => {

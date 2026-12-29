@@ -172,6 +172,7 @@ function study(name = "North field") {
     },
     scene: {
       schemaVersion: 1,
+      proposedGrade: false,
       name,
       width: 1200,
       height: 720,
@@ -384,6 +385,85 @@ test("a lost create response cannot restore a deleted mark or recycle its versio
   await api("DELETE " + path, owner, { revision: 2 });
   assert.deepEqual(retired.all(), []);
   assert.equal((await api("GET projects/" + other.id + "/room", guest)).annotations[0].id, mark.id);
+});
+
+test("conditional room reads follow mark, layer and author changes independently of the map", async (t) => {
+  const { api, owner, guest, path, share, user, db, env } = await project(t);
+  const room = path + "/room";
+  const since = (prior) => room + "?since=" + encodeURIComponent(prior.roomVersion);
+  const read = (prior) => api("GET " + (prior ? since(prior) : room), owner);
+  const initial = await read();
+  assert.match(initial.roomVersion, new RegExp("^" + path.split("/")[1] + ":\\d+$"));
+  assert.deepEqual(await read({ roomVersion: "other:0" }), initial);
+  await api("GET " + since(initial), guest, undefined, 404);
+  await share("editor");
+  const mark = annotation();
+  const marks = path + "/annotations";
+  await api("POST " + marks, guest, mark);
+  const added = await read(initial);
+  assert.notEqual(added.roomVersion, initial.roomVersion);
+  assert.equal(added.annotations[0].label, mark.label);
+  await api("POST " + marks, guest, mark); // Idempotent retry.
+  const target = marks + "/" + mark.id;
+  await api("PUT " + target, guest, { ...mark, version: 2 }, 409);
+  assert.equal((await read(added)).unchanged, true);
+  const edited = { ...mark, version: 1, label: "Crossing" };
+  await api("PUT " + target, guest, edited);
+  const changed = await read(added);
+  assert.equal(changed.annotations[0].label, edited.label);
+  assert.deepEqual(await read(), changed);
+  await api("DELETE " + path + "/members/" + user.id, owner);
+  await api("PATCH me", guest, { name: "Renamed", color: user.color, units: user.units });
+  const renamed = await read(changed);
+  assert.equal(renamed.annotations[0].author, "Renamed");
+  const version = { revision: 1, version: 2 };
+  await api("DELETE " + target, owner, version);
+  const removed = await read(renamed);
+  assert.deepEqual(removed.annotations, []);
+
+  const layers = path + "/layers";
+  const { layer } = await api("POST " + layers, owner, { revision: 1, name: "Trees" }, 201);
+  const planted = await read(removed);
+  assert.deepEqual(planted.layers, [layer]);
+  const layerPath = layers + "/" + layer.id;
+  await api("PUT " + layerPath, owner, { revision: 1, version: 1, name: "Woods" });
+  const woods = await read(planted);
+  assert.equal(woods.layers[0].name, "Woods");
+  env.DB.beforeBatch = () => {
+    delete env.DB.beforeBatch;
+    db.exec("UPDATE profiles SET name='River' WHERE id IN (SELECT author FROM project_layers)");
+  };
+  const concurrent = await read(woods);
+  assert.equal(concurrent.layers[0].author, "River");
+  await api("DELETE " + layerPath, owner, version);
+  assert.deepEqual((await read(concurrent)).layers, []);
+});
+
+test("matching room versions still refresh presence, permissions and map revision in the same batch", async (t) => {
+  const { api, owner, guest, path, share, db, env } = await project(t);
+  await share("editor");
+  const { roomVersion } = await api("GET " + path + "/room", guest);
+  const poll = path + "/room?since=" + roomVersion;
+  const point = [7, 8, 9];
+  const beat = await api("POST " + poll, guest, { point });
+  assert.equal(beat.unchanged, true);
+  assert.deepEqual(beat.participants[0].point, point);
+  assert.equal(beat.role, "editor");
+  assert.ok(!("annotations" in beat || "layers" in beat));
+  assert.deepEqual((await api("GET " + poll, owner)).participants, beat.participants);
+  db.exec("UPDATE presence SET expires=0");
+  await share("viewer");
+  await api("PUT " + path, owner, { name: "Updated", notes: "", revision: 1 });
+  assert.deepEqual(await api("GET " + poll, guest), {
+    roomVersion, revision: 2, role: "viewer", participants: [], unchanged: true,
+  });
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM presence WHERE expires>0").get().n, 0);
+  env.DB.beforeBatch = () => {
+    delete env.DB.beforeBatch;
+    db.exec("DELETE FROM members");
+  };
+  await api("POST " + poll, guest, { point }, 404);
+  assert.deepEqual((await api("GET " + poll, owner)).participants, []);
 });
 
 test("the whole property can read every project layer, only its owner can manage them", async (t) => {
@@ -623,6 +703,20 @@ test("isolated D1 migrates existing marks and saves a full set of local layers",
   assert.equal(existing.annotations[0].layerId, undefined);
   assert.equal(existing.annotations[0].version, 1);
   assert.deepEqual(existing.layers, []);
+  async function measurePoll(path, account, full) {
+    const poll = await api("GET " + path + "/room?since=" + full.roomVersion, account);
+    const bytes = (data) => Buffer.byteLength(JSON.stringify(data));
+    t.diagnostic(`${full.annotations.length} marks, ${bytes(full)} bytes full, ${bytes(poll)} unchanged`);
+    assert.deepEqual(poll, {
+      roomVersion: full.roomVersion,
+      revision: full.revision,
+      role: full.role,
+      participants: [],
+      unchanged: true,
+    });
+    assert.ok(bytes(poll) < 256);
+  }
+  await measurePoll("projects/" + legacy.id, owner, existing);
 
   const layers = Array.from({ length: 24 }, (_, i) => ({ id: crypto.randomUUID(), name: "Layer " + i }));
   const annotations = Array.from({ length: 100 }, (_, i) => ({
@@ -648,6 +742,7 @@ test("isolated D1 migrates existing marks and saves a full set of local layers",
   assert.deepEqual(room.annotations[0].media, annotations[0].media);
   assert.equal(room.annotations[0].note, annotations[0].note);
   assert.ok(Buffer.byteLength(JSON.stringify(room)) < 4 * 1024 * 1024, "Quest room budget");
+  await measurePoll(path, guest, room);
   const first = { revision: 1, version: 1 };
   await api("DELETE " + path + "/annotations/" + annotations[0].id, guest, first, 403);
   await api("POST " + path + "/layers", owner, { revision: 1, name: "One more" }, 409);
@@ -669,6 +764,7 @@ test("isolated D1 migrates existing marks and saves a full set of local layers",
 test("proposed grade commands require a fine survey and disable field placement", async (t) => {
   const { api, owner } = await project(t);
   const save = study();
+  delete save.scene.proposedGrade;
   save.snapshot.gradeStrokes = [
     {
       points: [
@@ -684,11 +780,22 @@ test("proposed grade commands require a fine survey and disable field placement"
   Object.assign(save.scene, { width: 4000, height: 2400, fieldEligible: true });
   await api("POST projects", owner, save, 400);
   save.scene.fieldEligible = false;
+  save.scene.proposedGrade = false;
+  await api("POST projects", owner, save, 400);
+  delete save.scene.proposedGrade; // A legacy browser only supplied grade commands.
+  save.scene.terrainNote = "Reworded caption";
   const { project: saved } = await api("POST projects", owner, save, 201);
   const opened = await api("GET projects/" + saved.id, owner);
   assert.deepEqual(opened.snapshot.gradeStrokes, save.snapshot.gradeStrokes);
+  const path = "projects/" + saved.id;
+  assert.equal((await api("GET " + path + "/scene", owner)).proposedGrade, true);
+  save.scene.proposedGrade = true;
+  await api("PUT " + path, owner, { ...save, revision: 1 });
   delete save.snapshot.gradeStrokes;
-  await api("PUT projects/" + saved.id, owner, { ...save, revision: 1 });
+  await api("PUT " + path, owner, { ...save, revision: 2 }, 400);
+  delete save.scene.proposedGrade;
+  await api("PUT " + path, owner, { ...save, revision: 2 });
+  assert.equal((await api("GET " + path + "/scene", owner)).proposedGrade, false);
 });
 
 test("concurrent saves leave one complete revision, including split payloads and saved notes", async (t) => {

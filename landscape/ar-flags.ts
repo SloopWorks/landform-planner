@@ -1,4 +1,4 @@
-import type { ARPoint } from "./ar-contract.ts";
+import type { ARPoint } from "../shared/ar-contract.ts";
 import { bearing, distance, mPerFt } from "./ar-math.ts";
 import { escape as e } from "./markup.ts";
 import type { ViewState } from "./view.ts";

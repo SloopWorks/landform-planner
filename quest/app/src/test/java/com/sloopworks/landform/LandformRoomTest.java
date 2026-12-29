@@ -26,7 +26,8 @@ public final class LandformRoomTest implements LandformRoom.Gateway, LandformRoo
     private JSONObject state, lastBody;
     private final JSONArray remote = new JSONArray();
     private final JSONArray layers = new JSONArray();
-    private String persisted;
+    private String persisted, roomVersion;
+    private JSONObject shortRoom;
     private LandformRoom room;
     private LandformScene demo, shown;
 
@@ -70,6 +71,7 @@ public final class LandformRoomTest implements LandformRoom.Gateway, LandformRoo
             failWith = 0;
             throw new LandformApi.HttpError(status);
         }
+        if (path.equals(ROOM + "?since=" + roomVersion)) return shortRoom;
         return switch (path) {
             case "/pair/start" -> new JSONObject()
                 .put("verificationUri", LandformApi.ORIGIN + "/#pair")
@@ -92,7 +94,7 @@ public final class LandformRoomTest implements LandformRoom.Gateway, LandformRoo
                     {"id":"peer","name":"Sky","color":"#ff3355","point":[1,2,3]}]}
                  """).put("role", role).put("revision", revision)
                      .put("annotations", new JSONArray(remote.toString()))
-                     .put("layers", new JSONArray(layers.toString()));
+                     .put("layers", new JSONArray(layers.toString())).put("roomVersion", roomVersion);
             default -> {
                 assertTrue(path.startsWith("/projects/p1/annotations") || path.equals("/logout"));
                 yield new JSONObject().put("ok", true);
@@ -118,6 +120,39 @@ public final class LandformRoomTest implements LandformRoom.Gateway, LandformRoo
         send(new JSONObject().put("op", "delete").put("id", id).toString());
     }
     private JSONArray pins() throws JSONException { return state.getJSONArray("pins"); }
+
+    @Test public void conditionalRoomsKeepMediaPrivateAndRecheckPermissions() throws JSONException {
+        login();
+        roomVersion = "p1:3";
+        remote.put(new JSONObject().put("id", "a").put("authorId", "self")
+            .put("media", new JSONArray().put(new JSONObject().put("kind", "image").put("url", "private"))));
+        shortRoom = new JSONObject().put("unchanged", true).put("roomVersion", roomVersion)
+            .put("revision", 1).put("role", "viewer").put("participants", new JSONArray());
+        open();
+        assertTrue(pins().getJSONObject(0).getBoolean("canDelete"));
+        advance(100);
+        assertEquals(ROOM + "?since=p1:3", lastPath);
+        assertEquals("POST", lastMethod);
+        assertEquals("viewer", state.getString("role"));
+        assertFalse(pins().getJSONObject(0).getBoolean("canDelete"));
+        assertEquals("image", pins().getJSONObject(0).getJSONArray("attachments").getString(0));
+        assertFalse(state.toString().contains("private"));
+        assertEquals(0, state.getJSONArray("people").length());
+        shortRoom.put("roomVersion", "p1:4");
+        advance(4100);
+        assertTrue(state.getString("status").contains("format"));
+        remote.remove(0);
+        advance(10000);
+        assertEquals(ROOM, lastPath);
+        assertEquals(0, pins().length());
+        pin();
+        advance(100);
+        assertEquals(ROOM, lastPath);
+        failWith = 404;
+        advance(4100);
+        assertEquals("demo", state.getString("role"));
+        assertEquals(0, pins().length());
+    }
 
     @Test public void publicDemoHasAerialFlagsAndValidLayers() throws IOException, JSONException {
         Path assets = Path.of("build/generated/landformAssets");

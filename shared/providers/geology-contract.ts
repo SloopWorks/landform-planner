@@ -90,28 +90,3 @@ export const tileLimit = 256 * 1024;
 export const pointLimit = 192 * 1024;
 export const minZoom = 10;
 export const maxZoom = 14;
-
-export async function boundedBytes(response: Response, limit: number, type: string) {
-  if (
-    response.status !== 200 ||
-    response.headers.get("content-type")?.split(";")[0].trim() !== type ||
-    Number(response.headers.get("content-length")) > limit ||
-    !response.body
-  ) {
-    await response.body?.cancel().catch(() => {});
-    throw new Error("Invalid geology response.");
-  }
-  const reader = response.body.getReader(),
-    buffer = new Uint8Array(limit);
-  let size = 0;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) return buffer.slice(0, size);
-    if (size + value.byteLength > limit) {
-      await reader.cancel().catch(() => {});
-      throw new Error("Geology response too large.");
-    }
-    buffer.set(value, size);
-    size += value.byteLength;
-  }
-}

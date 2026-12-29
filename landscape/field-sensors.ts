@@ -20,6 +20,7 @@ export function cameraPosition(project: ProjectFix, fix?: PhoneFix, now = Date.n
   // Approval belongs to the active map, including its outline and data gaps.
   const position = project(fix);
   if (position?.point.every(Number.isFinite)) return { ...position, accuracyM: Math.ceil(accuracyM) };
+  return undefined;
 }
 
 export const degrees = (value: number) => ((Math.round(value) % 360) + 360) % 360;
@@ -34,6 +35,7 @@ export function cameraHeading(event: DeviceOrientationEvent, screenAngle: number
 type Reading = { bearing: number; at: number };
 export function currentHeading(reading?: Reading, now = performance.now()) {
   if (reading && now >= reading.at && now - reading.at < 3000) return reading.bearing;
+  return undefined;
 }
 
 export function fieldSensors(

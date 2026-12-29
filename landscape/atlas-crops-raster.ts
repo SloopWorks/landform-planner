@@ -2,7 +2,7 @@ import { fromArrayBuffer } from "geotiff";
 import { boundedRasterWindow, openCrop, pixelIndex } from "../global-terrain.mjs";
 import { inRing } from "./model.ts";
 import type { Frame } from "./types.ts";
-import type { AtlasGrid } from "./atlas-contract.ts";
+import type { AtlasGrid } from "../shared/providers/atlas-contract.ts";
 
 export const cropRoot = "/api/atlas/crops/";
 export function envelope(frame: Frame) {

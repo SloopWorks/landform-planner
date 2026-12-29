@@ -174,6 +174,10 @@ For a wearer check of project layers, open a synthetic property with two layers 
 
 ## Implementation references
 
+Quest reads the scene's `proposedGrade` boolean to label elevations. Only scenes without the flag use the legacy `Proposed grade · base ` caption prefix. Proposed surfaces always disable alignment.
+
+The [room protocol](project-service.md) lets the headset reuse unchanged marks and layers while refreshing the current role and peers. Saved paths share the draped inspection geometry in survey coordinates. The renderer uploads a new path buffer on scene, mark or visibility changes, including an empty set after removal. Both eyes reuse that buffer with the current placement. Flags, pointers and draft lines still update every frame.
+
 `ProjectLayers.hpp` keeps target and visibility choices by ID in memory. `MarkGeometry.hpp` checks controls against the outline and terrain, expands two-point shapes into ordinary paths and projects marks onto the scene. `Terrain` splits each segment at grid lines and triangle diagonals. `LandformRoom.java` supplies the property revision and checks the mark version before removal. Only attachment types cross into the renderer.
 
 The Android activity delegates networking to one Java worker. The native render thread receives immutable versions, parses updated data and prepares the terrain on a background task, then uploads changed buffers and textures. The [platform plan](platform-plan.md) describes the shared property contract. OpenXR owns the two eye projections and swapchains. GLES 3 draws the indexed elevation surface, textured panels and instanced line strips. See Meta’s [manifest requirements](https://developers.meta.com/vr/documentation/native/android/mobile-native-manifest/?device=QUEST), [passthrough API](https://developers.meta.com/vr/documentation/native/android/mobile-passthrough/), [hand tracking declarations](https://developers.meta.com/vr/essentials/app-compatibility/) and [hand ray guidance](https://developers.meta.com/vr/design/indirect_interactions_bp/).

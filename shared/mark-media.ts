@@ -24,6 +24,7 @@ export interface MediaFile {
 export function mediaKind(mime: string) {
   if (IMAGE_TYPES.some((t) => t === mime)) return "image" as const;
   if (VIDEO_TYPES.some((t) => t === mime)) return "video" as const;
+  return undefined;
 }
 
 // A strict container signature check, not a codec or full decode. No SVG,

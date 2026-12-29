@@ -1,4 +1,4 @@
-import type { ARLayer } from "./ar-contract.ts";
+import type { ARLayer } from "../shared/ar-contract.ts";
 import type { ViewState } from "./view.ts";
 
 // Attach only representative profiles of map units with exported edges.

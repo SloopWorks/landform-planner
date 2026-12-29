@@ -3,7 +3,7 @@ import test from "node:test";
 import { writeArrayBuffer } from "geotiff";
 import { handleSoils } from "../worker/soils.ts";
 import { loadSoils } from "../landscape/soils.ts";
-import { riverSource, riverWindows } from "../landscape/soils-river.ts";
+import { riverSource, riverWindows } from "../shared/providers/soils-river.ts";
 import { area, contains } from "../landscape/model.ts";
 
 const root = "https://planner.example";

@@ -1,5 +1,5 @@
 import { fieldAngle, fieldPosition } from "./field-observation.ts";
-import { fineSurvey } from "../shared/survey.ts";
+import { decodeGrid, encodeGrid } from "./project-grid.ts";
 import { editGrade, gradeInfo, gradeStrokes, replayGrade, surveyDataset } from "./grade.ts";
 import { mountWorkspace } from "./workspace.ts";
 import { inRing } from "./model.ts";
@@ -9,7 +9,7 @@ import type { Dataset, Site, Transform } from "./model.ts";
 import type { ViewState } from "./view.ts";
 import type { Point, Room } from "../shared/project.ts";
 import type { ARExtras } from "./ar-layers.ts";
-import { base64, restoreProjection } from "./offline-codec.ts";
+import { restoreProjection } from "./offline-codec.ts";
 import { snapshotSchema, type Snapshot } from "../shared/schema.ts";
 import { loadStudy } from "./study.ts";
 import { studyGeology } from "./geology-study.ts";
@@ -47,50 +47,6 @@ interface Host extends Omit<
   display(features: ReturnType<typeof routes>, active: boolean): void;
 }
 
-function encodeGrid(dataset: Dataset, aerial?: string) {
-  const d = dataset as Dataset & { elevations: Float32Array };
-  if (!(d.elevations instanceof Float32Array)) throw Error("This elevation format cannot be saved.");
-  return {
-    ...dataset,
-    aerial,
-    samples: base64(new Uint8Array(d.elevations.buffer, d.elevations.byteOffset, d.elevations.byteLength)),
-  };
-}
-function decodeGrid(grid: NonNullable<Snapshot["grid"]>, name: string) {
-  const { samples, width, height, ...meta } = grid;
-  const bytes = atob(samples);
-  if (bytes.length !== meta.columns * meta.rows * 4) throw Error("The saved elevation grid is incomplete.");
-  const raw = new Uint8Array(bytes.length);
-  for (let i = 0; i < bytes.length; i++) raw[i] = bytes.charCodeAt(i);
-  const elevations = new Float32Array(raw.buffer);
-  let low = Infinity,
-    high = -Infinity;
-  for (const z of elevations) {
-    if (z === -32768) continue;
-    if (!Number.isFinite(z) || z < -50000 || z > 50000) throw Error("Unsupported elevation sample.");
-    low = Math.min(low, z);
-    high = Math.max(high, z);
-  }
-  if (high < low) throw Error("No usable elevation samples.");
-  return {
-    ...meta,
-    name,
-    width,
-    height,
-    coverage: [
-      [0, 0],
-      [width, 0],
-      [width, height],
-      [0, height],
-    ],
-    planningAllowed: fineSurvey(meta),
-    minimumInterval: Math.max(meta.minimumInterval, (high - low) / 300),
-    elevations,
-    noData: -32768,
-    elevationOffset: 0,
-    elevationScale: 1,
-  };
-}
 function routes(room: Room | null) {
   const feature = (id: string, label: string, color: string, points: Point[]) => ({
     id: "team-" + id,
@@ -118,7 +74,7 @@ export function plotRoom(map: SVGSVGElement, team: ReturnType<typeof routes>, sc
   const group = document.createElementNS(ns, "g");
   group.setAttribute("data-project-room", "");
   group.setAttribute("pointer-events", "none");
-  const occupied: Array<{ left: number; right: number; y: number }> = [];
+  const labels: SVGTextElement[] = [];
   for (const { id, points, marker, label, color, transient } of team) {
     const [x, y] = points[0];
     const item = document.createElementNS(ns, "g");
@@ -149,30 +105,44 @@ export function plotRoom(map: SVGSVGElement, team: ReturnType<typeof routes>, sc
     mark.setAttribute("stroke-width", String((marker ? 2 : 4) * scale));
     const name = document.createElementNS(ns, "text");
     name.textContent = label.slice(0, 40);
-    const left = x + (marker && !transient ? 23 : 9) * scale,
-      right = left + name.textContent.length * 8 * scale;
-    let baseline = y - 6 * scale;
-    while (
-      occupied.some((box) => box.left < right && box.right > left && Math.abs(box.y - baseline) < 15 * scale)
-    ) {
-      baseline += 17 * scale;
-    }
-    occupied.push({ left, right, y: baseline });
-    name.setAttribute("x", String(left));
-    name.setAttribute("y", String(baseline));
+    name.setAttribute("x", String(x + (marker && !transient ? 23 : 9) * scale));
+    name.setAttribute("y", String(y - 6 * scale));
     name.setAttribute("fill", "#15382d");
     name.setAttribute("stroke", "white");
     name.setAttribute("stroke-width", String(3 * scale));
     name.setAttribute("paint-order", "stroke");
     name.style.font = "600 " + 13 * scale + "px system-ui";
     item.append(mark, name);
+    labels.push(name);
   }
   map.append(group);
+  // Measure once in SVG coordinates. Account for the white halos without
+  // shifting the flags or changing the geometry used for selection.
+  const address = map.querySelector<SVGTextElement>(".map-address-label")?.getBBox();
+  const occupied = address?.width ? [address] : [];
+  const padding = 3 * scale;
+  labels
+    .map((label) => label.getBBox())
+    .forEach((box, index) => {
+      const start = box.y;
+      for (const other of occupied.sort((a, b) => a.y - b.y)) {
+        if (
+          box.x < other.x + other.width + padding &&
+          other.x < box.x + box.width + padding &&
+          box.y < other.y + other.height + padding &&
+          other.y < box.y + box.height + padding
+        )
+          box.y = other.y + other.height + padding;
+      }
+      if (box.y > start) labels[index].setAttribute("dy", String(box.y - start));
+      occupied.push(box);
+    });
 }
 
 export function connectWorkspace(host: Host) {
   const checkPoint = (point: [number, number]) => {
     if (point.every(Number.isFinite) && inRing(point, host.site().boundary)) return host.checkPoint(point);
+    return undefined;
   };
   return mountWorkspace({
     ...host,

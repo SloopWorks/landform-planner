@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 #include <string>
 #include <cstdint>
+#include <utility>
 
 namespace land {
 using Json = nlohmann::json;
@@ -101,7 +102,8 @@ class World {
     vector<std::pair<V, V>> draftLines;
     struct MarkDisplay {
         V color;
-        bool flag{}, path{};
+        optional<V> flag;
+        bool path{};
     };
     int kind = 0, tab = View, page = 0, hover = -1;
     vector<LayerPage> groups;
@@ -112,6 +114,7 @@ class World {
     InspectionCoverage coverage;
     InspectionIndex studyFeatures, annotations;
     vector<MarkDisplay> marks;
+    optional<Lines> pendingPaths;
     optional<MapHit> aimed, selection;
     size_t inspectionCount = 1;
     bool voiceAvailable = false, speechPending = false;
@@ -121,7 +124,7 @@ class World {
     vector<std::pair<size_t, size_t>> visibleSymbols;
     vector<Swatch> contextSymbols;
     string pendingDelete, notice, terrainNote;
-    bool fieldEligible = false;
+    bool fieldEligible = false, proposedGrade = false;
     float noticeDuration = 0;
     vector<V> draft;
     optional<V> flagA, flagB, candidate;
@@ -327,6 +330,7 @@ class World {
     void indexAnnotations() {
         annotations.clear();
         marks.clear();
+        auto& paths = pendingPaths.emplace();
         size_t budget = MarkGeometry::detailBudget;
         for (size_t i = 0; i < pins.size(); ++i) {
             const auto& pin = pins[i];
@@ -338,12 +342,13 @@ class World {
             V last = fromWire(pts[0]);
             if (auto at = terrain.ground(last.x, last.z)) {
                 annotations.add(mark, *at);
-                display.flag = true;
+                display.flag = *at;
             }
             for (size_t j = 1; j < pts.size(); ++j) {
                 V next = fromWire(pts[j]);
                 markGeometry.drape(last, next, terrain, coverage, budget, [&](V a, V b) {
                     annotations.add(mark, a, b);
+                    paths.push_back({a, b, display.color, 4});
                     display.path = true;
                 });
                 last = next;
@@ -351,15 +356,6 @@ class World {
         }
     }
 
-    void drawAnnotations(float size) {
-        annotations.each([&](size_t record, V a, V b, bool point) {
-            const V color = marks[record].color;
-            if (point)
-                flag(dynamic, placement.world(a), color, size);
-            else
-                dynamic.push_back({placement.world(a), placement.world(b), color, 4});
-        });
-    }
     void cacheDraft() {
         draftLines.clear();
         if (draft.size() < 2)
@@ -464,10 +460,7 @@ class World {
         auto ground = f.kind == MapFeature::Ground
                           ? optional<V>{sample}
                           : terrain.intersect({{point.x, terrain.highest + 1, point.z}, {0, -1, 0}});
-        // The scene's source caption identifies a browser grade proposal for
-        // display. Only fieldEligible can enable actual field alignment.
-        const string elevation =
-            terrainNote.starts_with("Proposed grade · base ") ? "Proposed elevation " : "Ground elevation ";
+        const string elevation = proposedGrade ? "Proposed elevation " : "Ground elevation ";
         string location = elevation + (ground ? feet(ground->y) : "unavailable") + "\n" + feet(point.x) +
                           " east, " + feet(point.z) + " south from grid NW.";
         string metadata;
@@ -944,9 +937,10 @@ class World {
             section(Edit);
             return;
         }
-        if (i == 4)
-            projectLayers.showAll();
-        else {
+        if (i == 4) {
+            if (!projectLayers.showAll())
+                return;
+        } else {
             const size_t row = 2 * (page - projectStart()) + i / 2;
             if (row >= projectLayers.rows.size() || (marking() && row == projectLayers.active))
                 return;
@@ -957,8 +951,10 @@ class World {
                 if (!writable() || marking())
                     return;
                 projectLayers.active = row;
-                layer.visible = true;
                 section(Edit);
+                if (layer.visible)
+                    return;
+                layer.visible = true;
             }
         }
         legendDirty = true;
@@ -1692,6 +1688,9 @@ class World {
     bool passthrough() const { return mode == Mode::Table || aligning() || mode == Mode::Field; }
     bool showTerrain() const { return !aligning() && mode != Mode::Field && ready(); }
     bool showVectors() const { return !aligning() && ready(); }
+    bool showMarks() const { return showVectors() && panelMode() != PanelMode::Modal; }
+    // No value means reuse the GPU buffer. An empty batch erases its old contents.
+    optional<Lines> takeAnnotationPaths() { return std::exchange(pendingPaths, std::nullopt); }
     // A compositor interruption invalidates field placement. Do not throw away
     // a tabletop, edit or guide just because a permission dialog appeared.
     void interrupt() {
@@ -1725,10 +1724,12 @@ class World {
         cover.load(j, terrain);
         sceneVersion = j.at("sceneVersion");
         title = j.at("title");
-        fieldEligible = j.contains("fieldEligible") && j.at("fieldEligible") == true;
         terrainNote = j.contains("terrainNote") && j.at("terrainNote").is_string()
                           ? j.at("terrainNote").get<string>()
                           : "";
+        // Only older v1 scenes lack the explicit proposal flag.
+        proposedGrade = j.value("proposedGrade", terrainNote.starts_with("Proposed grade · base "));
+        fieldEligible = !proposedGrade && j.contains("fieldEligible") && j.at("fieldEligible") == true;
         if (terrainNote.empty())
             terrainNote = "Overview only · field placement unavailable";
         if (tab == LegendView)
@@ -2136,7 +2137,7 @@ class World {
         }
         if (mode == Mode::AlignB)
             flag(dynamic, realA, gold, .3f);
-        if (showVectors() && panelMode() != PanelMode::Modal) {
+        if (showMarks()) {
             float size = table() ? .062f : .8f;
             if (flagA && (tool == Tool::ConfirmFlags || mode == Mode::Field))
                 flag(dynamic, placement.world(*flagA), gold, size);
@@ -2148,7 +2149,9 @@ class World {
                 if (layer.visible && tool != Tool::ConfirmFlags)
                     for (const auto& marker : layer.markers)
                         flag(dynamic, placement.world(marker.point), rgb(marker.color), size);
-            drawAnnotations(size);
+            for (const auto& mark : marks)
+                if (mark.flag)
+                    flag(dynamic, placement.world(*mark.flag), mark.color, size);
             for (V p : draft)
                 flag(dynamic, placement.world(p), gold, size);
             for (const auto& [a, b] : draftLines)

@@ -1,4 +1,4 @@
-import type { ARLayer, ARPath, ARPoint } from "./ar-contract.ts";
+import type { ARLayer, ARPath, ARPoint } from "../shared/ar-contract.ts";
 import type { XY } from "./types.ts";
 import type { Dataset, Transform } from "./model.ts";
 import { fineSurvey } from "../shared/survey.ts";
@@ -203,7 +203,7 @@ export function surveyFrame(view: ViewState, extras: ARExtras) {
   const sample: Sample = (x, y) => {
     if (!(x >= 0 && y >= 0 && x <= width && y <= height) || (!dataset && extras.inGap?.(x, y))) return;
     const z = view.ground(x, y, dataset);
-    if (Number.isFinite(z)) return [x, y, z];
+    return Number.isFinite(z) ? [x, y, z] : undefined;
   };
   return { width, height, sample };
 }

@@ -1,3 +1,4 @@
+import { boundedBytes } from "../shared/providers/response.ts";
 import { forwardRasterRange } from "./global-media.mjs";
 
 const cdl = "https://pdi.scinet.usda.gov/image/rest/services/CDL_WM/ImageServer";
@@ -11,26 +12,6 @@ const rap = "https://us-central1-rap-data-365417.cloudfunctions.net/production16
 const scene = /^HLS\.S30\.T(?:0[1-9]|[1-5]\d|60)[C-HJ-NP-X][A-HJ-NP-Z]{2}\.20\d{5}T\d{6}\.v2\.0$/;
 const reject = (status = 400) => new Response(null, { status, headers: { "Cache-Control": "no-store" } });
 const headers = { "Cache-Control": "private, max-age=43200", "X-Content-Type-Options": "nosniff" };
-
-async function bounded(response: Response, limit: number) {
-  if (response.status !== 200 || !response.body || Number(response.headers.get("Content-Length")) > limit) {
-    void response.body?.cancel().catch(() => {});
-    throw Error("Atlas source unavailable.");
-  }
-  const reader = response.body.getReader(),
-    bytes = new Uint8Array(limit);
-  let n = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return bytes.slice(0, n);
-    if (n + value.length > limit) {
-      void reader.cancel().catch(() => {});
-      throw Error("Source response too large.");
-    }
-    bytes.set(value, n);
-    n += value.length;
-  }
-}
 
 function dimensions(box: number[], m: number) {
   const [w, s, e, n] = box;
@@ -75,7 +56,7 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
   const bbox = box.join(",");
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(20000)]);
   const load = async (url: string, init?: RequestInit, limit = 600000) =>
-    bounded(await fetcher(url, { ...init, signal, redirect: "manual" }), limit);
+    boundedBytes(await fetcher(url, { ...init, signal, redirect: "manual" }), limit);
   const read = async (url: string, init?: RequestInit) =>
     JSON.parse(new TextDecoder().decode(await load(url, init, 256000)));
   try {

@@ -1,5 +1,5 @@
+import { boundedBytes } from "../shared/providers/response.ts";
 import {
-  boundedBytes,
   mapRecord,
   minZoom,
   maxZoom,
@@ -7,7 +7,7 @@ import {
   tileLimit,
   type Row,
   type GeologicRecord,
-} from "../landscape/geology-contract.ts";
+} from "../shared/providers/geology-contract.ts";
 
 function error(message: string, status: number) {
   return Response.json({ message }, { status, headers: { "Cache-Control": "no-store" } });
@@ -59,9 +59,7 @@ export async function handleGeology(request: Request, fetcher = globalThis.fetch
   if (!source)
     return error("Invalid geology tile or location.", url.pathname === "/api/geology/point" ? 400 : 404);
   // Reuse only public, unmodified map tiles. Never cache point locations or forward client headers.
-  const cache = source.tile
-    ? (globalThis.caches as (CacheStorage & { default?: Cache }) | undefined)?.default
-    : undefined;
+  const cache = source.tile ? globalThis.caches?.default : undefined;
   const hit = await cache?.match(url.href).catch(() => undefined);
   if (hit) return hit;
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(11000)]);

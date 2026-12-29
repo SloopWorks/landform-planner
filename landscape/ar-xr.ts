@@ -12,7 +12,7 @@ import {
 import type { PickResult } from "./ar-xr-pick.ts";
 import { tableGestures } from "./ar-xr-table.ts";
 import { headsetPanels } from "./ar-xr-panels.ts";
-import type { ARLayer, ARPoint } from "./ar-contract.ts";
+import type { ARLayer, ARPoint } from "../shared/ar-contract.ts";
 import { depthFar, type Eye, type SceneSpec, type Surface, xrRenderer } from "./ar-xr-gl.ts";
 import {
   baseline,
@@ -172,6 +172,7 @@ function create(frame: Frame, target: Target, local: Space) {
   } catch {
     /* Native anchors are optional. Static hits are valid only until tracking resets. */
   }
+  return undefined;
 }
 function dispose(anchor?: Anchor) {
   try {

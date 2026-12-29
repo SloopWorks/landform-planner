@@ -32,12 +32,11 @@ const bundles = await Promise.all([
   browserBundle("landscape/index.ts", "landscape.js", "LandformLandscape", { target: "es2022" })
 ]);
 // Some upstream license blocks indent blank lines. Preserve all license text.
-for (const { metafile } of bundles) {
-  for (const name of Object.keys(metafile.outputs).filter(name => name.endsWith(".LEGAL.txt"))) {
-    const path = new URL(name, root);
-    const source = await readFile(path, "utf8");
-    await writeFile(path, source.replace(/[ \t]+$/gm, ""));
-  }
+const outputs = bundles.flatMap(({ metafile }) => Object.keys(metafile.outputs));
+for (const name of outputs.filter(name => name.endsWith(".LEGAL.txt"))) {
+  const path = new URL(name, root);
+  const source = await readFile(path, "utf8");
+  await writeFile(path, source.replace(/[ \t]+$/gm, ""));
 }
 const packageRoots = new Set(bundles.flatMap(bundle => Object.keys(bundle.metafile.inputs))
   .map(name => name.match(/^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//)?.[1]).filter(Boolean));
@@ -53,7 +52,6 @@ for (const path of [...packageRoots].sort()) {
 const noticesFile = "assets/vendor-field/NOTICES.txt";
 await writeFile(new URL(noticesFile, root), notices.join("\n\n"));
 // Check final bytes, including the normalized licenses, before replacing dist.
-const outputs = bundles.flatMap(({ metafile }) => Object.keys(metafile.outputs));
 for (const name of [...outputs, noticesFile]) {
   const { size } = await stat(new URL(name, root));
   if (exceedsOfflineLimit(name, size))

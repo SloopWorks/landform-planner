@@ -1,4 +1,4 @@
-import type { ARPath, ARLayer, ARPoint } from "./ar-contract.ts";
+import type { ARPath, ARLayer, ARPoint } from "../shared/ar-contract.ts";
 import { along, delta, projector, wrap, nearestOnPath, type Camera, type Sample } from "./ar-math.ts";
 import { labelVisible } from "./ar-render.ts";
 

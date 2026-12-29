@@ -19,6 +19,7 @@ export function fieldPosition(
   const { ground, correction } = locate(transform, sample, fix, now);
   if (ground && ground.every(Number.isFinite) && Number.isFinite(correction))
     return { point: ground, correction };
+  return undefined;
 }
 
 export function fieldAngle(transform: Transform | null, point: Point, degrees: number) {

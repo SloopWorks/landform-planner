@@ -15,7 +15,7 @@
     "test:playback": "npm run build && node --test tests/browser/scenario-playback.test.mjs",
     "test:terrain-detail": "npm run build && node --test tests/browser/terrain-detail*.test.mjs",
     "vision": "node desktop/start.ts",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json && tsc -p worker/tsconfig.json && tsc -p desktop/tsconfig.json"
   },
   "dependencies": {
     "@mapbox/shp-write": "0.4.3",
@@ -37,7 +37,7 @@
     "miniflare": "5.20261217.1",
     "playwright": "1.66.1",
     "prettier": "3.10.3",
-    "typescript": "5.9.3",
+    "typescript": "7.1.2",
     "wrangler": "4.177.0"
   }
 }

@@ -1,4 +1,4 @@
-import type { AtlasLayer } from "./atlas-contract.ts";
+import type { AtlasLayer } from "../shared/providers/atlas-contract.ts";
 import type { AtlasFact } from "./vision-contract.ts";
 
 // Derive the bounded snapshot from map counts and cell values only. Atlas

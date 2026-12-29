@@ -2,13 +2,13 @@ import { fromArrayBuffer } from "geotiff";
 import { boundedRasterWindow } from "../global-terrain.mjs";
 import { center } from "./model.ts";
 import { layout, envelope, type Layout } from "./atlas-crops-raster.ts";
-import { fieldScale, usSurveyArea, type Bounds } from "./soils-contract.ts";
-import { lifeRegion } from "./atlas-life-region.ts";
+import { fieldScale, usSurveyArea, type Bounds } from "../shared/providers/soils-contract.ts";
+import { lifeRegion } from "../shared/providers/atlas-life-region.ts";
 import { plantSource } from "./atlas-life-plants.ts";
 import study from "./atlas-life-study.json" with { type: "json" };
 import legend from "./atlas-life-legend.json" with { type: "json" };
 import type { Frame } from "./types.ts";
-import type { AtlasLayer, AtlasGrid, AtlasProvider } from "./atlas-contract.ts";
+import type { AtlasLayer, AtlasGrid, AtlasProvider } from "../shared/providers/atlas-contract.ts";
 
 export const lifeIds: string[] = ["plants", "gbif", "inat", "bees", "phenology", "eddmaps", "edit", "landfire"];
 type Names = Record<string, string[]>;

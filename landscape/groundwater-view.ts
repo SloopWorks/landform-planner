@@ -4,7 +4,7 @@ import { localDay, covers, selection, selectedReading, tag, tabs, wellList } fro
 import { collections } from "./groundwater-nc.ts";
 import type { ViewState, Units } from "./view.ts";
 import type { Ring, XY } from "./types.ts";
-import type { GroundSource, LocatedWell, GroundReading } from "./groundwater-contract.ts";
+import type { GroundSource, LocatedWell, GroundReading } from "../shared/providers/groundwater-contract.ts";
 
 const button = (key: string, label: string, extra = "") =>
   `<button type="button" data-gw="${e(key)}" ${extra}>${e(label)}</button>`;

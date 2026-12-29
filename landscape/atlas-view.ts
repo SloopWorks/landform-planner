@@ -21,7 +21,7 @@ import { envelope } from "./atlas-crops-raster.ts";
 import { importIds, importGuide } from "./atlas-import.ts";
 import { cropHistory } from "./atlas-crops.ts";
 import { plantPanel } from "./atlas-life-plants.ts";
-import type { AtlasLayer } from "./atlas-contract.ts";
+import type { AtlasLayer } from "../shared/providers/atlas-contract.ts";
 import type { ViewState } from "./view.ts";
 const name = (id: string) => short[id] ?? sources[id].name;
 const action = (k: string, label: string, extra = "") =>

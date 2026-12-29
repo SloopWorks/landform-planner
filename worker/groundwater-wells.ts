@@ -1,6 +1,7 @@
-import { boundedBytes, label, type Row } from "../landscape/geology-contract.ts";
-import type { GroundReading, GroundSource, GroundWell, WellData } from "../landscape/groundwater-contract.ts";
-import { fieldScale, usSurveyArea, type Bounds } from "../landscape/soils-contract.ts";
+import { boundedBytes } from "../shared/providers/response.ts";
+import { label, type Row } from "../shared/providers/geology-contract.ts";
+import type { GroundReading, GroundSource, GroundWell, WellData } from "../shared/providers/groundwater-contract.ts";
+import { fieldScale, usSurveyArea, type Bounds } from "../shared/providers/soils-contract.ts";
 
 const usgs = "https://api.waterdata.usgs.gov/ogcapi/v1/collections/";
 const sites = {

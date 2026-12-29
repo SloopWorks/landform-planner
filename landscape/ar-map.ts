@@ -1,4 +1,4 @@
-import type { ARLayer, ARPath, ARPoint } from "./ar-contract.ts";
+import type { ARLayer, ARPath, ARPoint } from "../shared/ar-contract.ts";
 import { clamp, mPerFt, rad, type Camera, type Sample } from "./ar-math.ts";
 import { size } from "./ar-render.ts";
 

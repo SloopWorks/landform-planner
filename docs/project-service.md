@@ -57,6 +57,10 @@ Sign-in requests are limited by source and by a single D1 reservation per mailbo
 
 Apply [migration 0004](../migrations/0004_project_layers.sql) before using project layers. It adds the layer catalog and nullable columns on annotations. Existing marks start in **General** at version 1. The earlier Worker used positional inserts into the old annotations table. Coordinate the migration with the Worker release and use an explicit column list for any rollback writer. Keep the new columns and tables intact.
 
+Apply [migration 0006](../migrations/0006_room_version.sql) after 0005 and **before** releasing the conditional room handler. Existing properties start at counter zero. Layer and mark changes increment their property's counter in the same transaction. A display name change updates every property with work attributed to that author. Two author indexes support these lookups. Each affected property incurs an additional D1 row write.
+
+Release the compatible Worker before browsers that write `proposedGrade`. For rollback, restore the previous browser before the previous Worker, whose strict validator rejects the new field on save. Keep the additive column, triggers and indexes. Earlier clients can still request full rooms and read the existing terrain caption.
+
 ### Private media setup and cleanup
 
 Apply [migration 0005](../migrations/0005_project_media.sql) after 0004. It adds upload reservations, mark attachment and removal triggers, and a deletion queue. Existing links continue working. For an authorized production rollout, [create or reuse a private R2 Standard bucket](https://developers.cloudflare.com/r2/buckets/create-buckets/) named `landform-project-media` and confirm the [Worker binding](https://developers.cloudflare.com/r2/api/workers/workers-api-usage/) is `MEDIA`. Keep public access, public hostnames and CORS disabled. Use local emulation for development. When the binding is absent, ordinary marks and links remain available. Upload, playback and physical cleanup need the bucket.
@@ -105,11 +109,13 @@ Requests use JSON under `/api/v1` except for browser OAuth navigation, form subm
 | `GET/POST projects`, `GET/PUT/DELETE projects/{id}` | List, save, reopen or remove. PUT and DELETE require the current revision. |
 | `GET projects/{id}/scene` | A bounded [portable scene](../shared/scene.schema.json) in survey feet |
 | `GET/PUT projects/{id}/members`, `DELETE projects/{id}/members/{person}` | Grant or change a role using a handle, revoke using the immutable ID |
-| `GET/POST/DELETE projects/{id}/room` | Poll, send a heartbeat or leave. The room includes the current role, revision, participants, layers and marks. GET creates no presence. |
+| `GET/POST/DELETE projects/{id}/room` | Poll, send a heartbeat or leave. GET and POST support conditional reads. GET creates no presence. |
 | `POST projects/{id}/layers`, `PUT/DELETE projects/{id}/layers/{layer}` | Browser owner creates, renames or removes an empty project layer. |
 | `POST media/{fileId}` | Stage a private file from the signed-in browser on explicit submission. |
 | `GET projects/{id}/media/{fileId}` | Stream an attached file or a single byte range to a current member. |
 | `POST projects/{id}/annotations`, `PUT/DELETE projects/{id}/annotations/{mark}` | Add an [idempotent mark](../shared/annotation.schema.json), replace it or remove it. Editors can change their own marks. The owner can change any mark. |
+
+Every successful room read returns the current role, map revision, participants and a `roomVersion` string. The first read includes both `layers` and `annotations`. While retaining those collections in memory for the same property and session, a client can send `?since=` with the URL-encoded version on a poll or heartbeat. A match returns `unchanged: true` and omits both arrays. A mismatch replaces both arrays, including empty ones. Always apply the current permissions and participants. Discard the version on errors, access loss, property switches or local changes to either collection. Older servers omit the version and return the collections on every request.
 
 A project locks its survey frame on first save. A boundary can change within the same frame. A new survey requires a separate project so pointers and shared marks retain their physical meaning. Writes use a revision guard and a single D1 batch for both payloads. HTTP 409 leaves the local draft intact. Access checks run again during writes. The Worker returns private, noncacheable responses and never serves a project from a public static path.
 

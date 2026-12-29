@@ -9,7 +9,7 @@ import {
   type Values,
 } from "./atlas-crops-raster.ts";
 import { fields } from "./atlas-crops-fields.ts";
-import type { AtlasFeature, AtlasFrame, AtlasGrid, AtlasLayer, AtlasProvider } from "./atlas-contract.ts";
+import type { AtlasFeature, AtlasFrame, AtlasGrid, AtlasLayer, AtlasProvider } from "../shared/providers/atlas-contract.ts";
 import type { Frame, XY } from "./types.ts";
 import { contains, bounds } from "./model.ts";
 import study from "./atlas-crops-study.json" with { type: "json" };

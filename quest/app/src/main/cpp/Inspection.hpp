@@ -166,10 +166,5 @@ class InspectionIndex {
                 draw(part.a, part.b);
         }
     }
-
-    template <class Draw> void each(Draw draw) const {
-        for (auto& part : parts)
-            draw(part.feature.record, part.a, part.b, part.point);
-    }
 };
 } // namespace land

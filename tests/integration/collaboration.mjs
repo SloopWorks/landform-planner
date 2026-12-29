@@ -85,6 +85,7 @@ async function planner(browser, mf, identity) {
       url: origin,
     },
   ]);
+  let unchangedRooms = 0;
   const uploads = [],
     mediaReads = [];
   await context.route("**/*", async (route) => {
@@ -112,10 +113,13 @@ async function planner(browser, mf, identity) {
         headers,
         body,
       });
+      const data = Buffer.from(await response.arrayBuffer());
+      if (url.pathname.endsWith("/room") && url.searchParams.has("since") &&
+          response.status === 200 && JSON.parse(data).unchanged) unchangedRooms++;
       return route.fulfill({
         status: response.status,
         headers: Object.fromEntries(response.headers),
-        body: Buffer.from(await response.arrayBuffer()),
+        body: data,
       });
     }
     const file = url.pathname.slice(1) || "index.html";
@@ -131,6 +135,7 @@ async function planner(browser, mf, identity) {
     panel,
     uploads,
     mediaReads,
+    unchangedRooms: () => unchangedRooms,
     click: (action) =>
       panel
         .locator('[data-wp="' + action + '"]')
@@ -239,7 +244,7 @@ async function inspectFiles(phone, project, marker, video) {
 
 // The JVM runs LandformRoom and LandformScene unchanged. Only the gateway uses
 // pipes in place of HTTPS, and the clock moves on demand for polling tests.
-function headset(t, mf) {
+function headset(t, mf, roomResponses) {
   const child = spawn(
     process.env.LANDFORM_JAVA,
     [
@@ -266,7 +271,9 @@ function headset(t, mf) {
         "https://landform-planner-explorer.patjackson52.workers.dev" + api + call.path,
         { method: call.method, headers, body: JSON.stringify(call.body) },
       );
-      send({ status: response.status, body: await response.json() });
+      const body = await response.json();
+      if (call.path.includes("/room?since=")) roomResponses.push(body);
+      send({ status: response.status, body });
     }
   };
 }
@@ -282,7 +289,8 @@ test(
     t.after(() => browser.close());
     const owner = await planner(browser, mf, "alice");
     const phone = await planner(browser, mf, "fern");
-    const quest = headset(t, mf);
+    const roomResponses = [];
+    const quest = headset(t, mf, roomResponses);
     await owner.click("create");
     await owner.fill("name", "Slope planning");
     await owner.submit();
@@ -308,16 +316,23 @@ test(
     assert.equal(live.role, "editor");
     assert.ok(live.aerialBytes > 1000);
     await quest({ advance: 100 });
+    assert.equal(roomResponses.at(-1)?.unchanged, true);
+    assert.equal(roomResponses.at(-1).annotations, undefined);
     await owner.click("home");
     await owner.click("join");
     await owner.confirm();
     await owner.wait(/alice \(you\)/);
+    const nextPoll = owner.page.waitForResponse((res) => res.url().includes("/room?since=") && res.ok());
+    await owner.page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await nextPoll;
+    assert.ok(owner.unchangedRooms() > 0);
     await owner.fill("label", "Check crossing");
     await owner.panel.locator('[value="pin"]').click();
     await owner.page.locator("#map").press("Enter");
     await owner.wait("Check crossing");
 
     const update = await quest({ advance: 5000 });
+    assert.equal(roomResponses.at(-1).annotations[0].label, "Check crossing");
     assert.equal(update.pins[0].label, "Check crossing");
     assert.equal(update.pins[0].canDelete, false);
     assert.equal(update.people[0].name, "alice");
@@ -364,6 +379,9 @@ test(
     assert.equal(marker.note, "Check **after rain**");
     assert.deepEqual(marker.attachments, ["image"]);
     assert.equal(marker.media, undefined);
+    const stable = await quest({ advance: 5000 });
+    assert.equal(roomResponses.at(-1).unchanged, true);
+    assert.deepEqual(stable.pins, annotated.pins);
     const saved = await quest({ op: "pin", points: [path[0]], layerId, label: "Path start" });
     const pin = saved.pins.find((item) => item.label === "Path start");
     assert.equal(pin.layerId, layerId);

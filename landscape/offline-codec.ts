@@ -1,7 +1,8 @@
 import { projectDraftSchema, type ProjectDraft } from "../shared/schema.ts";
 import { filesIn, matchesMedia, MEDIA_MAX_ITEMS, MEDIA_MAX_TOTAL } from "../shared/mark-media.ts";
 import { MAX_PROJECT_MARKS } from "../shared/project.ts";
-import type { Dataset, Site, Evidence, Edits, Plan, Transform } from "./model.ts";
+import type { Site, Evidence, Edits, Plan, Transform } from "./model.ts";
+import { hasGrid } from "./survey-grid.ts";
 import type { Layers } from "./paint.ts";
 import type { XY } from "./types.ts";
 import { gradeStrokesSchema, type GradeStroke } from "../shared/grade.ts";
@@ -169,8 +170,7 @@ export function decodeStudy(json: string): OfflineState {
   if (!json || json.length > maxPayloadChars) throw invalid();
   try {
     const state: OfflineState = JSON.parse(json, decodeValue);
-    const d = state.site.dataset as
-      (Dataset & { elevations: unknown; rows: number; columns: number }) | undefined;
+    const d = state.site.dataset;
     if (
       state.version !== 1 ||
       !Array.isArray(state.site.boundary) ||
@@ -186,16 +186,7 @@ export function decodeStudy(json: string): OfflineState {
     )
       throw invalid();
     if (d) {
-      if (
-        d.proposedGrade ||
-        !(d.elevations instanceof Float32Array || d.elevations instanceof Int16Array) ||
-        !Number.isInteger(d.columns) ||
-        !Number.isInteger(d.rows) ||
-        Math.min(d.columns, d.rows) < 2 ||
-        d.elevations.length !== d.columns * d.rows ||
-        d.elevations.length > 1_300_000
-      )
-        throw invalid();
+      if (d.proposedGrade || !hasGrid(d)) throw invalid();
       if (d.aerial) validateImage(d.aerial);
     }
     if (state.gradeStrokes !== undefined && (!d || !gradeStrokesSchema.safeParse(state.gradeStrokes).success))

@@ -1,4 +1,4 @@
-import type { ARLayer, ARPoint, ARPath } from "./ar-contract.ts";
+import type { ARLayer, ARPoint, ARPath } from "../shared/ar-contract.ts";
 import { axes, clamp, distance, projector, type Camera, type Sample } from "./ar-math.ts";
 
 // Reserve more vertices near a ground-level observer. Sample coordinates, including

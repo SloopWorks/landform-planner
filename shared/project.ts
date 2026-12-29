@@ -1,4 +1,4 @@
-import type { ARLayer, ARPoint } from "../landscape/ar-contract.ts";
+import type { ARLayer, ARPoint } from "./ar-contract.ts";
 import type { MediaFile } from "./mark-media.ts";
 
 /** Wire contract v1. Distances in survey feet, x east, y south, absolute z. */
@@ -54,11 +54,16 @@ export interface Participant {
 export interface Room {
   revision: number;
   role: Role;
+  /** Version of the named layers and marks only, scoped to one property. */
+  roomVersion?: string;
   /** Named layers only. Every property also has General. */
   layers?: ProjectLayer[];
   annotations: Annotation[];
   participants: Participant[];
 }
+export type RoomResponse =
+  | (Room & { unchanged?: never })
+  | (Pick<Room, "revision" | "role" | "participants"> & { unchanged: true; roomVersion: string });
 /** Display geometry in local feet. Ground is resolved on the exact headset DEM.
  * Crowns represent supported raster clusters, never individual surveyed trees.
  * Ends are exclusive ring offsets. Roof triangles index the clipped footprint. */
@@ -84,6 +89,7 @@ export interface Scene {
   boundary: [number, number][];
   layers: ARLayer[];
   fieldEligible?: boolean;
+  proposedGrade?: boolean;
   terrainNote?: string;
   flags?: [Point, Point];
   defaultLayers: string[];

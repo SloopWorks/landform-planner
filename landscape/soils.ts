@@ -8,9 +8,9 @@ import {
   type Bounds,
   type HazardData,
   type SurveyData,
-} from "./soils-contract.ts";
+} from "../shared/providers/soils-contract.ts";
 import { boundedRasterWindow, openCrop } from "../global-terrain.mjs";
-import { riverWindows } from "./soils-river.ts";
+import { riverWindows } from "../shared/providers/soils-river.ts";
 import type { FloodZone, Frame, Grid, Horizon, Ring, Soil, Soils, Source, XY } from "./types.ts";
 
 const surveySource: Source = {

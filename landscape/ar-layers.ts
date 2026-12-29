@@ -1,5 +1,5 @@
 import symbols from "../shared/legend-symbols.json" with { type: "json" };
-import type { ARLayer, ARPoint } from "./ar-contract.ts";
+import type { ARLayer, ARPoint } from "../shared/ar-contract.ts";
 import type { ViewState } from "./view.ts";
 import type { Dataset, Route } from "./model.ts";
 import type { Ring, XY } from "./types.ts";

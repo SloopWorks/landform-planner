@@ -1,4 +1,4 @@
-import type { Profile, ProjectSummary, Room, Point } from "../shared/project.ts";
+import type { Profile, ProjectSummary, Room, RoomResponse, Point } from "../shared/project.ts";
 import type { coveredStroke } from "./workspace-paint.ts";
 
 import type { EditTool } from "./edit-tools.ts";
@@ -95,6 +95,39 @@ export async function request<T>(
 
 export const projectPath = (id: string) => "/projects/" + encodeURIComponent(id);
 
+/** Only the two collections can come from the last successful poll. */
+function completeRoom(id: string, next: RoomResponse, previous?: Room): Room {
+  const { roomVersion, revision, role, participants } = next;
+  const invalid = new WorkspaceError(502, "The project service returned an incomplete room. Try again.");
+  if (
+    !Number.isSafeInteger(revision) ||
+    !["owner", "editor", "viewer"].includes(role) ||
+    !Array.isArray(participants) ||
+    (roomVersion !== undefined &&
+      (typeof roomVersion !== "string" ||
+        !roomVersion.startsWith(id + ":") ||
+        !/^\d{1,19}$/.test(roomVersion.slice(id.length + 1))))
+  )
+    throw invalid;
+  if (next.unchanged === true) {
+    if (
+      !previous ||
+      !roomVersion ||
+      previous.roomVersion !== roomVersion ||
+      "annotations" in next ||
+      "layers" in next
+    )
+      throw invalid;
+    return { ...previous, revision, role, participants };
+  }
+  if (
+    !Array.isArray(next.annotations) ||
+    ((roomVersion || next.layers !== undefined) && !Array.isArray(next.layers))
+  )
+    throw invalid;
+  return next;
+}
+
 /** One bounded request at a time. Leave invalidates in-flight reads and scheduled heartbeats. */
 export function roomLink(
   id: string,
@@ -104,6 +137,7 @@ export function roomLink(
   presence: boolean,
 ) {
   const path = projectPath(id) + "/room";
+  let cached: Room | undefined;
   let generation = 0,
     heartbeat = 0,
     timer = 0,
@@ -121,17 +155,21 @@ export function roomLink(
     const send = presence && Date.now() - heartbeat >= 12000;
     const timeout = setTimeout(() => job.abort(), 15000);
     try {
-      const next = await request<Room>(
-        path,
+      const next = await request<RoomResponse>(
+        cached?.roomVersion ? path + "?since=" + encodeURIComponent(cached.roomVersion) : path,
         send ? "POST" : "GET",
         send ? { point: bridge.cursor() } : undefined,
         controller.signal,
       );
       if (current !== generation) return;
+      cached = completeRoom(id, next, cached);
       if (send) heartbeat = Date.now();
-      update(next);
+      update(cached);
     } catch (error) {
-      if (current === generation) failed(error);
+      if (current === generation) {
+        cached = undefined;
+        failed(error);
+      }
     } finally {
       clearTimeout(timeout);
       if (current === generation) timer = window.setTimeout(poll, presence ? 4200 : 25000);
@@ -146,6 +184,7 @@ export function roomLink(
     poll,
     leave(notify = true) {
       pause();
+      cached = undefined;
       document.removeEventListener("visibilitychange", visibility);
       if (notify && presence)
         void request(path, "DELETE", {}).catch(() => {

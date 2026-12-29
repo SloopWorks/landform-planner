@@ -1,22 +1,21 @@
-import { riverSource } from "../landscape/soils-river.ts";
+import { readText, SourceTooLarge as Oversize } from "../shared/providers/response.ts";
+import { riverSource } from "../shared/providers/soils-river.ts";
 import { forwardRasterRange } from "./global-media.mjs";
 import { label, measurement, numericId, surveyProfiles } from "./soil-profiles.ts";
-import type { Ring, XY } from "../landscape/types.ts";
+import type { Ring, XY } from "../shared/providers/types.ts";
 import {
   fieldScale,
   usSurveyArea,
   type Bounds,
   type HazardData,
   type SurveyData,
-} from "../landscape/soils-contract.ts";
+} from "../shared/providers/soils-contract.ts";
 
 const sda = "https://sdmdataaccess.nrcs.usda.gov/tabular/post.rest";
 const nfhl = "https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/28/query";
 const maxBody = 2 * 1024 * 1024;
 type Row = Record<string, unknown>;
 type GetJson = (url: string, init?: RequestInit) => Promise<Row>;
-
-class Oversize extends Error {}
 
 function isRow(value: unknown): value is Row {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -28,21 +27,7 @@ async function boundedJson(response: Response): Promise<Row> {
     if (response.ok && response.body) throw new Oversize();
     throw new Error("Provider unavailable.");
   }
-  const reader = response.body.getReader(),
-    decoder = new TextDecoder();
-  let bytes = 0,
-    text = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    bytes += value.byteLength;
-    if (bytes > maxBody) {
-      await reader.cancel().catch(() => {});
-      throw new Oversize();
-    }
-    text += decoder.decode(value, { stream: true });
-  }
-  const data: unknown = JSON.parse(text + decoder.decode());
+  const data: unknown = JSON.parse(await readText(response.body, maxBody));
   if (!isRow(data) || data.error) throw new Error("Invalid provider response.");
   return data;
 }
@@ -275,7 +260,7 @@ export async function handleSoils(request: Request, fetcher = globalThis.fetch):
   if (!isSoil && url.pathname !== "/api/soils/fema") return error("Unknown survey.", 404);
   const box = parseBox(url.searchParams);
   if (!box) return error("Select a smaller U.S. study area.", 400);
-  const cache = (globalThis.caches as (CacheStorage & { default?: Cache }) | undefined)?.default;
+  const cache = globalThis.caches?.default;
   url.search = new URLSearchParams({ bbox: box.join(","), version: isSoil ? "2" : "1" }).toString();
   const cacheKey = new Request(url);
   const hit = await cache?.match(cacheKey).catch(() => undefined);

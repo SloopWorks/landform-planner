@@ -1,7 +1,8 @@
-import { fieldScale, usSurveyArea, type Bounds } from "../landscape/soils-contract.ts";
-import { lifeRegion } from "../landscape/atlas-life-region.ts";
-import type { AtlasLayer } from "../landscape/atlas-contract.ts";
-import type { XY } from "../landscape/types.ts";
+import { readBytes } from "../shared/providers/response.ts";
+import { fieldScale, usSurveyArea, type Bounds } from "../shared/providers/soils-contract.ts";
+import { lifeRegion } from "../shared/providers/atlas-life-region.ts";
+import type { AtlasLayer } from "../shared/providers/atlas-contract.ts";
+import type { XY } from "../shared/providers/types.ts";
 
 const gbifEndpoint = "https://api.gbif.org/v1/occurrence/search";
 const beeLab = "f519367d-6b9d-411c-b319-99424741e7de";
@@ -55,20 +56,7 @@ async function bounded(url: string, signal: AbortSignal, limit: number, init: Re
     if (r.status === 429) throw new RateLimit(r.headers.get("Retry-After"));
     throw Error("Source unavailable.");
   }
-  const reader = r.body.getReader(),
-    bytes = new Uint8Array(limit);
-  let size = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (size + value.length > limit) {
-      await reader.cancel();
-      throw Error("Narrow your study.");
-    }
-    bytes.set(value, size);
-    size += value.length;
-  }
-  return bytes.slice(0, size);
+  return readBytes(r.body, limit);
 }
 async function json(url: string, signal: AbortSignal, limit = 64000, init?: RequestInit): Promise<unknown> {
   return JSON.parse(new TextDecoder().decode(await bounded(url, signal, limit, init)));

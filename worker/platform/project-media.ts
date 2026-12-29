@@ -234,6 +234,7 @@ function byteRange(range: string, size: number) {
   const offset = parts[1] ? Number(parts[1]) : Math.max(0, size - Number(parts[2]));
   const last = parts[1] && parts[2] ? Math.min(size - 1, Number(parts[2])) : size - 1;
   if (offset <= last) return { offset, length: last - offset + 1 };
+  return undefined;
 }
 
 export async function getMedia(req: Request, env: Bindings, user: Session, project: string, id: string) {
@@ -262,7 +263,9 @@ export async function getMedia(req: Request, env: Bindings, user: Session, proje
   if (range) h.set("Content-Range", `bytes ${range.offset}-${range.offset + range.length - 1}/${file.bytes}`);
   h.set("Content-Type", file.mime);
   h.set("Content-Length", String(range?.length ?? file.bytes));
-  return new Response(object.body as ReadableStream<Uint8Array>, { status: range ? 206 : 200, headers: h });
+  const body = object.body;
+  check(body instanceof ReadableStream, 503, unavailable);
+  return new Response(body, { status: range ? 206 : 200, headers: h });
 }
 
 export async function cleanupMedia(env: Bindings, now: number) {

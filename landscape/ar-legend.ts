@@ -1,5 +1,5 @@
 import symbols from "../shared/legend-symbols.json" with { type: "json" };
-import type { ARLayer } from "./ar-contract.ts";
+import type { ARLayer } from "../shared/ar-contract.ts";
 import type { LegendItem, LegendSection } from "./legend.ts";
 
 // The native lookup table is compiled from the same rules. Match the

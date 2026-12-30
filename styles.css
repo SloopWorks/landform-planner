@@ -106,7 +106,7 @@ a { color: var(--blue-deep); text-underline-offset: 3px; }
 .zoom-buttons .button:first-child { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .zoom-buttons .button:last-child { border-top-color: transparent; border-top-left-radius: 0; border-top-right-radius: 0; }
 .map-controls .button { box-shadow: 0 2px 8px #19352a18; }
-.scale-bar { position: absolute; bottom: 15px; left: 16px; display: flex; justify-content: space-between; min-width: 40px; height: 21px; padding-inline: 3px; border-bottom: 3px solid var(--ink); color: var(--ink); font-size: .6875rem; font-weight: 800; background: #f7faf3ed; }
+.scale-bar { position: absolute; bottom: 15px; left: 16px; display: flex; justify-content: space-between; align-items: center; white-space: nowrap; line-height: 1.2; height: 21px; padding-inline: 3px; border-bottom: 3px solid var(--ink); color: var(--ink); font-size: .6875rem; font-weight: 800; background: #f7faf3ed; }
 .scale-bar::after, .scale-bar::before { position: absolute; content: ""; bottom: 0; height: 6px; border-left: 2px solid var(--ink); }
 .scale-bar::before { left: 0; }
 .scale-bar::after { right: 0; }

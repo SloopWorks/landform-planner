@@ -510,9 +510,17 @@
     state.magnification = Math.max(.2, Math.min(dataset ? 6 : 2.35, .85 / pixelsPerFoot));
     map.style.setProperty("--map-label-mult", state.magnification);
     map.dataset.labelMult = state.magnification;
-    const scaleFeet = [1000, 750, 500, 400, 300, 200, 100, 50, 25, 10, 5].find(feet => feet * pixelsPerFoot <= 158) ?? 5;
+    // Choose a round distance in the display unit. Steps at most 2× apart
+    // leave at least half the 158 px span for the labels at every zoom.
+    const unitsPerFoot = U.factor("ft");
+    const limit = 158 * unitsPerFoot / pixelsPerFoot;
+    const exponent = Math.floor(Math.log10(limit));
+    const magnitude = 10 ** exponent;
+    const steps = limit < 100 ? [5, 2.5, 2] : [7.5, 5, 4, 3, 2];
+    const step = steps.find(value => value * magnitude <= limit) ?? 1;
+    const scaleFeet = step * magnitude / unitsPerFoot;
     byId("live-scale").style.width = (scaleFeet * pixelsPerFoot) + "px";
-    byId("live-scale-label").textContent = U.format(scaleFeet,"ft",1);
+    byId("live-scale-label").textContent = U.format(scaleFeet, "ft", Math.max(0, 1 - exponent));
     byId("zoom-in").disabled = state.zoom >= maxZoom;
     byId("zoom-out").disabled = state.zoom <= .8;
     updateMap();

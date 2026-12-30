@@ -53,13 +53,17 @@ function localAnalysis(image:NcAnalysis):ImageryView {
   return {...neutral("Relative greenness · "+image.year+" · uncalibrated"),url:canvas.toDataURL("image/png"),credit,frame};
 }
 
-function failure(error:unknown){
+function failure(error:unknown, operation:"lookup" | "zoom" = "lookup"){
   const e=error as { reason?:string; code?:string; name?:string; retryAt?:number };
   if(e.retryAt || e.reason==="throttled") return "Request limit reached. Loaded images remain available.";
   if(e.code==="raster-limit" || e.reason==="oversize") return "Image budget reached. More may exist.";
   if(e.code==="raster-grid") return "The image grid could not be verified.";
-  if(e.name==="TimeoutError") return "Search time limit reached. More may exist.";
-  return "Imagery unavailable here. Check another period or use a loaded view.";
+  if(e.name==="TimeoutError") return operation==="zoom"
+    ? "Zoom time limit reached. Check the detail at the probe."
+    : "Search time limit reached. More may exist.";
+  return operation==="zoom"
+    ? "Some zoom detail was unavailable. Inspect a point to check for fallback or gaps."
+    : "This imagery lookup was unavailable. Try another period or use a loaded view.";
 }
 
 export class ImagerySession {
@@ -101,7 +105,7 @@ export class ImagerySession {
     context.onOriginalConflict=this.library.onOriginalConflict;
     context.onLimit=error=>{
       if(!this.active) return;
-      this.notice=failure(error);
+      this.notice=failure(error,"zoom");
       this.update("status");
     };
   }

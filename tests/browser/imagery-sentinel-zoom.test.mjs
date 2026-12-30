@@ -132,6 +132,20 @@ async function openStudy(t, scenario, width = 1280, previous = older, study = in
   return { page, reads, unavailable };
 }
 
+async function readableScale(page) {
+  const result = await page.locator("#live-scale").evaluate(scale => {
+    const [zero, distance] = [...scale.children].map(span => span.getBoundingClientRect());
+    const bar = scale.getBoundingClientRect();
+    const credit = document.querySelector("#map-credit").getBoundingClientRect();
+    return {
+      separated: distance.left > zero.right,
+      visible: distance.bottom <= bar.bottom && distance.right <= bar.right + 1,
+      aboveCredit: !credit.height || distance.bottom <= credit.top || distance.right <= credit.left,
+    };
+  });
+  assert.deepEqual(result, { separated:true, visible:true, aboveCredit:true });
+}
+
 async function capture(page, name) {
   if (process.env.LANDFORM_GEOGRAPHY_SHOTS)
     await page.screenshot({ path: join(process.env.LANDFORM_GEOGRAPHY_SHOTS, "sentinel-" + name + ".png") });
@@ -282,6 +296,7 @@ test("Why this image reports an all-cloud catalog cap without requesting any col
   assert.equal(reads.length, 13);
   assert.ok(reads.slice(1).every(row => row.endsWith(" SCL")));
   assert.ok(await page.isDisabled("#layer-aerial"));
+  await readableScale(page);
   await capture(page, "cap-375");
 });
 
@@ -300,11 +315,15 @@ for (const mode of ["Map", "3D"]) {
     assert.deepEqual(reads.slice(start), [newer + " SCL", newer + " TCI"]);
     assert.equal(await centerColor(page, mode), "terrain");
     assert.match(await page.textContent("#satellite-probe"), /No clear sample.*2026-06-02.*Cloud/);
+    assert.match(await page.textContent("#imagery-notice"), /zoom detail was unavailable/i);
     await capture(page, "gap-" + mode.toLowerCase() + "-1280");
     await page.click("#imagery-original");
     await zoom(page, mode, 1, "partial");
     assert.equal(await centerColor(page, mode), "older");
     assert.match(await page.textContent("#satellite-probe"), /2025-12-31.*Water.*Fallback/);
+    const message = await page.innerText("#imagery-notice");
+    assert.match(message, /zoom detail was unavailable/i);
+    assert.doesNotMatch(message, /imagery unavailable here/i);
     await capture(page, "recovery-" + mode.toLowerCase() + "-1280");
     const surface = page.locator(mode === "Map" ? "#map" : "#terrain-3d");
     assert.match(await surface.evaluate(el => el.imageCredits.join(" ")), /Copernicus Sentinel data 2025, 2026/);
@@ -828,6 +847,7 @@ for (const mode of ["Map", "3D"]) for (const [previous, width] of [["2026-05-30"
         }).map(el => el.id || el.className);
     });
     assert.deepEqual(overlaps, []);
+    if (mode === "Map") await readableScale(page);
     await capture(page, "key-" + mode.toLowerCase() + "-" + width);
     await toggle.click();
     assert.equal(await centerColor(page, mode), "older");

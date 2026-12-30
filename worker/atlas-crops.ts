@@ -65,7 +65,7 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
   const load = async (url: string, init?: RequestInit, limit = 600000, media?: RegExp) => {
     signal.throwIfAborted();
     const response = await fetcher(url, { ...init, signal, cache: "no-store", redirect: "manual" });
-    if (arcgis) checkAerialStatus(response, "access");
+    if (arcgis) await checkAerialStatus(response, signal, limit, "access");
     if (response.status !== 200 || (media && (response.redirected || response.headers.has("Retry-After"))))
       throw new UpstreamStatus(response);
     if (media && !media.test(response.headers.get("Content-Type") ?? "")) {

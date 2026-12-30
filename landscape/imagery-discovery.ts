@@ -366,14 +366,14 @@ export class StudyImages {
     ));
   }
 
-  // A regridded plane without its native mask is blank. Only the exact
-  // pinned original still has observed centers for detecting corrections.
+  // A comparison grid can skip original centers. When available, use
+  // the actual pinned observations for repeat reads and corrections.
   satelliteSamples(item: ImageryObservation) {
     const initial = this.context.satellite;
     const pin = this.scenes.get(item.id);
-    if (item.support === null && initial && pin) {
+    if (initial && pin) {
       const index = initial.scenes.indexOf(pin);
-      if (index >= 0) return {
+      if (index >= 0 && initial.observations[index].support === item.support) return {
         cached: initial.observations[index],
         parent: { ...this.grid, columns:initial.columns, rows:initial.rows },
       };
@@ -407,6 +407,10 @@ export class StudyImages {
       const mapped = enlarged
         ? await mapSatellitePlane(item, s.scenes[i], parent, frame, signal, projected?.epsg === epsg ? projected.positions : undefined)
         : mapPlane(item, s.columns, s.rows, this.grid);
+      const level = item.support?.color;
+      if (enlarged && level && ((parent.east - parent.west) / s.columns > level.dx ||
+          (parent.north - parent.south) / s.rows > level.dy))
+        mapped.colorGrid = [s.columns, s.rows];
       signal.throwIfAborted();
       if (this.context.denied || this.context.signal.aborted) return;
       if (prior) {

@@ -7,6 +7,7 @@ const grid = "epsg=32617&west=557000&south=4002000&east=557512&north=4002512&col
 const elevation = "us/elevation?" + grid + "&lat=36&lon=-80";
 const imagery = "us/imagery?" + grid + "&lat=36&lon=-80";
 const annual = "atlas/crops/nlcd/2025" + bbox;
+const map = "?epsg=3857&bbox=0,0,10,10&width=1&height=1";
 const hosted = (path, env) => worker.fetch(new Request("http://localhost/api/" + path), env);
 const item = attributes => Response.json({ features: [{ attributes }] });
 const annualItem = () => item({ OBJECTID: 3, Year: 2025 });
@@ -28,6 +29,10 @@ for (const [name, path, before, operation] of [
   ["NAIP catalog", imagery, null, "query"],
   ["NAIP export", imagery, naip, "exportImage"],
   ["aerial preview catalog", "imagery/nc-rgbn/catalog?v=1&" + grid, null, "query"],
+  ["regional elevation", "regional/en" + map, null, "exportImage"],
+  ["reference places", "reference/places" + map, null, "export"],
+  ["EDDMapS", "atlas/life/eddmaps?cell=-80,36", null, "query"],
+  ["LANDFIRE", "atlas/life/landfire?box=-80,36,-79.99,36.01&size=16,16", null, "exportImage"],
 ]) {
   test(name + " stops on an ArcGIS refusal without exposing the supplier response", async t => {
     const limit = t.mock.fn(async () => ({ success: true }));
@@ -46,15 +51,20 @@ for (const [name, path, before, operation] of [
     assert.equal(calls.length, 0);
 
     let charged = 0;
-    for (const format of ["http", "application/json", "text/plain", "application/octet-stream", "image/tiff"]) {
+    for (const [status, format, hint] of [
+      [0, "http"], [200, "application/json"], [200, "text/plain"], [200, "application/octet-stream"],
+      [200, "image/tiff"], [200, "application/json", "4"], [400, "application/json"], [400, "image/tiff"],
+      [502, "text/plain"], [503, "application/json"],
+    ]) {
       for (const code of [401, 403, 498, 499]) {
-        const label = format + " " + code;
+        const label = [status || code, format, code, hint].join(" ");
         calls.length = 0;
         const headers = { "X-Private": "private", "Content-Type": format };
+        if (hint) headers["Retry-After"] = hint;
         // Even features alongside an error cannot authorize a follow-up.
         const body = JSON.stringify({ error: { code, message: "private" }, features: [] });
         refusal = format === "http" ? new Response("private", { status: code, headers }) :
-          new Response(" \n" + body, { headers });
+          new Response(" \n" + body, { status, headers });
         const result = await hosted(path, env);
         assert.equal(result.status, 403, label);
         assert.equal(result.headers.get("Cache-Control"), "private, no-store");
@@ -67,6 +77,32 @@ for (const [name, path, before, operation] of [
   });
 }
 
+test("terminal HTTP statuses and unrelated WMS errors cancel without inspecting the body", async t => {
+  let status;
+  const cancel = t.mock.fn();
+  const pull = t.mock.fn(controller => controller.close());
+  t.mock.method(globalThis, "fetch", async () =>
+    new Response(new ReadableStream({ pull, cancel }, { highWaterMark: 0 }), { status }));
+  for (status of [401, 403, 498, 499, 410, 429, 400]) {
+    const result = await hosted(status === 400 ? "reference/satellite" + map : elevation, { LOCAL_TERRAIN: "1" });
+    assert.equal(result.status, status === 400 ? 502 : [410, 429].includes(status) ? status : 403);
+  }
+  assert.equal(pull.mock.callCount(), 0);
+  assert.equal(cancel.mock.callCount(), 7);
+});
+
+test("a failed HTTP response cannot supply a valid-looking catalog or raster", async t => {
+  let catalog;
+  const calls = t.mock.method(globalThis, "fetch", async input => {
+    if (new URL(input).pathname.endsWith("/query")) return catalog;
+    return new Response(raster().body, { status: 400, headers: { "Content-Type": "image/tiff" } });
+  });
+  for (catalog of [new Response(project().body, { status: 400 }), project()]) {
+    assert.equal((await hosted(elevation, { LOCAL_TERRAIN: "1" })).status, 502);
+    assert.equal(calls.mock.callCount(), catalog.ok ? 3 : 1);
+  }
+});
+
 test("ordinary optional elevation outages preserve the covering terrain", async t => {
   const calls = [];
   let outage;
@@ -77,6 +113,8 @@ test("ordinary optional elevation outages preserve the covering terrain", async 
     return url.searchParams.get("spatialRel") === "esriSpatialRelWithin" ? coarse() : outage;
   });
   for (outage of [
+    new Response("private", { status: 400 }),
+    Response.json({ error: { code: 500 } }, { status: 400 }),
     new Response(null, { status: 404 }),
     new Response(null, { status: 502 }),
     new Response(null, { status: 503 }),
@@ -137,8 +175,10 @@ test("ArcGIS catalog and crop refusal checks never parse beyond the existing byt
     [elevation, 256 * 1024],
     ["imagery/nc-rgbn/catalog?v=1&" + grid, 512 * 1024],
   ]) {
-    payload = Response.json({ error: { code: 498 }, padding: "x".repeat(cap) });
-    const result = await hosted(path, { LOCAL_TERRAIN: "1" });
-    assert.equal(result.status, 502);
+    for (const status of [200, 400]) {
+      payload = Response.json({ error: { code: 498 }, padding: "x".repeat(cap) }, { status });
+      const result = await hosted(path, { LOCAL_TERRAIN: "1" });
+      assert.equal(result.status, 502);
+    }
   }
 });

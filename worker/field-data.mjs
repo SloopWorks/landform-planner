@@ -188,9 +188,11 @@ export async function handleFieldData(request, fetcher = globalThis.fetch) {
   }
   try {
     const timeout = source.id === "satellite" ? 48000 : 17000;
-    const response = await fetcher(upstream, { cache: "no-store", redirect: "manual", signal: AbortSignal.any([request.signal, AbortSignal.timeout(timeout)]) });
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(timeout)]);
+    const response = await fetcher(upstream, { cache: "no-store", redirect: "manual", signal });
     const arcgis = reference ? !source.wms : source.protocol === "arcgis";
-    if (arcgis) checkAerialStatus(response, "access");
+    const errorLimit = 512 * 1024;
+    if (arcgis) await checkAerialStatus(response, signal, errorLimit, "access");
     if (response.status === 429 || response.status === 503 || ((reference || arcgis) && [401, 403, 410].includes(response.status)))
       return new UpstreamStatus(response).reply();
     if (!response.ok) {
@@ -198,7 +200,6 @@ export async function handleFieldData(request, fetcher = globalThis.fetch) {
       return fail(response.status === 404 ? 404 : 502, "Raster provider unavailable.");
     }
     const type = response.headers.get("Content-Type") ?? "";
-    const errorLimit = 512 * 1024;
     const limit = arcgis && /json|html|text\//i.test(type) ? errorLimit : 14 * 1024 * 1024;
     if (!response.body || Number(response.headers.get("Content-Length")) > limit) {
       void response.body?.cancel().catch(() => {});

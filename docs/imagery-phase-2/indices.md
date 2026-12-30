@@ -46,7 +46,7 @@ Annual NLCD keeps its own edition, year, identity and grid checks. The planner r
 
 A resized live reference can still supply a color map. Look for **Visual only** on its date, probe, legend and data table. The native cells behind that image are unknown. The charts leave a gap for that date, including its percentage of valid greenness samples. A verified grid with every center masked instead reports **0%**. Open the data table to distinguish these cases on a phone.
 
-Only verified dates count toward **Dates with clear centers**. With no verified grid the count is **Unknown**. A verified date next to a visual reference still reports its own indices and Fmask, but the pair cannot support a change estimate. The same-month signal applies the map's support and date checks before presenting a pair of values. Packaged examples retain their labeled local readings.
+Only verified dates count toward **Dates with clear centers**. With no verified grid the count is **Unknown**. A verified date next to a visual reference still reports its own indices and Fmask, but the pair cannot support a change estimate. Coverage summaries, tables and chart labels preserve fractional percentages. For example, one clear center out of 400 reads as 0.25% and 399 as 99.75%. The same-month signal applies the map's support and date checks before presenting a live pair. An unpinned example can suggest seasonal context. Pinning a packaged pair keeps the two labeled local readings and suppresses suggestions for another year. It gives no change estimate.
 
 ## Verification
 

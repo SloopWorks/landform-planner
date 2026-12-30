@@ -514,6 +514,45 @@ test("A complete legacy HLS reference leaves room for a native observation", asy
   assert.match(atlasCaption(v), /Probe · Visual only/);
 });
 
+for (const [side, counts, labels] of [
+  [20, [null, 0, 1, 399, 400], ["Visual only", "0", "0.25", "99.75", "100"]],
+  [160, [1, 25599], ["0.004", "99.996"]],
+]) {
+  test(`HLS preserves fractional coverage across ${side * side} study centers`, async (t) => {
+    const site = study(side * 30);
+    const dates = monthlyScenes(now - 1, counts.length).filter((_, i) => i % 2 === 0);
+    fixture(t, {
+      catalog: (year) => year === now ? [] : dates,
+      response: (id, bbox) => {
+        const count = counts[dates.findIndex((s) => s.id === id)];
+        if (count === null) return new Response(null, { status: 404 });
+        return native(id, bbox, {
+          sample: (x, y) => {
+            const col = (x - 590145) / 30 + side / 2;
+            const row = (3985485 - y) / 30 + side / 2;
+            return row * side + col < count ? clear : cloudy;
+          },
+        });
+      },
+      reference: resizedReference,
+    });
+    const layer = await load(site);
+    const coverage = layer.series.find((s) => s.unit === "%");
+    assert.deepEqual(coverage.values, counts.map((n) => n === null ? null : 100 * n / (side * side)));
+    const panel = atlasPanel(probeView(site, layer, [12, 12]), []);
+    const table = panel.split("<caption>Valid greenness samples · %</caption>")[1].split("</table>")[0];
+    const chart = dates.map(({ date }, i) => {
+      const label = labels[i];
+      const summary = layer.frames[i].summary;
+      assert.ok(summary.includes(counts[i] === null ? "Visual only" : `(${label}%)`));
+      assert.ok(table.includes(`${date}</th><td>${label}</td>`));
+      return date + " · " + label + (counts[i] === null ? "" : " %");
+    });
+    assert.ok(panel.includes(`aria-label="${chart.join(", ")}"`));
+    assert.ok(panel.includes(`Valid greenness samples</strong><span>0 – ${labels.at(-1)} %</span>`));
+  });
+}
+
 test("Mixed HLS histories distinguish a resized preview from verified clear and masked dates", async (t) => {
   const preview = scene(now - 1);
   const mask = scene(now - 1, "032");

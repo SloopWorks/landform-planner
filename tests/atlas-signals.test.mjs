@@ -152,6 +152,34 @@ test("the packaged HLS reference labels its saved study cell center reading", ()
     /Study cell center<\/span> <b>0\.461 NDVI/,
   );
   assert.match(signals(v).find((s) => s.source === "hls").body, /study cell center/i);
+  v.atlas.pin = v.atlas.layers.hls.frames.findIndex((f) => f.date === "2026-04-27");
+  assert.match(atlasCaption(v), /2026-04-27.*2026-12-08.*Study cell center · 0\.35 NDVI \/ 0\.461 NDVI/);
+  const panel = atlasPanel({ ...v, demo: true, maps: {}, edits: { marks: [] } }, []);
+  assert.match(panel, /Visual comparison only\. Both dates need verified native S30 grids and bands\./);
+  assert.doesNotMatch(panel, /Compare the same month|Mean change from left to right/);
+  const signal = signals(v).find((s) => s.source === "hls");
+  assert.match(signal.body, /Study cell center NDVI was 0\.46 on 2026-12-08/);
+  assert.doesNotMatch(signal.body, /2025-12-15/);
+});
+test("pinned sample HLS dates never substitute a seasonal match or imply verified support", () => {
+  const v = view("field", "hls", {
+    hls: layer(
+      ["2025-12-15", 0.24, "", "NDVI"],
+      ["2026-04-10", 0.72, "", "NDVI"],
+      ["2026-12-08", 0.44, "", "NDVI"],
+    ),
+  });
+  v.atlas.origin.hls = "sample";
+  v.atlas.index = 2;
+  for (const pin of [1, 0]) {
+    v.atlas.pin = pin;
+    const [signal] = signals(v);
+    assert.equal(signal.title, "Usable vegetation sample");
+    assert.match(signal.body, /Study cell center NDVI was 0\.44 on 2026-12-08/);
+    assert.doesNotMatch(signal.body, /2025-12-15|2026-04-10/);
+  }
+  v.atlas.layers.hls.frames[2].grid.values[0] = null;
+  assert.match(signals(v)[0].body, /2026-12-08.*unavailable/);
 });
 test("resized live HLS references never supply a probe signal in Fields or satellite evidence", () => {
   const v = view("field", "hls", {
@@ -207,11 +235,13 @@ test("live HLS probe comparisons require the same native support, grid and seaso
     });
   }
   const earlier = native("2025-01-01");
-  const frames = [earlier, native("2026-01-15")];
+  const frames = [earlier, native("2026-01-15"), native("2026-04-27")];
   const v = view("field", "hls", { hls: { id: "hls", evidence: "observed", scope: "study", frames } });
   v.atlas.origin.hls = "live";
   v.atlas.index = 1;
   assert.match(signals(v)[0].body, /0\.00 on 2025-01-01 and 0\.50 on 2026-01-15/);
+  v.atlas.pin = 2;
+  assert.equal(signals(v)[0].title, "Usable vegetation sample");
   v.atlas.pin = 0;
   previewArea(v, 50);
   assert.equal(useArea(v, frames[1].grid), true);

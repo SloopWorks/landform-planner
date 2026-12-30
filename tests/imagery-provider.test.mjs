@@ -334,6 +334,28 @@ test("failed NC seamlines withhold the day, but refusals and cooldowns stop disc
   }
 });
 
+test("a refusal inside a failed NC seam response stops before another year receives the bounds", async (t) => {
+  const calls = [];
+  let code;
+  t.mock.method(globalThis, "fetch", async (input) => {
+    const { pathname } = new URL(input);
+    calls.push(pathname);
+    if (pathname.includes("ImageServer")) return catalog([ncTile(2024), ncTile(2025, 2)]);
+    return Response.json({ error: { code, message: "private" } }, { status: 400, headers: { "X-Private": "private" } });
+  });
+  for (code of [401, 403, 498, 499, 410, 429]) {
+    calls.length = 0;
+    const result = await load(path("nc-2024"));
+    assert.equal(result.status, [410, 429].includes(code) ? code : 403);
+    assert.equal(result.headers.get("Cache-Control"), "private, no-store");
+    assert.equal(result.headers.get("X-Private"), null);
+    assert.equal(result.headers.get("X-Imagery-Limits"), null);
+    assert.doesNotMatch(await result.text(), /private/);
+    assert.equal(calls.length, 2);
+    assert.match(calls[1], /MapServer\/(15|16)\/query$/);
+  }
+});
+
 test("NC four-band analysis requires complete adjacent footprints in one tile-date group", async (t) => {
   let rows;
   const exports = [];
@@ -509,6 +531,20 @@ test("cancelling the NC catalog during a flight lookup stops all remaining reads
   const result = await load(path("nc-2024"), { signal: controller.signal });
   assert.equal(result.status, 504);
   assert.equal(result.headers.get("X-Imagery-Limits"), null);
+  assert.equal(upstream.mock.callCount(), 2);
+});
+
+test("cancelling during a failed NC seam body read stops the stream and the next lookup", async (t) => {
+  const controller = new AbortController();
+  const cancel = t.mock.fn();
+  const upstream = t.mock.method(globalThis, "fetch", async (input) => {
+    if (new URL(input).pathname.includes("ImageServer")) return catalog([ncTile(2025), ncTile(2024, 2)]);
+    const body = new ReadableStream({ pull: () => controller.abort(), cancel }, { highWaterMark: 0 });
+    return new Response(body, { status: 400 });
+  });
+  const result = await load(path("nc-2024"), { signal: controller.signal });
+  assert.equal(result.status, 504);
+  assert.equal(cancel.mock.callCount(), 1);
   assert.equal(upstream.mock.callCount(), 2);
 });
 

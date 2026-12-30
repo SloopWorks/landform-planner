@@ -307,7 +307,8 @@ function bars(
     (n, i) =>
       `<i class="${focus === i ? "focus" : ""}" style="bottom:${(100 * (Math.min(n ?? 0, 0) - min)) / delta}%;height:${n === null ? 0 : (Math.abs(n) * 100) / delta}%"></i>`,
   );
-  return `<div class="pa-chart"><strong>${e(s.label)}</strong><span>${fmt(min, 2)} – ${fmt(max, 2)} ${e(s.unit)}</span><div role="img" aria-label="${e(labels.join(", "))}">${chart.map((x, i) => `<b title="${e(labels[i])}" class="${vs[i] === null ? "missing" : ""}">${x}</b>`).join("")}</div><small>${e(s.dates[start])}</small><small>${e(s.dates[stop - 1])}</small></div>`;
+  const precision = references && s.unit === "%" ? 3 : 2;
+  return `<div class="pa-chart"><strong>${e(s.label)}</strong><span>${fmt(min, precision)} – ${fmt(max, precision)} ${e(s.unit)}</span><div role="img" aria-label="${e(labels.join(", "))}">${chart.map((x, i) => `<b title="${e(labels[i])}" class="${vs[i] === null ? "missing" : ""}">${x}</b>`).join("")}</div><small>${e(s.dates[start])}</small><small>${e(s.dates[stop - 1])}</small></div>`;
 }
 function chartData(layer: AtlasLayer, references?: Set<string>) {
   return `<details data-section="series-${layer.id}"><summary>Data table · ${layer.series!.some((s) => s.dates.length > 48) ? "latest 48 per series · export for all dates" : "all dates"}</summary><div class="pa-data">${layer
@@ -315,10 +316,11 @@ function chartData(layer: AtlasLayer, references?: Set<string>) {
       (s) =>
         `<table><caption>${e(s.label)} · ${e(s.unit)}</caption><tbody>${s.dates
           .slice(-48)
-          .map(
-            (d, i) =>
-              `<tr><th scope="row">${e(d)}</th><td>${e(references?.has(d) ? "Visual only" : s.values[i + Math.max(0, s.dates.length - 48)] ?? "—")}</td></tr>`,
-          )
+          .map((d, i) => {
+            const n = s.values[i + Math.max(0, s.dates.length - 48)];
+            const value = layer.id === "hls" && s.unit === "%" && n != null ? fmt(n, 3) : n;
+            return `<tr><th scope="row">${e(d)}</th><td>${e(references?.has(d) ? "Visual only" : value ?? "—")}</td></tr>`;
+          })
           .join("")}</tbody></table>`,
     )
     .join("")}</div></details>`;

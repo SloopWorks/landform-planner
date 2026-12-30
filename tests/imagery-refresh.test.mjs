@@ -116,14 +116,16 @@ test("the imagery session shows checked and excluded counts when every grid fail
   assert.equal(session.reports.at(-1),session.notice);
 });
 
-for (const conflict of ["SCL","color","grid"]) {
+for (const conflict of ["SCL","color","color bytes","native fill restored","grid"]) {
   test("a pinned zoom withdraws a contradicted " + conflict + " scene from the active session",async t=>{
     const area={...grid,east:120,north:120};
     let zoom=false;
     install(t,[feature(1),feature(2)],(id,mask)=>{
       const changed=zoom && id===feature(1).id;
       return tiff(mask, mask ? (changed && conflict==="SCL" ? 9 : 4) :
-        (changed && conflict==="color" ? 0 : 110),12,
+        changed && conflict==="color" ? 0 :
+        changed && conflict==="color bytes" ? 145 :
+        !zoom && conflict==="native fill restored" ? i => i < 3 ? 0 : 110 : 110,12,
         changed && conflict==="grid" ? { ModelTiepoint:[0,0,0,2,120,0] } : {});
     });
     const initial=await loadGlobalImagery({frame:area,pixels:4,start:day,end:"2024-06-02"});

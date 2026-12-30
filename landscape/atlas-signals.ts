@@ -224,14 +224,15 @@ function vegetation(v: ViewState, year?: string): Signal | undefined {
   const target = selected ?? clear.at(-1);
   if (!target) return;
   const yy = Number(target.date.slice(0, 4));
-  const previous =
-    !saved && selected && a.pin >= 0
-      ? a.layers.hls.frames?.[a.pin]
-      : all.find((f) => f.date.slice(0, 7) === String(yy - 1) + target.date.slice(4, 7));
+  const pinned = selected && a.pin >= 0;
+  const previous = pinned
+    ? a.layers.hls.frames?.[a.pin]
+    : all.find((f) => f.date.slice(0, 7) === String(yy - 1) + target.date.slice(4, 7));
   const prior = previous && at(previous);
   const value = selected ? selectedValue : at(target);
   if (value == null) return;
-  if (previous && prior != null && (saved || comparableHls(previous, target, areaBox(a))))
+  // Saved readings give seasonal context but cannot support a pinned map comparison.
+  if (previous && prior != null && (saved ? !pinned : comparableHls(previous, target, areaBox(a))))
     return {
       source: "hls",
       title: "Compare the same month",

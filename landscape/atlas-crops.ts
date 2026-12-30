@@ -19,6 +19,7 @@ import { cropStop, invalidatesLayer, landCover, landCoverPlan, type AnnualOption
 import type { AtlasFeature, AtlasFrame, AtlasGrid, AtlasLayer } from "../shared/providers/atlas-contract.ts";
 import type { Frame, XY } from "./types.ts";
 import { contains, bounds } from "./model.ts";
+import { fmt } from "./markup.ts";
 import study from "./atlas-crops-study.json" with { type: "json" };
 import crops from "./atlas-crops-legend.json" with { type: "json" };
 
@@ -320,7 +321,9 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
     // Resized pixels still paint the preview, but cannot establish clear support.
     const count = available(values).length;
     const native = !!observation;
-    const valid = native ? Math.round((100 * count) / plan.indices.length) : null;
+    // Keep the ratio intact. Three decimal places distinguish even one
+    // clear or missing center on the largest (160 × 160) study grid.
+    const valid = native ? (100 * count) / plan.indices.length : null;
     const chain = observation?.proof.processing;
     const details = chain && [
       chain.level, chain.version && "version " + chain.version,
@@ -332,8 +335,8 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
       summary:
         scene.id +
         " · " +
-        (native
-          ? `${count} of ${plan.indices.length} clear vegetation samples at study cell centers (${valid}%) · 30 m native grid`
+        (valid !== null
+          ? `${count} of ${plan.indices.length} clear vegetation samples at study cell centers (${fmt(valid, 3)}%) · 30 m native grid`
           : "Visual only. Native grid unverified.") +
         (details ? " · Processing " + details : ""),
     };

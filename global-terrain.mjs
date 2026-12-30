@@ -3,7 +3,7 @@ import proj4 from "proj4";
 import { sentinelCredit, validSentinelDay as validDay } from "./landscape/imagery-credit.ts";
 import { workSlice } from "./landscape/cover-work.ts";
 import { projectedCenters } from "./landscape/imagery-projection.ts";
-import { mapPlane } from "./landscape/imagery-sampling.ts";
+import { mapPlane, sampleAxis } from "./landscape/imagery-sampling.ts";
 import { borderIndex, cell, hasColor, knownNativeGap, nativeClass, nativeSupport, sameSupport, supportBytes, validColor } from "./landscape/imagery-support.ts";
 import { imagerySupplier } from "./shared/evidence/imagery-cooldown.ts";
 import { ProviderError, providerError, providerHeaders } from "./shared/evidence/transport.ts";
@@ -1028,31 +1028,52 @@ async function recoverScene(pin, geometry, window, previous, texture, ordinal, s
   return { id, scene, count, delivered, overview: true, observation: !texture && { ...observation, overview: true } };
 }
 
-// When a full native mask did not fit, the old display plane still has
-// evidence at its own centers. Recheck those exact cells inside the new
-// decoded window. No support transfers to adjacent cells or a finer grid.
+// Recheck the exact source cells represented by the retained RGB plane.
+// A missing native mask leaves the same centers as our only quality proof.
+// Compare bytes only on a matching decoded level and never across dates.
 async function changedCenters({ cached, parent }, geometry, raster, values, color, signal) {
   const { columns, rows } = parent;
   if (!cached.classes || cached.classes.length !== columns * rows) return false;
   const { grid } = raster;
   if (color) {
-    const step = cached.colorStep;
-    if (!step || step[0] !== grid.sx || step[1] !== -grid.sy ||
-        (!values.includes(0) && (!grid.missing || !values.includes(grid.missing)))) return false;
+    const level = cached.support?.color;
+    const [dx, dy] = level ? [level.dx, level.dy] : cached.colorStep ?? [];
+    if (dx !== grid.sx || dy !== -grid.sy) return false;
   }
+  // A review grid can be one row shorter than the original after rounding.
+  // Its nearest-neighbour copies still describe the initial source centers.
+  const [width, height] = cached.colorGrid ?? [columns, rows];
+  const u = width !== columns && sampleAxis(width, columns);
+  const v = height !== rows && sampleAxis(height, rows);
   const epsg = epsgNumber(parent.epsg);
   const projected = epsg !== geometry.epsg && await projectedCenters(
-    { ...parent, epsg, toGeographic:geometry.toGeographic }, geometry.epsg, columns, rows, signal);
+    { ...parent, epsg, toGeographic:geometry.toGeographic }, geometry.epsg, width, height, signal);
+  const dx = (parent.east - parent.west) / width, dy = (parent.north - parent.south) / height;
   const xy = [0,0];
   let changed = false;
   function check(i, x, y) {
-    if (changed || (color ? !cached.rgba[4*i+3] : cached.classes[i] === 255)) return;
+    if (changed || cached.classes[i] === 255) return;
+    const p = 4*i;
+    if (color && !cached.rgba[p+3] && (cached.support || !clearClasses.has(cached.classes[i]))) return;
+    let source = i;
+    if (u || v) {
+      const col = i % columns, row = Math.floor(i / columns);
+      const a = u ? u[col] : col, b = v ? v[row] : row;
+      source = b*width + a;
+      x = parent.west + (a+.5)*dx;
+      y = parent.north - (b+.5)*dy;
+    }
     xy[0] = x;
     xy[1] = y;
-    const index = projected ? sceneIndex(raster, projected, i) : sceneIndex(raster, xy, 0);
+    const index = projected ? sceneIndex(raster, projected, source) : sceneIndex(raster, xy, 0);
     if (index < 0) return;
-    changed = color ? !validColor(values, 3*index, grid.missing)
-      : cached.classes[i] !== (values[index] === grid.missing ? 0 : values[index]);
+    if (color) {
+      const k = 3*index;
+      changed = cached.rgba[p+3] === 255
+        ? !validColor(values, k, grid.missing) || cached.rgba[p] !== values[k] ||
+          cached.rgba[p+1] !== values[k+1] || cached.rgba[p+2] !== values[k+2]
+        : validColor(values, k, grid.missing);
+    } else changed = cached.classes[i] !== (values[index] === grid.missing ? 0 : values[index]);
   }
   const pause = workSlice(signal);
   for (let row = 0; row < rows && !changed; row += 8) {
@@ -1086,22 +1107,31 @@ function changedMask(prior, footprint, { grid, crop }, flags) {
 
 // A shift by half a pixel can skip the first row or column even at
 // native pitch. Check the entire overlap at the same decoded level.
-function lostNativeColor(prior, { grid, base, crop }, pixels) {
+function changedColorSupport(prior, { grid, base, crop }, pixels) {
   const sameLevel = prior.color.dx === grid.sx && prior.color.dy === -grid.sy;
   // A transparent 10 m cell under a valid overview isn't a changed scene.
   // Keep its exact location so a later outage cannot paint across the gap.
   const gaps = grid === base && prior.nativeGaps;
-  if ((!sameLevel && !gaps) || (!pixels.includes(0) && (!grid.missing || !pixels.includes(grid.missing)))) return false;
+  if (!sameLevel && !gaps) return false;
+  if (!prior.gaps && !prior.border && !pixels.includes(0) && (!grid.missing || !pixels.includes(grid.missing))) return false;
   const [left, top] = crop.window;
   for (let i = 0; i < pixels.length; i += 3) {
-    if (validColor(pixels, i, grid.missing)) continue;
+    const valid = validColor(pixels, i, grid.missing);
+    if (valid && (gaps || (!prior.gaps && !prior.border))) continue;
     const east = grid.cx + (left + i / 3 % crop.width) * grid.sx;
     const north = grid.cy + (top + Math.floor(i / 3 / crop.width)) * grid.sy;
     if (gaps) {
       const k = cell(gaps, east, north);
       if (k >= 0) gaps.bits[k >> 3] |= 1 << (k & 7);
-    } else if (hasColor(prior, cell(prior.color, east, north)) && clearClasses.has(nativeClass(prior, east, north))) {
-      return true;
+      continue;
+    }
+    const k = cell(prior.color, east, north);
+    if (k < 0 || !clearClasses.has(nativeClass(prior, east, north))) continue;
+    if (valid !== hasColor(prior, k)) return true;
+    if (valid && prior.border) {
+      const j = 3 * borderIndex(prior.color, k);
+      if (j >= 0 && (prior.border[j] !== pixels[i] || prior.border[j+1] !== pixels[i+1] ||
+          prior.border[j+2] !== pixels[i+2])) return true;
     }
   }
   return false;
@@ -1155,9 +1185,9 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
   }
   const prior = previous?.cached.support;
   const reference = prior ?? held?.support;
-  const samples = previous?.observed && prior === null ? previous : held?.samples;
+  const samples = previous?.observed || prior ? previous : held?.samples;
   if ((reference && changedMask(reference, support, masked, flags)) ||
-      (samples && await changedCenters(samples, geometry, masked, flags, false, signal))) {
+      (!reference && samples && await changedCenters(samples, geometry, masked, flags, false, signal))) {
     if (previous) changedSupport(previous);
     else withdraw("The scene classification changed.");
   }
@@ -1192,10 +1222,10 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
   signal.throwIfAborted();
   if (pixels.length !== photo.crop.width * photo.crop.height * 3)
     throw sourceError("The true colour image is incomplete.", "raster-grid");
-  if ((reference && lostNativeColor(reference, photo, pixels)) ||
+  if ((reference && changedColorSupport(reference, photo, pixels)) ||
       (samples && await changedCenters(samples, geometry, photo, pixels, true, signal))) {
     if (previous) changedSupport(previous);
-    else withdraw("Colour samples are no longer supported.");
+    else withdraw("Colour samples have changed.");
   }
   const rgba = texture?.rgba ?? new Uint8ClampedArray(indices.length * 4);
   const coarser = rgb !== photo.base && prior;

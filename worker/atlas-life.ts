@@ -54,7 +54,7 @@ class RateLimit extends Error {
 async function bounded(url: string, signal: AbortSignal, limit: number, init: RequestInit = {}) {
   signal.throwIfAborted();
   const r = await fetch(url, { ...init, signal, cache: "no-store", redirect: "manual" });
-  if (url.startsWith(evt + "?") || url.startsWith(weedView + "?")) checkAerialStatus(r, "access");
+  if (url.startsWith(evt + "?") || url.startsWith(weedView + "?")) await checkAerialStatus(r, signal, limit, "access");
   if ([401, 403, 410].includes(r.status)) throw new UpstreamStatus(r);
   if (!r.ok || !r.body || Number(r.headers.get("content-length")) > limit) {
     void r.body?.cancel().catch(() => {});

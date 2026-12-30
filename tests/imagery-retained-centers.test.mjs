@@ -19,13 +19,18 @@ async function retained(t, change) {
       return 4;
     });
     if (repeat && (change === "cloud" || change === "outage")) return new Response(null, {status:503});
-    return tiff(false, i => repeat && change === "fill" && Math.floor(i / 3) === 9 ? 0 : 120);
+    return tiff(false, i => {
+      if (repeat && change === "fill" && Math.floor(i / 3) === 9) return 0;
+      if (repeat && change === "blue" && i === 29) return 132;
+      if (!repeat && change === "restored" && i === 29) return 0;
+      return 120;
+    }, 8, repeat && change === "fill tag" ? { GDAL_NODATA:"120\0" } : {});
   });
   const image = await loadGlobalImagery({ frame, pixels:4, planeBytes:80, ...period });
   const { inspection } = image;
   assert.equal(inspection.observations[0].support, null);
   assert.equal(inspection.planeBytes + inspection.supportBytes, 80);
-  assert.equal(image.coverage, 1);
+  assert.equal(image.coverage, change === "restored" ? 15 / 16 : 1);
   const context = studyImages(frame, inspection).context;
   const d = context.dataset;
   Object.assign(d, { aerial:image.url, aerialType:"Satellite imagery", aerialCredit:image.credit });
@@ -43,7 +48,7 @@ async function retained(t, change) {
   return { d, guard, read, session, logs, record };
 }
 
-for (const route of ["display", "project", "search"]) for (const change of ["cloud", "fill"]) {
+for (const route of ["display", "project", "search"]) for (const change of ["cloud", "fill", "fill tag", "blue", "restored"]) {
   test("a dropped native mask cannot hide a changed " + change + " center on " + route, async t => {
     const { d, guard, read, session, logs } = await retained(t, change);
     if (route === "search") await session.search("sentinel-2", period);
@@ -145,5 +150,68 @@ for (const route of ["display", "project", "standalone"]) for (const pixels of [
     else assert.ok((await read).coverage > 0);
     assert.equal(onConflict.mock.callCount(), abort ? 1 : 0);
     assert.equal(!!initial.inspection.observations[0].support.changed, wasClear && route === "standalone");
+  });
+}
+
+for (const allowRecovery of [true, false]) {
+  test("a changed original RGB sample invalidates a pending " + (allowRecovery ? "zoom" : "project save"), async t => {
+    let repeat = false;
+    // At 30 m pitch the first parent center (15,105) uses pixel 13.
+    // A native blue-channel change there must not leave the JPEG eligible.
+    const area = { ...frame, east:120, north:120, columns:4, rows:4 };
+    install(t, [feature(1)], (_, mask) => tiff(mask, mask ? 4 :
+      i => i === 41 && repeat ? 145 : 110, 12));
+    const initial = await loadGlobalImagery({ frame:area, pixels:4 });
+    const context = studyImages(area, initial.inspection).context;
+    const d = context.dataset;
+    Object.assign(d, { aerial:initial.url, aerialType:"Satellite imagery", aerialCredit:initial.credit });
+    const session = beginImagery(context, () => {});
+    t.after(() => session.dispose());
+    await session.ready();
+    const guard = guardProjectImage(d);
+    const options = {
+      frame:area, pixels:6, scenes:initial.scenes, nativeZoom:true, textureOnly:true,
+      overview:{grid:area, observations:initial.inspection.observations},
+      onConflict:context.onSceneConflict, allowRecovery,
+    };
+    assert.equal((await loadGlobalImagery(options)).coverage, 1);
+    repeat = true;
+    await assert.rejects(loadGlobalImagery(options), {name:"AbortError"});
+    assert.equal(session.choice.clear, 0);
+    assert.equal(d.aerialClipped, true);
+    assert.throws(guard, /imagery changed/);
+    assert.equal(modelImage(d), undefined);
+    assert.deepEqual(await projectImage(d), { image:undefined, refined:false });
+  });
+}
+
+for (const vertical of [true, false]) {
+  test("a rounded review " + (vertical ? "row" : "column") + " keeps the source center for RGB rechecks", async t => {
+    // Discovery samples 561 centers on the short side. The comparison
+    // grid has 560. Adjacent native cells have deliberately different RGB.
+    const extent = { ...frame, north:8000, south:vertical ? 995 : 0, east:vertical ? 8000 : 7005,
+      columns:400, rows:400 };
+    const mask = tiff(true, 4, 800);
+    const gradient = delta => tiff(false, i =>
+      20 + (Math.floor(i/3) % 800 + Math.floor(i/2400)) % 180 + delta, 800);
+    let photo = gradient(0);
+    install(t, [feature(1)], (_, isMask) => isMask ? mask : photo);
+    const library = studyImages(extent);
+    await library.load("sentinel-2", library.context.signal, period);
+    const [item] = library.items;
+    const { parent, cached } = library.satelliteSamples(item);
+    assert.deepEqual(item.colorGrid, vertical ? [640,561] : [561,640]);
+    assert.equal(Math.min(parent.columns, parent.rows), 560);
+    const onConflict = t.mock.fn();
+    const read = () => loadGlobalImagery({
+      frame:{ ...extent, west:3200, east:3900, north:4600, south:3900, columns:70, rows:70 },
+      scenes:[library.scenes.get(item.id)], pixels:70, textureOnly:true, nativeZoom:true,
+      overview:{ grid:parent, observations:[cached] }, onConflict,
+    });
+    assert.equal((await read()).coverage, 1);
+    assert.equal(onConflict.mock.callCount(), 0);
+    photo = gradient(1);
+    await assert.rejects(read(), { name:"AbortError" });
+    assert.equal(onConflict.mock.callCount(), 1);
   });
 }

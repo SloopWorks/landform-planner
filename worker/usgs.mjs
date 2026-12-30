@@ -129,7 +129,7 @@ async function fetchService(service, operation, parameters, { signal, deadline, 
     if (signal?.aborted) throw error;
     throw new ProviderFailure(503);
   }
-  checkAerialStatus(response, service === elevationService ? "access" : "strict");
+  await checkAerialStatus(response, requestSignal, catalogSizeLimit, service === elevationService ? "access" : "strict");
   if ([410, 429, 503].includes(response.status)) throw new UpstreamStatus(response);
   if (!response.ok || !response.body) {
     await response.body?.cancel();

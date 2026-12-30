@@ -10,9 +10,10 @@
   const hosted = !offline && /^https?:$/.test(location.protocol);
   let demo = hosted;
   let account = "";
+  let checkingProfile = false;
   // Keep demo work in memory. Never guess which signed-in user owns a
   // browser's old, unscoped addresses, camera position or field notes.
-  const localKey = key => demo ? "" : account ? key + ":" + account : key;
+  const localKey = key => demo || checkingProfile ? "" : account ? key + ":" + account : key;
   document.body.toggleAttribute("data-demo", demo);
   const imported = window.LandformTransou ?? null;
   const isBundled = dataset => !!imported && (dataset === imported ||
@@ -125,7 +126,7 @@
   };
 
   let displayedDataset = state.site.dataset;
-  let pendingTerrain, pendingImagery;
+  let pendingTerrain, pendingImagery, imageryTask;
   const imageryStatus = new WeakMap();
   graphics.mountMap(map, displayedDataset);
   graphics.mapLayers(map, layers);
@@ -172,17 +173,25 @@
     return overlays;
   }
 
-  function hasAerial() {
-    return !state.site.dataset || Boolean(state.site.dataset.aerial);
+  const imagery = () => window.LandformLandscape?.imagerySession?.(state.site.dataset);
+  const imageView = () => window.LandformLandscape?.imageryView?.(state.site.dataset);
+  const visualOnlyAerial = dataset => window.LandformLandscape?.visualOnlyAerial?.(dataset);
+  function hasAerial(print = false) {
+    const { dataset } = state.site;
+    if (print && visualOnlyAerial(dataset)) return false;
+    return !dataset || Boolean(dataset.aerial || (!print && imageView()?.url));
   }
 
-  function surfaceFor(view) {
+  // A swipe, a selected day and even a transparent inspection must never
+  // borrow pixels from the base map. The print sheet has its own source check.
+  function surfaceFor(view, print = false) {
+    if (!print && landscape?.showingStudyImagery()) return "relief";
     const choice = view === "terrain" ? state.terrainSurface : layers.aerial ? "aerial" : layers.hillshade ? "relief" : "none";
-    return choice === "aerial" && !hasAerial() ? "relief" : choice;
+    return choice === "aerial" && !hasAerial(print) ? "relief" : choice;
   }
 
-  function mapLayersFor(view) {
-    const surface = surfaceFor(view);
+  function mapLayersFor(view, print = false) {
+    const surface = surfaceFor(view, print);
     const aerial = surface === "aerial";
     return { ...layers, aerial, hillshade: surface === "relief" || (aerial && Boolean(state.site.dataset?.aerialPartial)) };
   }
@@ -201,8 +210,19 @@
   let currentStudy = state.site;
   const legend = workspace.querySelector(".atlas-legend");
   let animatedFlow = false, flowSource;
+  let legendContributors;
+  const imageContributors = () => (state.view === "terrain" ? canvas : map).imageContributors;
+  function displayedImagery() {
+    return imagery()?.displayLabels(imageContributors()) ?? imageView();
+  }
   function drawLegend(print = false) {
-    if ((!print && !legend.open) || !window.LandformLandscape) return;
+    // A closed key can otherwise retain withdrawn sources until it reopens.
+    const key = byId(print ? "sheet-legend" : "map-legend");
+    if (!print && !legend.open) {
+      if (key.firstChild) key.replaceChildren();
+      return;
+    }
+    if (!window.LandformLandscape) return;
     const {dataset} = state.site;
     const flat = print || state.view === "map";
     const render = flat ? undefined : terrainView?.legendState();
@@ -214,8 +234,14 @@
     const studyFlow = studyDrainage && Boolean(landscape?.getFlowLinks()?.length) && !state.setup;
     const lines = Object.fromEntries(Object.entries(planColors)
       .filter(([key]) => !slice && !state.setup && layers[key] && state.plan?.[key].length));
+    const preview = !print && displayedImagery();
+    const session = imagery();
     const sections = soilOnly ? [] : window.LandformLandscape.mapLegend({
-      flat, layers:slice ? {slope:layers.slope} : layers, lines, manual, surface:surfaceFor(state.view),
+      flat, layers:slice ? {slope:layers.slope} : layers, lines, manual, surface:surfaceFor(state.view,print),
+      imagery:preview ? {label:preview.legend ?? preview.label,credit:preview.credit,analysis:Boolean(session?.analysisVisible),
+        fallback:Boolean(preview.fallback)}
+        : visualOnlyAerial(dataset) ? {label:"Original · Visual reference only",credit:dataset.aerialCredit} : undefined,
+      satellite:dataset?.aerialType === "Satellite imagery" ? dataset.aerialDate : undefined,
       aerialStatus:flat ? undefined : canvas.dataset.aerialStatus,
       range:flat ? undefined : terrainView?.reliefRange()?.map(n => U.format(n, "ft", 1)),
       slopeBands:terrain.slopeBands, interval:U.format(state.interval, "ft", 2),
@@ -230,8 +256,7 @@
     const view = flat ? "map" : slice ? "surface" : "terrain";
     const design = soilOnly ? [] : fieldWorkspace?.getLegend(view, !print && animatedFlow, render?.scene) ?? [];
     const study = landscape?.legend(flat, print, studyFlow, render) ?? [];
-    window.LandformLandscape.renderLegend(byId(print ? "sheet-legend" : "map-legend"),
-      render?.empty ? [] : [...study, ...design, ...sections], print);
+    window.LandformLandscape.renderLegend(key, render?.empty ? [] : [...study, ...design, ...sections], print);
   }
   legend.addEventListener("toggle", () => drawLegend());
   function updateTerrainView() {
@@ -269,7 +294,9 @@
     const overlays = cachedSceneLines.routes;
     const surface = surfaceFor("terrain");
     const sceneLayers = { ...layers, aerial: surface === "aerial", hillshade: surface === "relief" };
-    terrainView.render({ dataset: state.site.dataset, boundary: state.site.boundary, layers: sceneLayers, overlays, flow,
+    const restrictedOverlay = fieldWorkspace?.field.hasSatelliteReference() || landscape?.restrictedAtlasOverlay() ||
+      (sceneLayers.aerial && visualOnlyAerial(state.site.dataset));
+    terrainView.render({ restrictedOverlay, dataset: state.site.dataset, boundary: state.site.boundary, layers: sceneLayers, overlays, flow,
       exaggeration: Number(byId("exaggeration").value), interval: state.interval, selection: state.selectedId,
       focus: landscape?.focus() ?? fieldWorkspace?.getInspectionPoint() ?? visibleProfilePoint(),
       landscape: currentScene, reliefOverlay: landscape?.texture(fieldWorkspace?.field.getSurface()) ?? fieldWorkspace?.field.getSurface(), surfaceElevation: fieldWorkspace?.getElevation(), scene: fieldWorkspace?.getScene(), waterElevation: fieldWorkspace?.getWater() });
@@ -462,13 +489,19 @@
     updateViewport();
   }
 
+  function mapFrame(bounds = map.getBoundingClientRect(), restoring = false) {
+    const ratio = bounds.width / bounds.height;
+    const study = studyBounds(state.setup?.boundary || state.site.boundary);
+    const fitWidth = Math.max(185, (study.right - study.left) * 1.18, (study.bottom - study.top) * 1.14 * ratio);
+    const maxZoom = aerialDetail?.maxZoom(state.site.dataset, fitWidth, bounds, restoring) ?? 12;
+    return {ratio, fitWidth, maxZoom};
+  }
+
   function updateViewport() {
     const bounds = map.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
-    const ratio = bounds.width / bounds.height;
     const dataset = state.site.dataset;
-    const study = studyBounds(state.setup?.boundary || state.site.boundary);
-    const fitWidth = Math.max(185, (study.right - study.left) * 1.18, (study.bottom - study.top) * 1.14 * ratio);
+    const {ratio, fitWidth, maxZoom} = mapFrame(bounds);
     const viewWidth = fitWidth / state.zoom;
     const viewHeight = viewWidth / ratio;
     const [centerX, centerY] = state.center;
@@ -477,10 +510,18 @@
     state.magnification = Math.max(.2, Math.min(dataset ? 6 : 2.35, .85 / pixelsPerFoot));
     map.style.setProperty("--map-label-mult", state.magnification);
     map.dataset.labelMult = state.magnification;
-    const scaleFeet = [1000, 750, 500, 400, 300, 200, 100, 50, 25, 10, 5].find(feet => feet * pixelsPerFoot <= 158) ?? 5;
+    // Choose a round distance in the display unit. Steps at most 2× apart
+    // leave at least half the 158 px span for the labels at every zoom.
+    const unitsPerFoot = U.factor("ft");
+    const limit = 158 * unitsPerFoot / pixelsPerFoot;
+    const exponent = Math.floor(Math.log10(limit));
+    const magnitude = 10 ** exponent;
+    const steps = limit < 100 ? [5, 2.5, 2] : [7.5, 5, 4, 3, 2];
+    const step = steps.find(value => value * magnitude <= limit) ?? 1;
+    const scaleFeet = step * magnitude / unitsPerFoot;
     byId("live-scale").style.width = (scaleFeet * pixelsPerFoot) + "px";
-    byId("live-scale-label").textContent = U.format(scaleFeet,"ft",1);
-    byId("zoom-in").disabled = state.zoom >= 12;
+    byId("live-scale-label").textContent = U.format(scaleFeet, "ft", Math.max(0, 1 - exponent));
+    byId("zoom-in").disabled = state.zoom >= maxZoom;
     byId("zoom-out").disabled = state.zoom <= .8;
     updateMap();
   }
@@ -489,7 +530,13 @@
     window.LandformLandscape.plotRoom(map, state.setup ? [] : teamRoutes, state.magnification);
   }
 
+  let previousStudyCredit;
   function updateMap() {
+    const credit = landscape?.studyImageryCredit();
+    if (previousStudyCredit !== credit) {
+      previousStudyCredit = credit;
+      refreshLayerControls();
+    }
     const atlasMarkKey = [state.overlays, state.selectedId, state.magnification, state.setup,
       ...Object.keys(planColors).map(key => layers[key])];
     const previous = state.previousAtlasMarkKey;
@@ -510,7 +557,7 @@
       magnification: state.magnification,
       dataset: state.site.dataset
     });
-    aerialDetail?.update(state.site.dataset, layers.aerial && state.view === "map", state.zoom);
+    aerialDetail?.update(state.site.dataset, state.view === "map" && surfaceFor("map") === "aerial", state.zoom);
     landscape?.map(map);
     graphics.mapFocus(map, landscape?.focus() ?? visibleProfilePoint());
     boundaryVertices?.render();
@@ -663,16 +710,28 @@
         ["Vertical accuracy", source.accuracy || "Site-specific accuracy unknown"],
         ["Usable grid cells", dataset.dataPercent.toFixed(1) + "%"]
       ];
-      if (source.seamNote) rows.push(["Border coverage",source.seamNote]);
+      if (source.seamNote) rows.push(["Survey comparison",source.seamNote]);
+      if (!print && !visualOnlyAerial(dataset) && dataset.aerialAlternative) {
+        const other = dataset.aerialAlternative;
+        rows.push(["Newer aerial tile", other.date + " at " + other.spacing + " m. Local flight day unknown. The original overview uses the finer tile."]);
+      }
+      if (!print && dataset.aerial) rows.push(["Horizontal accuracy", "Unknown at this site. Pixel spacing describes detail only."]);
+      if (!print && (dataset.dataPercent < 100 || source.seamNote)) rows.push(["Field check", "Walk both ends of crossings after rain. A gap or road surface can hide a culvert."]);
       if (source.fallbackNote) rows.push(["Survey availability",source.fallbackNote]);
       if (source.credit && !print) rows.push(["Elevation credit", source.credit]);
       if (source.date) rows.push(["Elevation acquisition", source.date]);
-      if (dataset.aerial) rows.push([dataset.aerialType, (dataset.aerialCredit || "Provider imagery") +
-        (dataset.aerialDate ? " · " + dataset.aerialDate : "") +
+      if (visualOnlyAerial(dataset)) {
+        const reason = dataset.aerialClipped ? "coverage changed" : "the coverage mask is unavailable";
+        rows.push(["Original imagery", print ? "Omitted because " + reason + "." :
+          "Visual reference only because " + reason + ". Omitted from analysis and saved copies. " + (dataset.aerialCredit || "")]);
+      } else if (dataset.aerial) rows.push([dataset.aerialType, (dataset.aerialCredit || "Provider imagery") +
+        (dataset.aerialDate ? (dataset.aerialType === "Aerial imagery" ?
+          " · Tile date " + dataset.aerialDate + " · local day unknown" : " · " + dataset.aerialDate) : "") +
         (dataset.aerialNativeSpacing ? " · " + dataset.aerialNativeSpacing + " m at source" : "")]);
-      if (dataset.aerial && dataset.imageryContributions?.length) {
-        const shares = dataset.imageryContributions.map(({date, percent}) => date + " · " + percent.toFixed(1) + "%");
-        rows.push(["Clear overview coverage", window.LandformLandscape.overviewCoverage(dataset.imageryCoverage)],
+      if (!visualOnlyAerial(dataset) && dataset.aerial && dataset.imageryContributions?.length) {
+        const { overviewCoverage } = window.LandformLandscape;
+        const shares = dataset.imageryContributions.map(({date, percent}) => date + " · " + overviewCoverage(percent, 100));
+        rows.push(["Clear overview coverage", overviewCoverage(dataset.imageryCoverage)],
           ["Overview pixels by acquisition", shares.join(" / ")]);
       }
       return rows;
@@ -694,9 +753,17 @@
     ];
     if (!print) rows.push(
       ["Source LiDAR test", "0.47 ft at 95% in unvegetated areas (project-wide)"],
-      ["Aerial imagery", "NC OneMap · 2026 at the address"]
+      ["Aerial imagery", "NC OneMap · 2026 · 0.5 ft native samples · exposure day unverified"],
+      ["Field check", "The photo is newer than the survey. Verify road crossings and outlets after rain."]
     );
-    else if (layers.parcels) rows.push(["Parcel outlines", "MapForsyth tax GIS"]);
+    else {
+      if (surfaceFor(state.view, true) === "aerial" && dataset.aerial) {
+        rows[0][1] += " · " + rows[1][1];
+        rows.splice(1, 1);
+        rows.push(["Aerial imagery", dataset.aerialCredit || "NC OneMap · NC CGIA and NC 911 Board"]);
+      }
+      if (layers.parcels) rows.push(["Parcel outlines", "MapForsyth tax GIS"]);
+    }
     return rows;
   }
 
@@ -724,8 +791,11 @@
     const dataset = state.site.dataset;
     const overviewOnly = dataset?.planningAllowed === false;
     if (dataset !== displayedDataset) {
+      // A reference can be printed over a packaged study with no live aerial task.
+      if (byId("sheet-map").querySelector("[data-field-surface]")) clearPrintImages();
       pendingTerrain?.abort();
-      if (pendingImagery && pendingImagery.dataset !== dataset) stopImagery();
+      if (imageryTask && imageryTask.dataset !== dataset) stopImagery();
+      imageryPoint = null;
       if (displayedDataset?.live && displayedDataset.aerial?.startsWith("blob:") &&
           displayedDataset.aerial !== dataset?.aerial) URL.revokeObjectURL(displayedDataset.aerial);
       displayedDataset = dataset;
@@ -735,6 +805,11 @@
     }
     fieldWorkspace?.setSite(state.site, fieldDraft);
     landscape?.setSite(state.site);
+    if (imageryTask?.dataset === dataset && imageryTask) {
+      if (state.site.privateProject) stopImagery();
+      else if (imageryTask.session) imageryTask.session.setSite(state.site);
+      else imageryTask.context.site = state.site;
+    }
     byId("atlas-units").value = U.isMetric() ? "metric" : "imperial";
     for (const id of ["plan-interval", "plan-spacing", "plan-guide-spacing"]) {
       for (const option of byId(id).options) option.textContent = U.format(Number(option.value),"ft",2);
@@ -776,7 +851,48 @@
     renderTerrainInfo(dataset);
   }
 
+  function activeMapCenter() {
+    return state.view === "terrain" ? terrainView?.groundCenter?.() : [...state.center];
+  }
+
+  let imageryPoint;
+  const imageryPanel = window.LandformLandscape?.mountImageryPanel?.({
+    center() {
+      const point = activeMapCenter();
+      imageryPoint = point ? { x: point[0], y: point[1] } : null;
+      imageryReadout(point ? undefined : "3D camera unavailable. Return to Map or try again.");
+    },
+    openInfo() {
+      showLayers(false);
+      byId("atlas-info-tab").click();
+      byId("source-details").open = true;
+    }
+  });
+  function imageryReadout(text) {
+    const session = imagery();
+    const visible = surfaceFor(state.view) === "aerial";
+    if (imageryPoint && session && !session.context.denied) {
+      const {x,y} = imageryPoint;
+      const detail = visible && (state.view === "terrain"
+        ? terrainView?.sampleImagery?.(x,y) : aerialDetail?.sample?.(x,y));
+      text = detail || session.probe(x,y);
+    }
+    const zoom = visible ? imageContributors() : undefined;
+    imageryPanel?.update(session, visible, text, zoom ? displayedImagery()?.legend : undefined, zoom);
+  }
+
+  function paintImagery(dataset) {
+    const preview = imageView();
+    aerialDetail?.refresh?.(dataset);
+    terrainView?.refreshImagery?.();
+    graphics.addAerial(map, dataset, preview ? preview.url : dataset.aerial, preview?.frame);
+    if (state.view === "map") byId("zoom-in").disabled = state.zoom >= mapFrame().maxZoom;
+    refreshLayerControls();
+    drawLegend();
+  }
+
   function renderTerrainInfo(dataset) {
+    imageryReadout();
     const bundledLidar = isBundled(dataset);
     byId("terrain-context").textContent = bundledLidar
       ? "The initial planning area covers " + U.format(74.8,"acres",1) + " and surrounds an address parcel of " + U.format(.49,"acres",2) + ". Change study area to switch to the county tax outline."
@@ -1029,6 +1145,7 @@
   function refreshSurfaceLabel() {
     const dataset = state.site.dataset;
     const in3D = state.view === "terrain";
+    if (in3D) byId("zoom-in").disabled = canvas.dataset.lodZoomAtLimit === "true";
     const activeSurface = surfaceFor(state.view);
     const aerial = activeSurface === "aerial";
     const aerialStatus = in3D ? canvas.dataset.aerialStatus : "ready";
@@ -1045,24 +1162,54 @@
     if (aerial && aerialStatus === "ready" && pitch) {
       const kind = dataset?.aerialType === "Satellite imagery" ? "Satellite" : "Aerial";
       if (pitch === "mixed") label = kind + " · Mixed detail";
-      else if (Number(pitch) > 0) label = kind + " · " + U.format(Number(pitch), "ft", 2) + "/px";
+      else if (Number(pitch) > 0) label = kind + " · " + U.format(Number(pitch), "ft", 2) + "/px grid";
     }
+    const preview = displayedImagery();
+    if (aerial && preview) {
+      label = preview.label;
+      if (pitch === "mixed") label += " · Mixed detail";
+      else if (Number(pitch) > 0) label += " · " + U.format(Number(pitch), "ft", 2) + "/px grid";
+    }
+    const studyCredit = landscape?.studyImageryCredit();
+    if (studyCredit !== undefined) label = studyCredit ? "Study imagery" : "Study imagery hidden";
     const mode = byId("map-mode-label");
-    if (dataset?.proposedGrade) label = "Proposed grade" + (aerial ? " · Aerial imagery" : "");
+    if (dataset?.proposedGrade) label = "Proposed grade" + (aerial || studyCredit ? " · Aerial imagery" : "");
+    if (aerial && !preview && studyCredit === undefined && visualOnlyAerial(dataset)) label += " · Visual reference only";
     if (pendingImagery && pendingImagery.dataset === dataset) label += " · Imagery loading";
     if (mode.textContent !== label) mode.textContent = label;
-    const credit = dataset?.aerialCredit ?? terrain.aerialCredit;
-    if (byId("map-credit").textContent !== credit) byId("map-credit").textContent = credit;
-    byId("map-credit").hidden = !aerial || aerialStatus !== "ready";
+    const credit = studyCredit ?? preview?.credit ?? dataset?.aerialCredit ?? terrain.aerialCredit;
+    const attribution = byId("map-credit");
+    if (attribution.baseCredit !== credit) {
+      attribution.baseCredit = credit;
+      attribution.textContent = credit;
+      if ((preview || studyCredit) && credit) {
+        window.LandformLandscape.appendImageryAttribution(attribution, credit);
+      }
+    }
+    attribution.hidden = !credit || (studyCredit === undefined && (!aerial || aerialStatus !== "ready"));
+    // 3D also reports camera motion. Redraw an open legend only when the
+    // installed detail actually changes, including when it disappears.
+    const contributors = aerial ? imageContributors() : undefined;
+    if (legendContributors !== contributors) {
+      legendContributors = contributors;
+      drawLegend();
+    }
+    imageryReadout();
   }
 
   function refreshLayerControls() {
     const dataset = state.site.dataset;
     graphics.mapContours(map, dataset, state.interval);
     graphics.mapLayers(map, mapLayersFor("map"));
+    const activeSurface = surfaceFor(state.view);
+    const paused = fieldWorkspace?.field.setImageryPreview(Boolean(imageView() || landscape?.showingStudyImagery()),
+      visualOnlyAerial(dataset) && activeSurface === "aerial");
+    if (paused) {
+      if (!preview.hidden) openPrint();
+      else if (byId("sheet-map").querySelector("[data-field-surface]")) clearPrintImages();
+    }
     fieldWorkspace?.field.applyMap(map);
     const aerialAvailable = hasAerial();
-    const activeSurface = surfaceFor(state.view);
     const surface = byId("terrain-surface");
     surface.querySelector('[value="aerial"]').disabled = !aerialAvailable;
     surface.value = surfaceFor("terrain");
@@ -1271,7 +1418,7 @@
   }
 
   function openPrint() {
-    state.printReturn = document.activeElement;
+    if (preview.hidden) state.printReturn = document.activeElement;
     const dataset = state.site.dataset;
     const sheetMap = byId("sheet-map");
     const { left, right, top, bottom } = studyBounds();
@@ -1283,8 +1430,9 @@
     const trace = activeProfile();
     sheetMap.setAttribute("viewBox", [x, y, width, height].join(" "));
     graphics.mountMap(sheetMap, dataset);
+    if (visualOnlyAerial(dataset)) sheetMap.querySelector('[data-layer="aerial"]')?.remove();
     graphics.mapContours(sheetMap, dataset, state.interval);
-    graphics.mapLayers(sheetMap, mapLayersFor(state.view));
+    graphics.mapLayers(sheetMap, mapLayersFor(state.view, true));
     graphics.planMarks(sheetMap, state.overlays, layers, state.selectedId, width / 760, false);
     graphics.mapContents(sheetMap, {
       boundary: layers.boundary ? state.site.boundary : null,
@@ -1316,7 +1464,10 @@
     byId("sheet-location").textContent = state.site.location + " · " + U.format(terrain.acreage(state.site.boundary),"acres",1);
     byId("sheet-status").textContent = byId("site-type").textContent + (sheetNotice ? " · " + sheetNotice : "");
     drawLegend(true);
-    renderDefinitionList(byId("sheet-quality"), qualityRows(dataset, true).slice(0, 5));
+    const details = qualityRows(dataset, true);
+    const imageLabel = visualOnlyAerial(dataset) ? "Original imagery" : dataset?.aerialType || "Aerial imagery";
+    const aerial = dataset?.aerial && details.find(([label]) => label === imageLabel);
+    renderDefinitionList(byId("sheet-quality"), aerial ? [...details.slice(0, 4), aerial] : details.slice(0, 5));
     renderDefinitionList(byId("sheet-metrics"), [
       ["Transects", state.plan.transects.length],
       ["Candidate keylines", state.plan.keylines.length],
@@ -1478,6 +1629,7 @@
 
   byId("hide-all-layers").addEventListener("click", () => {
     planBeforeLandscape = null;
+    landscape?.clearStudyImagery();
     for (const name of Object.keys(layers)) {
       layers[name] = false;
       byId("layer-" + name).checked = false;
@@ -1540,7 +1692,7 @@
 
   byId("zoom-in").addEventListener("click", () => {
     if (state.view === "terrain") return terrainView.zoom(1.32);
-    state.zoom = Math.min(12, state.zoom * 1.32);
+    state.zoom = Math.min(mapFrame().maxZoom, state.zoom * 1.32);
     updateViewport();
   });
   byId("zoom-out").addEventListener("click", () => {
@@ -1573,7 +1725,8 @@
   function zoomAt(zoom, world, clientX, clientY) {
     const rect = map.getBoundingClientRect();
     if (!world || !rect.width) return;
-    const next = terrain.clamp(zoom, .8, 12);
+    // Switching to a coarser flight keeps the camera and allows a gradual zoom out.
+    const next = terrain.clamp(zoom, .8, Math.max(state.zoom, mapFrame(rect).maxZoom));
     const scale = map.viewBox.baseVal.width / rect.width * state.zoom / next;
     state.zoom = next;
     setMapCenter(world.x - (clientX - rect.left - rect.width / 2) * scale,
@@ -1652,6 +1805,10 @@
   });
   map.addEventListener("click", event => {
     if (gestureMoved) return;
+    if (!state.setup && imagery() && layers.aerial) {
+      imageryPoint = mapPointFromEvent(map, event);
+      imageryReadout();
+    }
     if (state.tool) {
       const point = mapPointFromEvent(map, event);
       if (point) choosePoint(point);
@@ -1798,7 +1955,7 @@
   const lastFieldKey = () => localKey("landform-last-atlas-view");
   let restoreController, liveSelection;
   function saveViewport() {
-    if (offline || demo || restoreController || state.setup || state.site.privateProject) return;
+    if (offline || demo || checkingProfile || restoreController || state.setup || state.site.privateProject) return;
     const kind = state.site.dataset?.live ? "live" : isBundled(state.site.dataset) ? "farm" : state.isSample ? "sample" : null;
     try {
       if (!kind) { localStorage.removeItem(lastFieldKey()); return; }
@@ -1808,54 +1965,237 @@
     } catch {}
   }
   window.addEventListener("pagehide",saveViewport);
-  window.addEventListener("pagehide", () => {
-    pendingTerrain?.abort();
-    stopImagery();
+  window.addEventListener("pagehide", event => {
+    if (event.persisted && account) {
+      projectWorkspace?.discardSession?.(true);
+      resetAccountStudy(true);
+    } else {
+      suspendStudyReads();
+      if (event.persisted && !demo) explorer?.resume?.();
+      stopImagery();
+    }
   });
   let interacted = false;
   function cancelRestore() { interacted = true; restoreController?.abort(); }
   for (const type of ["pointerdown","keydown","wheel"]) document.addEventListener(type,cancelRestore,{capture:true,passive:true});
   const explorerButton = byId("explorer-button");
   if (!window.LandformExplorer) explorerButton.disabled = true;
-  function stopImagery() {
-    if (!pendingImagery) return;
-    pendingImagery.controller.abort();
-    imageryStatus.delete(pendingImagery.dataset);
-    pendingImagery = undefined;
+  function clearPrintImages() {
+    byId("sheet-map").replaceChildren();
+    byId("sheet-quality").replaceChildren();
+    byId("sheet-legend").replaceChildren();
+  }
+
+  function clearLiveImage(dataset) {
+    projectWorkspace?.withdrawImagery?.();
+    fieldWorkspace?.field.clearCaptures?.();
+    // Grade undo and exports use the underlying survey. Clear its cached SVG
+    // as well as the working surface so neither can restore an old photo.
+    const survey = window.LandformLandscape?.surveyDataset?.(dataset) ?? dataset;
+    for (const source of new Set([dataset, survey])) {
+      if (source.aerial?.startsWith("blob:")) URL.revokeObjectURL(source.aerial);
+      for (const field of ["aerial","aerialCredit","aerialType","aerialDate","aerialNativeSpacing",
+          "satelliteOverview","aerialAlternative","aerialClipped","aerialMaskUnknown","imageryCoverage","imageryContributions"]) delete source[field];
+      window.LandformLandscape?.previewImagery?.(source);
+      if (source !== dataset) graphics.addAerial(map, source);
+    }
+    imageryPoint = null;
+    landscape?.clearStudyImagery();
+    landscape?.revokeImagery(true);
+    clearPrintImages();
+  }
+
+  // A supplier can withdraw a live overlay after a field sheet or a
+  // recording has captured it, even while its inspector is hidden.
+  function clearRenderedOutputs() {
+    fieldWorkspace?.field.clearCaptures?.();
+    clearPrintImages();
+    exitPreview();
+    terrainView?.refreshImagery?.();
+  }
+
+  let referenceSession;
+  function enableReferences() {
+    if (referenceSession) return;
+    const session = referenceSession = {};
+    import("./field-data.mjs").then(m => {
+      if (session !== referenceSession) return;
+      fieldWorkspace.field.setReferences(m.referenceLayers, m.referenceImageUrl, response => {
+        if (expiredSession(response)) return;
+        clearRenderedOutputs();
+      });
+    }).catch(() => { if (session === referenceSession) referenceSession = undefined; });
+  }
+
+  function discardAccountImagery(cached = false) {
+    referenceSession = undefined;
+    const hadReferences = fieldWorkspace?.field.setReferences();
+    const { dataset, privateProject } = state.site;
+    const live = dataset?.live && !dataset.localImport && !privateProject;
+    const hadAtlas = landscape?.discardLiveAtlas();
+    stopImagery(!cached || live || hadAtlas || hadReferences);
+    // A live overlay can be displayed over a packaged or saved background.
+    if ((hadAtlas || hadReferences) && !live) terrainView?.refreshImagery?.();
+    if (live) {
+      imageryStatus.set(dataset, "Live imagery was cleared. Reopen this study to load it again.");
+      renderTerrainInfo(dataset);
+    }
+  }
+
+  // A navigation can stall, or the browser can keep this document alive.
+  // Stop its separate readers together before dismissing any of the views.
+  function suspendStudyReads() {
+    checkingProfile = !!account;
+    if (hosted && (account || demo)) landscape?.suspendLive?.();
+    explorer?.discardSession?.();
+    pendingTerrain?.abort();
+  }
+
+  function resetAccountStudy(cached = false) {
+    suspendStudyReads();
+    discardAccountImagery(cached);
+    if (!state.site.privateProject) return;
+    // A saved photograph belongs to the property. Replace the whole study
+    // before navigation, even if the browser never finishes the reload.
+    // The example itself may have this profile's saved notes and drawings.
+    clearProjectOutputs();
+    farmSession = null;
+    fieldWorkspace.cancelDraw();
+    currentStudy = farmSite ?? terrain.sample;
+    if (farmSite) openFarm(); else openSample();
+    terrainView?.refreshImagery?.();
+    announce("Private property closed. Reopen it from Projects after signing in.");
+  }
+
+  // A project can reuse the packaged survey from the example or another
+  // property. Its identity cannot carry a reference choice or a capture.
+  function clearProjectOutputs() {
+    fieldWorkspace?.field.clearCaptures?.();
+    fieldWorkspace?.field.clearReferences();
+    state.printReturn = null;
+    clearPrintImages();
+    byId("sheet-map").removeAttribute("viewBox");
+    for (const id of ["sheet-title", "sheet-location", "sheet-status", "sheet-engineering",
+        "sheet-profile-title", "sheet-profile", "sheet-metrics", "sheet-checks"]) byId(id).replaceChildren();
+  }
+
+  function stopImagery(discard = false) {
+    const task = imageryTask;
+    if (!task && !discard) return;
+    // A grade proposal can still use the original after the provider task ends.
+    // Leave packaged and saved files intact.
+    const dataset = task?.dataset ?? state.site.dataset;
+    if (!task && (!dataset?.live || dataset.localImport || state.site.privateProject)) {
+      fieldWorkspace?.field.clearCaptures?.();
+      landscape?.revokeImagery(true);
+      clearPrintImages();
+      exitPreview();
+      return;
+    }
+    imageryTask = pendingImagery = undefined;
+    window.LandformLandscape?.previewImagery?.(dataset);
+    task?.session?.dispose();
+    task?.controller.abort();
+    if (discard) {
+      clearLiveImage(dataset);
+      exitPreview();
+    } else {
+      clearPrintImages();
+      landscape?.revokeImagery();
+    }
+    imageryStatus.delete(dataset);
+    imageryPoint = null;
+    imageryPanel?.update(undefined, false);
+    if (state.site.dataset === dataset) {
+      // A cached page can resume with the same study. Drop the Atlas composite
+      // before the next draw can mark the original overview safe to capture.
+      landscape?.imageryChanged();
+      paintImagery(dataset);
+    }
   }
 
   function expiredSession(error) {
     if (error.status !== 401) return false;
     // Recheck the account before reusing a private viewport or study.
     demo = true;
-    stopImagery();
+    account = "";
+    document.body.setAttribute("data-demo", "");
+    projectWorkspace?.discardSession?.();
+    resetAccountStudy();
     location.reload();
     return true;
   }
 
   async function finishImagery(task, loadImagery) {
-    const { dataset, signal } = task;
-    const current = () => pendingImagery === task && !signal.aborted && state.site.dataset === dataset && !demo;
+    const { dataset, signal, context } = task;
+    const current = () => imageryTask === task && !signal.aborted && state.site.dataset === dataset && !state.site.privateProject && !demo;
+    const host = window.LandformLandscape;
+    // A 3D elevation crop can expire while the first photo is still loading.
+    // Clear any progressive preview before the session takes over this hook.
+    context.onDenied = status => {
+      if (!current() || expiredSession({status})) return;
+      clearLiveImage(dataset);
+      paintImagery(dataset);
+      if (!preview.hidden) openPrint();
+    };
     let notice;
     try {
-      notice = await loadImagery(current);
+      notice = await loadImagery(current, first => {
+        if (!current()) return;
+        host.previewImagery(dataset,first);
+        paintImagery(dataset);
+      });
     } catch (error) {
       if (!current() || expiredSession(error)) return;
       notice = "Imagery access is unavailable.";
     }
     if (!current()) return;
-    pendingImagery = undefined;
     if (notice) imageryStatus.set(dataset, notice);
     else imageryStatus.delete(dataset);
-    if (dataset.aerial) {
-      graphics.addAerial(map, dataset);
+    let withdrewOriginal = false;
+    const session = task.session = host.beginImagery(context, event => {
+      if (!current()) return;
+      if (event === "status") return imageryReadout();
+      // A painted first image can precede its decoded footprint and date controls.
+      if (event === "revoked" || !session.preparing) pendingImagery = undefined;
+      // A catalog or classification correction can arrive without a URL
+      // change. Withdraw any results made from the old support once.
+      const corrected = !withdrewOriginal && dataset.aerialClipped && event !== "revoked";
+      if (corrected) {
+        withdrewOriginal = true;
+        projectWorkspace?.withdrawImagery?.();
+        fieldWorkspace?.field.clearCaptures?.();
+        clearPrintImages();
+        landscape?.revokeImagery(true);
+        renderTerrainInfo(dataset);
+      }
+      if (event === "revoked") {
+        // A denial can be a revoked grant. Drop live pixels before another
+        // render, project operation or export. Only a 401 restarts sign-in.
+        clearLiveImage(dataset);
+        imageryStatus.set(dataset,"Imagery access is unavailable. " + session.notice);
+        renderTerrainInfo(dataset);
+      }
+      if (event === "revoked" || (event === "paint" && session.original)) {
+        landscape?.clearStudyImagery();
+        if (session.original) chooseSurface(dataset.aerial ? "aerial" : "relief");
+      }
+      paintImagery(dataset);
       landscape?.imageryChanged();
-      aerialDetail?.update(dataset, layers.aerial && state.view === "map", state.zoom);
+      if (corrected && !preview.hidden) openPrint();
+      if (event === "revoked" && !expiredSession({status:context.denied})) {
+        if (!preview.hidden) openPrint();
+        announce(session.notice);
+      }
+    });
+    session.notice = notice ?? "";
+    if (!context.denied) {
+      paintImagery(dataset);
+      renderTerrainInfo(dataset);
+      landscape?.imageryChanged();
     }
-    renderTerrainInfo(dataset);
-    refreshLayerControls();
-    drawLegend();
-    if (notice) announce(notice);
+    await session.ready();
+    if (current() && notice && !context.denied) announce(notice);
   }
 
   async function loadExplorerField(input, restoring = false) {
@@ -1876,9 +2216,9 @@
       } finally {
         if (pendingTerrain === controller) pendingTerrain = undefined;
       }
-      const { site, loadImagery } = result;
+      const { site, loadImagery, imageryContext } = result;
       stopImagery();
-      const task = pendingImagery = { dataset: site.dataset, signal, controller };
+      const task = pendingImagery = imageryTask = { dataset: site.dataset, signal, controller, context: imageryContext };
       imageryStatus.set(site.dataset, "Imagery loading.");
       if (isBundled(state.site.dataset) && !state.site.privateProject) {
         const { site: originalSite, start, grade, gradePreference, lineType, direction, bearing, destination } = state;
@@ -1906,23 +2246,28 @@
     }
   let explorer;
   function enablePlanner(userId = "") {
+    if (account && userId === account) {
+      checkingProfile = false;
+      landscape?.resumeLive?.();
+      explorer?.resume?.();
+      enableReferences();
+    }
     if (explorer || offline) return;
     demo = false;
     account = userId;
+    window.LandformLandscape?.bindProviderProfile?.(account);
     document.body.removeAttribute("data-demo");
     explorer = window.LandformExplorer?.create({
       button: explorerButton,
       viewKey: localKey("landform-explorer-camera-v1"),
       initialLocation: { lat: 36.16849, lon: -80.36104, name: "Pfafftown, North Carolina" },
-      onLoad: loadExplorerField
+      onLoad: loadExplorerField,
+      onExpiredSession: expiredSession
     });
     if (hosted) {
       fieldWorkspace.refreshStorage();
       landscape.enableLive();
-      // A saved reference checkbox can immediately start a remote request.
-      import("./field-data.mjs")
-        .then(m => fieldWorkspace.field.setReferences(m.referenceLayers, m.referenceImageUrl))
-        .catch(() => {});
+      enableReferences();
     }
     if (!interacted && !workspaceLink && !studyLink) void restoreViewport();
   }
@@ -1945,7 +2290,8 @@
         renderSite(); recomputePlan(true);
       }
       if (Array.isArray(saved.center) && saved.center.length === 2 && saved.center.every(Number.isFinite) && Number.isFinite(saved.zoom)) {
-        state.zoom = terrain.clamp(saved.zoom,.8,12); setMapCenter(...saved.center); updateViewport();
+        state.zoom = terrain.clamp(saved.zoom, .8, mapFrame(undefined, true).maxZoom);
+        setMapCenter(...saved.center);
       }
     } catch (error) {
       if (!controller.signal.aborted) announce("Could not reload the last field. Open Explore to retry.");
@@ -2041,8 +2387,11 @@
     onPickMode:active=>setTool(active?"field":"")});
   landscape = window.LandformLandscape?.mount({
     demo, localKey, expireSession: () => expiredSession({ status: 401 }),
+    invalidateAtlasOutputs: clearRenderedOutputs,
     root: byId("landscape-tools"), units: U, ground: terrain.ground, core: window.LandformFieldCore,
-    transform: window.LandformIO.transform, bundled: imported, redraw: updateMap,
+    transform: window.LandformIO.transform, bundled: imported, redraw: updateMap, mapCenter: activeMapCenter,
+    savedBase: () => ({ terrainSurface: surfaceFor("terrain", true),
+      aerial: surfaceFor("map", true) === "aerial", hillshade: surfaceFor("map", true) === "relief" }),
     regenerate: () => recomputePlan(true), draw: fieldWorkspace.draw,
     localDrawings: () => projectWorkspace?.offlineDrawings?.(),
     localDrawingFiles: () => projectWorkspace?.offlineDrawingFiles?.(),
@@ -2140,8 +2489,31 @@
           exaggeration:Number(byId("exaggeration").value), field:fieldWorkspace.projectField(),
           line:{mode,grade,gradePreference,bearing,start,destination,lineType,direction}};
       },
-      saved(){
+      saved(keepOriginal){
+        const firstSave = !state.site.privateProject;
         state.site.privateProject = true;
+        const { dataset } = state.site;
+        const survey = window.LandformLandscape?.surveyDataset?.(dataset) ?? dataset;
+        if (firstSave && survey?.live && !survey.localImport) {
+          // A grade or undo may have already ended the lookup. Retire live
+          // metadata on both surfaces before another review can use it.
+          for (const source of new Set([dataset, survey])) {
+            delete source.detailSource;
+            delete source.satelliteOverview;
+            delete source.aerialAlternative;
+          }
+          if (imageryTask?.dataset === dataset) {
+            stopImagery(!keepOriginal && !!dataset.aerial);
+          } else if (!keepOriginal && dataset.aerial) {
+            clearLiveImage(dataset);
+            exitPreview();
+            paintImagery(dataset);
+          } else {
+            clearPrintImages();
+            landscape.revokeImagery();
+          }
+          renderTerrainInfo(dataset);
+        }
         farmSession = null;
         landscape.projectSaved();
       },
@@ -2178,15 +2550,8 @@
         announce("Opened " + site.name + ".");
       },
       units(value){ U.setMetric(value === "metric"); },
-      reset(){
-        pendingTerrain?.abort();
-        stopImagery();
-        if (!state.site.privateProject) return;
-        farmSession = null;
-        fieldWorkspace.cancelDraw();
-        currentStudy = farmSite ?? terrain.sample;
-        if (farmSite) openFarm(); else openSample();
-      },
+      reset: resetAccountStudy,
+      clearProjectOutputs,
       display(routes,active,captionKey){
         const leaving = teamSession && !active;
         teamSession = active;

@@ -20,15 +20,15 @@ function provider(rows = [tile], primary = () => new Response(null, { status: 50
   return { requests, fetch };
 }
 
-test("a failed USGS overview falls back to the exact FPAC NAIP crop, with a distinct public pin", async () => {
+test("a legacy FPAC NAIP pin requests its exact crop, with a distinct public pin", async () => {
   const upstream = provider();
-  const image = await usgsImagery(frame, upstream);
+  const image = await usgsImagery({ ...frame, sourceIds: [pin] }, upstream);
   assert.equal(image.status, 200);
-  assert.deepEqual(upstream.requests.map(request => request.url.host), [usgs, fpac, fpac]);
+  assert.deepEqual(upstream.requests.map(request => request.url.host), [fpac, fpac]);
   assert.ok(upstream.requests.every(request => request.options.redirect === "manual"));
-  const [, { url: catalog }, { url: crop }] = upstream.requests;
+  const [{ url: catalog }, { url: crop }] = upstream.requests;
   assert.equal(catalog.pathname, "/geo-imagery/rest/services/naip/conus_naip/ImageServer/query");
-  assert.equal(catalog.searchParams.get("where"), "Category=1 AND QQDATE IS NOT NULL");
+  assert.equal(catalog.searchParams.get("where"), "Category=1 AND QQDATE IS NOT NULL AND OBJECTID IN (94823)");
   assert.equal(catalog.searchParams.get("inSR"), "32617");
   assert.equal(catalog.searchParams.get("geometry"), "557166,4002526,557766,4003126");
   assert.equal(crop.searchParams.get("bbox"), catalog.searchParams.get("geometry"));
@@ -45,21 +45,26 @@ test("a failed USGS overview falls back to the exact FPAC NAIP crop, with a dist
   assert.deepEqual([...new Uint8Array(await image.arrayBuffer())], [7, 8, 9]);
 });
 
-test("a slow USGS overview is cancelled when USDA wins within the shared deadline", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const timeout = t.mock.method(AbortSignal, "timeout");
+test("an offline USGS overview never sends coordinates to FPAC", async () => {
+  const upstream = provider();
+  const image = await usgsImagery(frame, upstream);
+  assert.equal(image.status, 503);
+  assert.deepEqual(upstream.requests.map(request => request.url.host), [usgs]);
+});
+
+test("a slow USGS overview stops at its own deadline", async t => {
+  const controller = new AbortController();
+  const timeout = t.mock.method(AbortSignal, "timeout", () => controller.signal);
   const upstream = provider([tile], (_url, { signal }) => new Promise((_, reject) => {
     signal.addEventListener("abort", () => reject(signal.reason), { once: true });
   }));
   const pending = usgsImagery(frame, upstream);
   assert.equal(upstream.requests.length, 1);
-  t.mock.timers.tick(1200);
-  const image = await pending;
-  assert.equal(image.status, 200);
+  controller.abort();
+  assert.equal((await pending).status, 503);
   assert.deepEqual(timeout.mock.calls.map(call => call.arguments[0]), [8000]);
   assert.equal(upstream.requests[0].options.signal.aborted, true);
-  assert.equal(upstream.requests[2].options.signal.aborted, false);
-  await image.arrayBuffer();
+  assert.equal(upstream.requests.length, 1);
 });
 
 test("cancellation stops the overview without starting the fallback", async () => {

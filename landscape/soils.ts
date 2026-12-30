@@ -1,7 +1,8 @@
-import { providerError, ProviderError } from "../shared/evidence/transport.ts";
+import { ProviderError } from "../shared/evidence/transport.ts";
 import clipping from "polygon-clipping";
 import { fromArrayBuffer } from "geotiff";
-import { readCoverRaster } from "./cover-raster.ts";
+import { readCoverRaster, type CoverAccess } from "./cover-raster.ts";
+import { expireSiteSession, siteAccess, siteDeadline, siteRetryAt, siteRetryGate, type SiteAccess } from "./site-request.ts";
 import { area, bounds, center } from "./model.ts";
 import {
   fieldScale,
@@ -58,12 +59,17 @@ function fieldBounds(frame: Frame): Bounds {
   return [left - pad, top - pad, left + width + pad, top + height + pad];
 }
 
-async function localRequest<T>(endpoint: "ssurgo" | "fema", box: Bounds, signal: AbortSignal): Promise<T> {
+type SoilGate = ReturnType<typeof siteRetryGate>;
+
+async function localRequest<T>(
+  endpoint: "ssurgo" | "fema",
+  box: Bounds,
+  signal: AbortSignal,
+  gate: SoilGate,
+): Promise<T> {
   const bbox = box.map((n) => n.toFixed(6)).join(",");
-  const response = await fetch("/api/soils/" + endpoint + "?bbox=" + bbox, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(15500)]),
-  });
-  if (!response.ok) throw new Error(response.status === 413 ? "oversize" : "unavailable");
+  const path = "/api/soils/" + endpoint + "?bbox=" + bbox;
+  const response = await gate.request(path, siteDeadline(signal, 15500));
   return response.json();
 }
 
@@ -82,8 +88,9 @@ function project(frame: Frame, polygons: Ring[][]): Ring[][] {
   return clipping.intersection([frame.boundary], projected);
 }
 
-async function localSurvey(frame: Frame, box: Bounds, signal: AbortSignal): Promise<Soils> {
-  const data = await localRequest<SurveyData>("ssurgo", box, signal);
+async function localSurvey(frame: Frame, box: Bounds, signal: AbortSignal, gate: SoilGate): Promise<Soils> {
+  const data = await localRequest<SurveyData>("ssurgo", box, signal, gate);
+  if (gate.access.refusal) throw gate.access.refusal;
   signal.throwIfAborted();
   const units = data.units.flatMap(({ polygons, ...soil }) =>
     project(frame, polygons).map((rings) => ({ ...soil, rings })),
@@ -108,8 +115,8 @@ async function localSurvey(frame: Frame, box: Bounds, signal: AbortSignal): Prom
   };
 }
 
-async function hazards(frame: Frame, box: Bounds, signal: AbortSignal): Promise<Soils> {
-  const data = await localRequest<HazardData>("fema", box, signal);
+async function hazards(frame: Frame, box: Bounds, signal: AbortSignal, gate: SoilGate): Promise<Soils> {
+  const data = await localRequest<HazardData>("fema", box, signal, gate);
   signal.throwIfAborted();
   const zones = data.flatMap(({ polygons, ...zone }) =>
     project(frame, polygons).map((rings) => ({ ...zone, rings })),
@@ -187,7 +194,7 @@ function regionalUnits(boundary: Ring, grid: Grid): Soil[] {
   return units;
 }
 
-async function riverHazards(frame: Frame, box: Bounds, signal: AbortSignal): Promise<Soils> {
+async function riverHazards(frame: Frame, box: Bounds, signal: AbortSignal, gate: SoilGate): Promise<Soils> {
   const zones: FloodZone[] = [],
     sources: Source[] = [],
     notes: string[] = [];
@@ -195,9 +202,14 @@ async function riverHazards(frame: Frame, box: Bounds, signal: AbortSignal): Pro
     notes.push("Select a smaller field for river flood screening.");
     return { units: [], zones, sources, notes };
   }
-  const windows = riverWindows(box),
-    budget = { requests: 16, remaining: 4 * 1024 * 1024 };
-  const timeout = AbortSignal.any([signal, AbortSignal.timeout(14000)]);
+  const windows = riverWindows(box);
+  const budget = {
+    requests: 16,
+    remaining: 4 * 1024 * 1024,
+    access: gate.access,
+    onSessionExpired: () => expireSiteSession(signal),
+  };
+  const timeout = siteDeadline(signal, 14000);
   let loaded = 0;
   for (const { id, positions } of windows) {
     signal.throwIfAborted();
@@ -246,8 +258,9 @@ async function riverHazards(frame: Frame, box: Bounds, signal: AbortSignal): Pro
           detail: "GloFAS · 1% annual chance · ~90 m model",
         });
       loaded++;
-    } catch {
+    } catch (error) {
       signal.throwIfAborted();
+      if (gate.pause("stopped" in budget ? budget.stopped : error)) break;
     }
   }
   if (loaded) {
@@ -271,6 +284,7 @@ async function soilGrids(
   depth: string,
   statistic: "mean" | "Q0.05" | "Q0.95",
   signal: AbortSignal,
+  gate: SoilGate,
 ) {
   const q = new URLSearchParams({
     lon: lon.toFixed(6),
@@ -279,17 +293,8 @@ async function soilGrids(
     depth,
     statistic,
   });
-  const response = await fetch("/api/remote/soilgrids?" + q, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(4500)]),
-    credentials: "same-origin",
-    referrerPolicy: "no-referrer",
-    redirect: "error",
-  });
+  const response = await gate.request("/api/remote/soilgrids?" + q, siteDeadline(signal, 4500));
   const maxBytes = 128 * 1024;
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
-    throw providerError(response);
-  }
   if (
     !response.body ||
     Number(response.headers.get("Content-Length")) > maxBytes ||
@@ -336,12 +341,11 @@ type RegionalTexture = Pick<Soils, "centerPoint" | "centerProfile" | "context">;
 // WCS serves one map per request. Prioritize means, then uncertainty only
 // where a mean exists. A single center pixel must never become a field map.
 export function textureAtCenter(frame: Frame, signal: AbortSignal) {
-  return readTexture(frame, signal, { samples: new Map(), retryAt: 0, complete: false });
+  return readTexture(frame, signal, { samples: new Map(), complete: false }, siteRetryGate());
 }
 
 interface TextureProgress {
   samples: Map<string, number | null>;
-  retryAt: number;
   complete: boolean;
 }
 
@@ -349,6 +353,7 @@ async function readTexture(
   frame: Frame,
   signal: AbortSignal,
   state: TextureProgress,
+  gate: SoilGate,
 ): Promise<RegionalTexture> {
   const centerPoint = center(frame.boundary);
   const point = frame.toGeo(...centerPoint);
@@ -361,7 +366,7 @@ async function readTexture(
     clayPct: null,
     sandPct: null,
   }));
-  const timeout = AbortSignal.any([signal, AbortSignal.timeout(12000)]);
+  const timeout = siteDeadline(signal, 12000);
   let stopped = false;
   state.complete = true;
   // Three simultaneous requests, at most 12 means and 24 quantiles.
@@ -388,21 +393,19 @@ async function readTexture(
         const id = property + ":" + depth + ":" + statistic;
         const stored = state.samples.get(id);
         if (stored !== undefined) return stored;
-        if (stopped || timeout.aborted) {
+        // Drain cached samples after a stop, without dispatching the remaining requests.
+        if (stopped || timeout.aborted || !gate.ready()) {
           state.complete = false;
           return null;
         }
         try {
-          const value = await soilGrids(point, property, depth, statistic, timeout);
+          const value = await soilGrids(point, property, depth, statistic, timeout, gate);
           timeout.throwIfAborted();
           state.samples.set(id, value);
           return value;
         } catch (error) {
           state.complete = false;
-          if (error instanceof ProviderError && (error.retryAt != null || error.reason === "denied")) {
-            state.retryAt = Math.max(state.retryAt, error.retryAt ?? Infinity);
-            stopped = true;
-          }
+          if (siteRetryAt(error) != null) stopped = true;
           return null;
         }
       };
@@ -440,8 +443,8 @@ async function readTexture(
   };
 }
 
-async function hydrology(frame: Frame, signal: AbortSignal): Promise<Soils> {
-  const model = await readCoverRaster("soil", frame, AbortSignal.any([signal, AbortSignal.timeout(14000)]));
+async function hydrology(frame: Frame, signal: AbortSignal, access: CoverAccess): Promise<Soils> {
+  const model = await readCoverRaster("soil", frame, siteDeadline(signal, 14000), undefined, access);
   signal.throwIfAborted();
   const units = regionalUnits(frame.boundary, model.grid);
   const sources: Source[] = [],
@@ -467,9 +470,9 @@ function empty(notes: string[] = []): Soils {
   return { units: [], zones: [], sources: [], notes };
 }
 
-// A study owns both chains. Keep a successful local response (including an
+// A frame owns both chains. Keep a successful local response (including an
 // empty extent) separate from its fallback, so a retry never drops that result.
-export function soilReader(frame: Frame) {
+export function soilReader(frame: Frame, sda?: SiteAccess, direct = siteAccess()) {
   let box: Bounds;
   try {
     box = fieldBounds(frame);
@@ -483,27 +486,24 @@ export function soilReader(frame: Frame) {
   let soilResult = empty(),
     floodResult = empty();
   let model: Soils | undefined, river: Soils | undefined;
-  let modelRetryAt = 0;
+  const ssurgo = siteRetryGate(sda), fema = siteRetryGate(direct.fema), glofas = siteRetryGate(direct.glofas);
+  const hiHydro = siteRetryGate(direct.hiHydro), soilGrids = siteRetryGate(direct.soilGrids);
   let texture: RegionalTexture = {};
-  let progress: TextureProgress = { samples: new Map(), retryAt: 0, complete: false };
-  const needMap = () => !model && Date.now() >= modelRetryAt;
-  const needTexture = () => !progress.complete && Date.now() >= progress.retryAt;
+  let progress: TextureProgress = { samples: new Map(), complete: false };
+  const needRiver = () => !river || (small && !river.sources.length);
   async function regional(signal: AbortSignal): Promise<Soils> {
     const next = { ...progress, samples: new Map(progress.samples) };
-    let retryAt = modelRetryAt;
     const [groups, profile] = await Promise.all([
-      needMap()
-        ? hydrology(frame, signal).catch((error) => {
-            if (error instanceof ProviderError)
-              retryAt = error.retryAt ?? (error.reason === "denied" ? Infinity : 0);
+      !model && hiHydro.ready()
+        ? hydrology(frame, signal, hiHydro.access).catch((error) => {
+            hiHydro.pause(error);
             return undefined;
           })
         : model,
-      needTexture() ? readTexture(frame, signal, next) : texture,
+      !progress.complete && soilGrids.ready() ? readTexture(frame, signal, next, soilGrids) : texture,
     ]);
     signal.throwIfAborted();
     model = groups;
-    modelRetryAt = retryAt;
     texture = profile;
     progress = next;
     const base = model ?? empty(["No hydrologic soil group map was available."]);
@@ -527,16 +527,17 @@ export function soilReader(frame: Frame) {
     let primary = survey;
     const notes: string[] = [];
     if (local) {
-      try {
-        primary ??= await localSurvey(frame, box, signal);
-        if (!primary.units.length) notes.push(primary.notes[0] ?? "No SSURGO polygons cover this field.");
-      } catch (error) {
-        signal.throwIfAborted();
-        if (error instanceof Error && error.message === "oversize") {
-          primary = empty(["The soil survey is too dense. Select a smaller field for local profiles."]);
-          notes.push(...primary.notes);
-        } else notes.push("The USDA soil survey is unavailable.");
+      if (!primary && ssurgo.ready()) {
+        try {
+          primary = await localSurvey(frame, box, signal, ssurgo);
+        } catch (error) {
+          signal.throwIfAborted();
+          if (error instanceof ProviderError && error.reason === "oversize")
+            primary = empty(["The soil survey is too dense. Select a smaller field for local profiles."]);
+        }
       }
+      if (!primary) notes.push("The USDA soil survey is unavailable.");
+      else if (!primary.units.length) notes.push(primary.notes[0] ?? "No SSURGO polygons cover this field.");
     } else if (us) notes.push("Select a smaller field to request a USDA profile and FEMA zones.");
     const fallback = primary?.units.length ? undefined : await regional(signal);
     signal.throwIfAborted();
@@ -547,19 +548,21 @@ export function soilReader(frame: Frame) {
 
   async function floods(signal: AbortSignal) {
     let primary = flood;
-    if (local && !primary) {
+    if (local && !primary && fema.ready()) {
       try {
-        primary = await hazards(frame, box, signal);
+        primary = await hazards(frame, box, signal, fema);
       } catch {
         signal.throwIfAborted();
       }
     }
     // An empty FEMA response may reflect a neighboring country. Keep it and
     // check the river model independently, never inferring safety from gaps.
-    const fallback = primary?.zones.length ? undefined : (river ?? (await riverHazards(frame, box, signal)));
+    let fallback = primary?.zones.length ? undefined : river;
+    if (!primary?.zones.length && needRiver() && glofas.ready())
+      fallback = await riverHazards(frame, box, signal, glofas);
     signal.throwIfAborted();
     flood = primary;
-    river = fallback?.sources.length || !small ? fallback : undefined;
+    river = fallback;
     const first =
       primary ?? empty(local ? ["FEMA flood zones unavailable. Check the effective local map."] : []);
     floodResult = fallback
@@ -574,15 +577,15 @@ export function soilReader(frame: Frame) {
 
   return (signal: AbortSignal, deferred?: (until: number) => void) => {
     signal.throwIfAborted();
-    if (!survey?.units.length) {
-      if (!model && !needMap()) deferred?.(modelRetryAt);
-      if (!progress.complete && !needTexture()) deferred?.(progress.retryAt);
-    }
-    const timeout = AbortSignal.any([signal, AbortSignal.timeout(34000)]);
+    const needSurvey = local && !survey && ssurgo.ready(deferred);
+    const needMap = !survey?.units.length && !model && hiHydro.ready(deferred);
+    const needTexture = !survey?.units.length && !progress.complete && soilGrids.ready(deferred);
+    const needFlood = local && !flood && fema.ready(deferred);
+    const needScreening = !flood?.zones.length && needRiver() && glofas.ready(deferred);
+    const timeout = siteDeadline(signal, 34000);
     const jobs: Promise<Soils>[] = [];
-    if ((local && !survey) || (!survey?.units.length && (needMap() || needTexture())))
-      jobs.push(soils(timeout));
-    if ((local && !flood) || (!flood?.zones.length && !river)) jobs.push(floods(timeout));
+    if (needSurvey || needMap || needTexture) jobs.push(soils(timeout));
+    if (needFlood || needScreening) jobs.push(floods(timeout));
     return jobs;
   };
 }

@@ -35,7 +35,7 @@ import { fieldGuide, lineSummary } from "./ar-guide.ts";
 import { downstreamView, featuredReach, flowClock, runoff, stopCount } from "./ar-flow.ts";
 import { stations } from "./ar-stations.ts";
 import { createPhone, type PhoneState } from "./ar-phone.ts";
-import { drawLocator } from "./ar-map.ts";
+import { clearLocator, drawLocator } from "./ar-map.ts";
 import { startXR, xrAvailable } from "./ar-xr.ts";
 import { bindOverlayPanel } from "./ar-overlay-panel.ts";
 
@@ -114,7 +114,8 @@ export function openAR(
     range = control("range"),
     fov = control("fov");
   get("site").textContent = site.name + (dataset?.proposedGrade ? " · Proposed grade" : "");
-  const credit = document.getElementById("map-credit")?.textContent;
+  // Field surfaces use the original study. Map previews carry separate rights.
+  const credit = dataset?.aerialCredit;
   get("credit").textContent = dataset?.localImport
     ? "Imported terrain · unverified"
     : !dataset
@@ -163,6 +164,7 @@ export function openAR(
     registration: "aim" | "manual" | "flags" | "gps" = "aim";
   let offset: Pose | undefined, source: boolean | undefined, cam: Camera | undefined;
   let launch: AbortController | undefined;
+  let xrSurface: string | undefined;
   let xr: Awaited<ReturnType<typeof startXR>> | undefined;
   let placeAt: ReturnType<typeof drawLocator> | undefined;
   const phone = createPhone(video, update);
@@ -209,7 +211,12 @@ export function openAR(
     phone.stop();
     launch?.abort();
     xr?.stop();
+    panel.dispose();
     drawing?.destroy();
+    drawing = base = tint = placeAt = undefined;
+    clearLocator(mini);
+    clearLocator(map);
+    gl.width = gl.height = 0;
     root.close();
     root.remove();
     onClose();
@@ -270,13 +277,14 @@ export function openAR(
     e.preventDefault();
     drawing = undefined;
     invalidate();
-  });
+  }, { signal });
   gl.addEventListener("webglcontextrestored", () => {
     setupDrawing();
     refresh();
-  });
+  }, { signal });
   async function backdrop() {
     for (const name of ["aerial", "hillshade"] as const) {
+      if (closed) return;
       const url = imageAsset(v, name);
       if (!url) continue;
       try {
@@ -349,6 +357,12 @@ export function openAR(
     layers = arLayers(v, inputs);
     refreshRoutes();
     if (!closed) panel.refresh(v, layers, !!drawing);
+  }
+  function withdrawAtlas(id: string) {
+    // A starting or running spatial session holds its own tint and legend.
+    if (panel.selectedSurface() === id || xrSurface === id || layers.some((l) => l.id === "atlas-" + id))
+      return close();
+    panel.removeSurface(id);
   }
   function updateSharedMarks(sharedMarks: ARInputs["sharedMarks"]) {
     if (closed) return;
@@ -620,6 +634,7 @@ export function openAR(
   function xrEnd() {
     const task = launch;
     launch = undefined;
+    xrSurface = undefined;
     xr = undefined;
     immersive.hidden = true;
     task?.abort();
@@ -633,6 +648,7 @@ export function openAR(
     const x = box.left + box.width / 2,
       y = box.top + box.height / 2;
     const task = (launch = new AbortController());
+    xrSurface = panel.selectedSurface();
     const origin = sample(x, y) ?? ([x, y, marks.a[2]] as typeof marks.a);
     const report = (m: string) => {
       if (task === launch) q("#far-immersive p").textContent = m;
@@ -859,5 +875,5 @@ export function openAR(
   if (entry?.surface && entry.surface !== "aerial" && entry.surface !== "relief") panel.select(entry.surface);
   void backdrop();
   invalidate();
-  return { refresh, updateSharedMarks, close };
+  return { refresh, updateSharedMarks, withdrawAtlas, close };
 }

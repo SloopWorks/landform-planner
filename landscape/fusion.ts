@@ -1,8 +1,9 @@
 import { workSlice } from "./cover-work.ts";
 import { fusionPhoto, type Photo } from "./fusion-image.ts";
 import { centerIndex, training } from "./fusion-labels.ts";
+import { knownImageCredit } from "./imagery-credit.ts";
 import { fitForest } from "./inference-forest.ts";
-import { labelMask, stamp } from "./inference-labels.ts";
+import { labelMask, modelMask } from "./inference-labels.ts";
 import { photoFeatures, type Inference } from "./inference.ts";
 import { groundValue, inRing, type Edits, type Evidence, type Site } from "./model.ts";
 import type { Grid, XY } from "./types.ts";
@@ -48,7 +49,29 @@ export function fusionCellCenter(
 // Render a separate, masked JPEG. Markup never enters the training pixels.
 // Enlarge small images with nearest-neighbor repetition for readable numbers
 // only. Neither sample count nor reported resolution changes.
-function markedImage({ rgba, valid, frame, request }: Fusion): string {
+// Insert a short ASCII credit after the encoder's leading APP headers.
+// Do not repaint the numbered grid or copy the source file's metadata.
+function reviewImage(image: string, credit?: string) {
+  const prefix = "data:image/jpeg;base64,";
+  const invalid = () => new Error("Cannot prepare the image. Try a smaller study.");
+  if (!image.startsWith(prefix) || image.length > 1_950_000) throw invalid();
+  if (!credit) return image;
+  if (!knownImageCredit(credit)) throw invalid();
+  const raw = atob(image.slice(prefix.length));
+  if (!raw.startsWith("\xff\xd8")) throw invalid();
+  let at = 2;
+  while (raw[at] === "\xff" && (raw.charCodeAt(at + 1) & 0xf0) === 0xe0) {
+    const length = raw.charCodeAt(at + 2) * 256 + raw.charCodeAt(at + 3);
+    if (!(length >= 2 && at + 2 + length <= raw.length)) throw invalid();
+    at += 2 + length;
+  }
+  const comment = "\xff\xfe\x00" + String.fromCharCode(credit.length + 2) + credit;
+  const result = prefix + btoa(raw.slice(0, at) + comment + raw.slice(at));
+  if (result.length > 1_950_000) throw invalid();
+  return result;
+}
+
+function markedImage({ rgba, valid, frame, request, credit }: Fusion): string {
   const canvas = document.createElement("canvas");
   canvas.width = frame.columns;
   canvas.height = frame.rows;
@@ -88,10 +111,7 @@ function markedImage({ rgba, valid, frame, request }: Fusion): string {
     ctx.fillStyle = "#fff";
     ctx.fillText(String(id), x + 4, y + 3);
   }
-  const image = display.toDataURL("image/jpeg", 0.91);
-  if (!image.startsWith("data:image/jpeg;base64,") || image.length > 1_950_000)
-    throw new Error("Cannot prepare the image. Try a smaller study.");
-  return image;
+  return reviewImage(display.toDataURL("image/jpeg", 0.91), credit);
 }
 
 export async function prepareFusion(
@@ -104,14 +124,10 @@ export async function prepareFusion(
 ): Promise<Fusion> {
   const photo = await fusionPhoto(site, e.photo, signal, focus, embedded);
   signal.throwIfAborted();
-  const { frame, rgba, bands } = photo;
-  const valid = new Uint8Array(frame.columns * frame.rows);
-  stamp(frame, valid, [site.boundary], 1);
-  let total = 0;
-  for (let i = 0; i < valid.length; i++) {
-    total += valid[i];
-    if (rgba[i * 4 + 3] !== 255) valid[i] = 0;
-  }
+  const { frame, rgba, bands, checkImage } = photo;
+  checkImage();
+  const naip = !bands && site.dataset?.aerialType === "Aerial imagery";
+  const { valid, total } = modelMask(frame, site.boundary, rgba, naip);
   const pitch = Math.max(8, frame.columns / 12, frame.rows / 12);
   const columns = Math.max(1, Math.round(frame.columns / pitch));
   const rows = Math.max(1, Math.round(frame.rows / pitch));
@@ -139,7 +155,9 @@ export async function prepareFusion(
     throw new Error("No visible image centers in this area. Try another location.");
   const mask = await labelMask(frame, e, edits, signal);
   signal.throwIfAborted();
+  checkImage();
   const fusion: Fusion = { ...photo, request, height, valid, mask, total };
+  if (photo.credit) fusion.source += " · " + photo.credit;
   request.image = markedImage(fusion);
   return fusion;
 }
@@ -150,9 +168,11 @@ export async function refineFusion(
   signal: AbortSignal,
 ): Promise<Inference & { source: string }> {
   signal.throwIfAborted();
+  fusion.checkImage();
   const { frame, source, rgba, valid, bands, height, mask } = fusion;
   const { groups, accepted } = await training(fusion, labels, signal);
   signal.throwIfAborted();
+  fusion.checkImage();
   const codes = new Uint8Array(valid.length);
   const votes = new Float32Array(valid.length).fill(NaN);
   const results = {
@@ -190,6 +210,7 @@ export async function refineFusion(
     }
   }
   signal.throwIfAborted();
+  fusion.checkImage();
   return {
     ...results,
     trainedCodes: groups.map((g) => g.code),

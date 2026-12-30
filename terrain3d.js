@@ -4,6 +4,7 @@ window.LandformTerrain3D = (() => {
   const terrain = window.LandformTerrain;
   const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
   const radians = degrees => degrees * Math.PI / 180;
+  const windowDiameterFactor = 2.4; // diameter plus 20% for panning
   const defaultView = { azimuth: radians(-32), elevation: radians(36), zoom: 1, panX: 0, panY: 0 };
   const colors = {
     contours: "#4f6950",
@@ -26,6 +27,8 @@ window.LandformTerrain3D = (() => {
     uniform mat4 uCamera;
     uniform mediump float uExaggeration;
     uniform vec2 uShadeScale;
+    uniform vec4 uAerialFrame;
+    varying vec2 vAerialUV;
     varying vec2 vShadeUV;
     varying vec3 vNormal;
     varying vec2 vUV;
@@ -39,6 +42,7 @@ window.LandformTerrain3D = (() => {
       vNormal = vec3(aNormal.x * uExaggeration, aNormal.y, aNormal.z * uExaggeration);
       vHeight = aPosition.y;
       vUV = aUV;
+      vAerialUV = (aUV - uAerialFrame.xy) / uAerialFrame.zw;
       vShadeUV = aPosition.xz * uShadeScale + 0.5;
       vWall = aWall;
       vGround = aGround;
@@ -50,6 +54,7 @@ window.LandformTerrain3D = (() => {
     uniform sampler2D uAerial;
     uniform sampler2D uDetail;
     uniform vec4 uDetailFrame;
+    uniform vec4 uDetailReplaced;
     uniform bool uUseDetail;
     uniform float uContourInterval;
     uniform bool uDetailContours;
@@ -65,6 +70,7 @@ window.LandformTerrain3D = (() => {
     uniform sampler2D uShade;
     uniform bool uCanopy;
     uniform bool uCloud;
+    varying vec2 vAerialUV;
     varying vec2 vShadeUV;
     uniform float uRelief;
     uniform float uCutLevel;
@@ -86,14 +92,21 @@ window.LandformTerrain3D = (() => {
         surface = vec3(0.87, 0.89, 0.86);
         light = 1.0;
       }
-      if (uUseAerial && vWall < 0.5) {
-        vec4 texel = texture2D(uAerial, vUV);
-        surface = mix(surface, texel.rgb, texel.a);
-        light = mix(light, 0.89 + 0.14 * sunlight, texel.a);
-      }
-      if (uUseDetail && vWall < 0.5) {
-        vec2 uv = (vUV - uDetailFrame.xy) / uDetailFrame.zw;
-        if (all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0)))) {
+      if (vWall < 0.5 && (uUseAerial || uUseDetail)) {
+        vec2 uv = uUseDetail ? (vUV - uDetailFrame.xy) / uDetailFrame.zw : vec2(-1.0);
+        bool inside = all(greaterThanEqual(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)));
+        // Only a completed replacement can mask out the overview. Row
+        // zero is north, as in the map and the detail sampler.
+        vec2 row = uv.y < 0.5 ? uDetailReplaced.xy : uDetailReplaced.zw;
+        bool replaced = inside && (uv.x < 0.5 ? row.x : row.y) > 0.5;
+        // A cropped analysis has no support beyond its outer pixel edges.
+        if (uUseAerial && !replaced && all(greaterThanEqual(vAerialUV, vec2(0.0))) &&
+            all(lessThan(vAerialUV, vec2(1.0)))) {
+          vec4 texel = texture2D(uAerial, vAerialUV);
+          surface = mix(surface, texel.rgb, texel.a);
+          light = mix(light, 0.89 + 0.14 * sunlight, texel.a);
+        }
+        if (inside) {
           vec4 detail = texture2D(uDetail, uv);
           surface = mix(surface, detail.rgb, detail.a);
           light = mix(light, 0.89 + 0.14 * sunlight, detail.a);
@@ -666,7 +679,7 @@ window.LandformTerrain3D = (() => {
       surface = program(gl, vertexSource, fragmentSource,
         [["aPosition", 3, 0], ["aNormal", 3, 3], ["aUV", 2, 6], ["aWall", 1, 8], ["aGround",1,9]],
         ["uCamera", "uExaggeration", "uUseAerial", "uUseSlope", "uHillshade", "uRelief", "uAerial", "uFieldSurface", "uHasFieldSurface","uDetail","uDetailFrame","uUseDetail","uDetailContours","uContourInterval","uXray",
-          "uCutLevel", "uCanopy", "uCloud", "uShade", "uShadeScale", "uReview", "uReviewFrame", "uUseReview"]);
+          "uAerialFrame", "uDetailReplaced", "uCutLevel", "uCanopy", "uCloud", "uShade", "uShadeScale", "uReview", "uReviewFrame", "uUseReview"]);
       solid = program(gl, `attribute vec3 aPosition; attribute vec4 aColor;
         uniform mat4 uCamera; uniform float uExaggeration; varying lowp vec4 vColor;
         void main(){gl_Position=uCamera*vec4(aPosition.x,aPosition.y*uExaggeration,aPosition.z,1.0);vColor=aColor;}`,
@@ -733,6 +746,9 @@ window.LandformTerrain3D = (() => {
     let detailBounds = null, activeRecord = null, uploadedDetail = null;
     let requestedKey = "", controller = null, debounce = null;
     const cache = new Map();
+    const photoPixels = Math.min(2048, gl.getParameter(gl.MAX_TEXTURE_SIZE));
+    const cacheLimit = 16 * 1024 * 1024;
+    let photoView, pendingPhoto, detailPaused = false;
     let imageWidth = 0, imageHeight = 0;
     let detailStatus = "overview";
     let detailGeneration = 0, lastStats = "";
@@ -968,14 +984,19 @@ window.LandformTerrain3D = (() => {
       objects.update(mesh, boundary, landscape, (x, y) => terrain.inside(x, y, boundary));
     }
 
+    function cameraTargetXY() {
+      const { bounds, span } = overview;
+      return [(bounds[0] + bounds[2]) / 2 + camera.panX * span,
+        (bounds[1] + bounds[3]) / 2 + camera.panY * span];
+    }
+
     function projection(aspect) {
       const ex = clamp(Number(settings.exaggeration) || 1, 0.25, 6);
       const footprint = Math.hypot(overview.width, overview.height) / (2 * overview.span);
       const modelHeight = ((overview.relief - 2 * overview.floor) * ex) / 2;
       const projectionHeight = Math.sin(camera.elevation) * footprint + Math.cos(camera.elevation) * modelHeight;
       const halfWidth = (1.11 * Math.max(footprint, projectionHeight * aspect)) / camera.zoom;
-      const x = (overview.bounds[0] + overview.bounds[2]) / 2 + camera.panX * overview.span;
-      const y = (overview.bounds[1] + overview.bounds[3]) / 2 + camera.panY * overview.span;
+      const [x, y] = cameraTargetXY();
       const anchor = overview.drape(x, y, 0);
       const blend = clamp(camera.zoom - 1, 0, 1);
       const atHeight = overview.relief / 2;
@@ -1013,7 +1034,7 @@ window.LandformTerrain3D = (() => {
         cos = Math.abs(Math.cos(camera.azimuth));
       function extent(center, radius, min, max) {
         // Half-octave levels and overlapping windows absorb small camera movements.
-        const wanted = 2.4 * radius;
+        const wanted = windowDiameterFactor * radius;
         const size = Math.min(max - min, span * 2 ** (Math.ceil(2 * Math.log2(wanted / span)) / 2));
         const increment = size / 8;
         const low = clamp(min + Math.round((center - size / 2 - min) / increment) * increment, min, max - size);
@@ -1051,8 +1072,23 @@ window.LandformTerrain3D = (() => {
       return [left, top, right, bottom];
     }
 
-    function diagnostics(view) {
-      const recordBounds = uploadedDetail && settings.layers.aerial ? activeRecord?.bounds : null;
+    // The installed texture owns the credits. Keep the labels out of HTML
+    // and refresh them before either display event reaches the map legend.
+    function syncImageCredits() {
+      const record = visible && !canvas.hidden && settings.layers.aerial ? uploadedDetail?.record : null;
+      const credits = record?.credits?.length ? record.credits : undefined;
+      const contributors = record?.contributors?.length ? record.contributors : undefined;
+      if (canvas.imageCredits === credits && canvas.imageContributors === contributors) return;
+      if (credits) canvas.imageCredits = credits;
+      else delete canvas.imageCredits;
+      if (contributors) canvas.imageContributors = contributors;
+      else delete canvas.imageContributors;
+      lastStats = "";
+    }
+
+    function diagnostics(view, rect) {
+      syncImageCredits();
+      const recordBounds = uploadedDetail && settings.layers.aerial ? activeRecord?.photoBounds ?? activeRecord?.bounds : null;
       const vals = {
         lodStatus: detailStatus,
         lodBounds: detailBounds ? JSON.stringify(detailBounds) : "",
@@ -1066,8 +1102,9 @@ window.LandformTerrain3D = (() => {
         imagePitch: !recordBounds ? "" : activeRecord.degraded ? "mixed" : String(Math.max(
           (recordBounds[2] - recordBounds[0]) / uploadedDetail.width,
           (recordBounds[3] - recordBounds[1]) / uploadedDetail.height,
-          meshDataset?.detailSource?.imagerySpacing || 0)),
+          (photoView ?? meshDataset?.detailSource)?.imagerySpacing || 0)),
         lodZoom: camera.zoom,
+        lodZoomAtLimit: camera.zoom >= maxZoom(view, rect),
         lodCenter: JSON.stringify([view.x, view.y]),
         lodElevation: activeRecord?.elevation ? "source" : detailBounds ? "native" : "overview",
         lodSourceSpacing: mesh.sourceSpacing
@@ -1079,6 +1116,18 @@ window.LandformTerrain3D = (() => {
       canvas.dispatchEvent(new CustomEvent("terraindetailchange", { detail: vals }));
     }
 
+    function drawingSize(rect) {
+      const scale = Math.min(window.devicePixelRatio || 1, 2);
+      return { scale, width: Math.round(rect.width * scale), height: Math.round(rect.height * scale) };
+    }
+
+    // Keep the previous frame protected until the replacement is drawn,
+    // including a cutaway that skips the normal foreground pass.
+    function updateCapturePermission() {
+      if (settings.restrictedOverlay || (settings.layers.aerial && photoView)) canvas.dataset.previewOnly = "true";
+      else delete canvas.dataset.previewOnly;
+    }
+
     function draw() {
       raf = 0;
       const rect = canvas.getBoundingClientRect();
@@ -1087,13 +1136,12 @@ window.LandformTerrain3D = (() => {
         wells?.hide();
         return clearPins();
       }
-      const scale = Math.min(window.devicePixelRatio || 1, 2);
-      const width = Math.round(rect.width * scale);
-      const height = Math.round(rect.height * scale);
+      const { scale, width, height } = drawingSize(rect);
       if (width !== canvas.width) canvas.width = width;
       if (height !== canvas.height) canvas.height = height;
       const view = projection(width/height);
       const {ex,target,halfWidth,halfHeight} = view;
+      if (selected() !== photoView) refreshImagery();
       updateDetail(view);
       const sub = settings.landscape?.subsurface;
       const distance = slice ? 3.3 + sub.exaggeration * sub.maxDepthCm / (30.48 * overview.span) : 3.3 + (view.reach || 0);
@@ -1102,7 +1150,7 @@ window.LandformTerrain3D = (() => {
         target[2]+horizontal*Math.cos(camera.azimuth)];
       const matrix=cameraMatrix(eye,target,halfWidth,halfHeight,distance,slice || view.reach ? distance : 3);
       pickView = { matrix, ex };
-      diagnostics(view);
+      diagnostics(view, rect);
       gl.viewport(0, 0, width, height);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -1120,15 +1168,21 @@ window.LandformTerrain3D = (() => {
       gl.uniform1i(mu.uDetail,2);
       gl.uniform1i(mu.uUseDetail,Boolean(settings.layers.aerial && uploadedDetail));
       if (uploadedDetail) {
-        const b=activeRecord.bounds;
+        const b=activeRecord.photoBounds ?? activeRecord.bounds;
         const w=meshDataset.width,h=meshDataset.height;
         gl.uniform4f(mu.uDetailFrame,b[0]/w,b[1]/h,(b[2]-b[0])/w,(b[3]-b[1])/h);
+        gl.uniform4fv(mu.uDetailReplaced, activeRecord.replaced ?? [0, 0, 0, 0]);
       }
       gl.uniform1i(mu.uDetailContours, Boolean(detailBounds && settings.layers.contours !== false));
       gl.uniform1f(mu.uContourInterval,settings.interval);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, photo);
       gl.uniform1i(mu.uAerial, 0);
+      const frame = photoView?.frame;
+      if (frame) {
+        const { width: w, height: h } = meshDataset;
+        gl.uniform4f(mu.uAerialFrame, frame.left / w, frame.top / h, frame.width / w, frame.height / h);
+      } else gl.uniform4f(mu.uAerialFrame, 0, 0, 1, 1);
       const review = settings.landscape?.review;
       gl.activeTexture(gl.TEXTURE4);
       gl.bindTexture(gl.TEXTURE_2D, reviewTexture);
@@ -1170,6 +1224,7 @@ window.LandformTerrain3D = (() => {
         canvas.dataset.flowSegments = "0";
         canvas.dataset.xray = "false";
         sectionLabels(matrix,ex,rect,sub);
+        updateCapturePermission();
         // Reuse the atlas animation handle so camera changes, pause, hidden
         // views and context loss cancel outstanding wall frames immediately.
         const canAnimate = () => !stopped && !raf && visible && !document.hidden &&
@@ -1249,6 +1304,7 @@ window.LandformTerrain3D = (() => {
         gl.depthMask(true);
       }
       drawForeground();
+      updateCapturePermission();
       updatePins(matrix, ex, rect);
       if (visible && !document.hidden && !canvas.hidden) wells?.labels(matrix, ex, rect);
       else wells?.hide();
@@ -1274,21 +1330,56 @@ window.LandformTerrain3D = (() => {
     function photoStatus(status) {
       photoReady = status === "ready";
       canvas.dataset.aerialStatus = status;
+      syncImageCredits();
       canvas.dispatchEvent(new Event("aerialstatuschange"));
     }
 
-    function setPhoto(asset) {
-      if (photoPath === asset) return;
+    function selected() {
+      return meshDataset ? window.LandformLandscape?.imageryView?.(meshDataset) : undefined;
+    }
+
+    function photoAsset() {
+      if (!settings.layers.aerial) return null;
+      if (photoView) return photoView.url;
+      return meshDataset ? (meshDataset.aerial ?? null) : "assets/forsyth-aerial.jpg";
+    }
+
+    function cancelPhoto() {
+      if (!pendingPhoto) return;
+      pendingPhoto.onload = pendingPhoto.onerror = null;
+      pendingPhoto.removeAttribute("src");
+      pendingPhoto = null;
+    }
+
+    function resetTexture(unit, texture) {
+      gl.activeTexture(unit);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    }
+
+    function photoFilter() {
+      // Do not interpolate a neighboring observation into a masked sample.
+      const filter = photoView || meshDataset?.live ? gl.NEAREST : gl.LINEAR;
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+    }
+
+    function setPhoto(asset, force = false) {
+      if (!force && photoPath === asset) return;
+      cancelPhoto();
+      if (photoReady || force) resetTexture(gl.TEXTURE0, photo);
       photoPath = asset;
       photoStatus(asset ? "loading" : "unavailable");
       imageWidth=imageHeight=0;
       if (!asset) return;
       const source = window.LandformAerialTextures?.[asset] ?? new URL(asset, document.baseURI).href;
-      const image = new Image();
+      const image = pendingPhoto = new Image();
       image.onload = () => {
-        if (asset !== photoPath || stopped || gl.isContextLost()) return;
+        if (pendingPhoto !== image || selected() !== photoView || stopped || gl.isContextLost()) return;
+        pendingPhoto = null;
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, photo);
+        photoFilter();
         // Raster row zero and terrain y = 0 both correspond to grid north.
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
         try {
@@ -1301,7 +1392,10 @@ window.LandformTerrain3D = (() => {
         schedule();
       };
       image.onerror = () => {
-        if (asset === photoPath && !stopped) photoStatus("unavailable");
+        if (pendingPhoto === image && !stopped) {
+          pendingPhoto = null;
+          photoStatus("unavailable");
+        }
       };
       if (/^https?:/.test(source)) image.crossOrigin = "anonymous";
       image.src = source;
@@ -1379,18 +1473,42 @@ window.LandformTerrain3D = (() => {
       cache.clear();
     }
 
+    function refreshImagery() {
+      if (!settings) return;
+      // A choice is local. Preserve the installed elevation and camera, but
+      // release both textures, the last rendered frame and any cached flow.
+      detailPaused = true;
+      cancelRequest();
+      stopFlow();
+      photoView = selected();
+      activeRecord = activeRecord?.elevation ? {bounds: activeRecord.bounds, elevation: activeRecord.elevation} : null;
+      detailStatus = detailBounds ? "local" : "overview";
+      uploadPhoto(null);
+      clearCache();
+      Object.assign(canvas.dataset, {
+        lodImageWidth: 0, lodImageHeight: 0, lodImageBounds: "", imagePitch: "", lodStatus: detailStatus
+      });
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      setPhoto(visible && !canvas.hidden ? photoAsset() : null, true);
+      schedule();
+    }
+
     function uploadPhoto(record) {
       if (!record?.image) {
+        if (uploadedDetail) resetTexture(gl.TEXTURE2, detailTexture);
         uploadedDetail = null;
         return;
       }
-      if (uploadedDetail === record.image) return;
+      if (uploadedDetail?.record === record) return;
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, detailTexture);
+      photoFilter();
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       try {
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, record.image);
-        uploadedDetail = gl.getError() === gl.NO_ERROR ? record.image : null;
+        uploadedDetail = gl.getError() === gl.NO_ERROR ?
+          {record, width: record.image.width, height: record.image.height} : null;
       } catch {
         uploadedDetail = null;
       }
@@ -1443,7 +1561,9 @@ window.LandformTerrain3D = (() => {
     }
 
     function applyWindow(bounds, record, status) {
-      const newGrid = String(detailBounds) !== String(bounds) || activeRecord?.elevation !== record?.elevation;
+      // Loading and photo-only records both leave elevation unchanged.
+      const newGrid = String(detailBounds) !== String(bounds) ||
+        (activeRecord?.elevation ?? null) !== (record?.elevation ?? null);
       detailBounds = bounds;
       activeRecord = record;
       detailStatus = status;
@@ -1452,8 +1572,59 @@ window.LandformTerrain3D = (() => {
       schedule();
     }
 
+    async function readWindow(bounds, pixels, elevation, imagery, signal, onProgress, cached) {
+      // The ground stays on its original single-window budget. In particular,
+      // an imagery split must never trigger additional elevation reads.
+      const dataset = meshDataset;
+      const read = async options => window.LandformDetail.request(dataset, {bounds: bounds.slice(), ...options}, signal);
+      const photoBounds = cached?.bounds ??
+        window.LandformDetail.photoWindow?.(dataset, photoView, bounds, photoPixels) ?? bounds;
+      const matches = (record, expected) => Array.isArray(record?.bounds) && record.bounds.length === 4 &&
+        expected.every((value, i) => Number.isFinite(value) && value === record.bounds[i]);
+      const validImage = entry => matches(entry, photoBounds) && entry.image?.width > 0 && entry.image.height > 0 &&
+        entry.image.width <= photoPixels && entry.image.height <= photoPixels;
+      const progress = entry => {
+        if (validImage(entry)) onProgress({bounds, photoBounds, image: entry.image, degraded: true,
+          replaced: entry.replaced, credits: entry.credits, contributors: entry.contributors, sample: entry.sample});
+      };
+      const [ground, picture] = await Promise.all([
+        elevation ? read({pixels, elevation: true, imagery: false}).catch(() => null) : null,
+        imagery ? read({bounds:photoBounds.slice(), pixels:photoPixels, elevation:false, imagery:true, display:true, cached,
+          onProgress:progress}).catch(() => null) : null
+      ]);
+      const usable = validImage(picture);
+      if (!usable) picture?.close?.();
+      return {
+        bounds,
+        photoBounds,
+        elevation: matches(ground, bounds) ? ground.elevation : null,
+        image: usable ? picture.image : null,
+        degraded: picture?.degraded,
+        replaced: usable ? picture.replaced : undefined,
+        credits: usable ? picture.credits : undefined,
+        contributors: usable ? picture.contributors : undefined,
+        sample: usable ? picture.sample : undefined,
+        close() { ground?.close?.(); if (usable) picture.close?.(); }
+      };
+    }
+
+    function trimCache() {
+      // Count retained RGBA buffers independently of the GPU texture. Keep
+      // only the current window when it has compact, selection-specific masks.
+      let bytes = 0;
+      const size = entry => entry.image ? entry.image.width * entry.image.height * 4 : 0;
+      for (const entry of cache.values()) bytes += size(entry);
+      while (cache.size > (photoView ? 1 : 5) || bytes > cacheLimit) {
+        const oldest = cache.keys().next().value;
+        const entry = cache.get(oldest);
+        bytes -= size(entry);
+        entry.close();
+        cache.delete(oldest);
+      }
+    }
+
     function updateDetail(view) {
-      if (!visible || canvas.hidden || document.hidden || canvas.closest("[hidden]")) return;
+      if (detailPaused || !visible || canvas.hidden || document.hidden || canvas.closest("[hidden]")) return;
       const bounds = cameraWindow(view);
       if (!bounds) {
         if (requestedKey || detailBounds) {
@@ -1465,20 +1636,24 @@ window.LandformTerrain3D = (() => {
       const screen = Math.max(canvas.width, canvas.height);
       const pixels = screen >= 1024 && settings.layers.aerial ? 1024 : screen > 700 ? 768 : 512;
       const info = meshDataset?.detailSource;
+      const photoInfo = photoView ?? info;
       const span = Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1]);
       const elevation = Boolean(
         info?.elevationSpacing > 0 && info.elevationSpacing < meshDataset.spacing * 0.99 && span / 176 < meshDataset.spacing
       );
       const photoSpacing =
-        info?.overviewImagerySpacing ??
+        photoInfo?.overviewImagerySpacing ??
         (imageWidth && imageHeight
           ? Math.max(meshDataset?.width / imageWidth, meshDataset?.height / imageHeight)
           : overview.span / 1024);
-      const imagery = Boolean(
-        settings.layers.aerial && info?.imagerySpacing > 0 && Math.max(info.imagerySpacing, span / pixels) < photoSpacing * 0.99
-      );
+      const enabled = settings.layers.aerial && (!photoView || (photoView.url && photoView.request)) &&
+        photoInfo?.imagerySpacing > 0;
+      const refine = enabled && Math.max(photoInfo.imagerySpacing, span / photoPixels) < photoSpacing * 0.99;
+      const cached = enabled && !refine
+        ? window.LandformDetail?.cachedWindow?.(meshDataset, photoView, bounds, photoPixels) : null;
+      const imagery = Boolean(refine || cached);
       const remote = (elevation || imagery) && typeof window.LandformDetail?.request === "function";
-      const windowKey = bounds.map(v => v.toFixed(3)).join(",") + ":" + pixels;
+      const windowKey = bounds.join(",") + ":" + pixels + (cached ? ":local" : "");
       const key = windowKey + ":" + elevation + ":" + imagery;
       if (key === requestedKey) return;
       cancelRequest();
@@ -1487,7 +1662,9 @@ window.LandformTerrain3D = (() => {
       if (remote) detailStatus = "loading";
       debounce = setTimeout(async () => {
         debounce = null;
-        if (generation !== detailGeneration || stopped || !visible || canvas.hidden) return;
+        const current = () => generation === detailGeneration && !stopped && visible &&
+          !canvas.hidden && !canvas.closest("[hidden]") && selected() === photoView;
+        if (!current()) return;
         const status = entry => (!entry.degraded && (!elevation || entry.elevation) && (!imagery || entry.image) ? "ready" : "partial");
         let record = cache.get(key);
         if (remote) {
@@ -1505,30 +1682,14 @@ window.LandformTerrain3D = (() => {
         const request = new AbortController();
         controller = request;
         try {
-          record = await window.LandformDetail.request(
-            meshDataset,
-            { bounds: bounds.slice(), pixels, elevation, imagery },
-            request.signal
-          );
-          if (
-            request.signal.aborted ||
-            stopped ||
-            generation !== detailGeneration ||
-            !visible ||
-            canvas.hidden ||
-            canvas.closest("[hidden]")
-          ) {
+          record = await readWindow(bounds, pixels, elevation, imagery, request.signal, partial => {
+            if (current() && !request.signal.aborted) applyWindow(bounds, partial, "loading");
+          }, cached);
+          if (request.signal.aborted || !current()) {
             record?.close?.();
             return;
           }
-          const crop = record?.bounds;
-          if (
-            !Array.isArray(crop) ||
-            crop.length !== 4 ||
-            !crop.every(Number.isFinite) ||
-            !(crop[2] > crop[0] && crop[3] > crop[1]) ||
-            (!record.image && !record.elevation)
-          ) {
+          if (!record.image && !record.elevation) {
             record?.close?.();
             throw Error("Detail source returned an empty window.");
           }
@@ -1540,6 +1701,8 @@ window.LandformTerrain3D = (() => {
               Number.isInteger(grid.rows) &&
               grid.columns > 0 &&
               grid.rows > 0 &&
+              grid.columns <= pixels &&
+              grid.rows <= pixels &&
               grid.columns * grid.rows === grid.values?.length
             )
           ) {
@@ -1547,20 +1710,14 @@ window.LandformTerrain3D = (() => {
             throw Error("Detail source returned an invalid grid.");
           }
           const previous = cache.get(key);
+          cache.delete(key);
           cache.set(key, record);
           applyWindow(bounds, record, status(record));
           if (previous !== record) previous?.close?.();
           if (imagery && !uploadedDetail) detailStatus = elevation && grid ? "partial" : "fallback";
-          while (cache.size > 5) {
-            const old = cache.keys().next().value;
-            cache.get(old).close?.();
-            cache.delete(old);
-          }
+          trimCache();
         } catch {
-          if (!request.signal.aborted && generation === detailGeneration) {
-            detailStatus = "fallback";
-            schedule();
-          }
+          if (!request.signal.aborted && current()) applyWindow(bounds, null, "fallback");
         } finally {
           if (controller === request) controller = null;
         }
@@ -1568,6 +1725,9 @@ window.LandformTerrain3D = (() => {
     }
 
     function render(next) {
+      if (next.restrictedOverlay || (next.layers?.aerial && window.LandformLandscape?.imageryView?.(next.dataset))) {
+        canvas.dataset.previewOnly = "true";
+      }
       // Survey depths always start at the measured ground. Never mix the
       // section with a modified engineering surface or its x-ray mode.
       if (next.landscape?.subsurface)
@@ -1605,11 +1765,14 @@ window.LandformTerrain3D = (() => {
           camera = { ...defaultView };
         }
         cancelRequest();
+        uploadPhoto(null);
         clearCache();
-        detailBounds = activeRecord = uploadedDetail = null;
+        detailBounds = activeRecord = null;
         detailStatus = "overview";
+        detailPaused = false;
         meshKey = key;
         meshDataset = dataset;
+        photoView = selected();
       }
       if (changedMesh) {
         overview = makeMesh(dataset, bounds, gap, next.surfaceElevation, null, null, propertyChanged ? null : overview);
@@ -1628,19 +1791,41 @@ window.LandformTerrain3D = (() => {
         if (previous.focus !== next.focus) updateFocus();
         updateObjects();
       }
-      setPhoto(layers.aerial ? (dataset ? (dataset.aerial ?? null) : "assets/forsyth-aerial.jpg") : null);
+      if (selected() !== photoView) refreshImagery();
+      else setPhoto(photoAsset());
       schedule();
+    }
+
+    function maxZoom(view, rect) {
+      if (!meshDataset?.live || !overview || slice) return 64;
+      rect ??= canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return 64;
+      // Fractional phone layouts must use the same projection when
+      // handling input and reporting the limit after the next draw.
+      if (!view) {
+        const { width, height } = drawingSize(rect);
+        view = projection(width / height);
+      }
+      const along = view.halfWidth * overview.span * camera.zoom;
+      const across = view.halfHeight * overview.span * camera.zoom / Math.sin(camera.elevation);
+      // Fit the oblique footprint at any heading, including the padding
+      // and upward half-octave rounding used by cameraWindow.
+      const padded = windowDiameterFactor * Math.SQRT2 * Math.hypot(along, across);
+      const pitch = Math.max(2 * across / rect.height, padded / photoPixels);
+      return window.LandformDetail?.zoomLimit?.(meshDataset, 64, pitch) ?? 64;
     }
 
     function zoom(factor) {
       if (!Number.isFinite(factor) || factor <= 0) return;
-      camera.zoom = clamp(camera.zoom * factor, 0.62, 64);
+      detailPaused = false;
+      camera.zoom = clamp(camera.zoom * factor, 0.62, Math.max(camera.zoom, maxZoom()));
       schedule();
     }
 
     function pan(dx, dy) {
       const { width, height } = canvas.getBoundingClientRect();
       if (!width || !height || !overview) return;
+      detailPaused = false;
       const view = projection(width / height);
       const scale = (2 * view.halfWidth) / width,
         sin = Math.sin(camera.azimuth),
@@ -1655,6 +1840,7 @@ window.LandformTerrain3D = (() => {
 
     function reset() {
       cancelRequest();
+      detailPaused = false;
       if (slice) faceSection(settings.landscape.subsurface);
       else camera = { ...defaultView };
       if (overview) applyWindow(null, null, "overview");
@@ -1663,11 +1849,19 @@ window.LandformTerrain3D = (() => {
 
     function setVisible(active) {
       visible = Boolean(active);
-      if (!visible) { stopFlow(); clearPins(); wells?.hide(); cancelRequest(); }
-      else schedule();
+      if (!visible) {
+        clearPins();
+        wells?.hide();
+        if (photoView) refreshImagery();
+        else { stopFlow(); cancelRequest(); syncImageCredits(); }
+      } else {
+        if (photoView && selected() === photoView) setPhoto(photoAsset());
+        schedule();
+      }
     }
 
     function rotate(x, y) {
+      detailPaused = false;
       camera.azimuth -= x;
       camera.elevation = clamp(camera.elevation + y, radians(17), radians(88));
       schedule();
@@ -1786,12 +1980,14 @@ window.LandformTerrain3D = (() => {
 
     function destroy() {
       stopped = true;
+      delete canvas.imageCredits;
+      delete canvas.imageContributors;
       stopFlow();
       flowRenderer?.destroy();
       clearPins();
       window.cancelAnimationFrame(raf);
       observer.disconnect();
-      cancelRequest(); clearCache(); visibilityObserver.disconnect();
+      cancelPhoto(); cancelRequest(); clearCache(); visibilityObserver.disconnect();
       document.removeEventListener("visibilitychange",syncVisibility);
       for (const [name, handler, options] of listeners) canvas.removeEventListener(name, handler, options);
       for (const buffer of [meshBuffer, indices, lineBuffer, markerBuffer, focusBuffer, solidBuffer, waterBuffer]) gl.deleteBuffer(buffer);
@@ -1805,9 +2001,20 @@ window.LandformTerrain3D = (() => {
     }
 
     return {
-      supported: true, render, zoom, pan, setVisible, reset, rotate, destroy,
+      supported: true, render, zoom, pan, setVisible, reset, rotate, destroy, refreshImagery,
+      deferOnRestore: () => detailPaused || Boolean(photoView),
+      groundCenter() {
+        if (!visible || canvas.hidden || !overview || gl.isContextLost()) return;
+        const point = cameraTargetXY();
+        return contains(overview.bounds, ...point) ? point : undefined;
+      },
+      sampleImagery(x, y) {
+        return visible && !canvas.hidden && settings?.layers.aerial && uploadedDetail && selected() === photoView ?
+          activeRecord.sample?.(x, y) ?? "" : "";
+      },
       focusAt(point) {
         if (!overview || !point?.every(Number.isFinite) || !contains(overview.bounds,...point)) return;
+        detailPaused = false;
         const [x,,y] = overview.normalize(...point,overview.low);
         camera.panX = x; camera.panY = y; camera.zoom = Math.max(camera.zoom,2);
         schedule();
@@ -1823,6 +2030,7 @@ window.LandformTerrain3D = (() => {
         ? [overview.low, overview.low + Math.max(.0001, overview.relief) * overview.span] : undefined,
       getCamera: () => ({ ...camera }),
       setCamera: view => {
+        detailPaused = false;
         camera = { ...defaultView, ...view };
         if (slice) {
           camera.panX = slice.frame().x;
@@ -1839,11 +2047,13 @@ window.LandformTerrain3D = (() => {
     let lastScene;
     let lastCamera;
     let recovering = false;
+    let deferOnRestore = false;
 
     function loseContext(event) {
       event.preventDefault();
       if (!renderer?.supported) return;
       lastCamera = renderer.getCamera();
+      deferOnRestore = renderer.deferOnRestore();
       renderer.destroy();
       renderer = null;
       recovering = true;
@@ -1857,6 +2067,7 @@ window.LandformTerrain3D = (() => {
       if (!renderer.supported) return;
       renderer.setCamera(lastCamera);
       if (lastScene) renderer.render(lastScene);
+      if (deferOnRestore) renderer.refreshImagery();
     }
 
     canvas.addEventListener("webglcontextlost", loseContext);
@@ -1867,6 +2078,12 @@ window.LandformTerrain3D = (() => {
         lastScene = scene;
         renderer?.render(scene);
       },
+      refreshImagery() {
+        if (recovering) deferOnRestore = true;
+        renderer?.refreshImagery?.();
+      },
+      groundCenter: () => renderer?.groundCenter?.(),
+      sampleImagery: (x, y) => renderer?.sampleImagery?.(x, y) ?? "",
       zoom(factor) {
         renderer?.zoom(factor);
       },

@@ -66,7 +66,7 @@
       1500,
       900
     ],
-    "processing": "Overview and detail pyramid derived from the same two February 28, 2026 source rasters, locked by catalog ID. North-up EPSG:6543 exports were checked against the DEM extent and for complete alpha coverage. Native mosaic is 8000 by 4800 pixels. Tile origin is northwest.",
+    "processing": "Overview and detail pyramid derived from the same two rasters identified by the 20260228 tile codes, locked by catalog ID. North-up EPSG:6543 exports were checked against the DEM extent and for complete alpha coverage. Native mosaic is 8000 by 4800 pixels. Tile origin is northwest.",
     "detailTiles": "transou-detail/{feet-per-pixel}/{column}-{row}.jpg",
     "detailPixelSizeFeet": [
       2,
@@ -91,7 +91,7 @@
     "file": "transou-landscape.js",
     "layer": "NC OneMap photo traces",
     "source": "https://services.nconemap.gov/secure/rest/services/Imagery/Orthoimagery_Latest/ImageServer",
-    "date": "28 Feb 2026",
+    "date": "2026 tile edition. Exact exposure day unverified.",
     "author": "NC CGIA and NC 911 Board",
     "processing": "Seven interpreted outlines and three approximate road axes. Verify current material, use and extent."
   },

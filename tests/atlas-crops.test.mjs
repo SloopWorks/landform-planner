@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate as turn } from "node:timers/promises";
 import { writeArrayBuffer } from "geotiff";
 import { cropHistory, loadCrop, sampleCrops, cropIds } from "../landscape/atlas-crops.ts";
 import { layout, indicesFor, radarClass, raster } from "../landscape/atlas-crops-raster.ts";
+import { defaultsAtlas } from "../landscape/atlas.ts";
+import { atlasCaption, atlasPanel } from "../landscape/atlas-view.ts";
+import { atlasSections } from "../landscape/legend-study-atlas.ts";
+import { providerError } from "../shared/evidence/transport.ts";
 import { handleAtlasCrops } from "../worker/atlas-crops.ts";
 import { study } from "../scripts/atlas-crops-frame.mjs";
 
@@ -74,6 +79,184 @@ test("water and production preserve actual zero separately from masked or future
     assert.ok(series.values.every((n) => n === null || n >= 0));
     assert.ok(series.values.includes(null));
   }
+});
+
+function radarImage() {
+  const [w, s, e, n] = layout(study, 31.25).bbox.split(",").map(Number);
+  const blue = writeArrayBuffer(Uint8Array.of(0, 0, 255), {
+    width: 1,
+    height: 1,
+    BitsPerSample: [8, 8, 8],
+    SampleFormat: [1, 1, 1],
+    SamplesPerPixel: 3,
+    PhotometricInterpretation: 2,
+    ModelPixelScale: [e - w, n - s, 0],
+    ModelTiepoint: [0, 0, 0, w, n, 0],
+    GTRasterTypeGeoKey: 1,
+    GTModelTypeGeoKey: 2,
+    GeographicTypeGeoKey: 4326,
+  });
+  return new Response(blue, { headers: { "Content-Type": "image/tiff" } });
+}
+
+test("radar credits separate GIBS retrieval from requested catalog days and omit failed years", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-01-02T00:01:00Z") });
+  const days = ["2025-01-08", "2024-12-27", "2023-12-20"];
+  t.mock.method(globalThis, "fetch", async (path) => {
+    if (path.includes("/radar?")) return Response.json(days);
+    if (path.includes("/opera/2023-")) return new Response(null, { status: 502 });
+    assert.match(path, /^\/api\/atlas\/crops\/opera\//);
+    return radarImage();
+  });
+  const layer = await loadCrop("opera", study, signal);
+  assert.equal(layer.evidence, "mapped");
+  assert.equal(layer.date, "2024-12-27 – 2025-01-08");
+  assert.deepEqual(
+    layer.frames.map((f) => f.date),
+    ["2024-12-27", "2025-01-08"],
+  );
+  assert.deepEqual(layer.metrics[0], ["Preview", "30 m source · 31.25 m target"]);
+  assert.match(layer.credit, /OPERA DSWx-S1 v1.*10\.5067\/OPDSWS1-L3V1/);
+  assert.match(
+    layer.credit,
+    /NASA.*Global Imagery Browse Services \(GIBS\).*Earth Science Data and Information System \(ESDIS\)/,
+  );
+  assert.match(layer.credit, /Contains modified Copernicus Sentinel data 2024, 2025/);
+  assert.match(layer.credit, /Retrieved 2026-01-02 UTC/);
+  assert.match(layer.credit, /requested catalog.*NASA CMR/i);
+  assert.doesNotMatch(layer.credit, /2023|Preview dates from/);
+  assert.deepEqual(layer.metrics[1], ["Catalog days checked", "3"]);
+  assert.match(layer.summary, /2 radar previews/);
+  assert.match(layer.note, /depth.*change/);
+  assert.match(layer.note, /1 source request/);
+  assert.ok(layer.frames.every((f) => f.summary === "320 water or inundated vegetation samples out of 320 mapped"));
+
+  days.length = 1;
+  const single = await loadCrop("opera", study, signal);
+  assert.equal(single.date, days[0]);
+  const view = radarView(single);
+  const panel = atlasPanel(view, []);
+  assert.match(panel, /pa-time.*Requested catalog day 2025-01-08.*observation day unverified/is);
+  assert.doesNotMatch(panel, /data-atlas="compare"/);
+  assert.match(atlasCaption(view), /Requested catalog day 2025-01-08.*observation day unverified/is);
+  days.length = 0;
+  const empty = await loadCrop("opera", study, signal);
+  assert.equal(empty.empty, true);
+  assert.doesNotMatch(empty.credit, /Retrieved|Contains modified/);
+  assert.doesNotMatch(atlasPanel(radarView(empty), []), /pa-time|Requested catalog day No dates/);
+});
+
+test("OPERA retirement discards an earlier mapped day and stops later catalog and image reads", async (t) => {
+  const scope = new AbortController().signal;
+  const days = ["2025-01-01", "2025-01-02", "2025-01-03"];
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (path) => {
+    const key = path.split("?")[0].split("/").at(-1);
+    calls.push(key);
+    if (key === "radar") return Response.json(days);
+    // The third read starts only once a preceding TIFF has decoded.
+    if (key === days[2]) return new Response(null, { status: 410 });
+    return radarImage();
+  });
+  await assert.rejects(loadCrop("opera", study, scope), { reason: "retired" });
+  await assert.rejects(loadCrop("opera", study, scope), { reason: "retired" });
+  await assert.rejects(raster("opera/" + days[0], layout(study, 31.25), scope), { reason: "retired" });
+  assert.deepEqual(calls, ["radar", ...days]);
+});
+
+test("concurrent crop failures preserve access changes, retirement and rate limits in either order", async (t) => {
+  let failures;
+  t.mock.method(globalThis, "fetch", async () => {
+    assert.ok(failures.length, "no later fetch after a refusal");
+    return new Response(null, { status: failures.shift() });
+  });
+  for (const [lesser, stronger] of [
+    [400, 429],
+    [429, 410],
+    [410, 403],
+    [410, 401],
+    [403, 401],
+  ]) {
+    const { reason, sessionExpired } = providerError(new Response(null, { status: stronger }));
+    for (failures of [
+      [lesser, stronger],
+      [stronger, lesser],
+    ]) {
+      const signal = new AbortController().signal;
+      await assert.rejects(loadCrop("hls", study, signal), { reason, sessionExpired });
+      await assert.rejects(loadCrop("hls", study, signal), { reason, sessionExpired });
+      if (sessionExpired) await assert.rejects(loadCrop("opera", study, signal), { reason, sessionExpired });
+      assert.deepEqual(failures, []);
+    }
+  }
+});
+
+test("a late native 404 cannot reopen retired HLS through the legacy route or disable OPERA", async (t) => {
+  const scope = new AbortController().signal;
+  const calls = [];
+  let scene;
+  t.mock.method(globalThis, "fetch", async (path) => {
+    const [route, key] = path.split("?")[0].split("/").slice(4);
+    calls.push(route);
+    if (route === "radar") return Response.json([]);
+    if (route === "scenes") {
+      const id = "HLS.S30.T17SNA." + key + "001T000000.v2.0";
+      return Response.json([{ id, date: key + "-01-01", cloud: 0 }]);
+    }
+    if (!scene) {
+      scene = key;
+      return new Response(null, { status: 410 });
+    }
+    await turn();
+    return new Response(null, { status: 404 });
+  });
+  await assert.rejects(loadCrop("hls", study, scope), { reason: "retired" });
+  await assert.rejects(loadCrop("hls", study, scope), { reason: "retired" });
+  await assert.rejects(raster("hls/" + scene, layout(study, 30), scope), { reason: "retired" });
+  assert.equal((await loadCrop("opera", study, scope)).empty, true);
+  await turn();
+  assert.deepEqual(calls, ["scenes", "scenes", "hls-native", "hls-native", "radar"]);
+});
+
+function radarView(layer) {
+  const atlas = defaultsAtlas(false);
+  atlas.id = "opera";
+  atlas.visible = ["opera"];
+  atlas.layers.opera = layer;
+  atlas.origin.opera = "sample";
+  return { atlas, demo: true, site: study, probe: [0, 0], data: {}, maps: {}, edits: { marks: [] } };
+}
+
+test("the bundled radar source keeps its collection day separate from the requested range", () => {
+  const view = radarView(sample.opera);
+  const panel = atlasPanel(view, []);
+  assert.match(panel, /pa-credit-opera.*nearest available.*GIBS.*ESDIS.*Retrieved 2026-12-19/s);
+  assert.match(panel, /Requested catalog days 2026-11-12 – 2026-12-06/);
+  assert.doesNotMatch(panel, /dated radar previews|Preview dates from|Retrieved 2026-12-19 UTC/);
+  assert.match(panel, /30 m source · 31.25 m target/);
+  assert.match(panel, /3 radar previews/);
+  assert.deepEqual(sample.opera.metrics[1], ["Catalog days checked", "7"]);
+  assert.match(panel, /0 water or inundated vegetation samples out of 320 mapped/);
+  assert.equal(sample.opera.date, "2026-11-12 – 2026-12-06");
+});
+
+test("radar captions and legend label both requested days and follow visible sides", () => {
+  const view = radarView(sample.opera);
+  const { atlas } = view;
+  atlas.pin = 0;
+  atlas.index = 2;
+  const caption = atlasCaption(view);
+  assert.match(caption, /Radar water preview.*Requested catalog days 2026-11-12\s*\/\s*2026-12-06/is);
+  assert.match(caption, /observation day unverified/i);
+  const sections = atlasSections(atlas);
+  assert.match(sections[0].title, /Left.*Requested catalog day 2026-11-12/);
+  assert.match(sections[1].title, /Right.*Requested catalog day 2026-12-06/);
+  for (const { note } of sections) assert.match(note, /preview.*observation day unverified/i);
+  atlas.split = 100;
+  assert.match(atlasCaption(view), /Requested catalog day 2026-11-12/);
+  assert.doesNotMatch(atlasCaption(view), /2026-12-06/);
+  atlas.opacity = 0;
+  assert.doesNotMatch(atlasCaption(view), /Requested catalog|unverified/);
 });
 
 test("the Worker accepts only bounded study exports or fixed single-range archives", async () => {

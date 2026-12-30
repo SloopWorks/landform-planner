@@ -15,6 +15,8 @@ import {
 } from "../landscape/vision-contract.ts";
 
 export const model = "gpt-6.3-astra";
+// Preserve the v1 date key in both the reviewed job and the model input.
+export const radarTiming = "The NASA OPERA S1 date is the requested catalog day. The observation day is unverified.";
 const { $schema: _schema, ...schema } = z.toJSONSchema(prediction, { target: "draft-7" });
 export function instructions(job: VisionJob) {
   const { image: _image, cells, ...info } = job;
@@ -38,7 +40,7 @@ The image is split into ${job.columns} columns and ${job.rows} rows. IDs are one
 
 Write a concise area summary and up to six prioritized location-specific checks. For each give concrete visible cues, source conflicts and what to inspect in person. Distinguish observations from hypotheses. Consider connections between hard surfaces, canopy, slopes, soil horizons and channels. Use geology only as regional context. Do not give design instructions, hazard clearance, predicted Ksat, rock depth, hidden features, measured permeability or elevation corrections. Do not identify people or addresses. Prefer plain language. Null means unavailable. Fields in each row: ID, canopy feet, uncalibrated vegetation index, historical WorldCover code, grade percent, relative terrain position in feet, relative wetness index, drainage edge flag, landform, soil array index or null, rock array index or null, mapped feature. Indices start at zero. Soil Ksat is from a representative top horizon in micrometers/second. No individual field tests. Partial or edge drainage can miss inflow.
 ${job.atlas?.length ? `The atlas section contains dated whole-study aggregates, even if the image shows only a smaller window. Use them only to prioritize checks and explain conflicts with visible evidence. Cite the source and date if used. Never assign them to individual cells, turn them into training labels or infer a species, ownership, disappearance of water, crop failure or a cause of change. NWI ponds and 3DHP channels are mapped features, with retrieval dates. Connectors represent routing. CDL and NLCD percentages count valid mapped samples, not acreage. CDL resolution changed from 30 m to 10 m in 2024. HLS NDVI is a clear-sample median, sensitive to season. JRC reports the highest historical occurrence in any sampled cell. OPERA is a radar preview, best suited to broad open water. Both products can miss small ponds.` : ""}
-${JSON.stringify(info)}
+${job.atlas?.some((f) => f.source === "NASA OPERA S1") ? radarTiming + " Cite it only as a requested day. GIBS can show a nearby observation.\n" : ""}${JSON.stringify(info)}
 ${JSON.stringify(rows)}`;
 }
 

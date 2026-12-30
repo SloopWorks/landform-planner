@@ -310,9 +310,16 @@ test("unknown and misplaced pilot requests never dispatch upstream", async (t) =
   assert.equal(calls, 0);
 });
 
+test("a missing year from a registered NLCD adapter stays a 404", async () => {
+  const adapter = { ...sourceFor("nlcd"), load: async () => new Response(null, { status: 404 }) };
+  const request = new Request("https://example.test/api/atlas/crops/nlcd/2025?bbox=-80,35,-79.99,35.01");
+  assert.equal((await registerProviders([adapter])(request)).status, 404);
+});
+
 test("retired pilot IDs remain unavailable when both metadata and adapter are removed", async () => {
   const empty = registerProviders([], defineSources([]).lookup);
-  for (const path of ["crops/nlcd/2025", "vectors/hydrobasins", "vectors/wbd", "climate/gridmet"]) {
+  assert.equal((await empty(new Request("https://example.test/api/atlas/crops/nlcd/2025"))).status, 410);
+  for (const path of ["climate/nlcd", "vectors/hydrobasins", "vectors/wbd", "climate/gridmet"]) {
     assert.equal((await empty(new Request("https://example.test/api/atlas/" + path))).status, 404);
   }
 });
@@ -376,15 +383,18 @@ test("raster services propagate safe cooldowns and NAIP does not hedge a throttl
     }
   }
   let calls = 0;
-  const alternate = await usgsImagery(frame, {
-    fetch: async () => {
-      calls++;
-      return new Response("private", { status: calls === 1 ? 502 : 429, headers: { "Retry-After": "5" } });
-    },
-  });
-  assert.equal(calls, 2);
-  assert.equal(alternate.status, 429);
-  assert.equal(alternate.headers.get("Retry-After"), "5");
+  for (const [sourceIds, status] of [[undefined, 502], [[2 ** 31 + 42], 429]]) {
+    calls = 0;
+    const result = await usgsImagery({ ...frame, sourceIds }, {
+      fetch: async () => {
+        calls++;
+        return new Response("private", { status, headers: { "Retry-After": "5" } });
+      },
+    });
+    assert.equal(calls, 1);
+    assert.equal(result.status, status === 502 ? 503 : 429);
+    assert.equal(result.headers.get("Retry-After"), "5");
+  }
 });
 
 test("the WBD retry gate requires an independently approved footprint", async () => {

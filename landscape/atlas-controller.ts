@@ -1,5 +1,5 @@
 import { retryWatershed } from "./atlas-vectors.ts";
-import { atlasFor, regionalAvailability } from "./evidence.ts";
+import { atlasFor, permitted, regionalAvailability } from "./evidence.ts";
 import {
   initialize,
   provider,
@@ -19,12 +19,22 @@ import {
 import { embeddingLayer, type Embeddings } from "./atlas-embeddings.ts";
 import { importAtlas } from "./atlas-import.ts";
 import { signals } from "./atlas-signals.ts";
-import { cropHistory, loadCrop } from "./atlas-crops.ts";
-import { landCoverYears } from "./atlas-annual.ts";
-import { ProviderError, requestScope } from "../shared/evidence/transport.ts";
+import { cropHistory, loadCrop, timelineDate } from "./atlas-crops.ts";
+import { invalidatesLayer, landCoverYears } from "./atlas-annual.ts";
+import {
+  atlasImagery,
+  clearAtlasImagery,
+  imageReview,
+  releaseAtlasImages,
+  startAtlasImagery,
+  syncAtlasImagery,
+} from "./atlas-imagery.ts";
+import { previewArea, resetArea, useArea } from "./atlas-imagery-area.ts";
+import { areaStatus } from "./atlas-imagery-view.ts";
+import { ProviderError, requestScope, watershedRefusal, type StudyServices } from "../shared/evidence/transport.ts";
 import type { ViewState } from "./view.ts";
 import type { Ring, XY } from "./types.ts";
-import { center, inRing } from "./model.ts";
+import { center, inRing, type Site } from "./model.ts";
 import type { AtlasLayer } from "../shared/providers/atlas-contract.ts";
 
 export function atlasControls(api: {
@@ -33,9 +43,11 @@ export function atlasControls(api: {
   render: (rebuild?: boolean) => void;
   active: () => boolean;
   denied: () => void;
+  invalidateOutputs?: (exportable: boolean, id: string) => void;
   storm: (rain: number, hours: number) => void;
   visit: (p: XY) => void;
   pick: (x: number, y: number) => void;
+  inspectCenter: () => void;
   draw: (spec: {
     label: string;
     min: number;
@@ -44,11 +56,15 @@ export function atlasControls(api: {
     onDone: (p: Ring) => void;
   }) => void;
 }) {
+  let survey: StudyServices | undefined;
   let study = new AbortController(),
     task = requestScope(study.signal),
     timer: number | undefined,
     preview = 0,
     nextHistoryPaint = 0;
+  // These two range readers bypass the Atlas GET queue. Carry their
+  // refusals and cooldowns across cancellation within the same study.
+  const rangeStops = new Map<string, ProviderError>();
   const state = () => api.state().atlas;
   const top = () => {
     api.root.parentElement!.scrollTop = 0;
@@ -57,17 +73,72 @@ export function atlasControls(api: {
     cancelAnimationFrame(preview);
     clearInterval(timer);
     timer = undefined;
-    if (a) a.playing = false;
+    if (a) {
+      a.playing = false;
+      const review = imageReview(a);
+      if (review) review.playing = false;
+    }
   }
-  const reset = () => {
-    pause();
+  function imageryChanged(a: AtlasState, site: Site) {
+    syncAtlasImagery(a, site);
+    if (api.root.querySelector(".pa-imagery") && !imageReview(a)?.playing) pause(a);
+    if (api.root.hidden && !atlasImagery(a)) {
+      // A hidden inspector isn't rebuilt until the user comes back.
+      api.root.querySelector(".pa-imagery")?.remove();
+      api.root.querySelector('[data-atlas="id"] option[value="imagery"]')?.remove();
+      document.getElementById("atlas-caption")?.replaceChildren();
+    }
+  }
+  const reset = (a?: AtlasState, shared?: StudyServices) => {
+    pause(a);
+    if (a) clearAtlasImagery(a);
     cancelAnimationFrame(nextHistoryPaint);
     nextHistoryPaint = 0;
-    study.abort();
-    study = new AbortController();
-    task = requestScope(study.signal);
+    // Applying an outline keeps the same survey. Cancel
+    // the old shape's reads without renewing supplier access or quotas.
+    if (shared && shared === survey) {
+      task.abort();
+    } else {
+      study.abort();
+      rangeStops.clear();
+      study = new AbortController();
+      survey = shared;
+    }
+    task = requestScope(study.signal, shared);
   };
+  function cancel(a: AtlasState) {
+    task.abort();
+    task = requestScope(study.signal);
+    cancelAnimationFrame(nextHistoryPaint);
+    nextHistoryPaint = 0;
+    delete a.nlcdProgress;
+    a.pending = [];
+  }
+  function removeLive(a: AtlasState, id: string) {
+    delete a.layers[id];
+    delete a.origin[id];
+    a.visible = a.visible.filter((name) => name !== id);
+    if (id === "alphaearth") a.pack = a.anchor = undefined;
+    if (a.id === id && !atlasImagery(a)) {
+      pause(a);
+      resetArea(a);
+      a.pin = -1;
+      a.index = 0;
+    }
+  }
+  function discardLive(a: AtlasState) {
+    const live = Object.keys(a.origin).filter((id) => a.origin[id] === "live");
+    if (!live.length && !a.pending.length) return false;
+    // Stop callbacks, including partial annual history, without resetting
+    // the study's service refusals, cooldowns or byte limits.
+    cancel(a);
+    for (const id of live) removeLive(a, id);
+    a.report = "";
+    a.notice = a.offline ? "" : "Live maps were cleared. Load a source to see it again.";
+    return true;
+  }
   function activate(a: AtlasState, id: string) {
+    clearAtlasImagery(a);
     a.id = id;
     a.index = Math.max(0, frames(a).length - 1);
     a.pin = -1;
@@ -96,6 +167,7 @@ export function atlasControls(api: {
     const v = api.state(),
       a = v.atlas;
     pause(a);
+    clearAtlasImagery(a);
     a.lens = lens;
     if (lens !== "sources") {
       a.visible = (
@@ -124,9 +196,16 @@ export function atlasControls(api: {
       f = siteFrame(v),
       { signal } = task;
     if (v.demo || !f || a.pending.includes(id)) return;
+    // Both operations would contact the refused supplement. A stale
+    // control may still fire after the valid primary has been displayed.
+    if (id === "hydrobasins" && watershedRefusal(signal)) return;
     const year = a.nlcdYear ?? landCoverYears[0];
     const previous = a.origin.nlcd === "live" ? a.layers.nlcd : undefined;
     if (history && !previous?.frames?.some((f) => f.annual?.verifiedYear)) return;
+    // Grading replaces the site but preserves the Atlas and its requests.
+    // Only the original site can accept data. A refusal still applies to
+    // the retained layer until the request or the whole Atlas is retired.
+    const sameAtlas = () => !signal.aborted && state() === a;
     const current = () => {
       if (signal.aborted) return false;
       const now = api.state();
@@ -138,6 +217,7 @@ export function atlasControls(api: {
         !now.demo
       );
     };
+    let withdrawnExportable: boolean | undefined;
     a.pending.push(id);
     delete a.errors[id];
     api.render();
@@ -154,7 +234,7 @@ export function atlasControls(api: {
         a.anchor = undefined;
         a.pack = pack;
       }
-      if (a.id === id) {
+      if (a.id === id && !atlasImagery(a)) {
         const items = frames(a);
         if (history) {
           a.index = Math.max(0, items.indexOf(selected));
@@ -186,6 +266,8 @@ export function atlasControls(api: {
       else {
         const load = provider(id);
         if (!load || (a.offline && id !== "plants")) return;
+        const blocked = rangeStops.get(id);
+        if (blocked && (blocked.retryAt === undefined || blocked.retryAt > Date.now())) throw blocked;
         const unavailable = regionalAvailability(id, f.toGeo(f.left + f.width / 2, f.top + f.height / 2));
         if (unavailable) throw Error(unavailable);
         layer =
@@ -211,22 +293,25 @@ export function atlasControls(api: {
       }
       commit(layer, pack);
     } catch (e) {
-      if (current()) {
-        if (e instanceof ProviderError && e.reason === "denied") {
-          reset();
-          Object.assign(a, {
-            layers: {},
-            origin: {},
-            pending: [],
-            errors: {},
-            visible: [],
-            pack: undefined,
-            anchor: undefined,
-            offline: true,
-            nlcdProgress: undefined,
-          });
+      // A cooldown on a range source also belongs to the study across grading.
+      const withdrawn = invalidatesLayer(e);
+      const rangeStop = (id === "csb" || id === "jrc") && e instanceof ProviderError &&
+        (withdrawn || e.retryAt !== undefined);
+      if (withdrawn || rangeStop ? sameAtlas() : current()) {
+        if (e instanceof ProviderError && e.sessionExpired) {
+          // The session cleanup needs the live origins and pending requests
+          // to invalidate both the map and terrain before the browser reloads.
+          a.offline = true;
+          a.errors = {};
           api.denied();
           return;
+        }
+        // A provider can decline access while the planner account remains
+        // valid. The shared queue has already stopped its sibling requests.
+        if (rangeStop) rangeStops.set(id, e);
+        if (withdrawn && a.origin[id] === "live") {
+          withdrawnExportable = permitted(a, id, "export");
+          removeLive(a, id);
         }
         const retry =
           e instanceof ProviderError && e.retryAt !== undefined
@@ -236,14 +321,16 @@ export function atlasControls(api: {
           (e instanceof Error ? e.message.slice(0, 200) : "Unavailable. Check coverage.") + retry;
       }
     } finally {
-      if (!signal.aborted) {
+      if (sameAtlas()) {
         a.pending = a.pending.filter((x) => x !== id);
         if (id === "nlcd") {
           delete a.nlcdProgress;
           cancelAnimationFrame(nextHistoryPaint);
           nextHistoryPaint = 0;
         }
-        if (current() && api.active()) api.render();
+        if (withdrawnExportable !== undefined && api.invalidateOutputs)
+          api.invalidateOutputs(withdrawnExportable, id);
+        else if (api.active()) api.render();
       }
     }
   }
@@ -286,17 +373,19 @@ export function atlasControls(api: {
     const [action, n] = data.split(":"),
       v = api.state(),
       a = v.atlas,
-      items = frames(a);
+      images = imageReview(a),
+      controls = images ?? a,
+      items = images?.dates ?? frames(a);
     a.notice = "";
-    if (action === "play" && !a.playing && items.length > 1) {
-      a.playing = true;
+    if (action === "play" && !controls.playing && items.length > 1) {
+      controls.playing = true;
       timer = window.setInterval(() => {
-        if (!api.active() || document.hidden) {
+        if (!api.active() || document.hidden || imageReview(a) !== images || !controls.playing) {
           pause(a);
           if (api.active()) api.render();
           return;
         }
-        a.index = (a.index + 1) % frames(a).length;
+        controls.index = (controls.index + 1) % (images?.dates ?? frames(a)).length;
         api.render();
       }, 1300);
       api.render();
@@ -304,6 +393,22 @@ export function atlasControls(api: {
     }
     pause(a);
     switch (action) {
+      case "inspect-center":
+        api.inspectCenter();
+        return true;
+      case "original":
+        clearAtlasImagery(a);
+        images?.session.restore();
+        break;
+      case "around":
+        previewArea(v);
+        break;
+      case "apply-area":
+        useArea(v, images ? undefined : frames(a)[a.index]?.grid);
+        break;
+      case "outline":
+        resetArea(a);
+        break;
       case "layers": {
         const panel = api.root.querySelector<HTMLDetailsElement>('[data-section="pa-layers"]');
         if (panel) {
@@ -336,24 +441,37 @@ export function atlasControls(api: {
         if (!a.pending.length) exportAtlas(v);
         break;
       case "cancel":
-        task.abort();
-        task = requestScope(study.signal);
-        delete a.nlcdProgress;
-        a.pending = [];
+        cancel(a);
         a.notice = "Loading cancelled. Completed maps remain available.";
         break;
       case "next":
-        a.index = (a.index + 1) % frames(a).length;
+        controls.index = (controls.index + 1) % items.length;
         break;
       case "prev":
-        a.index = (a.index - 1 + items.length) % items.length;
+        controls.index = (controls.index - 1 + items.length) % items.length;
         break;
       case "stage":
         a.stage = Number(n);
         break;
       case "compare":
-        if (items.length < 2 || items.some((f) => f.annual?.verifiedYear === null)) return true;
+        if (items.length < 2) return true;
+        if (images) {
+          if (images.pin >= 0) images.pin = -1;
+          else {
+            images.pin = images.index;
+            const date = images.dates[images.index].preference.date;
+            // Prefer a different day to a second tile of the same flight.
+            const next = images.dates.findIndex(
+              (d, i) => i > images.index && (!date || d.preference.date !== date),
+            );
+            images.index = next >= 0 ? next : (images.index + 1) % images.dates.length;
+          }
+          images.split = 50;
+          break;
+        }
+        if (frames(a).some((f) => f.annual?.verifiedYear === null)) return true;
         a.pin = a.pin >= 0 ? -1 : a.index ? 0 : items.length - 1;
+        if (a.pin < 0) resetArea(a);
         a.split = 50;
         if (!a.visible.includes(a.id)) a.visible.unshift(a.id);
         break;
@@ -464,12 +582,49 @@ export function atlasControls(api: {
   function input(el: HTMLInputElement) {
     const key = el.dataset.atlas;
     if (!key || el.type !== "range") return;
-    const a = state();
+    const v = api.state(),
+      a = v.atlas,
+      images = imageReview(a);
     pause(a);
-    if (key === "split" || key === "opacity" || key === "index") {
-      a[key] = +el.value;
+    if (key === "split" || key === "opacity" || key === "index" || key === "area-size") {
+      const controls = images ?? a;
+      if (key === "area-size") {
+        previewArea(v, +el.value / v.u.factor("ft"));
+        const status = api.root.querySelector(".pa-area-status");
+        if (status) status.textContent = areaStatus(v);
+      } else controls[key] = +el.value;
       const label = el.closest("label")?.querySelector("output");
-      if (label) label.textContent = key === "index" ? frames(a)[a.index].date : el.value + "%";
+      const text =
+        key === "index"
+          ? (images?.dates[controls.index].label ?? timelineDate(a, frames(a)[a.index]))
+          : key === "area-size"
+            ? el.value + " " + v.u.symbol("ft")
+            : el.value + "%";
+      if (label) label.textContent = text;
+      el.setAttribute("aria-valuetext", text);
+      const play = api.root.querySelector('[data-atlas="play"]');
+      if (play) play.textContent = "Play";
+      // The map follows input. Frame readings are rebuilt only on change.
+      if (key === "index") {
+        // Returning to the starting thumb position need not fire change.
+        const moved = el.value !== el.defaultValue;
+        const current = el.closest(".pa-time")?.querySelector(".pa-controls strong");
+        if (current) current.textContent = text;
+        const readings = images
+          ? ".pa-image-details"
+          : ".pa-comparison, .pa-frame-summary, .pa-hls-probe, .pa-sample, .pa-check, .pa-frame-detail, .pa-legend";
+        for (const node of api.root.querySelectorAll<HTMLElement>(readings)) node.hidden = moved;
+        if (!images) {
+          // Preserve the space above the slider so it stays under the pointer.
+          const context = api.root.querySelector<HTMLElement>(".pa-frame-context");
+          if (context) context.style.visibility = moved ? "hidden" : "";
+          // HLS has one slot per frame. Annual charts show only the latest 24 years.
+          for (const chart of api.root.querySelectorAll(".pa-chart"))
+            chart.querySelectorAll("i").forEach((bar, i) =>
+              bar.classList.toggle("focus", a.id === "hls" ? i === a.index : bar.dataset.date === text),
+            );
+        }
+      }
       preview = requestAnimationFrame(() => {
         if (api.active()) api.render(false);
       });
@@ -479,7 +634,9 @@ export function atlasControls(api: {
     const key = el.dataset.atlas;
     if (!key) return false;
     const [name, id] = key.split(":"),
-      a = state();
+      v = api.state(),
+      a = v.atlas,
+      images = imageReview(a);
     pause(a);
     a.notice = "";
     switch (name) {
@@ -489,19 +646,32 @@ export function atlasControls(api: {
       case "layer":
         a.visible = a.visible.filter((k) => k !== id);
         if (el.checked) a.visible.unshift(id);
-        else if (a.id === id) a.pin = -1;
+        else if (a.id === id) {
+          a.pin = -1;
+          if (!images) resetArea(a);
+        }
         break;
       case "id":
-        activate(a, el.value);
+        if (el.value === "imagery") startAtlasImagery(a, v.site);
+        else activate(a, el.value);
+        break;
+      case "area-size":
+        previewArea(v, +el.value / v.u.factor("ft"));
+        break;
+      case "quality":
+      case "footprints":
+        if (images) images[name] = el.checked;
         break;
       case "nlcdYear":
         if (landCoverYears.includes(+el.value)) a.nlcdYear = +el.value;
         break;
-      case "month":
       case "pin":
       case "index":
       case "split":
       case "opacity":
+        (images ?? a)[name] = +el.value;
+        break;
+      case "month":
       case "storm":
       case "period":
       case "spacing":
@@ -518,5 +688,17 @@ export function atlasControls(api: {
     api.render();
     return true;
   }
-  return { reset, pause, enter, change, click, input };
+  return {
+    reset,
+    discardLive,
+    pause(a: AtlasState) {
+      pause(a);
+      releaseAtlasImages(a);
+    },
+    imageryChanged,
+    enter,
+    change,
+    click,
+    input,
+  };
 }

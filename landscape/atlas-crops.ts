@@ -1,6 +1,7 @@
 import { strFromU8, unzlibSync } from "fflate";
 import {
   layout,
+  hlsRaster,
   occurrence,
   raster,
   request,
@@ -8,13 +9,17 @@ import {
   type Layout,
   type Values,
 } from "./atlas-crops-raster.ts";
+import { registerMap, verifiedHls } from "./atlas-comparison.ts";
+import type { AtlasState } from "./atlas.ts";
 import { fields } from "./atlas-crops-fields.ts";
+import { sceneDate } from "../shared/evidence/hls.ts";
 import { ProviderError } from "../shared/evidence/transport.ts";
 import { atlasSources } from "../shared/sources/atlas.ts";
-import { landCover, landCoverPlan, type AnnualOptions } from "./atlas-annual.ts";
+import { cropStop, invalidatesLayer, landCover, landCoverPlan, type AnnualOptions } from "./atlas-annual.ts";
 import type { AtlasFeature, AtlasFrame, AtlasGrid, AtlasLayer } from "../shared/providers/atlas-contract.ts";
 import type { Frame, XY } from "./types.ts";
 import { contains, bounds } from "./model.ts";
+import { fmt } from "./markup.ts";
 import study from "./atlas-crops-study.json" with { type: "json" };
 import crops from "./atlas-crops-legend.json" with { type: "json" };
 
@@ -42,11 +47,11 @@ const cover = legend([
   [95, "Herbaceous wetlands", "9bcbd3"],
 ]);
 const greenness = legend([
-  [-0.001, "Below zero", "645583"],
-  [0.2, "0 to 0.2", "e5c78a"],
-  [0.4, "0.2 to 0.4", "adcf70"],
-  [0.6, "0.4 to 0.6", "529951"],
-  [1, "Above 0.6", "185335"],
+  [-0.001, "≤-0.001", "645583"],
+  [0.2, ">-0.001 to ≤0.2", "e5c78a"],
+  [0.4, ">0.2 to ≤0.4", "adcf70"],
+  [0.6, ">0.4 to ≤0.6", "529951"],
+  [1, ">0.6 to ≤1", "185335"],
 ]);
 const water = legend([
   [0, "No detections", "dfdfc7"],
@@ -88,11 +93,16 @@ function summary(values: Values, classes: Legend) {
 }
 
 // Bound upstream load. A missing response never becomes an empty or zero-valued frame.
-async function batch<T, R>(items: T[], fn: (item: T) => Promise<R>, signal: AbortSignal) {
+async function batch<T, R>(
+  items: T[],
+  fn: (item: T) => Promise<R>,
+  signal: AbortSignal,
+  hlsPass?: "catalog" | "maps",
+) {
   const results: (R | undefined)[] = new Array(items.length);
   let next = 0,
     failed = 0;
-  let stopped: ProviderError | undefined;
+  let stopped: Error | undefined;
   async function run() {
     while (!stopped && next < items.length) {
       signal.throwIfAborted();
@@ -101,9 +111,7 @@ async function batch<T, R>(items: T[], fn: (item: T) => Promise<R>, signal: Abor
         results[i] = await fn(items[i]);
       } catch (cause) {
         signal.throwIfAborted();
-        if (cause instanceof ProviderError && cause.reason === "denied") stopped = cause;
-        if (cause instanceof ProviderError && (cause.reason !== "unavailable" || cause.retryAt))
-          stopped ??= cause;
+        stopped = cropStop(stopped, cause);
         failed++;
       }
     }
@@ -111,10 +119,10 @@ async function batch<T, R>(items: T[], fn: (item: T) => Promise<R>, signal: Abor
   await Promise.all(Array.from({ length: Math.min(2, items.length) }, run));
   signal.throwIfAborted();
   if (stopped) {
-    if (stopped.reason === "denied" || !results.some((item) => item !== undefined)) throw stopped;
+    if (hlsPass || invalidatesLayer(stopped) || !results.some((item) => item !== undefined)) throw stopped;
     failed += items.length - next;
   }
-  if (failed === items.length && failed > 0)
+  if (hlsPass !== "maps" && failed === items.length && failed > 0)
     throw Error("The provider could not return data for this study.");
   return { items: results.filter((r): r is R => r !== undefined), failed };
 }
@@ -141,12 +149,12 @@ async function annual(
   const fine = cdl ? layout(frame, 10) : undefined;
   async function read(year: number, deadline?: number): Promise<MapFrame> {
     const plan = year >= 2024 && fine ? fine : coarse;
-    const { values, proof } = await raster(id + "/" + year, plan, signal, deadline);
+    const { values, proof, dimensions, pixels, epoch } = await raster(id + "/" + year, plan, signal, deadline);
     const details = summary(values, cdl ? cropLegend : cover);
     if (!cdl && details.legend.some((k) => !cover.some((entry) => entry.value === k.value)))
       throw Error("Unexpected land cover classes. Review the source edition.");
     const source = spacing(plan, cdl && year >= 2024 ? 10 : 30);
-    return {
+    const item: MapFrame = {
       date: cdl || proof ? String(year) : "Unverified",
       grid: { ...plan.grid, values, legend: details.legend },
       summary: source + " · " + (details.description || "No valid classes"),
@@ -164,6 +172,7 @@ async function annual(
             },
           }),
     };
+    return proof ? registerMap(item, plan, dimensions, pixels, { epoch }) : item;
   }
   if (registration)
     return landCover(options, signal, read, (frames) => registration.bind(annualLayer(id, frames)));
@@ -250,68 +259,206 @@ interface Scene {
   cloud: number;
   date: string;
 }
+
+export function hlsReference(a: AtlasState, frame: AtlasFrame, id = a.id) {
+  return id === "hls" && a.origin.hls !== "sample" && !verifiedHls(frame);
+}
+
+export function timelineDate(a: AtlasState, frame: AtlasFrame) {
+  return frame.date + (hlsReference(a, frame) ? " · Visual only" : "");
+}
+
+function vegetationSummary(verified: number, clear: number, references: number) {
+  if (!verified) return references ? "Visual only. Resized maps cannot establish coverage." : "No HLS dates found.";
+  const support = verified === 1
+    ? `${clear ? "Clear" : "No clear"} vegetation samples at study cell centers on the verified date.`
+    : `${clear} of ${verified} ${references ? "verified " : ""}dates have clear vegetation samples at study cell centers.`;
+  if (!references) return support + (verified > 1 ? " Compare similar seasons." : "");
+  return support + (references === 1 ? " One visual reference." : ` ${references} visual references.`);
+}
+
 async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer> {
   const plan = layout(frame, 30),
-    now = new Date().getUTCFullYear();
+    now = new Date().getUTCFullYear(),
+    pageSize = 250;
   const catalogs = await batch(
     [now - 1, now],
-    async (year) => (await request("scenes/" + year, plan.bbox, signal)).json() as Promise<Scene[]>,
-    signal,
-  );
-  const months = new Map<string, Scene>();
-  for (const scene of catalogs.items.flat()) {
-    const key = scene.date.slice(0, 7);
-    const old = months.get(key);
-    if (!old || old.cloud > scene.cloud) months.set(key, scene);
-  }
-  const scenes = [...months.values()].sort((a, b) => a.date.localeCompare(b.date));
-  const { items, failed } = await batch(
-    scenes,
-    async (scene) => {
-      const { values, moisture } = await raster("hls/" + scene.id, plan, signal);
-      const count = available(values).length;
-      const valid = Math.round((100 * count) / plan.indices.length);
-      const summary =
-        scene.id.split(".")[2] +
-        " · " +
-        count +
-        " of " +
-        plan.indices.length +
-        " clear samples (" +
-        valid +
-        "%)";
-      const item: AtlasFrame = {
-        date: scene.date,
-        grid: { ...plan.grid, values, legend: greenness, ramp: true, unit: "NDVI" },
-        summary,
-      };
-      return { item, ndvi: median(values), ndmi: median(moisture), valid };
+    async (year) => {
+      const scenes: Scene[] = await (await request("scenes/" + year, plan.bbox, signal)).json();
+      if (
+        !Array.isArray(scenes) ||
+        scenes.length > pageSize ||
+        scenes.some(
+          (s) =>
+            !s ||
+            typeof s.id !== "string" ||
+            typeof s.date !== "string" ||
+            !s.date.startsWith(year + "-") ||
+            sceneDate(s.id) !== s.date ||
+            !Number.isFinite(s.cloud) ||
+            s.cloud < 0 ||
+            s.cloud > 100,
+        )
+      )
+        throw Error("Unexpected HLS catalog.");
+      return scenes;
     },
     signal,
+    "catalog",
   );
+  const months = new Map<string, Scene[]>();
+  for (const scene of catalogs.items.flat().sort((a, b) => a.cloud - b.cloud || a.id.localeCompare(b.id))) {
+    const key = scene.date.slice(0, 7);
+    const candidates = months.get(key) ?? [];
+    if (!candidates.some((c) => c.id === scene.id)) candidates.push(scene);
+    months.set(key, candidates);
+  }
+  async function read(scene: Scene) {
+    const { values, moisture, water, dimensions, pixels, observation } = await hlsRaster(
+      scene.id,
+      plan,
+      signal,
+    );
+    // Resized pixels still paint the preview, but cannot establish clear support.
+    const count = available(values).length;
+    const native = !!observation;
+    // Keep the ratio intact. Three decimal places distinguish even one
+    // clear or missing center on the largest (160 × 160) study grid.
+    const valid = native ? (100 * count) / plan.indices.length : null;
+    const chain = observation?.proof.processing;
+    const details = chain && [
+      chain.level, chain.version && "version " + chain.version,
+      chain.software?.replaceAll("+", ", "), chain.partial && "partial band record",
+    ].filter(Boolean).join(" · ");
+    const item: MapFrame = {
+      date: scene.date,
+      grid: { ...plan.grid, values, legend: greenness, ramp: true, unit: "NDVI" },
+      summary:
+        scene.id +
+        " · " +
+        (valid !== null
+          ? `${count} of ${plan.indices.length} clear vegetation samples at study cell centers (${fmt(valid, 3)}%) · 30 m native grid`
+          : "Visual only. Native grid unverified.") +
+        (details ? " · Processing " + details : ""),
+    };
+    if (observation) registerMap(item, plan, dimensions, pixels, observation);
+    // A repeated study center cannot give a native cell another vote in
+    // either a median or the monthly tie-break. Each index has its own mask.
+    const seen = new Set<number>();
+    let secondary = 0;
+    const unique = plan.indices.filter((i) => {
+      if (seen.has(pixels[i])) return false;
+      seen.add(pixels[i]);
+      if (water) {
+        if (moisture[i] !== null) secondary++;
+        if (water[i] !== null) secondary++;
+      }
+      return true;
+    });
+    const center = (v: Values) => (native ? median(unique.map((i) => v[i])) : null);
+    return {
+      item,
+      native,
+      count,
+      secondary,
+      usable: count > 0 || secondary > 0,
+      complete: native && count === plan.indices.length && secondary === 2 * unique.length,
+      valid,
+      ndvi: center(values),
+      ndmi: center(moisture),
+      mndwi: water ? center(water) : null,
+    };
+  }
+
+  type Reading = Awaited<ReturnType<typeof read>>;
+  function prefer(row: Reading, old: Reading) {
+    // A visible preview beats a blank map. Prefer native measurements
+    // when both are usable, and the verified mask when both are blank.
+    if (row.usable !== old.usable) return row.usable;
+    if (row.native !== old.native) return row.native;
+    if (row.count !== old.count) return row.count > old.count;
+    return row.secondary > old.secondary;
+  }
+
+  // Each round gives unfinished months one turn. The first pass and ties
+  // keep calendar order. Failed reads spend a turn just like cloudy scenes.
+  const candidates = [...months.values()].sort(([a], [b]) => a.date.localeCompare(b.date));
+  const winners = new Map<string, Reading>();
+  const current = (s: Scene) => winners.get(s.date.slice(0, 7));
+  const coverage = (s: Scene) => {
+    const row = current(s);
+    if (!row) return -1;
+    return row.native ? row.count : 0;
+  };
+  const limit = 24;
+  let attempts = 0,
+    failed = 0;
+  for (let round = 0; attempts < limit; round++) {
+    const next = candidates
+      .map((month) => month[round])
+      .filter((s) => s && !current(s)?.complete)
+      .sort((a, b) => coverage(a) - coverage(b))
+      .slice(0, limit - attempts);
+    if (!next.length) break;
+    const result = await batch(next, read, signal, "maps");
+    attempts += next.length;
+    failed += result.failed;
+    for (const row of result.items) {
+      const key = row.item.date.slice(0, 7);
+      const old = winners.get(key);
+      // Preserve the initial cloud and scene-ID order on equal support.
+      if (!old || prefer(row, old)) winners.set(key, row);
+    }
+  }
+  const items = [...winners.values()].sort((a, b) => a.item.date.localeCompare(b.item.date));
+  if (!items.length && candidates.length)
+    throw Error("No usable HLS image. Check scene identity, bands and grid registration.");
   const dates = items.map((x) => x.item.date);
-  const seen = items.filter((x) => x.ndvi !== null);
+  const verified = items.filter((x) => x.native);
+  const clear = verified.filter((x) => x.count > 0).length;
+  const references = items.length - verified.length;
+  const alternatives = attempts - candidates.length;
+  const untried = candidates.reduce((n, month) => n + month.length, 0) - attempts;
   return {
     id: "hls",
     scope: "study",
     date: period(dates),
-    credit: "NASA HLS S30 v2.0 · Microsoft Planetary Computer · modified Copernicus Sentinel-2 data",
-    evidence: "observed",
-    empty: !seen.length,
-    summary:
-      seen.length + " of " + items.length + " dates have clear vegetation samples. Compare similar seasons.",
+    credit:
+      "NASA HLS S30 v2.0 · DOI 10.5067/HLS/HLSS30.002 · Microsoft Planetary Computer" +
+      (dates.length
+        ? " · Contains modified Copernicus Sentinel data " +
+          [...new Set(dates.map((date) => date.slice(0, 4)))].join(", ")
+        : ""),
+    evidence: references && !verified.length ? "reference" : "observed",
+    empty: !items.some((x) => x.usable),
+    summary: vegetationSummary(verified.length, clear, references),
     note:
-      "One low-cloud scene per available month. Cloud, shadow, snow, water and poor-quality samples stay blank. NDVI measures greenness. NDMI tracks vegetation moisture. Neither diagnoses crop stress." +
+      `One catalog page per UTC year (${now - 1} and ${now}, up to ${pageSize} records each) may omit scenes.` +
+      (attempts === limit ? " Scene limit reached." : "") +
+      (untried
+        ? ` ${untried} returned scene${untried === 1 ? "" : "s"} untried.`
+        : attempts ? " All returned scenes attempted." : "") +
+      " One scene shown per month, ranked by clear NDVI centers, then distinct NDMI and MNDWI readings. Cloud, shadow, snow, high aerosol and uncertain pixels stay blank. Water flags exclude NDVI greenness and NDMI vegetation moisture. MNDWI suggests possible water. It cannot establish flooding." +
+      (verified.some(x => x.item.date < "2025-07-01")
+        ? " Older S30 processing can miss data loss or leave artifacts near swath edges. Cross-check other dates."
+        : "") +
+      (references
+        ? " A resized reference appears only if no checked native scene yielded an index at a study center that month. Its pixels can repeat and never count toward coverage, medians or change."
+        : "") +
       gap(catalogs.failed + failed),
     metrics: [
       ["Resolution", spacing(plan, 30)],
-      ["Clear dates", String(seen.length)],
+      ["Dates with clear centers", verified.length ? String(clear) : "Unknown"],
+      ["Scenes checked", `${attempts} of ${limit} allowed · ${alternatives} alternative${alternatives === 1 ? "" : "s"}`],
     ],
     frames: items.map((x) => x.item),
     series: [
       { label: "Median greenness", unit: "NDVI", dates, values: items.map((x) => x.ndvi) },
       { label: "Median moisture", unit: "NDMI", dates, values: items.map((x) => x.ndmi) },
       { label: "Valid greenness samples", unit: "%", dates, values: items.map((x) => x.valid) },
+      ...(verified.length
+        ? [{ label: "Median water index", unit: "MNDWI", dates, values: items.map((x) => x.mndwi) }]
+        : []),
     ],
   };
 }
@@ -345,15 +492,43 @@ async function surfaceWater(frame: Frame, signal: AbortSignal): Promise<AtlasLay
   };
 }
 
+// CMR supplies the GIBS request key. GIBS may return the nearest available
+// time, so keep the original sortable keys separate from the display labels.
+export function radarDay(date: string, multiple = false) {
+  return (multiple ? "Requested catalog days " : "Requested catalog day ") + date;
+}
+const radarSummary = (count: number) =>
+  "Mapped samples in " + count + (count === 1 ? " radar preview." : " radar previews.");
+const radarNote =
+  "Previews cannot measure water depth or changes in extent. Unrecognized colors, gaps and radar masks stay blank. A land classification can miss small ponds.";
+
+function radarCredit(frames: AtlasFrame[], retrieved: string) {
+  const product = "NASA/JPL OPERA DSWx-S1 v1 · PO.DAAC DOI 10.5067/OPDSWS1-L3V1";
+  if (!frames.length) return product + " · NASA CMR";
+  const years = [...new Set(frames.map((f) => f.date.slice(0, 4)))];
+  return (
+    product +
+    " · Contains modified Copernicus Sentinel data " +
+    years.join(", ") +
+    " (based on requested catalog days from NASA CMR)" +
+    " · Preview imagery provided by NASA’s Global Imagery Browse Services (GIBS), part of NASA’s Earth Science Data and Information System (ESDIS)." +
+    " Retrieved " +
+    retrieved
+  );
+}
+
 async function radarWater(frame: Frame, signal: AbortSignal): Promise<AtlasLayer> {
-  const plan = layout(frame, 31.25);
+  const target = 31.25;
+  const plan = layout(frame, target);
   const days: string[] = await (await request("radar", plan.bbox, signal)).json();
+  const receipts = new Set<string>();
   const { items, failed } = await batch(
     days.sort(),
     async (date) => {
       const { values } = await raster("opera/" + date, plan, signal);
       const valid = available(values),
         wet = valid.filter((v) => v === 1 || v === 3).length;
+      if (valid.length) receipts.add(new Date().toISOString().slice(0, 10));
       return {
         date,
         grid: { ...plan.grid, values, legend: radar },
@@ -369,18 +544,14 @@ async function radarWater(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
     date: period(frames.map((x) => x.date)),
     scope: "study",
     evidence: "mapped",
-    credit: "NASA/JPL OPERA DSWx-S1 · CMR and GIBS",
+    credit: radarCredit(frames, [...receipts].sort().join(", ") + " UTC"),
     frames,
     empty: !frames.length,
-    summary:
-      frames.length +
-      " dated radar previews have mapped samples. Best for open water over 3 hectares and 200 m wide.",
-    note:
-      "Daily GIBS preview. Unrecognized pixels, gaps and radar masks are excluded. A dry class can miss small ponds." +
-      gap(failed),
+    summary: radarSummary(frames.length),
+    note: radarNote + gap(failed),
     metrics: [
-      ["Preview", spacing(plan, 31.25)],
-      ["Dates checked", String(days.length)],
+      ["Preview", spacing(plan, 30) + " · " + target + " m target"],
+      ["Catalog days checked", String(days.length)],
     ],
   };
 }
@@ -422,6 +593,8 @@ export async function loadCrop(
 ): Promise<AtlasLayer> {
   signal.throwIfAborted();
   const [w, s, e, n] = envelope(frame).split(",").map(Number);
+  if ((id === "hls" || id === "opera") && !atlasSources.choose(id))
+    throw new ProviderError("retired", "This source is no longer available.");
   if (
     id === "nlcd"
       ? !atlasSources.choose(id, [w, s]) || !atlasSources.choose(id, [e, n])
@@ -482,7 +655,21 @@ export function sampleCrops(frame: Frame): AtlasLayer[] {
     })
   )
     return [];
-  return JSON.parse(strFromU8(unzlibSync(Uint8Array.from(atob(saved.data), (c) => c.charCodeAt(0)))));
+  const layers: AtlasLayer[] = JSON.parse(
+    strFromU8(unzlibSync(Uint8Array.from(atob(saved.data), (c) => c.charCodeAt(0)))),
+  );
+  // The published sample predates receipt credits. Keep its documented collection day on reopen.
+  const opera = layers.find((layer) => layer.id === "opera");
+  if (opera?.credit === "NASA/JPL OPERA DSWx-S1 · CMR and GIBS" && opera.frames) {
+    opera.credit = radarCredit(opera.frames, "2026-12-19");
+    opera.summary = radarSummary(opera.frames.length);
+    opera.note = radarNote;
+    const checked = opera.metrics?.find(([name]) => name === "Dates checked");
+    if (checked) checked[0] = "Catalog days checked";
+    const preview = opera.metrics?.find(([name]) => name === "Preview");
+    if (preview?.[1] === "31.25 m source") preview[1] = "30 m source · 31.25 m target";
+  }
+  return layers;
 }
 
 // Sample the same clipped 2023 block through time. Share counts local sample

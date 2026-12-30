@@ -1,9 +1,10 @@
 import type { AtlasLayer } from "../shared/providers/atlas-contract.ts";
+import { radarDay } from "./atlas-crops.ts";
 import type { AtlasFact } from "./vision-contract.ts";
 
 // Derive the bounded snapshot from map counts and cell values only. Atlas
 // summaries, labels, names and source text never go into a model request.
-export function reviewFacts(layers: readonly AtlasLayer[]): AtlasFact[] {
+export function reviewFacts(layers: readonly AtlasLayer[], contributors?: Set<AtlasLayer>): AtlasFact[] {
   const result: AtlasFact[] = [];
   for (const id of ["usgs3dhp", "nwi", "cdl", "nlcd", "jrc", "opera", "hls"]) {
     const layer = layers.find(
@@ -14,6 +15,10 @@ export function reviewFacts(layers: readonly AtlasLayer[]): AtlasFact[] {
         l.evidence === (id === "hls" ? "observed" : "mapped"),
     );
     if (!layer) continue;
+    const add = (fact: AtlasFact) => {
+      contributors?.add(layer);
+      result.push(fact);
+    };
     if (id === "nwi" || id === "usgs3dhp") {
       const retrieved = /^Retrieved (\d{4}-\d{2}-\d{2})$/.exec(layer.date)?.[1];
       const features = layer.features;
@@ -22,9 +27,9 @@ export function reviewFacts(layers: readonly AtlasLayer[]): AtlasFact[] {
         const ponds = features.filter((f) => f.label === "Freshwater Pond");
         const ids = ponds.map((f) => f.properties?.sourceId);
         if (ids.every((v) => v != null))
-          result.push({ source: "USFWS NWI", retrieved, mappedPonds: new Set(ids).size });
+          add({ source: "USFWS NWI", retrieved, mappedPonds: new Set(ids).size });
       } else
-        result.push({
+        add({
           source: "USGS 3DHP",
           retrieved,
           channelLines: features.filter((f) => f.label === "Channel Line").length,
@@ -44,9 +49,9 @@ export function reviewFacts(layers: readonly AtlasLayer[]): AtlasFact[] {
         const year = Number(date);
         if (!/^\d{4}$/.test(date) || year < (id === "cdl" ? 2008 : 1985) || year > 2025) continue;
         if (id === "cdl")
-          result.push({ source: "USDA CDL", year, samples, grassOrPasturePct: pct((k) => k === 176) });
+          add({ source: "USDA CDL", year, samples, grassOrPasturePct: pct((k) => k === 176) });
         else
-          result.push({
+          add({
             source: "USGS NLCD",
             year,
             samples,
@@ -55,7 +60,7 @@ export function reviewFacts(layers: readonly AtlasLayer[]): AtlasFact[] {
           });
       } else if (id === "jrc") {
         if (date !== "2024" || !v.every((k) => k >= 0 && k <= 100)) continue;
-        result.push({
+        add({
           source: "JRC GSW",
           period: "1984-2024",
           samples,
@@ -64,12 +69,12 @@ export function reviewFacts(layers: readonly AtlasLayer[]): AtlasFact[] {
       } else {
         if (!/^\d{4}-\d\d-\d\d$/.test(date)) continue;
         if (id === "opera")
-          result.push({ source: "NASA OPERA S1", date, samples, openWaterPct: pct((k) => k === 1) });
+          add({ source: "NASA OPERA S1", date, samples, openWaterPct: pct((k) => k === 1) });
         else {
           if (!v.every((k) => k >= -1 && k <= 1)) continue;
           v.sort((a, b) => a - b);
           const medianNDVI = Math.round(50 * (v[samples >> 1] + v[(samples - 1) >> 1])) / 100;
-          result.push({ source: "NASA HLS S30", date, validSamples: samples, medianNDVI });
+          add({ source: "NASA HLS S30", date, validSamples: samples, medianNDVI });
         }
       }
       seen.add(date);
@@ -78,6 +83,22 @@ export function reviewFacts(layers: readonly AtlasLayer[]): AtlasFact[] {
   }
   return result;
 }
+
+// Only layers that supplied a displayed fact can invalidate this review.
+// Keep their identities in memory, outside the versioned job and its digest.
+export function captureReviewFacts(eligible: () => readonly AtlasLayer[]) {
+  const contributors = new Set<AtlasLayer>();
+  const facts = reviewFacts(eligible(), contributors);
+  function check() {
+    if (!contributors.size) return;
+    const current = eligible();
+    for (const layer of contributors)
+      if (!current.includes(layer))
+        throw new DOMException("The atlas summaries changed. Prepare a new preview.", "AbortError");
+  }
+  return { facts, check };
+}
+
 export function factText(f: AtlasFact) {
   const time =
     "retrieved" in f ? "retrieved " + f.retrieved : "year" in f ? f.year : "date" in f ? f.date : f.period;
@@ -96,6 +117,7 @@ export function factText(f: AtlasFact) {
     case "JRC GSW":
       return lead + "Peak water occurrence " + f.peakOccurrencePct + "%, " + f.samples + " samples";
     case "NASA OPERA S1":
-      return lead + f.openWaterPct + "% open water, " + f.samples + " samples";
+      return f.source + " · " + radarDay(f.date) + " · Observation day unverified · " +
+        f.openWaterPct + "% open water, " + f.samples + " mapped samples";
   }
 }

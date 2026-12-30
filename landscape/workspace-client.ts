@@ -26,15 +26,17 @@ export interface WorkspaceBridge {
     subscribe(change: () => void): void;
   };
   finerImage?(): boolean;
-  capture(finer?: boolean): Promise<{
-    snapshot: unknown;
+  capture(finer?: boolean, checkWorkspace?: () => void): Promise<{
+    snapshot: import("../shared/schema.ts").Snapshot;
     scene: unknown;
     imageNote?: string;
+    assertCurrent(): void;
     onSaved(): void;
   }>;
   restore(snapshot: unknown): Promise<void>;
   units(value: Profile["units"]): void;
   reset(): void;
+  clearProjectOutputs?(): void;
   showRoom(value: Room | null, local?: boolean): void;
   checkPoint(point: [number, number]): Point | undefined;
   reviewPath(points: Point[]): Point[] | undefined;

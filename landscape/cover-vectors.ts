@@ -2,9 +2,10 @@ import { classifyRings, VectorTile, type VectorTileFeature } from "@mapbox/vecto
 import { PbfReader } from "pbf";
 import clipping from "polygon-clipping";
 import { workSlice } from "./cover-work.ts";
+import { siteDeadline, siteRequest, siteRetryAt } from "./site-request.ts";
 import { intersection } from "./analysis.ts";
 import { bounds, contains } from "./model.ts";
-import { webMercatorUnit } from "./cover-raster.ts";
+import { webMercatorUnit, type CoverAccess } from "./cover-raster.ts";
 import { providerError, ProviderError } from "../shared/evidence/transport.ts";
 import type { Building, Frame, Ring, Road, Source, XY } from "./types.ts";
 
@@ -50,6 +51,7 @@ interface Vectors {
   notes: string[];
 }
 interface Budget {
+  access: CoverAccess;
   bytes: number;
   pieces: number;
   features: number;
@@ -77,17 +79,16 @@ class MissingTile extends Error {}
 
 /** Enforce a decompressed limit too. OpenFreeMap normally serves gzipped PBF. */
 async function readBytes(url: string, budget: Budget, limit: number, signal: AbortSignal) {
-  signal.throwIfAborted();
-  const response = await fetch(url, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(9000)]),
-    redirect: "error",
-    credentials: "same-origin",
-    referrerPolicy: "no-referrer",
-  });
+  if (budget.access.refusal) throw budget.access.refusal;
+  const response = await siteRequest(url, siteDeadline(signal, 9000));
   if (!response.ok || !response.body || Number(response.headers.get("Content-Length")) > limit) {
+    const failure = response.ok ? undefined : providerError(response);
+    const until = siteRetryAt(failure);
+    if (until === Infinity) budget.access.refusal = failure;
+    else if (until != null) budget.access.retryAt = Math.max(until, budget.access.retryAt ?? 0);
     void response.body?.cancel().catch(() => {});
     if (response.status === 404) throw new MissingTile("Tile unavailable.");
-    if (!response.ok) throw providerError(response);
+    if (failure) throw failure;
     throw new Error("Vector data unavailable.");
   }
   const reader = response.body.getReader();
@@ -311,13 +312,15 @@ export async function readVectors(
   frame: Frame,
   signal: AbortSignal,
   previous?: PartialVectors,
+  access: CoverAccess = {},
 ): Promise<Vectors & { retry?: PartialVectors }> {
   signal.throwIfAborted();
   if (previous && previous.frame !== frame) throw Error("Map study changed.");
   const tiles = planTiles(frame);
   const budget = previous
-    ? { ...previous.budget }
+    ? { ...previous.budget, access }
     : {
+        access,
         bytes: 8 * 1024 * 1024,
         pieces: maxFeatures,
         features: 30_000,
@@ -354,10 +357,9 @@ export async function readVectors(
       },
     ],
   };
-  let retryAt: number | undefined;
   for (const [index, tile] of tiles.entries()) {
     if (completed.has(index)) continue;
-    if (signal.aborted || atLimit(budget)) break;
+    if (signal.aborted || access.refusal || (access.retryAt ?? 0) > Date.now() || atLimit(budget)) break;
     try {
       const path = address + "?" + new URLSearchParams({ version, x: String(tile.x), y: String(tile.y) });
       const bytes = await readBytes(path, budget, 3 * 1024 * 1024, signal);
@@ -369,10 +371,7 @@ export async function readVectors(
       completed.set(index, part);
     } catch (error) {
       if (error instanceof MissingTile) completed.set(index, null);
-      if (error instanceof ProviderError && (error.retryAt != null || error.reason !== "unavailable")) {
-        retryAt = error.retryAt;
-        break;
-      }
+      if (error instanceof ProviderError && (error.retryAt != null || error.reason !== "unavailable")) break;
     }
   }
   if (signal.aborted && signal.reason?.name !== "TimeoutError") signal.throwIfAborted();
@@ -388,11 +387,10 @@ export async function readVectors(
   }
   if (!loaded) out.sources = [];
   const retry =
-    completed.size < tiles.length && !atLimit(budget)
-      ? { frame, version, completed, budget, retryAt }
+    !access.refusal && completed.size < tiles.length && !atLimit(budget)
+      ? { frame, version, completed, budget, retryAt: access.retryAt }
       : undefined;
-  if (retry) out.notes.push("OpenFreeMap is incomplete. Retry to load missing tiles.");
-  else if (loaded < tiles.length)
+  if (!retry && !access.refusal && loaded < tiles.length)
     out.notes.push("Some map features could not be loaded. Select a smaller area for more detail.");
   if (out.buildings.some((b) => b.heightFt !== null))
     out.notes.push("Building heights are illustrative OpenMapTiles estimates and may use defaults.");

@@ -23,7 +23,14 @@ export interface Dataset {
   imageryCoverage?: string | number | null;
   imageryContributions?: { date: string; percent: number }[];
   aerialDate?: string | null;
+  aerialType?: string | null;
   aerialCredit?: string | null;
+  aerialNativeSpacing?: number | null;
+  aerialPartial?: boolean;
+  /** Live only, non-enumerable. The verified footprint excludes part of the original. */
+  aerialClipped?: boolean;
+  /** Live only, non-enumerable. The original NAIP response has no verified alpha channel. */
+  aerialMaskUnknown?: boolean;
   live?: boolean;
   planningAllowed?: boolean;
   aerial?: string;
@@ -41,6 +48,22 @@ export interface Dataset {
   studyArea?: Ring;
   localImport?: boolean;
 }
+// Keep a contradicted or unverified original in memory for visual reference.
+// A new copy would lose these temporary limits on its use.
+export function visualOnlyAerial(dataset?: Dataset): boolean {
+  return !!(dataset?.aerialClipped || dataset?.aerialMaskUnknown);
+}
+
+export function copySurvey(d: Dataset): Dataset {
+  const copy = { ...d };
+  if (visualOnlyAerial(d)) {
+    for (const key of ["aerial", "aerialCredit", "aerialType", "aerialDate", "aerialNativeSpacing",
+      "aerialPartial", "aerialClipped", "aerialMaskUnknown", "imageryCoverage", "imageryContributions"] as const)
+      delete copy[key];
+  }
+  return copy;
+}
+
 export interface Site {
   savedEvidence?: import("../shared/evidence/receipt.ts").SavedEvidence;
   privateProject?: boolean;

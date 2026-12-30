@@ -1,14 +1,40 @@
 // @ts-check
 import { readBytes, SourceTooLarge } from "../shared/providers/response.ts";
 import { UpstreamStatus } from "./providers/atlas-response.ts";
+import { checkAerialError, checkAerialStatus } from "./providers/imagery-http.ts";
 import proj4 from "proj4";
 import { wmsMapUrl, referenceLayers, regionalSources } from "../field-data.mjs";
 
 /**
  * @typedef {NonNullable<ReturnType<typeof queryFrame>>} Frame
  * @typedef {{id: string, link: string, protocol?: string, epsg?: number, coverage?: string,
- *   layers?: string, renderingRule?: string, wms?: string}} MapSource
+ *   layers?: string, renderingRule?: string, wms?: string, time?: string, enabled?: boolean}} MapSource
  */
+
+// The 2021 reference mosaic has its own permission, independent of Earth Search.
+// Keep its route reserved even when the shared layer or Worker binding is removed.
+const referenceBindings = new Map([
+  ["satellite", {
+    link: "https://titiler.terrascope.be/wms",
+    wms: "esa-worldcover-s2rgbnir-10m-2021-v2_tcc",
+    time: "2021-01-01",
+  }],
+]);
+
+/** @param {string} path */
+export function referenceRetirement(path) {
+  if (path !== "/api/reference/satellite") return;
+  const binding = referenceBindings.get("satellite");
+  /** @type {MapSource[]} */
+  const layers = referenceLayers.filter(source => source.id === "satellite");
+  const [source] = layers;
+  if (binding && layers.length === 1 && source.enabled === true && source.protocol === undefined &&
+      source.link === binding.link && source.wms === binding.wms && source.time === binding.time) return;
+  // Other deliveries on the same WMS can remain available after a local withdrawal.
+  return new Response(null, {
+    status: 410, headers: { "Cache-Control": "private, no-store", "X-Landform-Retired": "delivery" },
+  });
+}
 
 /** @param {URLSearchParams} params */
 function queryFrame(params) {
@@ -168,7 +194,10 @@ export async function handleFieldData(request, fetcher = globalThis.fetch) {
   const url = new URL(request.url);
   const path = /^\/api\/(reference|regional)\/([a-z0-9-]+)$/.exec(url.pathname);
   if (request.method !== "GET") return fail(405, "Use GET for map layers.");
-  const sources = path?.[1] === "reference" ? referenceLayers : regionalSources;
+  const retired = referenceRetirement(url.pathname);
+  if (retired) return retired;
+  const reference = path?.[1] === "reference";
+  const sources = reference ? referenceLayers : regionalSources;
   /** @type {MapSource | null | undefined} */
   const source = path && sources.find((entry) => entry.id === path[2]);
   if (!source || source.protocol === "stac") return fail(404, "Unknown raster source.");
@@ -186,22 +215,28 @@ export async function handleFieldData(request, fetcher = globalThis.fetch) {
   }
   try {
     const timeout = source.id === "satellite" ? 48000 : 17000;
-    const response = await fetcher(upstream, { cache: "no-store", redirect: "manual", signal: AbortSignal.any([request.signal, AbortSignal.timeout(timeout)]) });
-    if (response.status === 429 || response.status === 503) return new UpstreamStatus(response).reply();
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(timeout)]);
+    const response = await fetcher(upstream, { cache: "no-store", redirect: "manual", signal });
+    const arcgis = reference ? !source.wms : source.protocol === "arcgis";
+    const errorLimit = 512 * 1024;
+    if (arcgis) await checkAerialStatus(response, signal, errorLimit, "access");
     if (!response.ok) {
+      if ([401, 403, 410, 429, 503].includes(response.status) ||
+          (response.status !== 404 && response.headers.has("Retry-After")))
+        return new UpstreamStatus(response).reply();
       await response.body?.cancel();
       return fail(response.status === 404 ? 404 : 502, "Raster provider unavailable.");
     }
-    const limit = 14 * 1024 * 1024;
+    const type = response.headers.get("Content-Type") ?? "";
+    const limit = arcgis && /json|html|text\//i.test(type) ? errorLimit : 14 * 1024 * 1024;
     if (!response.body || Number(response.headers.get("Content-Length")) > limit) {
       void response.body?.cancel().catch(() => {});
       throw new SourceTooLarge();
     }
     const bytes = await readBytes(response.body, limit);
     if (!bytes.length) throw new SourceTooLarge();
-    const type = response.headers.get("Content-Type") ?? "";
     let start = 0;
-    if (/multipart/i.test(type)) {
+    if (!arcgis && /multipart/i.test(type)) {
       // OGC WCS 1.1 may wrap the GeoTIFF in a MIME envelope.
       start = -1;
       for (let i = 0; i < Math.min(bytes.length - 4, 12000); i++) {
@@ -220,6 +255,11 @@ export async function handleFieldData(request, fetcher = globalThis.fetch) {
       (body[0] === 73 && body[1] === 73 && [42, 43].includes(body[2]) && !body[3]) ||
       (body[0] === 77 && body[1] === 77 && !body[2] && [42, 43].includes(body[3]));
     const isPng = body[0] === 137 && body[1] === 80 && body[2] === 78 && body[3] === 71;
+    // ArcGIS can put a refusal in a 200 response, even with a raster MIME.
+    if (arcgis && !isPng && !isTiff && body.length <= errorLimit) {
+      const data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+      checkAerialError(data, response);
+    }
     if (isPng) {
       if (body.length < 24 || body[12] !== 73 || body[13] !== 72 || body[14] !== 68 || body[15] !== 82)
         return fail(502, "Invalid PNG header.");
@@ -235,6 +275,7 @@ export async function handleFieldData(request, fetcher = globalThis.fetch) {
     if (warp) headers["X-Landform-Warp"] = JSON.stringify(warp);
     return new Response(body, { headers });
   } catch (error) {
+    if (error instanceof UpstreamStatus) return error.reply();
     if (error instanceof SourceTooLarge) return fail(502, "Raster exceeds the supported transfer size.");
     return fail(502, "The raster provider could not be reached.");
   }

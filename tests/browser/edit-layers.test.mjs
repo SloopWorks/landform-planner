@@ -233,9 +233,19 @@ test("author locally, opt into sharing, inspect and edit across visible project 
   await page.click("#back-to-editor");
   assert.deepEqual(await shown.allTextContents(), ["New graft", "Equipment pad"]);
   const assertLabels = async () => {
-    const labels = await map.locator(".map-address-label, [data-project-room] text").evaluateAll((nodes) =>
-      nodes.map((node) => node.getBoundingClientRect().toJSON()),
-    );
+    // A resize replaces the room and flag. Measure all four boxes in the same SVG layout.
+    const { addresses, marks, flag } = await map.evaluate((svg) => {
+      const box = (node) => node?.getBoundingClientRect().toJSON();
+      return {
+        addresses: Array.from(svg.querySelectorAll(".map-address-label"), box),
+        marks: Array.from(svg.querySelectorAll("[data-project-room] text"), box),
+        flag: box(svg.querySelector("[data-edit-mark] path")),
+      };
+    });
+    assert.equal(addresses.length, 1);
+    assert.ok(flag?.width > 0 && flag.height > 0);
+    const [address] = addresses;
+    const labels = [address, ...marks];
     assert.equal(labels.length, 3);
     for (const [index, a] of labels.entries()) {
       assert.ok(a.width > 0 && a.height > 0);
@@ -243,8 +253,6 @@ test("author locally, opt into sharing, inspect and edit across visible project 
         assert.ok(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top,
           "The address and mark labels must stay separate");
     }
-    const address = await map.locator(".map-address-label").boundingBox();
-    const flag = await map.locator("[data-edit-mark] path").first().boundingBox();
     assert.ok(address.x + address.width <= flag.x || flag.x + flag.width <= address.x ||
       address.y + address.height <= flag.y || flag.y + flag.height <= address.y,
       "The flag must not obscure the address");

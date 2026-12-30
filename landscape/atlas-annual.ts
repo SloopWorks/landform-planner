@@ -1,4 +1,4 @@
-import { ProviderError } from "../shared/evidence/transport.ts";
+import { ProviderError, refusalPriority } from "../shared/evidence/transport.ts";
 import { annualYears } from "../shared/sources/atlas.ts";
 import type { AtlasFrame, AtlasGrid, AtlasLayer } from "../shared/providers/atlas-contract.ts";
 import type { Frame } from "./types.ts";
@@ -16,19 +16,39 @@ export type AnnualOptions = {
   publish?: (layer: AtlasLayer, progress: string) => void;
 };
 
+export function invalidatesLayer(error: unknown) {
+  return error instanceof ProviderError && (error.reason === "denied" || error.reason === "retired");
+}
+
+// A second in-flight failure can invalidate the whole batch. Keep the most
+// restrictive response even if an ordinary request error arrived first.
+function stopPriority(error: Error) {
+  if (!(error instanceof ProviderError)) return 0;
+  const refusal = refusalPriority(error);
+  if (refusal) return refusal + 1;
+  return error.reason === "throttled" ? 1 : 0;
+}
+
+export function cropStop(stopped: Error | undefined, cause: unknown) {
+  if (!(cause instanceof ProviderError) || (cause.reason === "unavailable" && cause.retryAt === undefined))
+    return stopped;
+  return !stopped || stopPriority(cause) > stopPriority(stopped) ? cause : stopped;
+}
+
 type MapFrame = AtlasFrame & { grid: AtlasGrid };
 
 // At most one immutable 30 m sampling layout for a study. A changed outline,
 // transform, extent or access generation cannot reuse a previous mask.
 type Footprint = { project: Frame["toGeo"]; boundary: Frame["boundary"]; key: string };
-const plans = new WeakMap<AbortSignal, { footprint: Footprint; layout: Layout }>();
-const footprints = new WeakMap<AtlasLayer, Footprint>();
+type Plan = { footprint: Footprint; layout: Layout };
+const plans = new WeakMap<AbortSignal, Plan>();
+const previousPlans = new WeakMap<AtlasLayer, Plan>();
 export function landCoverPlan(frame: Frame, signal: AbortSignal, previous?: AtlasLayer) {
   const { left, top, width, height, boundary, toGeo: project } = frame;
   const key = JSON.stringify([left, top, width, height, boundary]);
   const matches = (f?: Footprint) => f?.project === project && f.boundary === boundary && f.key === key;
-  if (previous && !matches(footprints.get(previous))) throw Error("The active study changed.");
-  const entry = plans.get(signal);
+  const entry = previous ? previousPlans.get(previous) : plans.get(signal);
+  if (previous && !matches(entry?.footprint)) throw Error("The active study changed.");
   const plan =
     entry && matches(entry.footprint)
       ? entry
@@ -37,7 +57,7 @@ export function landCoverPlan(frame: Frame, signal: AbortSignal, previous?: Atla
   return {
     layout: plan.layout,
     bind(layer: AtlasLayer) {
-      footprints.set(layer, plan.footprint);
+      previousPlans.set(layer, plan);
       return layer;
     },
   };
@@ -82,7 +102,6 @@ export async function landCover(
     consecutiveErrors = 0,
     ready = 0;
   let stopped: Error | undefined;
-  const denied = () => stopped instanceof ProviderError && stopped.reason === "denied";
   async function run() {
     while (!stopped && next < queue.length) {
       signal.throwIfAborted();
@@ -90,16 +109,14 @@ export async function landCover(
       try {
         const f = await read(y, deadline);
         signal.throwIfAborted();
-        if (denied()) return;
+        if (invalidatesLayer(stopped)) return;
         consecutiveErrors = 0;
         if (f.annual?.verifiedYear !== y || !f.grid.legend.length) continue;
         known.set(y, f);
         ready++;
       } catch (cause) {
         signal.throwIfAborted();
-        if (cause instanceof ProviderError && cause.reason === "denied") stopped = cause;
-        if (cause instanceof ProviderError && (cause.reason !== "unavailable" || cause.retryAt))
-          stopped ??= cause;
+        stopped = cropStop(stopped, cause);
         // Isolated gaps should not stop nearby years. Pause a recurring
         // server or decoding failure before spending the whole history budget.
         if (++consecutiveErrors >= 3) stopped ??= Error("History interrupted. Retry to load missing years.");
@@ -111,7 +128,7 @@ export async function landCover(
   }
   await Promise.all([run(), run()]);
   signal.throwIfAborted();
-  if (stopped && (denied() || !ready || publish)) throw stopped;
+  if (stopped && (invalidatesLayer(stopped) || !ready || publish)) throw stopped;
   if (!known.size) throw Error("No verified maps available. Try a single year.");
   const layer = result();
   const missing = queue.filter((y) => !known.has(y));

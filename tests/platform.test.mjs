@@ -1378,6 +1378,68 @@ test("the hosted demo and revoked sessions stop before all provider calls and ca
   assert.equal(upstream.mock.callCount(), 0);
 });
 
+test("live imagery stays bound to the invited profile that opened the study", async (t) => {
+  const { env, login, api } = service(t);
+  const first = await login(1, "farmer");
+  const second = await login(2, "grower");
+  const profile = (await api("GET me", first)).user.id;
+  const scope = { "X-Landform-Profile": profile };
+  const budget = t.mock.fn(async () => ({ success: true }));
+  env.RASTER_RATE = { limit: budget };
+  const upstream = t.mock.method(globalThis, "fetch", () =>
+    Response.json({ spatialReference: { wkid: 32617 }, features: [] }),
+  );
+  const match = t.mock.fn(async () => new Response("cached"));
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "caches");
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "caches", previous);
+    else delete globalThis.caches;
+  });
+  globalThis.caches = { default: { match } };
+  const grid = "epsg=32617&west=557000&south=4002000&east=557512&north=4002512&columns=512&rows=512";
+  const catalog = "imagery/usgs-naip/catalog?v=1&" + grid;
+  const tile = "geology/tile/10/0/0";
+  const read = (headers, path = catalog, host = origin) =>
+    worker.fetch(new Request(host + "/api/" + path, { headers }), env, {});
+
+  // Another tab switched the cookie. Both sessions still have invitations.
+  for (const path of [
+    catalog,
+    "imagery/nc-rgbn/image?v=1&" + grid + "&pins=1." + "a".repeat(64),
+    "us/imagery?" + grid + "&lat=36&lon=-80",
+    "remote/earth?bbox=150,-33,150.1,-32.9",
+    "global/sentinel/56/H/KH/2024/6/S2A_56HKH_20240627_0_L2A/SCL.tif",
+    tile,
+  ]) {
+    const range = path.startsWith("global/") ? { Range: "bytes=0-3" } : {};
+    const response = await read({ ...second, ...scope, ...range }, path);
+    assert.equal(response.status, 401, path);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+  }
+  assert.equal((await read(scope)).status, 401);
+  assert.equal((await read({ ...first, "X-Landform-Profile": "" })).status, 401);
+  assert.equal(budget.mock.callCount(), 0);
+  assert.equal(match.mock.callCount(), 0);
+  assert.equal(upstream.mock.callCount(), 0);
+
+  assert.equal((await read({ ...first, ...scope }, tile)).status, 200);
+  assert.equal(match.mock.callCount(), 1);
+  assert.equal((await read({ ...first, ...scope })).status, 200);
+  assert.equal((await read(second)).status, 200); // Older client without a profile hint.
+  env.LANDFORM_INVITES = "[]";
+  assert.equal((await read({ ...first, ...scope })).status, 401);
+  env.LOCAL_TERRAIN = "1";
+  assert.equal((await read(scope, catalog, "http://127.0.0.1:8789")).status, 200);
+  assert.equal(budget.mock.callCount(), 4);
+  assert.equal(upstream.mock.callCount(), 3);
+  for (const { arguments: [url, init] } of upstream.mock.calls) {
+    const request = new Request(url, init);
+    assert.equal(request.headers.has("X-Landform-Profile"), false);
+    assert.equal(request.headers.has("Cookie"), false);
+    assert.equal(request.url.includes(profile), false);
+  }
+});
+
 test("authorized climate responses stay private after provider dispatch", async (t) => {
   const { env, login } = service(t);
   const headers = await login(1, "farmer");

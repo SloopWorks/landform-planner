@@ -229,6 +229,15 @@ test(
     assert.ok(!JSON.stringify(updated).includes("example.org"));
     const { url, player } = await inspectFiles(phone, project, marker, video);
     assert.ok(!owner.mediaReads.includes("/marker.jpg"));
+    // Revocation clears the viewer before the independent account check.
+    // Hold that reply so the real Worker can verify both sides of the transition.
+    const resume = Promise.withResolvers();
+    t.after(() => resume.resolve());
+    const profile = "**" + api + "/me";
+    await phone.page.route(profile, async route => {
+      await resume.promise;
+      await route.fallback();
+    });
     await owner.click("remove");
     await owner.confirm();
     await owner.panel.locator('[data-wp="remove"]').waitFor({ state: "detached" });
@@ -246,5 +255,11 @@ test(
     await phone.page.locator(".ed-viewer").waitFor({ state: "detached" });
     assert.equal(await phone.page.locator("#edit-tools .ed-attachment :is(img,video)").count(), 0);
     assert.ok(await player.evaluate((el) => el.paused && !el.hasAttribute("src")));
+    assert.ok(await phone.page.isDisabled("#explorer-button"));
+    const checked = phone.page.waitForResponse(profile);
+    resume.resolve();
+    assert.equal((await checked).status(), 200);
+    await phone.page.locator("#explorer-button:enabled").waitFor({ state: "attached" });
+    assert.equal(await phone.page.locator("#edit-tools .ed-attachment :is(img,video)").count(), 0);
   },
 );

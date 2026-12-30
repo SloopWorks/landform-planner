@@ -1,9 +1,16 @@
 import { fromArrayBuffer } from "geotiff";
 import { boundedRasterWindow, openCrop, pixelIndex } from "../global-terrain.mjs";
 import { controlledFetch, providerError } from "../shared/evidence/transport.ts";
+import { sceneDate } from "../shared/evidence/hls.ts";
+import { hlsVisualFallback } from "../shared/evidence/hls-grid.ts";
+import { validateGeographicGrid } from "../shared/evidence/imagery-grid.ts";
 import { readAnnualProof } from "../shared/evidence/annual.ts";
+import { hlsIndices } from "./atlas-hls.ts";
+import { nativeRaster } from "./atlas-hls-raster.ts";
+import { checkDirectory } from "./private-ortho-input.ts";
+import { inRing } from "./model.ts";
 import { scanline } from "./terrain-model.ts";
-import type { Frame } from "./types.ts";
+import type { Frame, XY } from "./types.ts";
 import type { AtlasGrid } from "../shared/providers/atlas-contract.ts";
 
 export const cropRoot = "/api/atlas/crops/";
@@ -54,7 +61,22 @@ export function layout(frame: Frame, metres: number) {
     }
   }
   if (!indices.length) throw Error("No cell centres inside this outline.");
-  return { positions, indices, bbox: envelope(frame), grid: { left, top, width, height, columns, rows } };
+  // A tap can fall in a different native pixel than its display cell center.
+  // Keep the original outline and projection local to the sampling layout.
+  const outline = boundary.map(([x, y]): XY => [x, y]);
+  const project = frame.toGeo.bind(frame);
+  function probeGeo(point: XY) {
+    const [x, y] = point;
+    if (!(x >= left && x < left + width && y >= top && y < top + height) || !inRing(point, outline)) return;
+    return project(x, y);
+  }
+  return {
+    positions,
+    indices,
+    probeGeo,
+    bbox: envelope(frame),
+    grid: { left, top, width, height, columns, rows },
+  };
 }
 export type Layout = ReturnType<typeof layout>;
 
@@ -70,86 +92,144 @@ export async function request(path: string, bbox: string, signal: AbortSignal, d
 
 // Fmask v2.0. Reject cloud, adjacent cloud, shadow, snow, water, fill,
 // and high aerosol. Both S30 indices use narrow NIR (B8A).
-export function indicesFor(red: number, nir: number, swir: number, mask: number, alpha: number) {
-  if (!alpha || (mask & 63) !== 0 || (mask & 192) === 192 || nir < 0 || nir > 10000) return [null, null];
-  return [red, swir].map((n) =>
-    n < 0 || n > 10000 || nir + n === 0 ? null : Math.round((1000 * (nir - n)) / (nir + n)) / 1000,
-  );
+export function indicesFor(
+  red: number,
+  nir: number,
+  swir: number,
+  mask: number,
+  alpha: number,
+  missing: number | null = null,
+) {
+  if (alpha === missing || mask === missing) return [null, null];
+  const sample = (dn: number) => (dn === missing ? -9999 : dn);
+  return hlsIndices(sample(red), sample(nir), sample(swir), -9999, mask, alpha)
+    .slice(0, 2)
+    .map((n) => (n === null ? null : Math.round(n * 1000) / 1000));
+}
+
+// A legacy route or a specifically unsupported projection can still supply
+// a visual reference. A refused, malformed or unverifiable image cannot.
+export async function hlsRaster(scene: string, plan: Layout, signal: AbortSignal) {
+  const response = await controlledFetch(cropRoot + "hls-native/" + scene + "?bbox=" + plan.bbox, { signal });
+  signal.throwIfAborted();
+  if (hlsVisualFallback(response)) {
+    const legacy = await raster("hls/" + scene, plan, signal);
+    return { ...legacy, observation: undefined, water: undefined };
+  }
+  if (!response.ok) throw providerError(response);
+  return nativeRaster(response, scene, plan, signal);
 }
 
 // GIBS is an RGB preview. Only exact RGB palette matches carry a class.
 // Transparent/background, HAND, radar shadow and any blended colors stay null.
-export function radarClass(r: number, g: number, b: number) {
+export function radarClass(r: number, g: number, b: number, missing: number | null = null) {
+  // A shared TIFF fill denotes the entire RGB tuple. Blue and green each
+  // contain a 255 channel, even when all-white is reserved for NoData.
+  if (r === missing && g === missing && b === missing) return null;
   if (r === 255 && g === 255 && b === 255) return 0;
   if (r === 0 && g === 0 && b === 255) return 1;
   if (r === 0 && g === 255 && b === 0) return 3;
   return null;
 }
+
+// Subtracting two longitudes can round an exact cell boundary down to
+// 0.99999999999 pixels. Compare to the nearest edge in model coordinates
+// so a boundary belongs to its east/south neighbor, with no fuzzy padding.
+function containingPixel(value: number, origin: number, step: number) {
+  const nearest = Math.round((value - origin) / step);
+  const edge = origin + nearest * step;
+  return (step > 0 ? value >= edge : value <= edge) ? nearest : nearest - 1;
+}
+
 export type Values = AtlasGrid["values"];
 export async function raster(path: string, plan: Layout, signal: AbortSignal, deadline?: number) {
   const { indices, positions, bbox } = plan;
   const response = await request(path, bbox, signal, deadline);
   const annual = /^nlcd\/(\d{4})$/.exec(path);
+  const hls = path.startsWith("hls/");
+  // Older Workers returned the calibrated image without identity headers.
+  // Keep it viewable, but never treat a partial or conflicting pair as legacy.
+  const scene = response.headers.get("X-Landform-HLS-Scene");
+  const day = response.headers.get("X-Landform-HLS-Date");
+  if (hls && (scene !== null || day !== null) && (scene !== path.slice(4) || sceneDate(scene) !== day))
+    throw Error("Unexpected HLS scene.");
   if (
     response.status !== 200 ||
-    (annual && !/^image\/tiff(?:;|$)/i.test(response.headers.get("Content-Type") ?? ""))
+    ((annual || hls) && !/^image\/tiff(?:;|$)/i.test(response.headers.get("Content-Type") ?? ""))
   )
     throw Error("Unexpected land cover response.");
   const proof = annual ? readAnnualProof(response.headers, +annual[1]) : undefined;
   const data = await response.arrayBuffer();
   if (data.byteLength > 600000) throw Error("Raster too large.");
-  const image = await (await fromArrayBuffer(data)).getImage();
+  // Reject duplicate tags and extra image directories before the TIFF reader
+  // can silently choose one registration, orientation or mask.
+  try {
+    checkDirectory(data);
+  } catch {
+    throw Error("Unexpected satellite grid.");
+  }
+  const image = await (await fromArrayBuffer(data, signal)).getImage();
   const columns = image.getWidth(),
-    rows = image.getHeight(),
-    bounds = image.getBoundingBox(),
-    expected = bbox.split(",").map(Number);
-  const hls = path.startsWith("hls/"),
-    opera = path.startsWith("opera/"),
+    rows = image.getHeight();
+  const opera = path.startsWith("opera/"),
     cereal = path === "worldcereal";
-  const window = [0, 0, columns, rows];
-  const [dx, dy] = image.getResolution();
-  const transform = image.fileDirectory.getValue("ModelTransformation");
+  const grid = validateGeographicGrid(image, bbox.split(",").map(Number));
   if (
-    columns < 1 ||
-    rows < 1 ||
+    !grid ||
     columns > 194 ||
     rows > 194 ||
     image.getSamplesPerPixel() !== (hls ? 5 : opera ? 3 : cereal ? 4 : 1) ||
     image.getBitsPerSample() !== (hls ? 16 : 8) ||
-    image.getGeoKeys()?.GeographicTypeGeoKey !== 4326 ||
-    !(dx > 0 && dy < 0) ||
-    (transform && (transform[1] || transform[4])) ||
-    image.getGeoKeys()?.GTRasterTypeGeoKey === 2 ||
-    !bounds.every((v, i) => Math.abs(v - expected[i]) < 1e-8) ||
-    !boundedRasterWindow(image, window)
+    !boundedRasterWindow(image, [0, 0, columns, rows])
   )
     throw Error("Unexpected satellite grid.");
-  // A source may reserve a value inside the ordinary classification range.
-  // Decode the TIFF ASCII tag with or without a terminating NUL.
-  const fill = image.fileDirectory.getValue("GDAL_NODATA");
-  const missing = fill == null ? null : Number(String(fill).replace(/\0+$/, "").trim());
-  if (annual && (image.getSampleFormat() !== 1 || (missing !== null && !Number.isInteger(missing))))
-    throw Error("Unexpected annual raster encoding.");
-  const [w, s, e, n] = bounds;
+  const { west, north, dx, dy, noData: missing, epoch } = grid;
+  const photometric = image.fileDirectory.getValue("PhotometricInterpretation");
+  if (
+    hls &&
+    (photometric !== 1 ||
+      [0, 1, 2, 3, 4].some(
+        (i) => image.getBitsPerSample(i) !== 16 || ![1, 2].includes(image.getSampleFormat(i)),
+      ))
+  )
+    throw Error("Unexpected HLS bands.");
+  if (
+    (annual && image.getSampleFormat() !== 1) ||
+    (opera &&
+      (photometric !== 2 ||
+        [0, 1, 2].some((i) => image.getBitsPerSample(i) !== 8 || image.getSampleFormat(i) !== 1))) ||
+    (missing !== null && !Number.isSafeInteger(missing))
+  )
+    throw Error("Unexpected satellite raster encoding.");
   const samples = await image.readRasters({ signal, interleave: false });
   signal.throwIfAborted();
   const values: Values = Array(positions.length / 2).fill(null),
     moisture: Values = values.slice();
+  // At most 194 × 194 delivered pixels. Only read indices for non-null samples.
+  const pixels = new Uint16Array(values.length);
   for (const i of indices) {
-    const x = Math.floor((columns * (positions[2 * i] - w)) / (e - w)),
-      y = Math.floor((rows * (n - positions[2 * i + 1])) / (n - s));
+    const x = containingPixel(positions[2 * i], west, dx),
+      y = containingPixel(positions[2 * i + 1], north, dy);
     if (x < 0 || x >= columns || y < 0 || y >= rows) continue;
     const k = y * columns + x,
       a = samples[0][k];
+    pixels[i] = k;
     if (hls)
-      [values[i], moisture[i]] = indicesFor(a, samples[1][k], samples[2][k], samples[3][k], samples[4][k]);
-    else if (opera) values[i] = radarClass(a, samples[1][k], samples[2][k]);
+      [values[i], moisture[i]] = indicesFor(
+        a,
+        samples[1][k],
+        samples[2][k],
+        samples[3][k],
+        samples[4][k],
+        missing,
+      );
+    else if (opera) values[i] = radarClass(a, samples[1][k], samples[2][k], missing);
     else if (cereal)
       values[i] =
         a === 228 && samples[1][k] === 124 && samples[2][k] === 5 && samples[3][k] === 255 ? 100 : null;
     else values[i] = a !== missing && a > 0 && a < 255 ? a : null;
   }
-  return { values, moisture, proof };
+  return { values, moisture, proof, pixels, epoch, dimensions: columns + "x" + rows };
 }
 
 export async function occurrence(plan: Layout, signal: AbortSignal) {
@@ -182,6 +262,9 @@ export async function occurrence(plan: Layout, signal: AbortSignal) {
       samples: [0],
       interleave: true,
       signal,
+    }).catch((error: unknown) => {
+      // GeoTIFF can wrap an expired or refused range in a generic error.
+      throw match.client.failure ?? error;
     });
     for (const i of part) {
       const k = pixelIndex(grid, crop, positions, i);

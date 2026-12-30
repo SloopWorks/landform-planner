@@ -4,6 +4,8 @@ import type { ViewState } from "./view.ts";
 import { bounds } from "./model.ts";
 import { paintCanopy } from "./atlas-canopy.ts";
 import type { SlicePainter } from "./paint.ts";
+import { atlasImagery, imageReview } from "./atlas-imagery.ts";
+import { paintArea, paintImagery } from "./atlas-imagery-paint.ts";
 
 const images = new WeakMap<AtlasGrid, HTMLCanvasElement>();
 export const atlasInk = (c: string) => (/^#[0-9a-f]{6}$/i.test(c) ? c : "#328378");
@@ -17,8 +19,9 @@ interface AtlasPass {
   frame?: AtlasFrame;
   side?: "Left" | "Right";
 }
-export function atlasPasses(a: AtlasState) {
-  const comparison = a.visible.includes(a.id) ? frames(a)[a.pin] : undefined;
+export function atlasPasses(a: AtlasState, showProbe = true) {
+  const imagery = showProbe && atlasImagery(a);
+  const comparison = !imagery && a.visible.includes(a.id) ? frames(a)[a.pin] : undefined;
   const rank = (id: string) =>
     frameFor(a, id)?.grid
       ? 0
@@ -29,6 +32,7 @@ export function atlasPasses(a: AtlasState) {
           : 1;
   const passes: AtlasPass[] = [];
   for (const id of [...a.visible].sort((x, y) => rank(x) - rank(y))) {
+    if (imagery && frameFor(a, id)?.grid) continue;
     if (comparison && id === a.id) {
       if (a.split > 0) passes.push({ id, frame: comparison, side: "Left" });
       if (a.split < 100) passes.push({ id, frame: frameFor(a, id), side: "Right" });
@@ -93,7 +97,8 @@ export function atlasPainter(v: ViewState, showProbe = true): SlicePainter {
       c.stroke();
       c.restore();
     };
-    const split = b.left + (b.width * a.split) / 100;
+    const review = showProbe ? imageReview(a) : undefined;
+    const split = b.left + (b.width * (review?.split ?? a.split)) / 100;
     function layer(id: string, frame?: AtlasFrame) {
       const g = frame?.grid;
       if (g) {
@@ -105,7 +110,8 @@ export function atlasPainter(v: ViewState, showProbe = true): SlicePainter {
       }
       for (const f of frame?.features ?? a.layers[id]?.features ?? []) draw(f, id);
     }
-    const { comparison, passes } = atlasPasses(a);
+    const { comparison, passes } = atlasPasses(a, showProbe);
+    if (review) paintImagery(c, v, k);
     for (const { id, frame, side } of passes) {
       if (side) {
         c.save();
@@ -118,7 +124,8 @@ export function atlasPainter(v: ViewState, showProbe = true): SlicePainter {
       if (side) c.restore();
     }
     c.save();
-    if (comparison) {
+    if (showProbe && (review?.opacity ?? opacity)) paintArea(c, v, k);
+    if (comparison || (review?.opacity && review.pin >= 0 && review.split > 0 && review.split < 100)) {
       c.lineWidth = 8 * k;
       c.strokeStyle = "#13332dcc";
       c.beginPath();

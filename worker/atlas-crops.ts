@@ -1,6 +1,10 @@
 import { boundedBytes } from "../shared/providers/response.ts";
 import { annualYears } from "../shared/sources/atlas.ts";
+import { sceneDate } from "../shared/evidence/hls.ts";
+import { hlsHeaders } from "../shared/evidence/hls-grid.ts";
+import { hlsUtc, nativeHlsItem, nativeHlsPath } from "./providers/hls.ts";
 import { annualHeaders, readAnnualProof } from "../shared/evidence/annual.ts";
+import { checkAerialError, checkAerialStatus } from "./providers/imagery-http.ts";
 import { UpstreamStatus } from "./providers/atlas-response.ts";
 import { forwardRasterRange } from "./global-media.mjs";
 
@@ -12,7 +16,6 @@ const fields =
 const jrc =
   "https://s3.waw4-1.cloudferro.com/swift/v1/global-surface-water/download2024/Aggregated/VER1-5/occurrence/occurrence_";
 const rap = "https://us-central1-rap-data-365417.cloudfunctions.net/production16dayV3";
-const scene = /^HLS\.S30\.T(?:0[1-9]|[1-5]\d|60)[C-HJ-NP-X][A-HJ-NP-Z]{2}\.20\d{5}T\d{6}\.v2\.0$/;
 const reject = (status = 400) => new Response(null, { status, headers: { "Cache-Control": "no-store" } });
 const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
 
@@ -27,7 +30,7 @@ function dimensions(box: number[], m: number) {
 export async function handleAtlasCrops(request: Request, fetcher = globalThis.fetch): Promise<Response> {
   if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET" } });
   const { pathname, searchParams: params } = new URL(request.url);
-  const path = /^\/api\/atlas\/crops\/([a-z]+)(?:\/([\w.-]+))?$/.exec(pathname);
+  const path = /^\/api\/atlas\/crops\/(hls-native|[a-z]+)(?:\/([\w.-]+))?$/.exec(pathname);
   if (!path) return reject(404);
   const [, kind, key] = path;
   if (kind === "jrc" || kind === "csb") {
@@ -55,19 +58,26 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
   if (w < -180 || e > 180 || s < -90 || n > 90 || w >= e || s >= n || e - w > 0.5 || n - s > 0.35)
     return reject();
   if (["cdl", "nlcd", "rap"].includes(kind) && (w < -126 || e > -65 || s < 23 || n > 51)) return reject();
+  const arcgis = kind === "cdl" || kind === "nlcd";
   const year = /^\d{4}$/.test(key) ? +key : 0;
   const bbox = box.join(",");
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(20000)]);
-  const load = async (url: string, init?: RequestInit, limit = 600000) => {
+  const load = async (url: string, init?: RequestInit, limit = 600000, media?: RegExp) => {
     signal.throwIfAborted();
     const response = await fetcher(url, { ...init, signal, cache: "no-store", redirect: "manual" });
-    if (response.status !== 200) throw new UpstreamStatus(response);
+    if (arcgis) await checkAerialStatus(response, signal, limit, "access");
+    if (response.status !== 200 || (media && (response.redirected || response.headers.has("Retry-After"))))
+      throw new UpstreamStatus(response);
+    if (media && !media.test(response.headers.get("Content-Type") ?? "")) {
+      void response.body?.cancel().catch(() => {});
+      throw Error("Unexpected media type.");
+    }
     const bytes = await boundedBytes(response, limit);
     signal.throwIfAborted();
-    return bytes;
+    return { bytes, response };
   };
   const read = async (url: string, init?: RequestInit) =>
-    JSON.parse(new TextDecoder().decode(await load(url, init, 256000)));
+    JSON.parse(new TextDecoder().decode((await load(url, init, 256000)).bytes));
   try {
     let source: string;
     let identity: Record<string, string> = {};
@@ -119,7 +129,7 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
         transparent: "true",
       });
       source = "https://titiler.terrascope.be/wms?" + q;
-    } else if (kind === "cdl" || kind === "nlcd") {
+    } else if (arcgis) {
       if (year < (kind === "cdl" ? 2008 : annualYears.first) || year > annualYears.last) return reject();
       const size = dimensions(box, kind === "cdl" && year >= 2024 ? 10 : 30);
       const q = new URLSearchParams({
@@ -143,8 +153,10 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
           resultRecordCount: "2",
           f: "json",
         });
-        const catalog = await load(nlcd + "/query?" + metadata, undefined, 16384);
-        identity = annualHeaders(JSON.parse(new TextDecoder().decode(catalog)), year);
+        const { bytes: catalog, response } = await load(nlcd + "/query?" + metadata, undefined, 16384);
+        const data = JSON.parse(new TextDecoder().decode(catalog));
+        checkAerialError(data, response);
+        identity = annualHeaders(data, year);
         const proof = readAnnualProof(new Headers(identity), year);
         if (proof)
           q.set(
@@ -211,10 +223,10 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
       const candidates = data.features.flatMap(
         ({ id, properties: p }: { id: string; properties: Record<string, unknown> }) => {
           const cloud = p["eo:cloud_cover"],
-            date = String(p.datetime).slice(0, 10);
-          return scene.test(id) &&
-            date.startsWith(year + "-") &&
-            /^\d{4}-\d\d-\d\d$/.test(date) &&
+            date = sceneDate(id);
+          return date && date.startsWith(year + "-") &&
+            typeof p.datetime === "string" && p.datetime.startsWith(date + "T") &&
+            hlsUtc.safeParse(p.datetime).success &&
             typeof cloud === "number" &&
             cloud >= 0 &&
             cloud <= 100
@@ -223,7 +235,20 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
         },
       );
       return Response.json(candidates, { headers });
-    } else if (kind === "hls" && scene.test(key)) {
+    } else if (kind === "hls-native") {
+      if (!sceneDate(key)) return reject();
+      const { bytes: item } = await load(
+        pc + "/stac/v1/collections/hls2-s30/items/" + key, undefined, 65536, /^application\/(geo\+)?json(?:;|$)/i,
+      );
+      const proof = nativeHlsItem(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(item)), key, raw);
+      if (!proof)
+        return new Response(null, { status: 422, headers: { ...headers, "X-Landform-HLS-Reference": "visual" } });
+      identity = hlsHeaders(proof);
+      source = pc + nativeHlsPath(proof);
+    } else if (kind === "hls") {
+      const date = sceneDate(key);
+      if (!date) return reject(404);
+      identity = { "X-Landform-HLS-Scene": key, "X-Landform-HLS-Date": date };
       const size = dimensions(box, 30);
       source =
         pc +
@@ -235,8 +260,13 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
         key +
         "&assets=B04&assets=B8A&assets=B11&assets=Fmask";
     } else return reject(404);
-    const bytes = await load(source);
-    if (bytes[0] !== 73 || bytes[1] !== 73 || bytes[2] !== 42 || bytes[3] !== 0) return reject(502);
+    const { bytes, response } = await load(
+      source, undefined, 600000, kind === "hls-native" ? /^image\/tiff(?:;|$)/i : undefined,
+    );
+    if (bytes[0] !== 73 || bytes[1] !== 73 || bytes[2] !== 42 || bytes[3] !== 0) {
+      if (arcgis) checkAerialError(JSON.parse(new TextDecoder().decode(bytes)), response);
+      return reject(502);
+    }
     return new Response(bytes, { headers: { ...headers, ...identity, "Content-Type": "image/tiff" } });
   } catch (error) {
     if (error instanceof UpstreamStatus) return error.reply();

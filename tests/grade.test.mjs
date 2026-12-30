@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { routeWater } from "../landscape/analysis.ts";
+import { imageAsset } from "../landscape/ar-surfaces.ts";
 import { fieldSurvey } from "../landscape/ar-math.ts";
 import { defaultsAtlas } from "../landscape/atlas.ts";
 import {
@@ -57,6 +58,23 @@ function synthetic() {
 
 const delta = (source, proposed, x, y) =>
   ground(x, y, proposed) - ground(x, y, source);
+
+test("a grade keeps a contradicted overview visible only as a reference, through undo", () => {
+  const site = synthetic();
+  const original = site.dataset;
+  original.aerial = "blob:overview";
+  assert.equal(imageAsset({ site }, "aerial"), original.aerial);
+  Object.defineProperty(original, "aerialClipped", { value: true, configurable: true });
+  const graded = editGrade(site, { radius: 20, delta: 2, points: [[50, 36], [76, 36]] }, ground);
+  const restored = editGrade({ ...site, dataset: graded }, "undo", ground);
+  assert.equal(restored, original);
+  for (const dataset of [graded, restored]) {
+    assert.equal(dataset.aerial, original.aerial);
+    assert.equal(dataset.aerialClipped, true);
+    assert.equal(Object.keys(dataset).includes("aerialClipped"), false);
+    assert.equal(imageAsset({ site: { ...site, dataset } }, "aerial"), undefined);
+  }
+});
 
 test("soft brush integrates path length independently of event density, with cumulative return strokes and exact undo", () => {
   const site = synthetic(),

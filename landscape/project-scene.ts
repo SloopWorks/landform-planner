@@ -1,5 +1,6 @@
 import { permitted } from "./evidence.ts";
 import { drawable } from "../shared/survey.ts";
+import { originalCredit } from "./imagery-credit.ts";
 import { hasGrid } from "./survey-grid.ts";
 import { enrichSceneNotes } from "./project-notes.ts";
 import { buildCover } from "./project-cover.ts";
@@ -107,17 +108,15 @@ export function buildScene(
     throw Error("This study has no usable terrain quads. Try a smaller survey.");
   const bundled = !!d && !d.live && !d.localImport && d.crs === "EPSG:6543" && d.planningAllowed !== false;
   const fieldEligible = fieldSurvey(d);
-  const terrainNote = !d
-    ? "Simulated terrain"
-    : bundled
-      ? "NC LiDAR · 3.125 ft grid"
-      : (d.localImport ? "Imported grid · unverified" : d.source?.name || "Elevation overview").slice(
-          0,
-          150,
-        ) +
-        " · " +
-        Number(d.spacing.toFixed(2)) +
-        " ft grid";
+  const grade = d?.proposedGrade ? "Proposed grade · base " : "";
+  const credit = image && originalCredit(d);
+  const suffix = (d && !bundled ? " · " + Number(d.spacing.toFixed(2)) + " ft grid" : "") +
+    (credit ? " · " + credit : "");
+  const source = !d ? "Simulated terrain" : bundled ? "NC LiDAR · 3.125 ft grid" :
+    d.localImport ? "Imported grid · unverified" : d.source?.name || "Elevation overview";
+  // Reserve room for the warning, spacing and full credit in the v1 field.
+  const room = Math.min(150, 240 - grade.length - suffix.length);
+  const terrainNote = grade + source.slice(0, room).replace(/[\uD800-\uDBFF]$/, "").trimEnd() + suffix;
   // Exclude device-only evidence before extracting any layer, including derived proposals.
   // Hiding a layer is insufficient because the headset can enable it independently.
   const atlas = view.atlas;
@@ -145,7 +144,7 @@ export function buildScene(
     schemaVersion: 1,
     fieldEligible,
     proposedGrade: !!d?.proposedGrade,
-    terrainNote: d?.proposedGrade ? "Proposed grade · base " + terrainNote : terrainNote,
+    terrainNote,
     name,
     width,
     height,

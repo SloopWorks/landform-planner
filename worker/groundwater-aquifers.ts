@@ -1,4 +1,6 @@
 import { readBytes } from "../shared/providers/response.ts";
+import { UpstreamStatus } from "./providers/atlas-response.ts";
+import { checkLandscapeStatus } from "./providers/landscape-response.ts";
 // Fixed USGS Principal Aquifer Viewer source and regional zoom. Tile indices
 // keep property coordinates out of both the upstream URL and request headers.
 const origin = "https://d1el80s3n6jq7s.cloudfront.net";
@@ -36,6 +38,7 @@ export async function handleGroundAquifers(
   try {
     signal.throwIfAborted();
     const response = await fetcher(origin + "/" + key, { signal, redirect: "manual" });
+    checkLandscapeStatus(response);
     const cap = response.status === 404 ? 2048 : maxBytes;
     if (
       ![200, 404].includes(response.status) ||
@@ -64,7 +67,8 @@ export async function handleGroundAquifers(
     return new Response(body, {
       headers: { ...headers, "Content-Type": "application/vnd.mapbox-vector-tile" },
     });
-  } catch {
+  } catch (failure) {
+    if (failure instanceof UpstreamStatus) return failure.reply();
     return error("USGS aquifer tile unavailable. Try again.");
   }
 }

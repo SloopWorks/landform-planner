@@ -1,0 +1,12 @@
+{
+  "columns": 6,
+  "rows": 2,
+  "inside": "011110011110",
+  "observations": [
+    {"id":"national", "date":"2025-06-18", "native":1, "delivered":1, "mask":"111111111111", "registration":"grid"},
+    {"id":"county-west", "date":"2023-06-12", "native":0.3, "delivered":0.3, "mask":"111000111000", "registration":"grid"},
+    {"id":"county-east", "date":"2023-06-12", "native":0.3, "delivered":0.3, "mask":"000111000111", "registration":"grid"},
+    {"id":"offset", "date":"2025-06-28", "native":0.08, "delivered":0.08, "mask":"111111111111", "registration":"failed", "residualM":2, "checkpoints":4},
+    {"id":"padded", "date":"2025-06-28", "native":0.1, "delivered":0.1, "mask":"100001100001", "registration":"grid"}
+  ]
+}

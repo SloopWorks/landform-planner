@@ -1,3 +1,4 @@
+import { overviewDate } from "./imagery-date.ts";
 import { z } from "zod";
 import type { Site } from "./model.ts";
 import { readImage } from "./ar-surfaces.ts";
@@ -139,7 +140,7 @@ export function openOrtho(
     q("details").textContent = tile ? orthoDetails(tile) : "";
     q("credit").textContent = image
       ? (tile ? "Drag the slider to compare. Study · " : "Study · ") +
-        [d!.aerialCredit || "Aerial", d!.aerialDate || "Date unknown"].join(" · ")
+        [d!.aerialCredit || "Aerial", overviewDate(d)].join(" · ")
       : tile
         ? "Local image only · Study aerial unavailable"
         : "Select a local file to preview it here.";

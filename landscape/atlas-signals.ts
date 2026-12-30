@@ -1,5 +1,7 @@
 import { convert } from "../shared/evidence/units.ts";
 import { cell, classify, current, frameFor, nearestFeature } from "./atlas.ts";
+import { comparableHls, hlsNdvi } from "./atlas-comparison.ts";
+import { areaBox } from "./atlas-imagery-area.ts";
 import { center, contains, groundValue, inRing } from "./model.ts";
 import type { AtlasFrame } from "../shared/providers/atlas-contract.ts";
 import type { ViewState } from "./view.ts";
@@ -48,7 +50,13 @@ function water(v: ViewState): Signal[] {
       if (history && wet != null)
         evidence.push("JRC detected water in " + wet + "% of valid observations (" + layers.jrc.date + ")");
       if (radar && radarClass)
-        evidence.push("OPERA classified " + radarClass.toLowerCase() + " on " + radar.date);
+        evidence.push(
+          "the OPERA preview shows " +
+            radarClass.toLowerCase() +
+            " (requested catalog day " +
+            radar.date +
+            ", observation day unverified)",
+        );
       if (evidence.length) {
         signals.push({
           inputs: [
@@ -64,7 +72,7 @@ function water(v: ViewState): Signal[] {
           body:
             (inside ? "At the probe, " : "At an interior pond sample, ") +
             evidence.join(" and ") +
-            ". Both can miss small ponds.",
+            ". Small ponds can be missed.",
         });
       }
     }
@@ -196,31 +204,40 @@ function calendar(v: ViewState): Signal[] {
 function vegetation(v: ViewState, year?: string): Signal | undefined {
   const { atlas: a, probe: p } = v;
   const selected = a.id === "hls" ? current(a) : undefined;
+  const saved = a.origin.hls === "sample";
+  const at = (f: AtlasFrame) => (saved ? sample(f, p) : hlsNdvi(f, p));
+  const indexLabel = saved ? "Study cell center NDVI was " : "Probe NDVI was ";
   const all = a.layers.hls?.frames?.filter((f) => f.grid?.unit === "NDVI") ?? [];
   const frames = all.filter((f) => !year || f.date.slice(0, 4) === year);
-  if (!frames.length) return;
-  if (selected && sample(selected, p) == null)
+  const selectedValue = selected && at(selected);
+  if (!frames.length || (selected && selectedValue === undefined)) return;
+  if (selected && selectedValue === null)
     return {
       source: "hls",
-      title: "No clear probe sample",
+      title: saved ? "No clear sample at the study cell center" : "No clear probe sample",
       body:
         "The " +
         selected.date +
         " vegetation index is unavailable here. Compare another date before judging crop condition.",
     };
-  const target = selected ?? frames.findLast((f) => sample(f, p) != null);
+  const clear = frames.filter((f) => at(f) != null);
+  const target = selected ?? clear.at(-1);
   if (!target) return;
   const yy = Number(target.date.slice(0, 4));
-  const previous = all.find((f) => f.date.slice(0, 7) === String(yy - 1) + target.date.slice(4, 7));
-  const prior = sample(previous, p);
-  const value = sample(target, p);
+  const pinned = selected && a.pin >= 0;
+  const previous = pinned
+    ? a.layers.hls.frames?.[a.pin]
+    : all.find((f) => f.date.slice(0, 7) === String(yy - 1) + target.date.slice(4, 7));
+  const prior = previous && at(previous);
+  const value = selected ? selectedValue : at(target);
   if (value == null) return;
-  if (previous && prior !== null)
+  // Saved readings give seasonal context but cannot support a pinned map comparison.
+  if (previous && prior != null && (saved ? !pinned : comparableHls(previous, target, areaBox(a))))
     return {
       source: "hls",
       title: "Compare the same month",
       body:
-        "Probe NDVI was " +
+        indexLabel +
         prior.toFixed(2) +
         " on " +
         previous.date +
@@ -230,22 +247,21 @@ function vegetation(v: ViewState, year?: string): Signal | undefined {
         target.date +
         ". Verify crop stage and management before inferring stress.",
     };
-  const count = frames.filter((f) => sample(f, p) != null).length;
   return {
     source: "hls",
-    title: "Clear satellite coverage",
+    title: "Usable vegetation sample",
     body:
-      "Probe NDVI was " +
+      indexLabel +
       value.toFixed(2) +
       " on " +
       target.date +
-      ". " +
-      count +
+      (saved ? ". Usable samples at this center on " : ". Usable probe samples on ") +
+      clear.length +
       " of " +
       frames.length +
       " loaded dates" +
       (year ? " in " + year : "") +
-      " have usable probe samples. Verify crop stage.",
+      ". Verify crop stage.",
   };
 }
 
@@ -311,20 +327,14 @@ function model(v: ViewState): Signal[] {
       p,
     );
     if (!name) continue;
-    const before =
-      reference && !analog
-        ? category(
-            history?.find((f) => f.date === reference),
-            p,
-          )
-        : null;
+    // Resized annual classes can describe the current map. They do not
+    // verify a period change or the native cells behind the model result.
     signals.push({
       operation: analog ? "reference-similarity-v1" : "period-change-v1",
       inputs: [
         { id: "alphaearth", date: frame.date },
         ...(reference ? [{ id: "alphaearth", date: reference }] : []),
         { id: key, date: frame.date },
-        ...(before && reference ? [{ id: key, date: reference }] : []),
       ],
       title: frame.date + " · compare satellite evidence",
       source: key,
@@ -333,8 +343,9 @@ function model(v: ViewState): Signal[] {
         key.toUpperCase() +
         " shows " +
         name +
-        (before ? " after " + before + " in " + reference : "") +
-        ". Check imagery from matching seasons.",
+        " in " +
+        frame.date +
+        " for visual context. Check imagery from matching seasons.",
     });
     break;
   }

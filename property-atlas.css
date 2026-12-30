@@ -176,6 +176,10 @@
 .pa-range output {
   color: var(--tone);
 }
+.pa-radar .pa-range output {
+  flex: none;
+  white-space: nowrap;
+}
 .pa-sample,
 .pa-pair > div,
 .pa-check,
@@ -354,6 +358,12 @@
 #atlas-caption b {
   margin-left: 6px;
 }
+#atlas-caption b:is(.pa-radar, .pa-hls) {
+  text-wrap: balance;
+}
+#atlas-caption .pa-hls time {
+  white-space: nowrap;
+}
 #atlas-caption strong {
   font-size: 15px;
 }
@@ -479,9 +489,151 @@
   color: #475c4e;
   cursor: wait;
 }
-@media (max-width: 440px) {
-  /* Reserve the left edge for the collapsed legend. Keep provider credit clear. */
-  #map-stage:has(#atlas-caption:not([hidden])) #map-credit {
-    max-width: calc(100% - 230px);
+#landscape-tools .pa :is(.pa-imagery, .pa-hls, .pa-area) {
+  --tone: #87500e;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--fir);
+}
+#landscape-tools .pa :is(.pa-imagery, .pa-hls, .pa-area) :is(label, button, input, select, summary, a),
+#landscape-tools .pa [data-atlas="inspect-center"],
+#landscape-tools .pa-pick select:has(option[value="imagery"]) {
+  min-height: 48px;
+  font-size: 14px;
+}
+#landscape-tools .pa :is(.pa-imagery, .pa-hls, .pa-area) :is(select, button, input[type="range"]),
+#landscape-tools .pa-pick select:has(option[value="imagery"]) {
+  border-color: #617d70;
+}
+#landscape-tools .pa :is(.pa-imagery, .pa-hls, .pa-area) :focus-visible {
+  outline: 3px solid #165baf;
+  outline-offset: 3px;
+}
+#landscape-tools .pa .pa-imagery input[type="checkbox"] {
+  min-height: 20px;
+  width: 20px;
+}
+#landscape-tools .pa :is(.pa-imagery, .pa-hls, .pa-area) :is(p, dl div) {
+  font-size: 14px;
+  color: #355449;
+}
+#landscape-tools .pa .pa-imagery a {
+  display: flex;
+  align-items: center;
+}
+#landscape-tools .pa :is(.pa-imagery, .pa-hls) :is(.pa-controls,.pa-buttons),
+#landscape-tools .pa .pa-area .pa-buttons {
+  gap: 8px;
+}
+#landscape-tools .pa :is(.pa-imagery, .pa-hls) .pa-controls {
+  display: grid;
+  grid-template-columns: 48px 1fr 1fr 48px;
+}
+#landscape-tools .pa :is(.pa-imagery, .pa-hls) .pa-controls :is(strong,button:nth-child(n+4)) {
+  grid-column: span 2;
+}
+#landscape-tools .pa :is(.pa-imagery, .pa-hls) .pa-controls :is([data-atlas="prev"],[data-atlas="next"]) {
+  font-size: 22px;
+}
+#landscape-tools .pa :is(.pa-imagery, .pa-hls) .pa-controls :is([data-atlas="prev"],[data-atlas="next"]),
+#landscape-tools .pa .pa-imagery .pa-buttons button {
+  min-width: 48px;
+}
+#landscape-tools .pa :is(.pa-imagery, .pa-hls) .pa-range:has([data-atlas="index"]) output {
+  display: none;
+}
+#landscape-tools .pa .pa-hls label:has([data-atlas="pin"]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+#landscape-tools .pa .pa-hls [data-atlas="pin"] {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+#landscape-tools .pa .pa-imagery [data-atlas="pin"] {
+  min-width: 0;
+  max-width: 68%;
+  text-overflow: ellipsis;
+}
+#landscape-tools .pa .pa-imagery .pa-time,
+#landscape-tools .pa .pa-area {
+  padding: 12px;
+  background: var(--paper);
+  border-radius: 8px;
+  margin: 12px 0;
+}
+#landscape-tools .pa .pa-area h3 {
+  margin-top: 0;
+}
+#landscape-tools .pa .pa-imagery :is([data-atlas="original"], [data-atlas="inspect-center"]),
+#landscape-tools .pa .pa-area [data-atlas="apply-area"] {
+  width: 100%;
+  margin: 4px 0;
+}
+#landscape-tools .pa .pa-image-probes p {
+  padding-inline-start: 8px;
+  border-inline-start: 3px solid var(--tone);
+}
+#atlas-caption:has(.pa-image-caption) {
+  background: #fffff7;
+  overflow-wrap: anywhere;
+}
+#atlas-caption .pa-image-caption span {
+  display: inline-block;
+  max-width: 100%;
+}
+#landscape-tools .pa :is(.pa-imagery, .pa-hls) .pa-controls strong {
+  text-wrap: balance;
+}
+@media screen and (prefers-color-scheme: dark) {
+  #landscape-tools .pa {
+    --fir: var(--ink);
+    --paper: inherit;
+  }
+  #landscape-tools .pa :is(button, select),
+  #landscape-tools .pa input:not([type="range"], [type="checkbox"]) {
+    background: var(--surface);
+    border-color: var(--muted);
+  }
+  #landscape-tools .pa .pa-head button:last-child {
+    background: var(--green-soft);
+  }
+  #landscape-tools .pa :is(.pa-head, .pa-title, .pa-nav, .pa-kicker, .pa-check, .pa-sample, .pa-access, .pa-water),
+  #landscape-tools .pa > .pa-time {
+    --tone: var(--green);
+  }
+  #landscape-tools .pa :is(.pa-imagery, .pa-hls, .pa-area) {
+    --tone: var(--amber);
+  }
+  #landscape-tools .pa :is(.pa-nav, .pa-time, .pa-area, .pa-access) button:is([aria-pressed="true"], .pa-main) {
+    color: var(--paper);
+  }
+  #landscape-tools .pa :is(.pa-pick label, .ls-status, dt, .pa-book small, .pa-book b, .pa-pair > div),
+  #landscape-tools .pa :is(.pa-imagery, .pa-hls, .pa-area) :is(p, dl div) {
+    color: var(--muted);
+  }
+  #landscape-tools .pa a {
+    color: var(--blue-deep);
+  }
+  #landscape-tools .pa :is(.pa-imagery, .pa-hls, .pa-area) :focus-visible {
+    outline-color: var(--focus);
+  }
+  #landscape-tools .pa input[type="checkbox"] {
+    accent-color: var(--green);
+  }
+}
+@media (max-width: 800px) {
+  #atlas-caption:has(.pa-image-caption):not([hidden]) {
+    bottom: 56px;
+    max-width: calc(100% - 72px);
+  }
+  #atlas-caption .pa-image-caption strong {
+    font-size: 14px;
+  }
+  #map-stage:has(#map-credit:not([hidden]) a) #atlas-caption:has(.pa-image-caption):not([hidden]) {
+    top: 60px;
+    bottom: auto;
   }
 }

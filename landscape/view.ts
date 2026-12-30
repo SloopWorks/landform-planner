@@ -1,3 +1,4 @@
+import { modelImage } from "./imagery-regions.ts";
 import { probeReport, thresholdChoices } from "./flow-inspector.ts";
 import { groundPanel } from "./groundwater-view.ts";
 import { atlasPanel } from "./atlas-view.ts";
@@ -325,7 +326,7 @@ export function markup(v: ViewState, shares: { code: number; pct: number }[]) {
       : k === "index"
         ? !!e.photo
         : k === "ai" || k === "online"
-          ? !!site.dataset?.aerial && !(k === "online" && site.dataset.localImport)
+          ? !!modelImage(site.dataset) && !(k === "online" && site.dataset?.localImport)
           : k === "wetness" || k === "landforms"
             ? !!site.dataset
             : k === "geology"
@@ -413,7 +414,7 @@ export function markup(v: ViewState, shares: { code: number; pct: number }[]) {
    l.mode === "index" && e.photo
      ? `<h3>Vegetation index · ${groundValue(greenness(e.photo), ...v.probe)?.toFixed(2) ?? "Unknown"}</h3>
  <div class="ls-list">${vegetationLegend.map(([, color, label]) => swatch(color, label)).join("")}</div>
- <p>NC OneMap · February 2026. The difference between near infrared and red divided by their sum gives relative greenness. Shadows, season and uncalibrated intensities affect the values. Check ground cover in person.</p>`
+ <p>NC OneMap · 2026 · exposure day unverified. The difference between near infrared and red divided by their sum gives relative greenness. Shadows, season and uncalibrated intensities affect the values. Check ground cover in person.</p>`
      : ""
  }
  ${controls}

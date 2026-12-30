@@ -2,6 +2,7 @@ import { escape as e, fmt, btn, rows } from "./markup.ts";
 import { center, contains, bounds } from "./model.ts";
 import { localDay, covers, selection, selectedReading, tag, tabs, wellList } from "./groundwater.ts";
 import { collections } from "./groundwater-nc.ts";
+import { groundAccess } from "./groundwater-access.ts";
 import type { ViewState, Units } from "./view.ts";
 import type { Ring, XY } from "./types.ts";
 import type { GroundSource, LocatedWell, GroundReading } from "../shared/providers/groundwater-contract.ts";
@@ -254,7 +255,7 @@ function wells(v: ViewState) {
  }
  ${!inside && ready && g.wells?.wells.length && !g.offline && location.protocol !== "file:" ? button("example", "Preview 3D wells in Wake County", 'class="gw-sample"') : ""}
  ${status && status.status !== "ok" ? `<p class="gw-alert">${e(status.note || sourceLabel[status.status])}</p>` : ""}
- ${!status && !g.pending ? `<p>${g.offline ? "No well records saved." : "Use Refresh to look up public records for a rounded study area."}</p>` : ""}
+ ${!status && !g.pending && groundAccess(g).wells.ready() ? `<p>${g.offline ? "No well records saved." : "Use Refresh to look up public records for a rounded study area."}</p>` : ""}
  ${
    g.located.length
      ? `<div class="gw-line gw-sort">${select("scope", "Filter well records", g.scope, [
@@ -408,16 +409,29 @@ function sources(v: ViewState) {
 export function groundPanel(v: ViewState) {
   const g = v.gw;
   const canLoad = !g.offline && /^https?:$/.test(location.protocol);
+  const issues = [...g.issues];
+  const { wells: wellGate, aquifers: aquiferGate } = groundAccess(g);
+  const stopped = wellGate.access.refusal && aquiferGate.access.refusal;
+  if (canLoad) {
+    const paused = (name: string) => (until: number) =>
+      issues.push(
+        Number.isFinite(until)
+          ? name + " requests are limited. Refresh after " + new Date(until).toLocaleTimeString() + "."
+          : name + " requests have stopped for this study.",
+      );
+    wellGate.ready(paused("Well"));
+    aquiferGate.ready(paused("Aquifer"));
+  }
   return `<div class="gw">
  <div class="gw-head gw-line">${btn("mode:land", "‹ Landscape")}
- ${canLoad && v.transform ? button("refresh", g.pending ? "Updating…" : "↻ Refresh", g.pending ? "disabled" : "") : ""}</div>
+ ${canLoad && v.transform ? button("refresh", g.pending ? "Updating…" : "↻ Refresh", g.pending || stopped ? "disabled" : "") : ""}</div>
  <div class="gw-line"><h2>Groundwater</h2><small>${v.demo ? "Demo" : g.offline ? "Offline" : g.wellOrigin === "snapshot" ? "Saved extract" : ""}</small></div>
  ${
    v.transform
      ? `<div class="gw-nav" role="group" aria-label="Groundwater views">${Object.entries(tabs)
          .map(([k, title]) => button("tab:" + k, title, pressed(k === g.tab)))
          .join("")}</div>
- <div role="status">${g.message ? `<p>${e(g.message)}</p>` : ""}${g.issues.map((s) => `<p class="gw-alert">${e(s)}</p>`).join("")}</div>
+ <div role="status">${g.message ? `<p>${e(g.message)}</p>` : ""}${issues.map((s) => `<p class="gw-alert">${e(s)}</p>`).join("")}</div>
  ${{ wells, aquifers, logs, sources }[g.tab](v)}
  <div class="gw-line gw-footer">${button("export", "Export GeoJSON", g.pending ? "disabled" : "") + btn("save", "Save offline", 'id="ls-save"')}</div>
  <p>Export includes all well records, source notes and regional references${g.local.length ? ", including your field entries" : ""}.</p>`

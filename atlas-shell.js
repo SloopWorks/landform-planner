@@ -126,6 +126,7 @@ window.LandformAtlasShell = (() => {
   }
 
   const stage = document.getElementById("map-stage");
+  const credit = document.getElementById("map-credit");
   let scheduled = false;
   function updatePanelBounds() {
     if (scheduled) return;
@@ -143,9 +144,14 @@ window.LandformAtlasShell = (() => {
       const sheetHeight = hasDock ? windowHeight - mapBox.bottom : windowHeight * 0.4;
       workspace.style.setProperty("--atlas-sheet-height", Math.max(110, sheetHeight - 4) + "px");
       workspace.style.setProperty("--atlas-stage-height", Math.max(0, mapBox.height) + "px");
+      // Controls occupy only the grid row above a wrapping attribution.
+      const usable = credit.hidden ? mapBox.height : credit.getBoundingClientRect().top - mapBox.top;
+      workspace.style.setProperty("--atlas-control-height", Math.max(0, usable) + "px");
     });
   }
-  new ResizeObserver(updatePanelBounds).observe(stage);
+  const boundsObserver = new ResizeObserver(updatePanelBounds);
+  boundsObserver.observe(stage);
+  boundsObserver.observe(credit);
   window.addEventListener("resize", updatePanelBounds);
   showDock("plan");
   setProfileRole();

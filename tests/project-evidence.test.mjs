@@ -264,3 +264,52 @@ test("project capture refuses pending requests and changes to the weather, aeria
     await assert.rejects(saving, /changed/i);
   }
 });
+
+test("a prepared project rechecks map evidence and the workspace after staging attachments", async () => {
+  const { view, bridge } = study();
+  let current = true;
+  const checkWorkspace = () => {
+    if (!current) throw new DOMException("Project changed.", "AbortError");
+  };
+  refresh(view.atlas);
+  const { assertCurrent, snapshot } = await bridge.capture(false, checkWorkspace);
+  assert.doesNotThrow(assertCurrent);
+  view.atlas.pending.push("nlcd");
+  assert.throws(assertCurrent, /evidence changed/i);
+  view.atlas.pending.length = 0;
+  view.atlas.origin.gridmet = "local";
+  assert.throws(assertCurrent, /evidence changed/i);
+  view.atlas.origin.gridmet = "live";
+  assert.doesNotThrow(assertCurrent);
+  current = false;
+  assert.throws(assertCurrent, { name: "AbortError" });
+  current = true;
+  refresh(view.atlas, true);
+  assert.throws(assertCurrent, /evidence changed/i);
+  assert.equal(snapshot.evidence.gridmet.complete, 12);
+  const next = await bridge.capture();
+  assert.doesNotThrow(next.assertCurrent);
+  assert.equal(next.snapshot.evidence.gridmet.complete, 11);
+  view.atlas = defaultsAtlas(false);
+  view.site.savedEvidence = snapshot.evidence;
+  const prior = await bridge.capture();
+  assert.doesNotThrow(prior.assertCurrent);
+  view.site.savedEvidence = next.snapshot.evidence;
+  assert.throws(prior.assertCurrent, /evidence changed/i);
+});
+
+test("a disputed overview leaves no unqualified coverage, shares or JPEG in a new project", async () => {
+  const { view, bridge } = study();
+  const d = view.site.dataset;
+  Object.assign(d, { aerial: "blob:overview", aerialDate: "2023-01-02", aerialType: "Satellite imagery",
+    aerialCredit: "Example", aerialNativeSpacing: 10, aerialPartial: true });
+  Object.defineProperty(d, "aerialClipped", { value: true });
+  const { snapshot, scene } = await bridge.capture();
+  for (const key of ["aerial", "aerialType", "aerialCredit", "aerialDate", "aerialNativeSpacing",
+    "aerialClipped", "aerialPartial", "imageryCoverage", "imageryContributions"])
+    assert.equal(snapshot.grid[key], undefined, key);
+  assert.equal(scene.image, undefined);
+  assert.ok(snapshot.grid.samples);
+  assert.equal(d.aerial, "blob:overview");
+  assert.equal(d.imageryContributions.length, 2);
+});

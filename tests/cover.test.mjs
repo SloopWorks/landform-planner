@@ -41,11 +41,12 @@ test("Worker resolves only catalog tiles and verifies exact partial responses", 
     const response = await handleCover(request(path), async (url, opt) => {
       assert.equal(url, expected);
       assert.equal(opt.redirect, "manual");
+      assert.equal(opt.cache, "no-store");
       return partial([1, 2, 3], opt.headers.Range);
     });
     assert.equal(response.status, 206);
     assert.deepEqual([...new Uint8Array(await response.arrayBuffer())], [1, 2, 3]);
-    assert.match(response.headers.get("Cache-Control"), /max-age=/);
+    assert.equal(response.headers.get("Cache-Control"), "private, no-store");
     assert.equal((await handleCover(request(path), async () => new Response("full"))).status, 502);
     assert.equal(
       (await handleCover(request(path, "bytes=1-100"), async () => partial([1, 2, 3], "bytes=0-2"))).status,

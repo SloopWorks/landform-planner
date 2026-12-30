@@ -16,7 +16,7 @@ import { snapshotSchema, type Snapshot } from "../shared/schema.ts";
 import { loadStudy } from "./study.ts";
 import { studyGeology } from "./geology-study.ts";
 import { buildScene } from "./project-scene.ts";
-import { canRefine, projectImage } from "./project-imagery.ts";
+import { canRefine, guardProjectImage, projectImage, restoreProjectImage, retainProjectImage } from "./project-imagery.ts";
 
 type Inputs = Pick<
   Snapshot,
@@ -41,7 +41,7 @@ interface Host extends Omit<
   | "reviewPath"
 > {
   site(): ProjectSite;
-  saved?(): void;
+  saved?(keepOriginal: boolean): void;
   ground: ViewState["ground"];
   applyGradeSurface(dataset: Dataset): void;
   transform(site: Site): Transform | null;
@@ -229,7 +229,7 @@ export function connectWorkspace(host: Host) {
       host.display(routes(room), active, captionKey);
     },
     finerImage: () => canRefine(surveyDataset(host.site().dataset)),
-    async capture(finer = false) {
+    async capture(finer = false, checkWorkspace) {
       const { view: active, extras, ...inputs } = host.capture();
       // Freeze the selected controls and completed evidence before any media
       // work. Large grids stay immutable and are shared by reference.
@@ -248,29 +248,37 @@ export function connectWorkspace(host: Host) {
       const boundaryKey = JSON.stringify(view.site.boundary);
       const { name, boundary, center } = view.site;
       const evidence = evidenceAtSave(view.atlas, view.site.savedEvidence);
+      const evidenceKey = JSON.stringify(evidence);
 
       // Persist the immutable grid for the server's survey identity. The
       // portable scene is sampled from the same proposed view as the map.
       const dataset = surveyDataset(view.site.dataset);
       const kind = !dataset ? "sample" : dataset === host.bundled ? "transou" : "grid";
-      const overview = dataset?.aerial;
+      const checkImage = guardProjectImage(dataset);
+      function assertCurrent() {
+        checkWorkspace?.();
+        if (host.site() !== view.site) throw Error("The open study changed before it could be saved.");
+        checkImage();
+        if (
+          active.atlas.pending.length ||
+          JSON.stringify(evidenceAtSave(active.atlas, view.site.savedEvidence)) !== evidenceKey ||
+          Object.keys(view.atlas.layers).length !== Object.keys(active.atlas.layers).length ||
+          Object.entries(view.atlas.layers).some(
+            ([id, layer]) => layer !== active.atlas.layers[id] || view.atlas.origin[id] !== active.atlas.origin[id],
+          ) ||
+          surveyDataset(view.site.dataset) !== dataset ||
+          JSON.stringify(view.site.boundary) !== boundaryKey
+        )
+          throw Error("Map evidence changed. Review it and save again.");
+      }
       // The bundled map can be saved directly from Plan before Landscape has
       // mounted. Reuse its local survey asset without starting remote lookups.
       const [{ image, refined }, study] = await Promise.all([
-        projectImage(dataset, finer),
+        projectImage(dataset, finer, assertCurrent),
         kind === "transou" && !view.data.lidar ? loadStudy().catch(() => undefined) : undefined,
       ]);
       const source = study ? { ...view, data: { ...view.data, ...study, geology: studyGeology } } : view;
-      if (host.site() !== view.site) throw Error("The open study changed before it could be saved.");
-      if (
-        active.atlas.pending.length ||
-        Object.keys(view.atlas.layers).length !== Object.keys(active.atlas.layers).length ||
-        Object.entries(view.atlas.layers).some(([id, layer]) => layer !== active.atlas.layers[id]) ||
-        surveyDataset(view.site.dataset) !== dataset ||
-        dataset?.aerial !== overview ||
-        JSON.stringify(view.site.boundary) !== boundaryKey
-      )
-        throw Error("Map evidence changed. Review it and save again.");
+      assertCurrent();
       const result = snapshotSchema.safeParse({
         evidence,
         schemaVersion: 1,
@@ -291,21 +299,24 @@ export function connectWorkspace(host: Host) {
       if (inputs.layers.design) preferred.push("edits", "marks");
       return {
         snapshot: result.data,
+        assertCurrent,
         onSaved() {
           // Compare against the bytes accepted by the server, even if the
           // live weather refreshed again while the request was in flight.
           if (host.site() !== view.site) return;
           view.site.savedEvidence = result.data.evidence;
-          host.saved?.();
+          host.saved?.(!view.site.privateProject && retainProjectImage(dataset, image, refined, checkImage));
         },
         scene: buildScene(source, extras, image, preferred),
-        imageNote: finer
-          ? refined
-            ? "Finer image saved."
-            : image
-              ? "Overview saved. Finer image unavailable."
-              : "No image available."
-          : "",
+        imageNote: !image && dataset?.aerial
+          ? "Image omitted. The project and Quest will open without a photograph."
+          : finer
+            ? refined
+              ? "Finer image saved."
+              : image
+                ? "Overview saved. Finer image unavailable."
+                : "No image available."
+            : "",
       };
     },
     async restore(raw) {
@@ -316,6 +327,7 @@ export function connectWorkspace(host: Host) {
           ? host.bundled
           : undefined;
       if (s.kind !== "sample" && !dataset) throw Error("The base survey is unavailable.");
+      if (s.grid && dataset) restoreProjectImage(dataset);
       const site: ProjectSite = {
         ...s.site,
         dataset,

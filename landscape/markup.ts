@@ -20,3 +20,12 @@ export const rows = (values: [string, string][]) =>
 export const select = (key: string, label: string, pairs: [string, string][], value: string) =>
   `<label>${label}<select data-choose="${key}">${pairs.map(([v, l]) => `<option value="${escape(v)}" ${value === v ? "selected" : ""}>${escape(l)}</option>`).join("")}</select></label>`;
 export const pct = (n: number, total: number) => (total > 0 ? fmt((100 * n) / total) + "%" : "Unknown");
+
+// Reserve 0% and 100% for genuinely empty and complete coverage.
+export function coveragePercent(count: number, total: number, fixed = false) {
+  if (!total) return "unknown";
+  if (count > 0 && count < total / 1000) return "<0.1%";
+  if (count < total && count > total - total / 1000) return ">99.9%";
+  const value = (100 * count / total).toFixed(1);
+  return (fixed ? value : Number(value)) + "%";
+}

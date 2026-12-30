@@ -75,12 +75,15 @@ async function decodeMap(response) {
 export const referenceLayers = [
   {
     id: "satellite",
-    label: "Sentinel-2 imagery · 2021",
+    enabled: true,
+    label: "Sentinel-2 imagery · 2021 annual median",
     link: worldcover,
+    about: "https://doi.org/10.71570/79k4-x482",
     wms: "esa-worldcover-s2rgbnir-10m-2021-v2_tcc",
     time: "2021-01-01",
     credit:
-      "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium · CC BY 4.0",
+      "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium · " +
+      "Clipped and reprojected from https://doi.org/10.71570/79k4-x482 · CC BY 4.0 https://creativecommons.org/licenses/by/4.0/",
   },
   {
     id: "roads",
@@ -129,7 +132,8 @@ for (const interval of [2, 5]) {
 }
 
 export function referenceImageUrl(id, dataset) {
-  if (!referenceLayers.some((layer) => layer.id === id) || !dataset) return null;
+  const layer = referenceLayers.find(l => l.id === id);
+  if (!layer || !dataset || (id === "satellite" && !layer.enabled)) return null;
   const crs = /^EPSG\s*:\s*(\d+)$/i.exec(dataset.crs ?? "");
   const bbox = dataset.referenceFrame ?? dataset.extent;
   if (!crs || !Array.isArray(bbox) || bbox.length !== 4 || !bbox.every(Number.isFinite)) return null;

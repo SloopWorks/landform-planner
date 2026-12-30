@@ -340,6 +340,25 @@ test("Responses failures, refusals, malformed output and stale replies never yie
   await assert.rejects(pending, { name: "AbortError" });
 });
 
+test("radar review identifies the requested catalog day without assigning an observation date", async () => {
+  const { reviewFacts, factText } = await import("../landscape/vision-atlas.ts");
+  const { instructions } = await import("../desktop/runner.ts");
+  const { study } = await import("../scripts/atlas-crops-frame.mjs");
+  const { sampleCrops } = await import("../landscape/atlas-crops.ts");
+  const facts = reviewFacts(sampleCrops(study));
+  const radar = facts.find((fact) => fact.source === "NASA OPERA S1");
+  assert.deepEqual(radar, { source: "NASA OPERA S1", date: "2026-12-06", samples: 320, openWaterPct: 0 });
+  assert.match(factText(radar), /Requested catalog day 2026-12-06 · Observation day unverified · 0% open water, 320 mapped samples/);
+  const optical = facts.find((fact) => fact.source === "NASA HLS S30");
+  assert.match(factText(optical), /NASA HLS S30 · \d{4}-\d\d-\d\d · Median NDVI/);
+  const approved = visionJob.parse({ ...job, atlas: [radar] });
+  const prompt = instructions(approved);
+  assert.match(prompt, /NASA OPERA S1 date is the requested catalog day\. The observation day is unverified/);
+  assert.match(prompt, /cite it only as a requested day/i);
+  assert.deepEqual(JSON.parse(prompt.split("\n").at(-2)).atlas, [radar]);
+  assert.doesNotMatch(instructions(job), /OPERA/);
+});
+
 test("atlas opt-in admits only dated public study aggregates and binds them to the approved job", async () => {
   const { reviewFacts, factText } = await import("../landscape/vision-atlas.ts");
   const { VisionSession } = await import("../landscape/vision.ts");
@@ -369,7 +388,7 @@ test("atlas opt-in admits only dated public study aggregates and binds them to t
     [],
   );
   const session = new VisionSession();
-  session.prepared = { fusion: {}, job, optionalFacts: facts };
+  session.prepared = { fusion: { checkImage() {} }, job, optionalFacts: facts };
   const toggle = () => session.handle("atlas", null, null, null, null, () => {});
   assert.equal(session.prepared.job.atlas, undefined);
   await toggle();

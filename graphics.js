@@ -3,6 +3,7 @@
 window.LandformGraphics = (() => {
   const terrain = window.LandformTerrain;
   const terrainBases = new WeakMap();
+  const vectorViews = new WeakMap();
   let sampleBase;
   const round = value => Number(value.toFixed(1));
   const units = () => window.LandformFieldUnits;
@@ -14,28 +15,44 @@ window.LandformGraphics = (() => {
   };
 
   function mountMap(svg, dataset) {
+    vectorViews.delete(svg);
     const label = svg.id + "-gap";
     if (dataset && !terrainBases.has(dataset)) terrainBases.set(dataset, terrain.baseLayers(dataset));
     if (!dataset && !sampleBase) sampleBase = terrain.baseLayers();
     const base = dataset ? terrainBases.get(dataset) : sampleBase;
     svg.innerHTML = '<defs><pattern id="' + label + '" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><rect width="9" height="9" fill="#eee8cc" fill-opacity=".82"/><path d="M0 0V9" stroke="#b19762" stroke-width="2" opacity=".62"/></pattern></defs>'
       + base + '<g data-plan-marks></g><g data-map-marks></g><g class="map-profile-point" data-map-focus></g>';
+    if (dataset?.live) {
+      const aerial = svg.querySelector('[data-layer="aerial"] image');
+      if (aerial) aerial.style.imageRendering = "pixelated";
+    }
     svg.landformContourInterval = 10;
     svg.landformMetric = undefined;
   }
 
-  function addAerial(svg, dataset) {
+  function addAerial(svg, dataset, url = dataset.aerial, frame) {
     // A future print or remount needs the new base. Keep overlays, drawing
     // handles and the current viewBox intact on the already mounted map.
     terrainBases.delete(dataset);
+    // Remove the previous element first. Changing its href in place can
+    // leave a different acquisition visible while the new image decodes.
+    svg.querySelector('[data-layer="aerial"]')?.remove();
+    if (!url) return;
     const shade = svg.querySelector('[data-layer="hillshade"]');
     const layer = document.createElementNS(svg.namespaceURI, "g");
     layer.dataset.layer = "aerial";
     const image = document.createElementNS(svg.namespaceURI, "image");
-    image.setAttribute("width", dataset.width);
-    image.setAttribute("height", dataset.height);
+    if (frame) {
+      image.setAttribute("x", frame.left);
+      image.setAttribute("y", frame.top);
+    }
+    // Keep a dated or masked preview out of the adjoining gap, even at
+    // a fixed zoom where switching the day starts no new detail request.
+    if (frame || dataset.live) image.style.imageRendering = "pixelated";
+    image.setAttribute("width", frame?.width ?? dataset.width);
+    image.setAttribute("height", frame?.height ?? dataset.height);
     image.setAttribute("preserveAspectRatio", "none");
-    image.setAttribute("href", dataset.aerial);
+    image.setAttribute("href", url);
     layer.append(image);
     shade.after(layer);
   }
@@ -50,10 +67,94 @@ window.LandformGraphics = (() => {
     }
   }
 
+  function outsideWindow(a, b, { left, top, right, bottom }) {
+    return (a[0] < left && b[0] < left) || (a[0] > right && b[0] > right) ||
+      (a[1] < top && b[1] < top) || (a[1] > bottom && b[1] > bottom);
+  }
+
+  // Keep original vertices, including both ends of a segment crossing the
+  // window. A run ends only when the whole segment is beyond the same edge.
+  function contourRuns(lines, view) {
+    const runs = [];
+    for (const line of lines) {
+      let start = -1;
+      for (let i = 1; i < line.length; i++) {
+        if (outsideWindow(line[i - 1], line[i], view)) {
+          if (start >= 0) runs.push(terrain.pathFrom(line.slice(start, i)));
+          start = -1;
+        } else if (start < 0) start = i - 1;
+      }
+      if (start >= 0) runs.push(terrain.pathFrom(line.slice(start)));
+    }
+    return runs.join(" ");
+  }
+
+  // A transect may have hundreds of height samples along one straight line.
+  // Coalesce only an exactly horizontal or vertical SVG run with no reversal.
+  // Keep both ends so the dashed stroke starts at its original point.
+  function straightTransect({ layer, points }) {
+    if (layer !== "transects" || points.length < 3) return "";
+    const a = points[0], b = points.at(-1);
+    const horizontal = Math.abs(a.x - b.x) > Math.abs(a.y - b.y);
+    const axis = horizontal ? "x" : "y", cross = horizontal ? "y" : "x";
+    const sign = Math.sign(b[axis] - a[axis]), fixed = a[cross].toFixed(1);
+    if (!sign || points.some((p, i) => p[cross].toFixed(1) !== fixed ||
+        (i && (p[axis] - points[i - 1][axis]) * sign < 0))) return "";
+    return 'path("' + terrain.pathFrom([[a.x, a.y], [b.x, b.y]]) + '")';
+  }
+
+  function displayPath(path, d) {
+    if (d) path.style.d = d;
+    else if (path.style.d) {
+      path.style.removeProperty("d");
+      if (!path.style.length) path.removeAttribute("style");
+    }
+  }
+
+  function viewportPaths(svg) {
+    const state = vectorViews.get(svg);
+    if (!state) return;
+    const { x, y, width, height } = svg.viewBox.baseVal;
+    const last = state.view;
+    const detail = width > 0 && height > 0 && width * height < state.limit;
+    if (!detail && last === null) return;
+    // Reuse short pans. Leave a margin for line joins, hit strokes and SVG rounding.
+    if (detail && last && width === last.width && height === last.height &&
+        Math.abs(x - last.x) < width / 16 && Math.abs(y - last.y) < height / 16) return last;
+    const dx = width / 8 + .1, dy = height / 8 + .1;
+    const left = x - dx, top = y - dy, right = x + width + dx, bottom = y + height + dy;
+    state.view = detail ? { x, y, width, height, left, top, right, bottom } : null;
+    state.paths.forEach((path, i) => {
+      if (!detail) return displayPath(path, "");
+      const d = contourRuns(state.lines[i].lines, state.view);
+      displayPath(path, d ? 'path("' + d + '")' : "none");
+    });
+    for (const plan of state.plans) {
+      const { points, stroke, hit } = plan;
+      const outside = detail && (points.every(p => p.x < left) || points.every(p => p.x > right) ||
+        points.every(p => p.y < top) || points.every(p => p.y > bottom));
+      const d = !detail ? "" : outside ? "none" : plan.straight;
+      if (plan.applied === d) continue;
+      displayPath(stroke, d);
+      displayPath(hit, d);
+      plan.applied = d;
+    }
+    return state.view;
+  }
+
   function mapContours(svg, dataset, interval) {
     if (svg.landformContourInterval === interval && svg.landformMetric === units().isMetric()) return;
-    const { paths, labels } = terrain.contourData(dataset, interval);
-    svg.querySelector('[data-layer="contours"]').innerHTML = paths + labels;
+    const { lines, paths, labels } = terrain.contourData(dataset, interval);
+    const layer = svg.querySelector('[data-layer="contours"]');
+    layer.innerHTML = paths + labels;
+    // The project preview reads full d attributes. Only the live map's CSS
+    // geometry changes. Keep full paths on print and engines without CSS d.
+    if (svg.id === "map" && window.CSS?.supports("d", 'path("M0 0")')) {
+      const limit = (dataset?.width ?? terrain.width) * (dataset?.height ?? terrain.height) / 4;
+      const plans = vectorViews.get(svg)?.plans ?? [];
+      vectorViews.set(svg, { lines, paths: layer.querySelectorAll(".map-contour"), limit, plans });
+      viewportPaths(svg);
+    }
     for (const label of svg.querySelectorAll("[data-elevation-ft]")) label.textContent = units().digits(Number(label.dataset.elevationFt),"ft",1);
     svg.landformMetric = units().isMetric();
     svg.landformContourInterval = interval;
@@ -79,9 +180,18 @@ window.LandformGraphics = (() => {
         + '"/><text x="' + (x + 10 * multiplier) + '" y="' + (y - 10 * multiplier) + '">' + line.label + '</text></g>';
     }).join("");
     marks.innerHTML = geometry + pins;
+    const state = vectorViews.get(svg);
+    if (interactive && state) {
+      state.plans = Array.from(marks.querySelectorAll(".map-plan-line"), (stroke, i) => ({
+        stroke, hit: stroke.nextElementSibling, points: paths[i].points,
+        straight: straightTransect(paths[i]), applied: ""
+      }));
+      state.view = undefined;
+    }
   }
 
   function mapContents(svg, state, print = false) {
+    const view = !print && viewportPaths(svg);
     const { boundary, draft, draftPoints, trace, reference, grade, cursor, showGap, setup, dataset } = state;
     const g = svg.querySelector("[data-map-marks]");
     const gap = terrain.gap;
@@ -97,7 +207,10 @@ window.LandformGraphics = (() => {
     const pilot = setup ? '<polygon class="map-pilot" points="' + terrain.coordList(coverage) + '"/><text x="' + (coverage[0][0] + 21 * mult) + '" y="' + (coverage[0][1] + 25 * mult) + '" class="map-small-label event-map-label">' + (dataset ? "Imported elevation extent" : "Pilot coverage limit") + '</text>' : "";
     const gapShape = showGap && !dataset ? '<ellipse cx="' + gap.x + '" cy="' + gap.y + '" rx="' + gap.rx + '" ry="' + gap.ry + '" fill="url(#' + svg.id + '-gap)" stroke="#a18d5d" stroke-dasharray="5 4" stroke-width="1.2" vector-effect="non-scaling-stroke"/><text class="map-small-label event-map-label" text-anchor="middle" x="' + gap.x + '" y="' + (gap.y + 56) + '">Data gap</text>' : "";
     const labelCorner = dataset ? boundary?.[0] : boundary?.[1];
-    const area = labelCorner ? '<polygon class="map-boundary" points="' + terrain.coordList(boundary) + '"/><text x="' + round(labelCorner[0] + 16 * mult) + '" y="' + round(labelCorner[1] + 27 * mult) + '" class="map-caption">Study area</text>' : "";
+    // The fill can cover the view even when every dashed edge is offscreen.
+    // Include the closing edge and keep the complete polygon for project previews.
+    const skipStroke = view && boundary?.every((b, i) => outsideWindow(boundary.at(i - 1), b, view));
+    const area = labelCorner ? '<polygon class="map-boundary"' + (skipStroke ? ' style="stroke:none"' : '') + ' points="' + terrain.coordList(boundary) + '"/><text x="' + round(labelCorner[0] + 16 * mult) + '" y="' + round(labelCorner[1] + 27 * mult) + '" class="map-caption">Study area</text>' : "";
     const address = boundary && dataset?.address
       ? '<circle class="map-address-point" cx="' + dataset.address[0] + '" cy="' + dataset.address[1] + '" r="' + 5 * mult + '"/><text class="map-small-label map-address-label" x="' + (dataset.address[0] + 12 * mult) + '" y="' + (dataset.address[1] - 9 * mult) + '">3805 Transou Rd</text>'
       : "";

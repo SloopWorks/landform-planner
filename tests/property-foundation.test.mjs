@@ -260,12 +260,37 @@ test("plan preview separates missing terrain, zero heights and exterior samples"
   assert.equal(g.pixels.at(-1), 0);
 });
 
-import { overviewCoverage } from "../landscape/property-catalog.ts";
+import { evidenceDetails, overviewCoverage, propertyCatalog } from "../landscape/property-catalog.ts";
 test("overview coverage preserves partial pixels and missing observations", () => {
+  assert.equal(overviewCoverage(0), "0.0%");
   assert.equal(overviewCoverage(0.75), "75.0%");
   assert.equal(overviewCoverage(1), "100.0%");
+  assert.equal(overviewCoverage(0.1, 100), "0.1%");
+  assert.equal(overviewCoverage(99.9, 100), "99.9%");
+  assert.equal(overviewCoverage(100, 100), "100.0%");
   assert.equal(overviewCoverage(0.99999), ">99.9%");
   assert.equal(overviewCoverage(0.00001), "<0.1%");
   assert.equal(overviewCoverage("75%"), "75%");
   assert.equal(overviewCoverage(null), "Unknown");
+});
+
+test("overview pixel shares retain a one-pixel contribution and a one-pixel shortfall", () => {
+  const dataset = {
+    ...synthetic,
+    imageryCoverage: 1,
+    imageryContributions: [
+      { date: "2025-03-01", percent: 0.01 },
+      { date: "2025-03-02", percent: 99.99 },
+    ],
+  };
+  const view = { site: { dataset }, probe: [0, 0], ground: () => NaN };
+  const catalog = propertyCatalog(view, true, [], []);
+  assert.deepEqual(catalog.entries.get("aerial").credits, [
+    "Overview coverage · 100.0%",
+    "2025-03-01 · <0.1% of overview pixels",
+    "2025-03-02 · >99.9% of overview pixels",
+  ]);
+  const details = evidenceDetails(view, catalog, "aerial", "", false);
+  assert.match(details, /&lt;0\.1% of overview pixels/);
+  assert.match(details, /&gt;99\.9% of overview pixels/);
 });

@@ -81,7 +81,12 @@ test("Worker validates the grid and locks the requested sources without consulti
     assert.equal(options.cache, "no-store");
     if (url.pathname.endsWith("/query")) {
       const features = [9, 4].map((OBJECTID) => ({
-        attributes: { OBJECTID, title: "USGS 1/3 Arc Second n37w081" },
+        attributes: {
+          OBJECTID,
+          title: `USGS 1 Meter 17 x${OBJECTID}y401 Test_2024`,
+          VerticalDatum: "NAVD88",
+          AcquisitionDate: Date.UTC(2024, 2, 5),
+        },
       }));
       return Response.json({ features });
     }

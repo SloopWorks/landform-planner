@@ -115,6 +115,7 @@ export function siteModel(options: Options) {
   let guide: GuideStep[] | undefined;
   let dialog: HTMLDialogElement | undefined;
   let release: (() => void) | undefined;
+  let withdrawAtlas: ((id: string) => void) | undefined;
   let selected = "",
     overlay = "";
   let display: Display = "study";
@@ -253,18 +254,33 @@ export function siteModel(options: Options) {
       pickerGeneration++;
       file.onchange = null;
       dialog = release = undefined;
+      withdrawAtlas = undefined;
       if (display === "compare") display = "capture";
       refresh = () => {};
       paint++;
       live?.enable(false);
       cancel();
       viewer?.destroy();
+      viewer = undefined;
       water.destroy();
       reduce.removeEventListener("change", motion);
       root.close();
       root.remove();
     }
     release = close;
+    withdrawAtlas = (id) => {
+      const line = "atlas-" + id;
+      if (!catalog?.surfaces.has(id) && !vectors.some((l) => l.id === line)) return;
+      // A tabletop or point comparison has already copied the surface into
+      // vertex colors. End that viewer, retaining the tab's private imports.
+      if ((display === "study" || (display === "compare" && local)) && (selected === id || overlay === line))
+        return close();
+      // Discard inactive choices without interrupting a capture or a clip.
+      vectors = vectors.filter((l) => l.id !== line);
+      layerOptions();
+      for (const option of panel.querySelectorAll<HTMLOptionElement>("#sm-layer option,#sm-overlay option"))
+        if (option.value === id || option.value === line) option.remove();
+    };
     // Repeated native dialog cancellations can be non-cancelable. When a
     // file is open, Escape belongs to its inspector before the study itself.
     root.onkeydown = (event) => {
@@ -329,7 +345,7 @@ export function siteModel(options: Options) {
       if (!vector && !(joined && overlay === "shared-marks")) overlay = "";
       return layerControls(
         state,
-        document.getElementById("map-credit")?.textContent,
+        dataset?.aerialCredit,
         pairs,
         selected,
         layer,
@@ -424,6 +440,7 @@ export function siteModel(options: Options) {
           const layer = layers.find((l) => l.id === selected);
           try {
             const img = layer ? layer.draw() : aerial ? await readImage(aerial) : undefined;
+            if (ticket !== paint) return;
             if (img) {
               if (selected === orthoKey) ctx.imageSmoothingEnabled = false;
               ctx.scale(canvas.width / box.width, canvas.height / box.height);
@@ -1390,6 +1407,8 @@ export function siteModel(options: Options) {
   }
   return {
     open,
+    close: () => release?.(),
+    withdrawAtlas: (id: string) => withdrawAtlas?.(id),
     reset,
     isOpen: () => !!dialog,
     refresh: (marks?: boolean) => refresh(marks),

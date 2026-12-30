@@ -6,8 +6,10 @@ import { writeArrayBuffer } from "geotiff";
 import { atlasControls } from "../landscape/atlas-controller.ts";
 import { defaultsAtlas, initialize } from "../landscape/atlas.ts";
 import { loadCrop } from "../landscape/atlas-crops.ts";
+import { landCover } from "../landscape/atlas-annual.ts";
 import { layout } from "../landscape/atlas-crops-raster.ts";
 import { inRing } from "../landscape/model.ts";
+import { providerError } from "../shared/evidence/transport.ts";
 import { study } from "../scripts/atlas-crops-frame.mjs";
 
 globalThis.cancelAnimationFrame = () => {};
@@ -143,10 +145,39 @@ test("history stops a repeated outage and discards late successes on access loss
   assert.ok(count <= 4);
   mode = 403;
   const published = [];
-  const result = annual({ history: true, publish: (l) => published.push(l) });
+  // A refusal can now settle the whole request before the pending fetch
+  // finishes. Subscribe before handing control back to the queue.
+  const result = assert.rejects(
+    annual({ history: true, publish: (l) => published.push(l) }),
+    (e) => e.reason === "denied" && !e.sessionExpired,
+  );
   await turn();
   denied.resolve();
-  await assert.rejects(result, (e) => e.reason === "denied");
+  await result;
+  assert.deepEqual(published, []);
+});
+
+test("retirement rejects NLCD history after an earlier success even without a progress callback", async (t) => {
+  const scope = task();
+  t.mock.method(globalThis, "fetch", async (path) => {
+    const year = readYear(path);
+    return year < 2024 ? new Response(null, { status: 410 }) : image(year);
+  });
+  await assert.rejects(annual({ history: true }, scope), { reason: "retired" });
+});
+
+test("an NLCD map still decoding at retirement cannot publish", async () => {
+  const published = [];
+  const read = async (year) => {
+    if (year === 2025) throw providerError(new Response(null, { status: 410 }));
+    await turn();
+    return { annual: { verifiedYear: year }, grid: { legend: [{ value: 41 }] } };
+  };
+  const options = { history: true, publish: (layer) => published.push(layer) };
+  await assert.rejects(
+    landCover(options, task(), read, (frames) => ({ frames })),
+    { reason: "retired" },
+  );
   assert.deepEqual(published, []);
 });
 
@@ -240,6 +271,52 @@ async function settled(a) {
   assert.deepEqual(a.pending, []);
 }
 
+test("retiring the live radar source leaves the packaged comparison available", async (t) => {
+  const { atlas: a, click, change } = controlsFor(study);
+  initialize(a, study);
+  change("id", "opera");
+  click("compare");
+  const sample = a.layers.opera;
+  t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 410 }));
+  click("load:opera");
+  await settled(a);
+  assert.match(a.errors.opera, /no longer available/);
+  assert.equal(a.origin.opera, "sample");
+  assert.equal(a.layers.opera, sample);
+  assert.ok(a.visible.includes("opera") && a.pin >= 0);
+});
+
+test("retirement after a throttle clears the previous live annual comparison", async (t) => {
+  const { atlas: a, click, change } = controlsFor();
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (path) => {
+    const year = readYear(path);
+    calls.push(year);
+    if (year === 2024) return limited();
+    if (year === 2022) {
+      await turn();
+      return new Response(null, { status: 410 });
+    }
+    return image(year);
+  });
+  for (const year of [2023, 2025]) {
+    change("nlcdYear", year);
+    click("load:nlcd");
+    await settled(a);
+  }
+  click("compare");
+  assert.equal(a.origin.nlcd, "live");
+  assert.equal(a.pin, 0);
+  click("history");
+  await settled(a);
+  assert.match(a.errors.nlcd, /no longer available/);
+  assert.equal(a.layers.nlcd, undefined);
+  assert.equal(a.origin.nlcd, undefined);
+  assert.equal(a.pin, -1);
+  assert.ok(!a.visible.includes("nlcd"));
+  assert.deepEqual(calls, [2023, 2025, 2024, 2022]);
+});
+
 test("history preserves both dates when earlier years arrive, even after cancellation", async (t) => {
   const { atlas: a, click, change } = controlsFor();
   const gate = Promise.withResolvers();
@@ -296,3 +373,44 @@ test("delayed AlphaEarth reads never update a cancelled or superseded study", as
     assert.deepEqual(a.pending, []);
   }
 });
+
+for (const header of ["403","410"]) {
+  test("a stopped watershed supplement leaves the basin visible without offering retry, " + header, async t => {
+    const { atlasPanel } = await import("../landscape/atlas-view.ts");
+    const { atlas, v, click } = controlsFor();
+    atlas.id = "hydrobasins";
+    atlas.lens = "water";
+    const location = globalThis.location;
+    globalThis.location = { protocol:"https:" };
+    t.after(() => {
+      if (location) globalThis.location = location;
+      else delete globalThis.location;
+    });
+    let calls = 0;
+    const retrieved = "2026-12-27";
+    t.mock.method(globalThis, "fetch", async path => {
+      assert.match(path, /^\/api\/atlas\/vectors\/hydrobasins\?/);
+      calls++;
+      const fields = { fid:1, hybas_id:12, sub_area:null, up_area:null, next_down:0, pfaf_id:null };
+      return Response.json({
+        version:1, retrieved, records:[{fields}],
+        wbd:{state:"failed", reason:"unavailable", retrieved},
+      }, {headers:{"X-WBD-Status":header}});
+    });
+    const panel = () => atlasPanel({ ...v, probe:[0,0], data:{}, maps:{}, edits:{marks:[]} }, []);
+    click("load:hydrobasins");
+    await settled(atlas);
+    const basin = atlas.layers.hydrobasins;
+    assert.match(basin.summary, /Basin 12/);
+    const html = panel();
+    assert.doesNotMatch(html, /data-atlas="(watershed|load:hydrobasins)"/);
+    assert.match(html, header==="403" ? /declined/ : /no longer available/);
+    click("watershed");
+    await settled(atlas);
+    click("load:hydrobasins");
+    await settled(atlas);
+    assert.equal(calls, 1);
+    assert.equal(atlas.layers.hydrobasins, basin);
+    assert.match(panel(), /Basin 12/);
+  });
+}

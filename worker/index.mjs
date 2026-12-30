@@ -10,7 +10,7 @@ import videoSizes from "./tour-sizes.json" with { type: "json" };
 import { tourVideo } from "./tour.mjs";
 import { searchLocation } from "./geocode.mjs";
 import { parseRasterSourceIds, usgsElevation, usgsImagery } from "./usgs.mjs";
-import { handleFieldData } from "./field-data.mjs";
+import { handleFieldData, referenceRetirement } from "./field-data.mjs";
 import { handleGlobalMedia } from "./global-media.mjs";
 
 import {handleGroundWells} from "./groundwater-wells.ts";
@@ -22,9 +22,12 @@ import {handleAtlasLife} from "./atlas-life.ts";
 import { handleCover } from "./cover.ts";
 import { handleGeology } from "./geology.ts";
 import { handleSoils } from "./soils.ts";
-import { handleRemote, registerProviders } from "./providers/remote.ts";
+import { aerialRetirement, handleImagery } from "./providers/imagery.ts";
+import { handleRemote, registerProviders, sentinelRetirement } from "./providers/remote.ts";
 
 const registeredAtlas = registerProviders([
+  { id: "hls", family: "crops", route: "pc-hls-s30", load: handleAtlasCrops },
+  { id: "opera", family: "crops", route: "gibs-dswx-s1", load: handleAtlasCrops },
   { id: "nlcd", family: "crops", route: "esri-nlcd", load: handleAtlasCrops },
   { id: "gridmet", family: "climate", route: "thredds-precipitation", load: handleAtlasClimate },
   { id: "hydrobasins", family: "vectors", route: "usgs-hydrobasins", load: handleAtlasVectors },
@@ -76,12 +79,18 @@ async function serve(request, env, ctx) {
     if ((origin && origin !== url.origin) || (site && site !== "same-origin" && site !== "none")) {
       return reply({ message: "Open the planner directly." }, 403);
     }
-    const full = localTerrain(request, env) || !!(await authenticate(request, env));
+    const local = localTerrain(request, env);
+    const session = local ? null : await authenticate(request, env);
+    const full = local || !!session;
     if (path === "/api/status" && request.method === "GET") {
       return reply({ terrain: full, addressSearch: full && env.ADDRESS_SEARCH !== "off", access: full ? "full" : "demo" });
     }
     // Authenticate before every cache read, provider call and rate-limit charge.
     if (!full) return reply({ message: "Sign in with an invited account to use live data." }, 401);
+    // Another tab can switch the cookie while a study is open.
+    const expected = request.headers.get("X-Landform-Profile");
+    if (session && expected !== null && session.id !== expected)
+      return reply({ message: "The signed-in profile changed." }, 401);
     const response = await serveProvider(request, env, url);
     // Require fresh access on every request, including public tile hits.
     const headers = new Headers(response.headers);
@@ -97,17 +106,21 @@ async function serve(request, env, ctx) {
 async function serveProvider(request, env, url) {
   const path = url.pathname;
   if (path === "/api/search" && request.method === "POST") return searchLocation(request, env);
-  if (/^\/api\/(groundwater|atlas|geology|cover|soils|us|global|reference|regional|remote)\//.test(path)) {
+  if (/^\/api\/(groundwater|atlas|geology|cover|soils|us|global|reference|regional|remote|imagery)\//.test(path)) {
     if (request.method !== "GET") return json("Use GET for raster data.", 405, { Allow: "GET" });
+    // A throttle must not hide retirement from a tab displaying an old live layer.
+    // Resolve the registration here and defer all provider work until after quota.
+    const atlas = path.startsWith("/api/atlas/") ? registeredAtlas.prepare(request) : undefined;
+    if (atlas instanceof Response && atlas.status === 410) return atlas;
+    const retired = aerialRetirement(url) ?? sentinelRetirement(path) ?? referenceRetirement(path);
+    if (retired) return retired;
     const ip = request.headers.get("CF-Connecting-IP") || "local";
     if (env.RASTER_RATE && !(await env.RASTER_RATE.limit({ key: ip })).success) {
       return json("Terrain requests are temporarily limited. Try again in a minute.", 429, { "Retry-After": "60" });
     }
+    if (path.startsWith("/api/imagery/")) return handleImagery(request);
     if (path.startsWith("/api/remote/")) return handleRemote(request);
-    if (path.startsWith("/api/atlas/")) {
-      const result = registeredAtlas(request);
-      if (result) return result;
-    }
+    if (atlas) return typeof atlas === "function" ? atlas() : atlas;
     if (path === "/api/groundwater/wells") return handleGroundWells(request);
     if (path === "/api/groundwater/aquifers") return handleGroundAquifers(request);
     if (path.startsWith("/api/atlas/vectors/")) return handleAtlasVectors(request);
@@ -123,8 +136,11 @@ async function serveProvider(request, env, url) {
     if (!provider) return json("This API path is unavailable.", 404);
     const frame = frameFrom(url.searchParams, provider === usgsImagery ? .15 : .75);
     if (!frame) return json("The requested terrain grid or source is outside the supported bounds.", 400);
+    const masks = provider === usgsImagery ? url.searchParams.getAll("mask") : [];
+    if (masks.length > 1 || (masks.length === 1 && masks[0] !== "1")) return json("Invalid imagery mask option.", 400);
     // A normalized crop still identifies the property. Never share the query or result.
-    return provider(frame, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(25_000)]) });
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(25_000)]);
+    return provider(frame, { signal, mask: masks.length === 1 });
   }
   return json("This API path is unavailable.", 404);
 }

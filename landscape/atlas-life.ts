@@ -1,5 +1,6 @@
 import { fromArrayBuffer } from "geotiff";
 import { boundedRasterWindow } from "../global-terrain.mjs";
+import { controlledFetch, providerError } from "../shared/evidence/transport.ts";
 import { center } from "./model.ts";
 import { layout, envelope, type Layout } from "./atlas-crops-raster.ts";
 import { fieldScale, usSurveyArea, type Bounds } from "../shared/providers/soils-contract.ts";
@@ -14,8 +15,11 @@ export const lifeIds: string[] = ["plants", "gbif", "inat", "bees", "phenology",
 type Names = Record<string, string[]>;
 type Get = (path: string) => Promise<Response>;
 
-function checkRateLimit(response: Response) {
-  if (response.status === 429) throw Error("The data service is limiting requests. Please retry later.");
+function checkResponse(response: Response) {
+  if (response.ok) return;
+  const error = providerError(response);
+  if (error.reason === "throttled") error.message = "The data service is limiting requests. Please retry later.";
+  throw error;
 }
 
 function checkArea(b: Bounds) {
@@ -31,8 +35,7 @@ async function vegetation(f: Frame, signal: AbortSignal, get: Get, names: Names)
     throw Error("The LANDFIRE map covers the contiguous US.");
   const { columns, rows } = plan.grid;
   const r = await get("/api/atlas/life/landfire?box=" + plan.bbox + "&size=" + columns + "," + rows);
-  checkRateLimit(r);
-  if (!r.ok) throw Error("LANDFIRE service unavailable.");
+  checkResponse(r);
   const data = await r.arrayBuffer();
   if (data.byteLength > 512000) throw Error("Oversized vegetation map.");
   const image = await (await fromArrayBuffer(data)).getImage();
@@ -117,8 +120,7 @@ export async function readLife(
     query = "box=" + b;
   }
   const response = await get("/api/atlas/life/" + id + "?" + query);
-  checkRateLimit(response);
-  if (!response.ok) throw Error("No response within this source’s coverage or size limits.");
+  checkResponse(response);
   const data: AtlasLayer = await response.json();
   if (data.id !== id || data.scope === "study" || data.features || data.frames)
     throw Error("Unexpected life data.");
@@ -126,7 +128,7 @@ export async function readLife(
 }
 
 export const loadLife: AtlasProvider = (id, frame, signal) =>
-  readLife(id, frame, signal, (path) => fetch(path, { signal, redirect: "error" }), legend);
+  readLife(id, frame, signal, (path) => controlledFetch(path, { signal }), legend);
 
 export function sampleLife(frame: Frame): AtlasLayer[] {
   if (

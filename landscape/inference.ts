@@ -1,5 +1,9 @@
 import { analysisPhoto } from "./spectral.ts";
 import { workSlice } from "./cover-work.ts";
+import { originalCredit } from "./imagery-credit.ts";
+import { guardModelImage } from "./imagery-regions.ts";
+import { originalSatellite, satelliteLimit, satelliteModelPixels } from "./imagery-model.ts";
+import { sampleAxis, sampleRgba } from "./imagery-sampling.ts";
 import { fitForest, type Samples } from "./inference-forest.ts";
 import { samples, type Frame } from "./inference-labels.ts";
 import { bounds, coverNames, groundValue, type Edits, type Evidence, type Site } from "./model.ts";
@@ -36,8 +40,11 @@ export async function overview(
   area = bounds(site.boundary),
   maxSide = 384,
 ) {
+  signal.throwIfAborted();
   const dataset = site.dataset;
   if (!dataset?.aerial) throw new Error("This site has no registered aerial image.");
+  const checkImage = guardModelImage(site);
+  checkImage();
   const path = localPhoto(dataset.aerial);
   const image = new Image();
   const cancel = () => image.removeAttribute("src");
@@ -52,6 +59,7 @@ export async function overview(
     signal.removeEventListener("abort", cancel);
   }
   signal.throwIfAborted();
+  checkImage();
   const { width, height } = dataset;
   const sourceWidth = image.naturalWidth / width;
   const sourceHeight = image.naturalHeight / height;
@@ -67,24 +75,47 @@ export async function overview(
   const rows = Math.floor(area.height / pitch);
   if (!Number.isFinite(columns + rows) || Math.min(columns, rows) < 8)
     throw new Error("Too few aerial pixels for this outline. Try a larger area.");
+  const frame = { ...area, columns, rows };
+  const inspection = originalSatellite(dataset);
+  if (inspection) {
+    if (inspection.columns !== image.naturalWidth || inspection.rows !== image.naturalHeight)
+      throw Error("The satellite overview does not match its original grid.");
+    const rgba = await satelliteModelPixels(dataset, inspection, frame, signal);
+    checkImage();
+    return { frame, rgba };
+  }
+  const exact = dataset.aerialType === "Aerial imagery" || dataset.aerialType === "Satellite imagery";
+  const left = area.left * sourceWidth,
+    top = area.top * sourceHeight;
+  const dx = area.width * sourceWidth,
+    dy = area.height * sourceHeight;
+  // Read registered photos at integer edges. Even with smoothing off, browsers
+  // can round a center on a source edge to the preceding cell.
+  const x = exact ? Math.floor(left) : left,
+    y = exact ? Math.floor(top) : top;
+  const w = exact ? Math.ceil(left + dx) - x : dx,
+    h = exact ? Math.ceil(top + dy) - y : dy;
+  // A live US crop is bounded at 1,400 per axis. The saved project
+  // encoder permits up to 1,536. Never size a canvas from arbitrary input.
+  if (exact && Math.max(w, h) > 1536)
+    throw new Error("The aerial image exceeds the review limit. Try a smaller area.");
   const canvas = document.createElement("canvas");
-  canvas.width = columns;
-  canvas.height = rows;
+  canvas.width = exact ? w : columns;
+  canvas.height = exact ? h : rows;
   const context = canvas.getContext("2d");
   if (!context) throw new Error("Cannot read image pixels in this browser.");
-  context.drawImage(
-    image,
-    area.left * sourceWidth,
-    area.top * sourceHeight,
-    area.width * sourceWidth,
-    area.height * sourceHeight,
-    0,
-    0,
-    columns,
-    rows,
-  );
-  const rgba = context.getImageData(0, 0, columns, rows).data;
-  return { frame: { ...area, columns, rows }, rgba };
+  try {
+    if (exact) context.imageSmoothingEnabled = false;
+    context.drawImage(image, x, y, w, h, 0, 0, canvas.width, canvas.height);
+    const data = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    const rgba =
+      exact && (w !== columns || h !== rows || left !== x || top !== y)
+        ? sampleRgba(data, w, sampleAxis(w, columns, left - x, dx), sampleAxis(h, rows, top - y, dy))
+        : data;
+    return { frame, rgba };
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
 }
 
 export async function photoFeatures(
@@ -208,10 +239,13 @@ export async function infer(
   signal: AbortSignal,
 ): Promise<Inference> {
   signal.throwIfAborted();
+  const checkImage = e.photo ? undefined : guardModelImage(site);
   const { frame, rgba, bands } = e.photo
     ? analysisPhoto(e.photo)
     : { ...(await overview(site, signal)), bands: undefined };
-  const { valid, total, train, test } = await samples(frame, site.boundary, rgba, e, edits, signal);
+  checkImage?.();
+  const naip = !bands && site.dataset?.aerialType === "Aerial imagery";
+  const { valid, total, train, test } = await samples(frame, site.boundary, rgba, e, edits, signal, naip);
   const { features, withHeight } = await photoFeatures(
     frame,
     rgba,
@@ -236,8 +270,11 @@ export async function infer(
     }
   }
   signal.throwIfAborted();
+  checkImage?.();
   const { validation, note } = compare(train, test, codes);
   const sparse = train.some((g) => g.pixels.length < 32);
+  const limit = !bands && satelliteLimit(site.dataset);
+  const credit = !bands && originalCredit(site.dataset);
   return {
     classes: { ...frame, values: codes },
     agreement: { ...frame, values: votes },
@@ -252,6 +289,8 @@ export async function infer(
       Math.round((100 * proposed) / total) +
       "% of study cells. " +
       note +
-      (sparse ? " Few training pixels for some classes. Draw more examples." : ""),
+      (limit ? " " + limit : "") +
+      (sparse ? " Few training pixels for some classes. Draw more examples." : "") +
+      (credit ? " " + credit : ""),
   };
 }

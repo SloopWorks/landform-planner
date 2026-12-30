@@ -97,12 +97,12 @@ function primary(v: ViewState, flat: boolean, showProbe: boolean, options: Legen
         ? [
             {
               id: "index",
-              title: "Vegetation index · NDVI",
+              title: "Relative greenness · uncalibrated",
               items: bands(
                 vegetationLegend.slice(0, -1).map(([n]) => n),
                 vegetationLegend.map(([, color]) => color),
               ),
-              note: "Near-infrared and red image intensities. Undefined ratios show through.",
+              note: "Near-infrared and red image intensities. Missing or possibly clipped samples stay blank.",
             },
           ]
         : [];

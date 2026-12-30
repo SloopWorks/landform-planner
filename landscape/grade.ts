@@ -187,12 +187,16 @@ export function replayGrade(
     ...source,
     proposedGrade: true,
     elevations: offsets,
-    // Refine imagery only. A finer original DEM would overwrite the grade.
-    detailSource: detailSource && {
+    // A grade ends the live study. Packaged imagery can still refine
+    // without replacing the proposed surface with the original DEM.
+    detailSource: !source.live && detailSource ? {
       ...detailSource,
       elevationSpacing: spacing,
-    },
+    } : undefined,
   };
+  // Keep the visual-only restriction across edits without serializing it.
+  for (const key of ["aerialClipped","aerialMaskUnknown"] as const)
+    if (source[key]) Object.defineProperty(derived, key, { value: true, configurable: true });
   proposals.set(derived, { source, strokes, info });
   return derived;
 }

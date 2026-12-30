@@ -6,7 +6,7 @@ import { loadCrop, cropIds } from "../landscape/atlas-crops.ts";
 import { landCoverYears } from "../landscape/atlas-annual.ts";
 import { envelope } from "../landscape/atlas-crops-raster.ts";
 import { handleAtlasCrops } from "../worker/atlas-crops.ts";
-import { permissions } from "../shared/sources/atlas.ts";
+import { managedSource, permissions } from "../shared/sources/atlas.ts";
 const file = new URL("../landscape/atlas-crops-study.json", import.meta.url);
 const previous = JSON.parse(await readFile(file, "utf8"));
 const saved = previous.data ? JSON.parse(strFromU8(unzlibSync(Buffer.from(previous.data, "base64")))) : [];
@@ -24,15 +24,17 @@ globalThis.fetch = async (path, init) => {
 const filter = process.argv.slice(2);
 // The published sample and fresh service exports have different reuse terms.
 // Check before any contact, even when the caller also requested other layers.
-const holdLandCover = !permissions("nlcd", "live", "export");
-if (holdLandCover && filter.includes("nlcd"))
-  throw Error("Cannot replace the NLCD sample. Review distribution rights for this image service first.");
-if (holdLandCover && !filter.length)
-  console.log("Retaining the existing NLCD sample. Live exports are disabled.");
+const held = new Set(cropIds.filter(id => managedSource(id) && !permissions(id, "live", "export")));
+for (const id of held) {
+  if (filter.includes(id))
+    throw Error("Cannot replace the " + id.toUpperCase() + " sample. Review distribution rights for this image service first.");
+  if (!filter.length)
+    console.log("Retaining the existing " + id.toUpperCase() + " sample. Live exports are disabled.");
+}
 const boundary = study.boundary.map((p) => [...p, ...study.toGeo(...p)]);
 const layers = [];
 for (const id of cropIds) {
-  if ((filter.length && !filter.includes(id)) || (holdLandCover && id === "nlcd")) {
+  if ((filter.length && !filter.includes(id)) || held.has(id)) {
     const prior = saved.find((s) => s.id === id);
     if (prior) layers.push(prior);
     continue;

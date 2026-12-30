@@ -63,11 +63,17 @@ async function newPage(t, viewport = { width: 1366, height: 768 }) {
 
 async function observeGL(page) {
   await page.addInitScript(() => {
-    const terrain = { uploads: [], draws: 0, elements: 0, matrix: null, imageFrame: null };
+    const terrain = { uploads: [], draws: 0, elements: 0, meshes: 0, matrix: null, imageFrame: null };
     window.terrainTest = terrain;
     const gl = WebGLRenderingContext.prototype;
     const { texImage2D, drawElements, uniformMatrix4fv, getUniformLocation, uniform4f } = gl;
     const frames = new WeakSet();
+    const bufferData = gl.bufferData;
+    gl.bufferData = function (...args) {
+      if (this.canvas.id === "terrain-3d" && args[0] === this.ELEMENT_ARRAY_BUFFER && args[2] === this.STATIC_DRAW)
+        terrain.meshes++;
+      return bufferData.apply(this, args);
+    };
     gl.texImage2D = function (...args) {
       const result = texImage2D.apply(this, args);
       if (this.canvas.id === "terrain-3d") {
@@ -235,6 +241,7 @@ test("the default property's aerial and mesh sharpen inside the 3D camera window
   assert.ok(zoomed.meshSpacing < overview.meshSpacing / 2, "zoom meaningfully reduces terrain sample spacing");
   assert.ok(zoomed.vertices > 0 && zoomed.vertices < 65536);
   assert.equal(zoomGL.elements, zoomed.triangles * 3);
+  assert.ok(zoomGL.meshes > overviewGL.meshes, "zoom installed the new terrain window");
   assert.ok(zoomGL.draws > overviewGL.draws);
   assert.notDeepEqual(zoomGL.matrix, overviewGL.matrix);
 
@@ -249,6 +256,7 @@ test("the default property's aerial and mesh sharpen inside the 3D camera window
   const final = await getFrame(canvas, "terrain-zoom-detailed-aerial.png");
   assert.ok(gate.requests.length > 0);
   assertRegistered(refined, gate.requests, refinedGL.imageFrame);
+  assert.equal(refinedGL.meshes, zoomGL.meshes, "a sharper photo on the same window leaves mesh buffers alone");
   const overviewWidth = Math.max(...overviewGL.uploads.map(([width]) => width));
   const zoomedWidth = refined.imageBounds[2] - refined.imageBounds[0];
   const aerialOverviewSpacing = fieldWidth / overviewWidth;
@@ -414,6 +422,38 @@ test("missing tile and parent leave the overview visible through a clipped edge"
     return checks;
   });
   assert.deepEqual(result, [true, 255, 255, 0, 0]);
+});
+
+test("a broad bundled window stays within the canvas budget without a gap at either join", async t => {
+  const page = await newPage(t, { width: 375, height: 812 });
+  await page.goto(url);
+  const stats = await page.evaluate(async () => {
+    const proto = CanvasRenderingContext2D.prototype;
+    const draw = proto.drawImage;
+    let largest = 0;
+    const scratch = new Set();
+    proto.drawImage = function (source, ...args) {
+      if (source instanceof ImageBitmap) scratch.add(this.canvas);
+      largest = Math.max(largest, this.canvas.width, this.canvas.height);
+      return draw.call(this, source, ...args);
+    };
+    const bounds = [401.375, 170.125, 1647.375, 1416.125];
+    const frame = await window.LandformDetail.request(window.LandformTransou,
+      { bounds, pixels: 2048, imagery: true, display: true }, new AbortController().signal);
+    proto.drawImage = draw;
+    const { width, height } = frame.image;
+    const context = frame.image.getContext("2d");
+    const alpha = (x, y, w, h) => context.getImageData(x, y, w, h).data
+      .every((value, i) => i % 4 !== 3 || value === 255);
+    const opaque = alpha(0, height / 2 - 1, width, 2) && alpha(width / 2 - 1, 0, 2, height);
+    const released = [...scratch].every(canvas => canvas.width === 0 && canvas.height === 0);
+    frame.close();
+    return { width, height, opaque, largest, released };
+  });
+  assert.ok(stats.width > 1662 && stats.width === stats.height && stats.width <= 2048);
+  assert.ok(stats.opaque, "both sides of each join retain their registered photography");
+  assert.ok(stats.largest <= 2048, "largest decoded canvas edge " + stats.largest);
+  assert.ok(stats.released);
 });
 
 test("missing detail imagery leaves the usable base aerial and adaptive LiDAR mesh", async t => {

@@ -46,9 +46,31 @@ Use **Map** for the overhead view and **3D** for the same layers on the terrain 
 | Where could I connect two stands? | Under **Planting**, draw a line, adjust spacing and compare baseline, saplings and mature crowns. Inspect the longest open run, conflicts and native plant shortlist. | Suggested lines sample several possible east–west transects. These illustrate a scenario, without predicting growth, animal movement or survival. Unknown baseline segments stay separate. |
 | Which places deserve a second visit? | In **AI change**, select **Find peak**, inspect the dated classes and match a reference spot. **Find match** searches at least 50 m away. | A high change score can reflect management, seasonality or a different input observation. Similarity alone does not identify vegetation or soil. |
 
+## Compare two dates
+
+In **Fields → Source**, choose **Study imagery** to inspect [loaded aerial and satellite views](imagery-phase-2/timeline.md). This option appears in a live study with eligible dated images. Check the label for a UTC satellite day, a mapped flight day, a tile record or a program interval. The latter two can leave the exposure day unknown. For mapped classes, load two years from **USGS Annual NLCD**. For a greenness change estimate, load or refresh **NASA HLS vegetation indices**.
+
+1. With two frames available, select **Compare**. Set **Left side** to the earlier view and **Right side** to the later one. **Play** advances the right side. **Single** keeps the right frame.
+2. Pan or zoom the shared map. Move **Divider** to inspect a join. Tap a point or choose **Inspect map center** to read both sides. In **Study imagery**, use [**Footprints** and **Quality**](layer-legends.md) to check coverage. Zoom enlarges the loaded comparison. Use [**Imagery choices**](imagery-phase-2/controls.md) for finer detail or another lookup.
+3. For a smaller **Comparison area**, choose **Around probe**, adjust **Side length** and check the dashed square clipped to the study. **Use this area** fixes the selection. Moving the probe or divider leaves it in place. If it misses all sample centers, enlarge it or move the probe and apply again. **Study outline** resets the area. The study boundary and full-study charts stay unchanged.
+
+### Which observations count
+
+For coverage, count all grid centers in the applied area, including those with missing values. In **Study imagery**, each side reports the share with valid imagery. **Both** counts centers with valid imagery on both dates, regardless of divider position or opacity. These are display samples. Lighting, season and alignment can change how the field looks. Check a fixed landmark. **Unregistered archive photos** opens separate references. **Original overview** exits the imagery comparison.
+
+**Land cover** reports how many display centers have a class on both maps. Check for verified years, different assets and the same release. Resized annual maps can repeat a source pixel. Use the divider for visual inspection. The planner withholds class change counts, percentages and transitions. Each year's chart describes that year's classified samples.
+
+**Greenness** averages right minus left NDVI over distinct native 30 m pixels valid on both dates. At least half the selected centers must have valid pairs across four or more distinct common pixels. Repeated samples count toward coverage. Each distinct pixel contributes only once to the result. For example, four centers in a small square can sample one pixel. That gives 100% paired coverage and too little evidence to measure change.
+
+Use different days on the same verified HLS S30 v2.0 tile and grid, in the same calendar month, with day numbers at most 14 apart. At the probe, check the mask and the available [NDVI, NDMI and MNDWI readings](imagery-phase-2/indices.md). Only NDVI contributes to the change estimate.
+
+For each verified HLS date, the charts take the median greenness (NDVI), moisture signal (NDMI) and water index (MNDWI) over distinct usable native pixels across the study. **Valid greenness samples** counts the percentage of study centers with valid NDVI. A water flag excludes both vegetation indices and can leave MNDWI available. This signal cannot establish water depth.
+
+The planner explains when it can offer only visual comparison. Older prepared maps, reopened copies and resized HLS references lack the live registration needed for measurement. Counts cannot establish acreage or independent ground observations. Check crop stage, harvest timing, shadows and mapped edges in the field.
+
 ## Access and provenance
 
-See [live evidence and recovery](data-foundation.md) for **Load year**, **Load history**, **Cancel** and **Retry subwatersheds**. A live layer can be usable on the map and excluded from a file. Check the exclusions beside Export data. The gridMET chart leaves incomplete months blank and shows the earlier saved summary on reopening an eligible project.
+See [live evidence and recovery](data-foundation.md) for **Load year**, **Load history**, **Cancel** and **Retry subwatersheds**. Check the exclusions beside **Export data**. Temporary imagery, its comparison area and live NLCD, HLS and OPERA layers stay out of print, downloads, projects and AI. [Packaged examples and the original overview](data-foundation.md#retention-and-recovery) have separate permissions. The gridMET chart leaves incomplete months blank and shows the earlier saved summary on reopening an eligible project.
 
 The [source inventory](../landscape/atlas-catalog.json) lists 42 products. Each has an entry in **42 sources** with coverage, use, caveats and a provider link. The Transou example has 33 prepared products, including a regional plant reference and a local embedding model. Prepared results are accepted only for the registered study geometry. They remain available if a refresh fails. A completed empty lookup differs from a failed lookup.
 
@@ -57,7 +79,7 @@ The [source inventory](../landscape/atlas-catalog.json) lists 42 products. Each 
 - **Two reference workflows require review**. Use the [NC Natural Heritage Program](https://www.ncnhp.org/request-information) and [USFWS IPaC](https://ipac.ecosphere.fws.gov/) for official project checks. Only the local review stage and date enter the study. Project clearances and sensitive locations stay in the official reports.
 - **Two additional products** are the [NC Extension plant reference](atlas-life.md) and the AlphaEarth model below.
 
-**Export data** saves the permitted results, geometry, date comparison, probe, available source records, proposal and analysis as JSON. Local positions are in feet east and south from the dataset’s northwest corner. The geographic study boundary provides a registration reference. **Export checks** includes user observations separately. **Save offline** packages the current study, private imports, notes and model in a self-contained HTML file. Treat these downloads as private. A public site deployment does not publish anyone’s working study.
+**Export data** saves geometry, the probe and permitted results, including eligible comparisons, source records, proposals and analysis, as JSON. Local positions are in feet east and south from the dataset’s northwest corner. The geographic study boundary provides a registration reference. **Export checks** includes user observations separately. **Save offline** packages the current study, private imports, notes and model in a self-contained HTML file. Treat these downloads as private. A public site deployment does not publish anyone’s working study.
 
 ### Climate, monitoring and disturbance
 

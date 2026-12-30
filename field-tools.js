@@ -261,7 +261,7 @@ window.LandformFieldTools = (() => {
     return { panels, selectWorkflow };
   }
 
-  function mountCamera(camera, root) {
+  function mountCamera(camera, root, hasSatelliteReference) {
     const menu = document.querySelector(".ft-camera");
     if (!menu) return {};
     const canvas = document.getElementById("terrain-3d");
@@ -277,7 +277,6 @@ window.LandformFieldTools = (() => {
       previousTime,
       recorder,
       recordingUrl,
-      filename,
       videoName;
     function stopOrbit() {
       cancelAnimationFrame(orbitFrame);
@@ -352,6 +351,13 @@ window.LandformFieldTools = (() => {
       a.click();
       a.remove();
     }
+    // The renderer keeps this restriction until the last temporary image
+    // has actually left the framebuffer, including during a scene change.
+    const temporary = () => canvas.dataset.previewOnly === "true";
+    const restriction = () => hasSatelliteReference()
+      ? "Hide Sentinel-2 imagery · 2021 in Layers. Use Field map for a credited print."
+      : "Choose Hillshade or an eligible Original overview in Info and hide restricted layers in Atlas before saving a 3D view.";
+    let captureGeneration = 0;
     function captureFrameSource() {
       const frame = document.createElement("canvas");
       const scale = Math.min(1, 1920 / Math.max(canvas.width, canvas.height));
@@ -400,10 +406,14 @@ window.LandformFieldTools = (() => {
       draw();
       return { frame, draw };
     }
-    find("#ft-snapshot").onclick = () => {
+    const snapshot = find("#ft-snapshot");
+    snapshot.onclick = () => {
+      if (temporary()) return;
+      const generation = captureGeneration;
       const title = name("png");
       try {
         captureFrameSource().frame.toBlob((blob) => {
+          if (generation !== captureGeneration || temporary()) return;
           if (!blob) {
             status.textContent = "Could not save this view.";
             return;
@@ -423,12 +433,25 @@ window.LandformFieldTools = (() => {
       '<h2>3D recording</h2><video controls playsinline></video><div><button type="button" class="button">Close</button><a class="button primary" download>Save video</a></div>';
     root.after(dialog);
     const video = dialog.querySelector("video");
+    const download = dialog.querySelector("a");
+    function clearPlayback() {
+      if (!recordingUrl) return;
+      dialog.close();
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+      download.removeAttribute("href");
+      download.removeAttribute("download");
+      URL.revokeObjectURL(recordingUrl);
+      recordingUrl = videoName = undefined;
+      replay.hidden = true;
+    }
     dialog.querySelector("button").onclick = () => dialog.close();
     dialog.onclose = () => video.pause();
     replay.onclick = () => {
+      if (!recordingUrl) return;
       stopOrbit();
       video.src = recordingUrl;
-      const download = dialog.querySelector("a");
       download.href = recordingUrl;
       download.download = videoName;
       dialog.showModal();
@@ -443,13 +466,34 @@ window.LandformFieldTools = (() => {
       }
     }
     const canRecord = typeof MediaRecorder === "function" && typeof canvas.captureStream === "function";
+    const idleStatus = canRecord ? "" : "Video capture is unavailable in this browser.";
     record.disabled = !canRecord;
-    if (!canRecord) status.textContent = "Video capture is unavailable in this browser.";
+    status.textContent = idleStatus;
+    function releaseRecorder() {
+      stopCapture();
+      recorder.stream.getTracks().forEach((track) => track.stop());
+      recorder = null;
+      record.textContent = "Record video";
+      record.disabled = temporary() || !canRecord;
+      pause.hidden = true;
+    }
+    function cancelCapture() {
+      // Neither a pending PNG nor a delayed recorder event can cross this boundary.
+      captureGeneration++;
+      if (recorder) releaseRecorder();
+    }
+    function clearCaptures() {
+      cancelCapture();
+      clearPlayback();
+      status.textContent = temporary() ? restriction() : idleStatus;
+    }
     record.onclick = () => {
-      if (recorder && recorder.state !== "inactive") {
+      if (recorder) {
         stopCapture();
         return;
       }
+      if (temporary()) return;
+      const generation = captureGeneration;
       let stream;
       try {
         const capture = captureFrameSource();
@@ -457,52 +501,56 @@ window.LandformFieldTools = (() => {
         const type = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/mp4", "video/webm"].find((m) =>
           MediaRecorder.isTypeSupported(m)
         );
-        recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
-        filename = name(recorder.mimeType.includes("mp4") ? "mp4" : "webm");
+        const active = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+        recorder = active;
+        const current = () => recorder === active && generation === captureGeneration;
+        const filename = name(active.mimeType.includes("mp4") ? "mp4" : "webm");
         const chunks = [];
         const started = performance.now();
         let lastFrame = 0,
           size = 0;
         function draw(now) {
-          if (now - started > 300000) {
+          if (!current()) return;
+          if (temporary() || now - started > 300000) {
             stopCapture();
             return;
           }
-          if (now - lastFrame >= 40 && recorder.state === "recording") {
+          if (now - lastFrame >= 40 && active.state === "recording") {
             capture.draw();
             lastFrame = now;
           }
           captureFrame = requestAnimationFrame(draw);
         }
-        recorder.ondataavailable = (e) => {
+        active.ondataavailable = (e) => {
+          if (!current()) return;
           if (e.data.size) {
             chunks.push(e.data);
             size += e.data.size;
           }
-          if (size > 64 * 1024 * 1024 && recorder.state !== "inactive") stopCapture();
+          if (size > 64 * 1024 * 1024 && active.state !== "inactive") stopCapture();
         };
-        recorder.onerror = () => {
+        active.onerror = () => {
+          if (!current()) return;
           status.textContent = "The browser ended the recording.";
           stopCapture();
         };
-        recorder.onstop = () => {
-          cancelAnimationFrame(captureFrame);
-          captureFrame = 0;
-          stream.getTracks().forEach((track) => track.stop());
-          const blob = new Blob(chunks, { type: recorder.mimeType || chunks[0]?.type });
+        active.onstop = () => {
+          if (!current()) return;
+          releaseRecorder();
+          if (temporary()) {
+            status.textContent = restriction();
+            return;
+          }
+          const blob = new Blob(chunks, { type: active.mimeType || chunks[0]?.type });
           if (blob.size) {
-            if (recordingUrl) URL.revokeObjectURL(recordingUrl);
+            clearPlayback();
             recordingUrl = URL.createObjectURL(blob);
             videoName = filename;
             replay.hidden = false;
             status.textContent = "Recording ready to play or save.";
           } else status.textContent = "No frames captured. Start a new recording.";
-          record.textContent = "Record video";
-          record.disabled = false;
-          pause.hidden = true;
-          recorder = null;
         };
-        recorder.start(500);
+        active.start(500);
         captureFrame = requestAnimationFrame(draw);
         capture.draw();
         record.textContent = "Finish video";
@@ -527,12 +575,20 @@ window.LandformFieldTools = (() => {
         status.textContent = "Recording the 3D view.";
       }
     };
-    function endScene() {
+    function endScene(changed = false) {
+      if (changed === true) clearCaptures();
+      else stopCapture();
       stopOrbit();
-      stopCapture();
       menu.open = false;
       scene.value = "oblique";
     }
+    new MutationObserver(() => {
+      const blocked = temporary();
+      snapshot.disabled = blocked;
+      record.disabled = blocked || !canRecord;
+      if (blocked) cancelCapture();
+      status.textContent = blocked ? restriction() : idleStatus;
+    }).observe(canvas, { attributes: true, attributeFilter: ["data-preview-only"] });
     new MutationObserver(() => {
       if (canvas.hidden) endScene();
     }).observe(canvas, { attributes: true, attributeFilter: ["hidden"] });
@@ -546,7 +602,7 @@ window.LandformFieldTools = (() => {
         menu.querySelector("summary").focus();
       }
     });
-    return { endScene };
+    return { endScene, clearCaptures };
   }
 
   function mount({ root, onWorkflow, onReliefChange, referenceLayers, referenceImageUrl, camera }) {
@@ -560,7 +616,7 @@ window.LandformFieldTools = (() => {
     const unitSelect = unitLabel.querySelector("select");
     unitSelect.value = U.isMetric() ? "metric" : "imperial";
     unitSelect.onchange = () => U.setMetric(unitSelect.value === "metric");
-    const cameraControls = mountCamera(camera, root);
+    const cameraControls = mountCamera(camera, root, hasSatelliteReference);
     const layers = document.querySelector("#layers-panel");
     const legend = document.createElement("div");
     legend.className = "ft-map-key";
@@ -596,11 +652,15 @@ window.LandformFieldTools = (() => {
       frame,
       rangeInitialized = false,
       activeDataset;
+    const satelliteUse = "Selecting this map sends study bounds to Terrascope. For viewing and credited map prints only.";
     let referenceOptions = [],
+      composedSources = [],
+      satellitePause = "",
       referenceUrl,
-      choices = new Map(),
+      referenceDenied,
       generation = 0;
-    const preferredReferences = new Set();
+    const choices = new Map(), refused = new Map(), displayed = new Set();
+    const referenceAccess = new Map();
     const el = (selector) => page.querySelector(selector);
     const units = { opacity: "%", exaggeration: "×", azimuth: "°", altitude: "°", shadow: "%", brightness: "%" };
     function range(key, label, min, max, step, parent) {
@@ -646,9 +706,6 @@ window.LandformFieldTools = (() => {
           const input = el("#ft-" + key);
           if (Number.isFinite(saved[key])) state[key] = limit(saved[key], Number(input.min), Number(input.max));
         }
-        if (Array.isArray(saved.references)) {
-          for (const id of saved.references) if (typeof id === "string") preferredReferences.add(id);
-        }
       } catch {
         /* Preferences are optional on private or read-only storage. */
       }
@@ -656,7 +713,8 @@ window.LandformFieldTools = (() => {
     function savePreferences() {
       const settings = Object.fromEntries(Object.keys(defaults).map((key) => [key, state[key]]));
       try {
-        localStorage.setItem(preferenceKey, JSON.stringify({ ...settings, references: [...preferredReferences] }));
+        // A saved display preference must never send another study's bounds.
+        localStorage.setItem(preferenceKey, JSON.stringify(settings));
       } catch {
         /* The current session keeps the chosen settings. */
       }
@@ -747,7 +805,6 @@ window.LandformFieldTools = (() => {
     };
     el(".ft-reset").onclick = () => {
       Object.assign(state, defaults);
-      preferredReferences.clear();
       for (const id of choices.keys()) clearReference(id);
       rangeInitialized = false;
       savePreferences();
@@ -757,7 +814,6 @@ window.LandformFieldTools = (() => {
     };
     function hideOverlays() {
       state.mode = "off";
-      preferredReferences.clear();
       for (const id of choices.keys()) clearReference(id);
       savePreferences();
       showReferences();
@@ -777,7 +833,9 @@ window.LandformFieldTools = (() => {
       }
       for (const input of page.querySelectorAll(".ft-reference input:checked:not(:disabled)")) {
         const id = input.dataset.reference;
-        controls.push([input.parentElement.textContent, () => el('.ft-reference input[data-reference="' + id + '"]').click()]);
+        const paused = id === "satellite" && satellitePause;
+        controls.push([input.parentElement.textContent + (paused ? " · paused" : ""),
+          () => el('.ft-reference input[data-reference="' + id + '"]').click()]);
       }
       const signature = JSON.stringify(controls.map(([label]) => label));
       if (signature === activeOverlays.dataset.items) return;
@@ -796,39 +854,38 @@ window.LandformFieldTools = (() => {
         return label;
       }));
     }
-    function loadedSources() {
+    function visibleReferences() {
       return Array.from(choices.values())
-        .filter((item) => item.image)
-        .map((item) => item.option);
+        .filter(item => item.image && !(satellitePause && item.option.id === "satellite"));
+    }
+    function hasSatelliteReference() {
+      return composedSources.some(source => source.id === "satellite");
     }
     function getLegend() {
       const sections = raster && composite ? reliefLegend(state, U) : [];
-      const sources = loadedSources();
-      if (sources.length)
-        sections.push({ id:"field-references", title:"Reference maps", note:sources.map(item => item.label).join(" · ") });
+      if (composedSources.length)
+        sections.push({ id:"field-references", title:"Reference maps",
+          note:composedSources.map(item => item.id === "satellite" ? item.label + " · " + item.credit : item.label).join(" · ") });
       return sections;
     }
     function describe() {
       listActiveOverlays();
       // Keep the existing linked attribution alongside the active legend.
-      const sources = loadedSources();
-      legend.hidden = !sources.length;
+      legend.hidden = !composedSources.length;
       legend.replaceChildren();
-      for (const source of sources) {
+      for (const source of composedSources) {
         const credit = document.createElement("small");
         const link = document.createElement("a");
         link.textContent = source.label;
-        link.href = source.link;
+        link.href = source.about ?? source.link;
         link.target = "_blank";
         link.rel = "noreferrer";
         credit.append(link, " · ", source.credit);
         legend.append(credit);
       }
     }
-    function paint() {
-      frame = 0;
-      if (!site) return;
-      const loaded = Array.from(choices.values()).filter((item) => item.image);
+    function composeSurface() {
+      const loaded = visibleReferences();
       const show = state.mode !== "off" && state.opacity > 0;
       composite = png = null;
       if (show || loaded.length) {
@@ -854,8 +911,34 @@ window.LandformFieldTools = (() => {
         }
         composite = canvas;
       }
+      // A checkbox can change before the next paint. Keep capture permission
+      // and print attribution tied to the pixels in the current composite.
+      composedSources = loaded.map(item => item.option);
       updateSceneSurface();
       describe();
+    }
+    // Update both surfaces before the host paints the next imagery choice.
+    // A later reference decode goes through the same filter in composeSurface.
+    function setImageryPreview(active, clipped) {
+      const reason = active ? "Choose Original overview in Info or Property atlas to show this reference." :
+        clipped ? "Original coverage changed. Select Hillshade to show this reference." : "";
+      if (satellitePause === reason) return false;
+      satellitePause = reason;
+      const hint = el("#ft-satellite-hint");
+      if (hint) hint.textContent = [reason, satelliteUse].filter(Boolean).join(" ");
+      if (site && displayed.has("satellite")) {
+        if (frame) cancelAnimationFrame(frame);
+        frame = 0;
+        composeSurface();
+        return Boolean(reason);
+      }
+      listActiveOverlays();
+      return false;
+    }
+    function paint() {
+      frame = 0;
+      if (!site) return;
+      composeSurface();
       applyMap(document.getElementById("map"));
       onReliefChange?.();
     }
@@ -916,36 +999,108 @@ window.LandformFieldTools = (() => {
       }
     }
 
+    // Both contour intervals use one service. Never key a stop by the study URL.
+    const referenceService = option => option.link ?? option.id;
+    function accessForReference(option) {
+      const study = window.LandformLandscape?.studyServices?.(site.dataset);
+      if (study && option.id === "satellite") return study.terrascope;
+      if (study && option.id.startsWith("us-contour-")) return study.elevation;
+      const service = referenceService(option);
+      if (!referenceAccess.has(service)) referenceAccess.set(service, {});
+      return referenceAccess.get(service);
+    }
+    function stopReferences(options, message, response) {
+      for (const { id } of options) {
+        clearReference(id);
+        refused.set(id, message);
+        const input = el('.ft-reference input[data-reference="' + id + '"]');
+        input.checked = false;
+        input.disabled = true;
+        if (id === "satellite") {
+          el("#ft-satellite-hint")?.remove();
+          input.removeAttribute("aria-describedby");
+        }
+        input.closest(".ft-reference").querySelector('[role="status"]').textContent = message;
+      }
+      listActiveOverlays();
+      // A previous selection can still be in print or a recorded frame.
+      if (options.some(option => displayed.has(option.id))) {
+        if (frame) cancelAnimationFrame(frame);
+        paint();
+        referenceDenied?.(response);
+      }
+    }
     function loadReference(option, url, status, checkbox) {
+      if (!checkbox.isConnected || !checkbox.checked || checkbox.disabled) return;
+      const service = referenceService(option);
+      const access = accessForReference(option);
+      const stopRelated = response => {
+        const related = referenceOptions.filter(item => referenceService(item) === service);
+        const message = response.status === 403 ? "This provider declined access." : "This reference map is no longer available.";
+        stopReferences(related, message, response);
+      };
+      const blocked = () => stopRelated({ status: access.refusal.reason === "retired" ? 410 : 403 });
+      if (access.refusal) return blocked();
+      if (access.retryAt > Date.now()) return offerRetry();
       const controller = new AbortController();
       const entry = { option, controller, image: null };
       const key = generation;
       choices.set(option.id, entry);
       status.textContent = "Loading…";
       (async () => {
-        const response = await fetch(url, { signal: controller.signal });
-        if (!response.ok) throw new Error("Unavailable for this area");
+        const response = await fetch(url, {
+          headers: window.LandformLandscape?.providerHeaders?.(url),
+          mode: "same-origin", redirect: "error", cache: "no-store", signal: controller.signal
+        });
+        if (key !== generation || choices.get(option.id) !== entry) return;
+        if (!response.ok) {
+          const error = window.LandformLandscape.providerError(response);
+          // A local delivery retirement leaves other products on the WMS independent.
+          if (response.status !== 410 || response.headers.get("X-Landform-Retired") !== "delivery")
+            window.LandformLandscape.stopService(access, error);
+          void response.body?.cancel().catch(() => {});
+          if (error.sessionExpired && referenceDenied) return referenceDenied(response);
+          if (response.status === 429)
+            return stopReferences([option], "Requests are temporarily limited. Try again in a later study.", response);
+          if (response.status === 403 || response.status === 410) return stopRelated(response);
+          throw error;
+        }
         const image = option.decode ? await option.decode(response) : await createImageBitmap(await response.blob());
         if (key !== generation || choices.get(option.id) !== entry) {
           image.close?.();
           return;
         }
+        if (access.refusal) {
+          image.close?.();
+          return blocked();
+        }
         entry.image = image;
+        displayed.add(option.id);
         status.textContent = "";
         change(false);
       })().catch(() => {
         if (key !== generation || choices.get(option.id) !== entry) return;
         choices.delete(option.id);
-        status.textContent = "Could not load for this field. ";
+        offerRetry();
+        change(false);
+      });
+      function offerRetry() {
+        const until = access.retryAt;
+        status.textContent = until > Date.now()
+          ? "Retry after " + new Date(until).toLocaleString() + ". "
+          : "Could not load for this field. ";
         const retry = document.createElement("button");
         retry.type = "button";
         retry.className = "text-button";
         retry.textContent = "Retry";
         retry.setAttribute("aria-label", "Retry " + option.label);
-        retry.onclick = () => loadReference(option, url, status, checkbox);
+        retry.onclick = event => {
+          // Replacing the button would look like a click outside the Layers panel.
+          event.stopPropagation();
+          loadReference(option, url, status, checkbox);
+        };
         status.append(retry);
-        change(false);
-      });
+      }
     }
     function clearReference(id) {
       const entry = choices.get(id);
@@ -969,31 +1124,32 @@ window.LandformFieldTools = (() => {
         const checkbox = document.createElement("input");
         checkbox.type = "checkbox";
         checkbox.dataset.reference = option.id;
-        checkbox.disabled = !url;
+        checkbox.disabled = !url || refused.has(option.id);
         available += Number(Boolean(url));
         checkbox.checked = choices.has(option.id);
         label.append(checkbox, option.label);
         const status = document.createElement("small");
         status.setAttribute("role", "status");
+        status.textContent = refused.get(option.id) ?? "";
         row.append(label, status);
+        if (option.id === "satellite" && !checkbox.disabled) {
+          const hint = document.createElement("small");
+          hint.id = "ft-satellite-hint";
+          hint.textContent = [satellitePause, satelliteUse].filter(Boolean).join(" ");
+          checkbox.setAttribute("aria-describedby", hint.id);
+          row.append(" ", hint);
+        }
         box.append(row);
         checkbox.onchange = () => {
           if (checkbox.checked) {
-            preferredReferences.add(option.id);
             loadReference(option, url, status, checkbox);
           } else {
-            preferredReferences.delete(option.id);
             clearReference(option.id);
             status.textContent = "";
             change(false);
           }
-          savePreferences();
           listActiveOverlays();
         };
-        if (url && preferredReferences.has(option.id) && !choices.has(option.id)) {
-          checkbox.checked = true;
-          loadReference(option, url, status, checkbox);
-        }
       }
       if (!available) {
         const note = document.createElement("p");
@@ -1005,12 +1161,21 @@ window.LandformFieldTools = (() => {
         box.append(note);
       }
     }
-    function setReferences(options, getUrl) {
+    function setReferences(options, getUrl, onDenied) {
+      const hadReferences = choices.size > 0 || displayed.size > 0;
+      generation++;
       for (const id of choices.keys()) clearReference(id);
+      displayed.clear();
       referenceOptions = options ?? [];
       referenceUrl = getUrl;
+      referenceDenied = onDenied;
       showReferences();
-      change(false);
+      // History can cache this document before another animation frame.
+      if (hadReferences) {
+        if (frame) cancelAnimationFrame(frame);
+        paint();
+      } else listActiveOverlays();
+      return hadReferences;
     }
     function updateExternalMap() {
       const link = el(".ft-external-map");
@@ -1031,17 +1196,22 @@ window.LandformFieldTools = (() => {
     function setSite(next, sameSurvey = false) {
       if (!next || site === next) return;
       const datasetChanged = !site || activeDataset !== next.dataset;
-      if (site) cameraControls.endScene?.();
+      if (site) cameraControls.endScene?.(datasetChanged);
       site = next;
       updateExternalMap();
       if (datasetChanged) {
         activeDataset = next.dataset;
         sample = composite = sceneSurface = engineering = png = null;
+        composedSources = [];
         // A grade rebuilds relief without changing the reference map frame.
         if (!sameSurvey) {
           generation++;
+          refused.clear();
+          referenceAccess.clear();
+          displayed.clear();
           for (const id of choices.keys()) clearReference(id);
           showReferences();
+          describe();
         }
       }
       raster = null;
@@ -1057,7 +1227,11 @@ window.LandformFieldTools = (() => {
       describe();
     });
     if (referenceLayers) setReferences(referenceLayers, referenceImageUrl);
-    return { ...shell, setSite, hideOverlays, setReferences, setEngineeringRaster, applyMap, getLegend, getSurface: () => sceneSurface };
+    return {
+      ...shell, setSite, hideOverlays, setReferences, setImageryPreview, setEngineeringRaster, applyMap, getLegend,
+      getSurface: () => sceneSurface, hasSatelliteReference, clearCaptures: cameraControls.clearCaptures,
+      clearReferences: () => setReferences(referenceOptions, referenceUrl, referenceDenied)
+    };
   }
   return { mount };
 })();

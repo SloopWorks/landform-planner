@@ -176,6 +176,17 @@ export function layerPanel(
     refresh,
     updateGroups,
     sync,
+    selectedSurface: () => menu.value,
+    removeSurface(id: string) {
+      items = items.filter((item) => item.id !== id);
+      for (const option of menu.querySelectorAll("option")) if (option.value === id) option.remove();
+    },
+    dispose() {
+      seq++;
+      images.clear();
+      items = [];
+      sections = [];
+    },
     resetFilter() {
       search.value = "";
       only.setAttribute("aria-pressed", "false");

@@ -103,3 +103,41 @@ test("a single cell can recover once within budget, without retries on denial, c
   await assert.rejects(work, { name: "AbortError" });
   assert.equal(calls, 8);
 });
+
+test("the catalog and both HLS deliveries respect a single supplier cooldown within a study", async t => {
+  let starts=0;
+  t.mock.method(globalThis,"fetch",async ()=>{
+    starts++;
+    return new Response(null,{status:429,headers:{"Retry-After":"60"}});
+  });
+  const life=new AbortController();
+  const read=service=>controlledFetch("/api/atlas/crops/"+service+"/2024?bbox=1,2,3,4",{signal:requestScope(life.signal).signal});
+  assert.equal((await read("hls-native")).status,429);
+  await assert.rejects(read("scenes"),{reason:"throttled"});
+  await assert.rejects(read("hls"),{reason:"throttled"});
+  assert.equal(starts,1);
+  assert.equal((await read("nlcd")).status,429,"independent service remains usable");
+});
+
+test("raster and Atlas requests narrow the current cookie to this page's expected profile", async t => {
+  const { bindProviderProfile, providerHeaders } = await import("../shared/evidence/transport.ts");
+  const { rasterRequest } = await import("../global-terrain.mjs");
+  const seen = [];
+  t.mock.method(globalThis, "fetch", async (path, init) => {
+    const headers = new Headers(init.headers);
+    seen.push([headers.get("X-Landform-Profile"), headers.get("Range")]);
+    return new Response("xx", { status: headers.has("Range") ? 206 : 200 });
+  });
+  const profile = "synthetic-test-profile";
+  assert.equal(providerHeaders("/api/us/elevation"), undefined);
+  bindProviderProfile(profile);
+  const signal = new AbortController().signal;
+  await (await controlledFetch("/api/atlas/crops/hls/test", {signal})).text();
+  await (await rasterRequest("/api/global/object", signal, undefined, 4, {Range:"bytes=0-1"})).text();
+  assert.deepEqual(seen, [[profile, null], [profile,"bytes=0-1"]]);
+  assert.equal(providerHeaders("https://example.invalid/api/imagery/x"), undefined);
+  assert.equal(providerHeaders("//other.invalid/api/imagery/x"), undefined);
+  assert.equal(providerHeaders("/feedback/issues"), undefined);
+  bindProviderProfile("new-profile-from-another-tab");
+  assert.equal(new Headers(providerHeaders("/api/imagery/x")).get("X-Landform-Profile"), profile);
+});

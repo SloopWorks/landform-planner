@@ -1,3 +1,4 @@
+import { overviewDate } from "./imagery-date.ts";
 import { sourceTime, type CameraDates } from "../shared/camera-dates.ts";
 import type { GaussianView } from "../shared/gaussian.ts";
 import type { PhotoAnchor } from "../shared/photo-anchors.ts";
@@ -205,7 +206,7 @@ export function openLandmarkEditor({
   const unit = frame.localMetres;
   const relief = photo?.kind === "relief";
   const sourceName = photo?.source ?? (d.aerialCredit || "Study aerial");
-  const sourceDate = photo ? photo.date : d.aerialDate;
+  const sourceDate = photo ? photo.date || "Date unknown" : overviewDate(d);
   const width = d.width * unit,
     height = d.height * unit;
   const draft: Landmarks = initial ?? {
@@ -405,7 +406,7 @@ export function openLandmarkEditor({
     writeCoordinates();
     input("up").value = "";
     input("source").value = target?.source ?? (sourced ? sourceName : "Study grid");
-    input("date").value = (target ? target.date : sourced ? vintage(sourceDate) : null) ?? "";
+    input("date").value = (target ? target.date : sourced ? vintage(photo?.date) : null) ?? "";
     if (target && editing < 0 && !anchor) {
       input("name").value = target.label + " " + (data.marks.length + 1);
       input("kind").value = "other";
@@ -899,7 +900,7 @@ export function openLandmarkEditor({
       plan = image;
       credit =
         image.aerial || relief
-          ? [sourceName, sourceDate || "Date unknown"].join(" · ")
+          ? [sourceName, sourceDate].join(" · ")
           : "Elevation preview · No aerial";
       updateCredit();
       map.draw();

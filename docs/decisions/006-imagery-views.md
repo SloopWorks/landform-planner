@@ -1,0 +1,20 @@
+# ADR-006 · Choose an image for a task without replacing the survey
+
+Proposed for Phase 2 · December 29, 2026 · [Brief](../work.md#choose-imagery-for-a-property--phase-2) · [Interaction design](../imagery-phase-2/design.md)
+
+## Decision
+
+Keep the [original overview](005-geographic-comparison.md) with the registered study. Render the selected imagery in a separate, revocable browser view on the same pixel-edge extent. Use it for the map and the 3D texture. Keep project saves, print, offline copies, the field clients, annotation geometry, AI inputs and the numerical survey independent of this view. Preserve the existing, separate opt-in for a permitted, complete, sharper project JPEG. Never persist a preview or infer consent from a saved setting.
+
+Apply [delivery permissions](003-live-evidence.md) before spatial eligibility. Use a shared versioned registry with named products, periods, native sampling, conservative coverage and empty output permissions for new previews. Bind it to fixed Worker destinations. Select local candidates without network access. Disclose a new recipient and projected window before a regional lookup. Authorize every discovery and image read on the server, including each zoom. Check the service, coverage, query, pins, byte limit and revision again. Deny retired or unsupported deliveries. Use the existing limiter and private no-store policy. No new binding, account, telemetry, migration, file format or archive.
+
+1. Show the permitted overview promptly. Check intersecting sources against it on actual masked property samples. Retain the original sample or a gap where an alternative fails. Keep acquisition date precision, display pixels, processing, native support, quality flags, source IDs, fallback and uncertainty distinguishable. A source grid can be precise while its photographic contents are displaced.
+2. Filter by use, registration and requested time before ranking. Rank finest usable detail and newest usable observation separately. Explain which comparison decided the result and bound the claim by the loaded catalog. A requested UTC day, scene or season must never inherit pixels outside that selection. A visual comparison uses one camera and independent masks. The original overview remains one action away.
+3. Search Sentinel classifications before expensive colour reads. Allow the study's time, requests, bytes and decoded memory to bound improvement, including after initial coverage. Keep each date's clear observations separate. A larger server response, smaller requested output pixels or earlier reply cannot establish better detail. Preserve earlier usable results on an ordinary outage. Stop on a terminal response, cancellation or access change.
+4. Keep declared CRS, pixel centers, outer corners, units, datum and any available epoch with the source. Use a checked reprojection for display. Refuse unsupported rotation, inconsistent footprints and unknown or shifted registration for measurement. Do not derive a spectral index from an RGB rendering. Compare matched analytical bands only with documented spatial support, quality, release, time and enough distinct common pixels. Record abstention where these conditions fail.
+
+## Consequences
+
+A search can miss better observations. A partial tile can improve only part of a view. An exact date can reveal less ground than the default. A coarser recent photograph can be preferred to a finer older one. Ground accuracy, haze, occlusion and actual resolved detail remain unknown unless independently evidenced. Check fixed landmarks on both sides of a join before using a visual difference to plan a field visit.
+
+Repeated access has latency and quota costs. Keep short-lived comparison data in bounded memory and clear it on replacement or access loss. Overlapping services may represent the same photography. Catalog research alone grants no authority to query them. New reuse, production activation and changes to privacy commitments remain for the operator. See the [plan and verification gates](../imagery-phase-2/plan.md).

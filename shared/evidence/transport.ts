@@ -1,13 +1,40 @@
+import { atlasRouteId } from "../sources/atlas.ts";
+
+// The hosted planner reloads on account change. A late tab keeps the
+// profile it started with, even if another tab has replaced its cookie.
+// The optional header can only narrow an already authenticated request.
+let pageProfile = "";
+export function bindProviderProfile(id: string) {
+  if (!pageProfile && id) pageProfile = id;
+}
+export function providerHeaders(path: string, headers?: HeadersInit) {
+  if (!pageProfile || !path.startsWith("/api/")) return headers;
+  const bound = new Headers(headers);
+  bound.set("X-Landform-Profile", pageProfile);
+  return bound;
+}
+
 // A scope is one authorized study generation. Keep precise URLs in flight only.
 export type Reason = "throttled" | "denied" | "oversize" | "invalid" | "unavailable" | "retired";
 export class ProviderError extends Error {
   reason: Reason;
   retryAt?: number;
-  constructor(reason: Reason, message: string, retryAt?: number) {
+  readonly sessionExpired: boolean;
+  constructor(reason: Reason, message: string, retryAt?: number, sessionExpired = false) {
     super(message);
     this.reason = reason;
     this.retryAt = retryAt;
+    this.sessionExpired = sessionExpired;
   }
+}
+
+// A session expiry applies across services, even when a sibling request
+// for one of them has just failed. Recognize errors from both bundles.
+export function refusalPriority(error: unknown) {
+  const e = error as { status?: number; reason?: string; sessionExpired?: boolean } | null;
+  if (e?.sessionExpired || e?.status === 401) return 3;
+  if (e?.reason === "denied" || e?.status === 403) return 2;
+  return e?.reason === "retired" || e?.status === 410 ? 1 : 0;
 }
 
 export function retryAfter(value: string | null, now = Date.now()) {
@@ -25,8 +52,9 @@ export function providerError(response: Response) {
   const retry = retryAfter(response.headers.get("Retry-After"));
   switch (response.status) {
     case 401:
+      return new ProviderError("denied", "Live access changed. Sign in again.", undefined, true);
     case 403:
-      return new ProviderError("denied", "Live access changed. Sign in again.");
+      return new ProviderError("denied", "This provider declined access. Requests to it have stopped for this study.");
     case 429:
       return new ProviderError(
         "throttled",
@@ -45,8 +73,33 @@ export function providerError(response: Response) {
   }
 }
 
+// A supplier can serve several independent controls in one study. Share
+// access decisions only, never registrations, pixels, locations or grants.
+export interface ServiceAccess {
+  refusal?: Error;
+  retryAt?: number;
+}
+export interface StudyServices {
+  sda: ServiceAccess;
+  terrascope: ServiceAccess;
+  elevation: ServiceAccess;
+}
+
+export function stopService(access: ServiceAccess, error: ProviderError) {
+  if (refusalPriority(error) > refusalPriority(access.refusal)) access.refusal = error;
+  if (error.retryAt != null) access.retryAt = Math.max(access.retryAt ?? 0, error.retryAt);
+}
+
+const occurrenceService = "life/gbif";
+function atlasService(family: string, endpoint: string) {
+  // These are separate registrations, all sent to one occurrence search.
+  if (family === "life" && (endpoint === "inat" || endpoint === "bees")) return occurrenceService;
+  return family + "/" + atlasRouteId(family, endpoint);
+}
+
 const responseBytes = 2 * 1024 * 1024;
 const studyBytesPerMinute = 32 * 1024 * 1024;
+const basinService = "vectors/hydrobasins";
 interface Work {
   path: string;
   service: string;
@@ -58,7 +111,22 @@ interface Work {
 class Queue {
   active = new Map<string, number>();
   pending = new Map<string, Work>();
-  cooldown = new Map<string, number>();
+  private services = new Map<string, ServiceAccess>();
+  constructor(shared?: StudyServices) {
+    if (shared) {
+      this.services.set("life/edit", shared.sda);
+      this.services.set("crops/worldcereal", shared.terrascope);
+    }
+  }
+  access(service: string) {
+    let current = this.services.get(service);
+    if (!current) {
+      current = {};
+      this.services.set(service, current);
+    }
+    return current;
+  }
+  private expired?: ProviderError;
   keyUntil = 0;
   operations = 0;
   bytes = 0;
@@ -67,8 +135,14 @@ class Queue {
     const now = Date.now();
     for (const job of [...this.pending.values()].sort((a, b) => Number(b.visible) - Number(a.visible))) {
       const { service, path } = job;
-      const after = this.cooldown.get(service) ?? 0;
       if (this.running.has(job)) continue;
+      const access = this.access(service);
+      const after = access.retryAt ?? 0;
+      const refusal = this.expired ?? access.refusal;
+      if (refusal) {
+        this.finish(job, undefined, refusal);
+        continue;
+      }
       if (after > now) {
         this.finish(
           job,
@@ -122,14 +196,49 @@ class Queue {
     const { controller, path, service } = job;
     const response = await fetch(path, {
       ...job.init,
+      headers: providerHeaders(path),
       signal: controller.signal,
       redirect: "error",
       credentials: "same-origin",
       referrerPolicy: "no-referrer",
       cache: "no-store",
     });
-    const after = response.ok ? undefined : providerError(response).retryAt;
-    if (after != null) this.cooldown.set(service, Math.max(after, this.cooldown.get(service) ?? 0));
+    controller.signal.throwIfAborted();
+    // The v1 basin can remain usable even after WBD refused the study.
+    // Stop both ways to reach WBD as soon as headers arrive.
+    const wbd = service === basinService && response.ok && response.headers.get("X-WBD-Status");
+    const failure = wbd === "403" || wbd === "410"
+      ? providerError(new Response(null, { status: Number(wbd) }))
+      : response.ok ? undefined : providerError(response);
+    const access = this.access(service);
+    if (failure) stopService(access, failure);
+    if (failure && (failure.reason === "denied" || failure.reason === "retired")) {
+      if (failure.sessionExpired) this.expired = failure;
+      if (!response.ok) void response.body?.cancel().catch(() => {});
+      // Block starts immediately. Let already resolved headers update the
+      // refusal before aborting siblings. Never await an outstanding fetch.
+      await Promise.resolve();
+      controller.signal.throwIfAborted();
+      const reason = this.expired ?? access.refusal ?? failure;
+      for (const other of this.pending.values()) {
+        if (other === job || (!this.expired && other.service !== service)) continue;
+        this.finish(other, undefined, reason);
+        other.controller.abort(reason);
+      }
+      if (reason !== failure) throw reason;
+      if (!response.ok) return new Response(null, { status: response.status, headers: response.headers });
+    }
+    // GBIF calendars and basins can retain a usable primary result.
+    // Apply an optional row's cooldown before the caller can cancel its body.
+    if (!failure && (service === basinService || service === occurrenceService)) {
+      // Successful partial replies with zero seconds use the same minimum pause as a 429.
+      const after = retryAfter(response.headers.get("Retry-After"));
+      if (after != null) access.retryAt = Math.max(Date.now() + 1000, after, access.retryAt ?? 0);
+    }
+    if (!failure && access.refusal) {
+      void response.body?.cancel().catch(() => {});
+      throw access.refusal;
+    }
     if (response.status === 304) throw new ProviderError("invalid", "No retained copy for this response.");
     const reader = response.body?.getReader();
     if (!reader) return response;
@@ -149,26 +258,30 @@ class Queue {
       void reader.cancel().catch(() => {});
       throw error;
     }
+    if (!failure && access.refusal) throw access.refusal;
     return new Response(new Blob(body), { status: response.status, headers: response.headers });
   }
 }
 const scopes = new WeakMap<AbortSignal, Queue>();
-function queue(signal: AbortSignal) {
-  const scope = scopes.get(signal) ?? new Queue();
+function queue(signal: AbortSignal, shared?: StudyServices) {
+  const scope = scopes.get(signal) ?? new Queue(shared);
   scopes.set(signal, scope);
   return scope;
 }
-// WBD can return a rate limit inside a successful primary response. Both
+// WBD can refuse or rate limit inside a successful primary response. Both
 // the combined query and the focused retry would contact that same service.
-export function watershedCooldown(signal: AbortSignal, until: number) {
-  const scope = queue(signal);
-  const key = "vectors/hydrobasins";
-  scope.cooldown.set(key, Math.max(until, scope.cooldown.get(key) ?? 0));
+export function watershedRefusal(signal: AbortSignal) {
+  const error = scopes.get(signal)?.access(basinService).refusal;
+  return error instanceof ProviderError ? error : undefined;
 }
-export function requestScope(parent: AbortSignal) {
+export function watershedCooldown(signal: AbortSignal, until: number) {
+  const access = queue(signal).access(basinService);
+  access.retryAt = Math.max(until, access.retryAt ?? 0);
+}
+export function requestScope(parent: AbortSignal, shared?: StudyServices) {
   const controller = new AbortController();
   const signal = AbortSignal.any([parent, controller.signal]);
-  scopes.set(signal, queue(parent));
+  scopes.set(signal, queue(parent, shared));
   return { signal, abort: () => controller.abort() };
 }
 
@@ -197,7 +310,7 @@ export async function controlledFetch(
   const visible = options.priority !== "background";
   const job: Work = scope.pending.get(path) ?? {
     path,
-    service: match[1] + "/" + match[2],
+    service: atlasService(match[1], match[2]),
     controller: new AbortController(),
     init,
     visible,

@@ -1,4 +1,9 @@
-import { managedSource, sourceFor, type Definition } from "../../shared/sources/atlas.ts";
+import { type Claim, sameClaim, sentinelClaim } from "../../shared/providers/sentinel-claim.ts";
+import { sentinelRecheck } from "../../shared/providers/sentinel-recheck.ts";
+import {
+  sentinelInstant, sentinelPrefix, validSentinelDay as sentinelDay,
+} from "../../shared/providers/sentinel-scene.ts";
+import { atlasRouteId, managedSource, sourceFor, type Definition } from "../../shared/sources/atlas.ts";
 import { UpstreamStatus } from "./atlas-response.ts";
 
 const noStore = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
@@ -16,11 +21,12 @@ export function registerProviders(adapters: readonly Adapter[], lookup = sourceF
     if (routes.has(adapter.id)) throw Error("Duplicate server adapter.");
     routes.set(adapter.id, adapter);
   }
-  return (request: Request) => {
+  function prepare(request: Request) {
     const { pathname, searchParams: q } = new URL(request.url);
     const match = /^\/api\/atlas\/([a-z]+)\/([a-z0-9-]+)(?:\/|$)/.exec(pathname);
     if (!match) return;
-    const [, family, id] = match;
+    const [, family, endpoint] = match;
+    const id = atlasRouteId(family, endpoint);
     const adapter = routes.get(id),
       source = lookup(id);
     if (!adapter && !source && !managedSource(id)) return; // Other IDs still have fixed, validated legacy routes.
@@ -30,8 +36,11 @@ export function registerProviders(adapters: readonly Adapter[], lookup = sourceF
       source.family !== family ||
       adapter.family !== family ||
       adapter.route !== source.route
-    )
-      return reject(404);
+    ) {
+      // Retirement closes all years and aliases before quota. A 404 on
+      // hls-native would invite an older Worker's visual fallback.
+      return reject(family === "crops" && (id === "hls" || id === "opera" || id === "nlcd") ? 410 : 404);
+    }
     const coords = source.support === "cell" ? [q.get("lon"), q.get("lat")] : q.get("bbox")?.split(",");
     if (
       !coords ||
@@ -44,8 +53,14 @@ export function registerProviders(adapters: readonly Adapter[], lookup = sourceF
     if (west < w || south < s || east > e || north > n || west > east || south > north) return reject(400);
     if (id === "hydrobasins" && q.get("part") === "wbd" && !allowsWbd([west, south, east, north], lookup))
       return reject(404);
-    return adapter.load(request);
-  };
+    return () => adapter.load(request);
+  }
+  function dispatch(request: Request) {
+    const route = prepare(request);
+    return typeof route === "function" ? route() : route;
+  }
+  dispatch.prepare = prepare;
+  return dispatch;
 }
 
 // The US supplement is an independent recipient even on the combined route.
@@ -68,6 +83,15 @@ const recipients = new Set([
   "gem",
   "hihydro",
 ]);
+// One permission covers Earth Search and both rasters from prior search results.
+export function sentinelRetirement(path: string) {
+  if (!recipients.has("earth") && (path === "/api/remote/earth" || path.startsWith(sentinelPrefix)))
+    return reject(410);
+  return undefined;
+}
+
+export { sentinelDay };
+
 const MiB = 1024 * 1024;
 const decimal = /^-?\d{1,3}(?:\.\d{1,6})?$/;
 const whole = /^-?\d{1,3}$/;
@@ -84,6 +108,7 @@ type Source = {
   timeout: number;
   bytes: number;
   items?: number;
+  since?: number;
 };
 
 function target(kind: string, q: URLSearchParams): Source | undefined {
@@ -91,7 +116,8 @@ function target(kind: string, q: URLSearchParams): Source | undefined {
     lat = q.get("lat") ?? "";
   const point = decimal.test(lon) && decimal.test(lat);
   if (kind === "earth" || kind === "swiss") {
-    if (!exact(q, "bbox")) return;
+    const period = kind === "earth" && exact(q, "bbox", "start", "end");
+    if (!period && !exact(q, "bbox")) return;
     const raw = q.get("bbox")!.split(",");
     if (raw.length !== 4 || !raw.every((n) => decimal.test(n))) return;
     const [w, s, e, n] = raw.map(Number);
@@ -99,11 +125,24 @@ function target(kind: string, q: URLSearchParams): Source | undefined {
     const bbox = [w, s, e, n].join(",");
     if (kind === "earth") {
       if (w < -180 || e > 180 || s < -56 || n > 84) return;
-      const start = new Date(Date.now() - 370 * 86400000).toISOString().slice(0, 19) + "Z";
+      const since = Math.floor(Date.now() / 1000) * 1000 - 370 * 86400000;
+      let datetime = new Date(since).toISOString().slice(0, 19) + "Z/..";
+      if (period) {
+        const start = q.get("start")!,
+          end = q.get("end")!;
+        if (
+          !sentinelDay(start) ||
+          !sentinelDay(end) ||
+          start > end ||
+          Date.parse(end) - Date.parse(start) >= 370 * 86400000
+        )
+          return;
+        datetime = start + "T00:00:00Z/" + end + "T23:59:59.999Z";
+      }
       const params = new URLSearchParams({
         bbox,
         collections: "sentinel-2-l2a",
-        datetime: start + "/..",
+        datetime,
         limit: "12",
       });
       return {
@@ -112,6 +151,7 @@ function target(kind: string, q: URLSearchParams): Source | undefined {
         timeout: 10000,
         bytes: 2 * MiB,
         items: 12,
+        since: period ? undefined : since,
       };
     }
     if (w < 5 || s < 45 || e > 11.5 || n > 48.5 || w > 10.53 || e < 5.94 || s > 47.82 || n < 45.8) return;
@@ -224,7 +264,7 @@ function target(kind: string, q: URLSearchParams): Source | undefined {
 
 // These sources need large-file offsets and exact body lengths. Check both
 // declared and actual bytes, including chunked or compressed responses.
-async function readBytes(response: Response, limit: number, signal: AbortSignal) {
+export async function readBytes(response: Response, limit: number, signal: AbortSignal) {
   if (signal.aborted || !response.body || Number(response.headers.get("Content-Length")) > limit) {
     void response.body?.cancel().catch(() => {});
     return;
@@ -259,6 +299,8 @@ export async function handleRemote(
 ): Promise<Response> {
   if (request.method !== "GET") return reject(405);
   const url = new URL(request.url);
+  const retired = sentinelRetirement(url.pathname);
+  if (retired) return retired;
   const kind = /^\/api\/remote\/([a-z-]+)$/.exec(url.pathname)?.[1];
   if (!kind || !recipients.has(kind)) return reject(404);
   if (!approved.has(kind)) return reject(403);
@@ -280,9 +322,13 @@ export async function handleRemote(
       redirect: "manual",
       headers: partial ? { Range: "bytes=" + start + "-" + end } : {},
     });
-    if (response.status !== (partial ? 206 : 200) || response.redirected) {
+    if (
+      response.status !== (partial ? 206 : 200) ||
+      response.redirected ||
+      response.headers.has("Retry-After")
+    ) {
       const failure = new UpstreamStatus(response);
-      return failure.status === 404 ? reject(404) : failure.reply();
+      return failure.status === 404 && failure.retryAt === undefined ? reject(404) : failure.reply();
     }
     const headers = new Headers(noStore);
     let limit = source.bytes;
@@ -316,6 +362,54 @@ export async function handleRemote(
         return edition ? Response.json({ tiles: [template] }, { headers }) : reject(502);
       }
       if (!Array.isArray(data?.features) || data.features.length > source.items!) return reject(502);
+      if (kind === "earth") {
+        const start = url.searchParams.get("start"),
+          end = url.searchParams.get("end");
+        const conflicts = new Set<string>();
+        const claims = new Map<string, Claim>();
+        let invalid = false;
+        for (const scene of data.features) {
+          // Older unfiltered responses can omit the collection. A reviewed
+          // historical search must prove both collection and UTC day.
+          if (scene?.collection !== "sentinel-2-l2a" && (start || scene?.collection !== undefined)) {
+            invalid = true;
+            continue;
+          }
+          if (start && end) {
+            // Compare UTC days even when a publisher gives an offset.
+            const day = sentinelInstant(scene?.properties?.datetime)?.slice(0, 10);
+            if (!day || day < start || day > end) invalid = true;
+          }
+          // A sibling can invalidate the page. Even on a rejected page,
+          // a verified contradiction can disqualify a held observation.
+          const pin = sentinelClaim(scene, !!start);
+          if (!pin) continue;
+          const previous = claims.get(pin.id);
+          if (pin.conflict || (previous && !sameClaim(previous, pin))) conflicts.add(pin.id);
+          else claims.set(pin.id, pin);
+        }
+        if (invalid) {
+          if (conflicts.size) headers.set("X-Sentinel-Conflicts", [...conflicts].sort().join(","));
+          // Only relay coherent in-period claims. A later duplicate may
+          // have disputed an earlier row even if that row passed alone.
+          const recheck = sentinelRecheck([...claims.values()].filter(({ id, scene }) =>
+            !conflicts.has(id) && (start && end ? scene.date >= start && scene.date <= end :
+              source.since !== undefined && Date.parse(scene.instant) >= source.since)));
+          if (recheck) headers.set("X-Sentinel-Recheck", recheck);
+          return new Response(null, { status: 502, headers });
+        }
+        // A short page can still be incomplete. Never follow or forward
+        // pagination links, which can include the study bounds or a token.
+        const { features, numberMatched, links } = data;
+        const count = Number.isSafeInteger(numberMatched) && numberMatched >= features.length;
+        const next = Array.isArray(links) && links.some(
+          (link) => link?.rel === "next" && typeof link.href === "string" && /^\S+$/.test(link.href),
+        );
+        return Response.json(
+          { features, numberMatched: count ? numberMatched : undefined, limited: next || undefined },
+          { headers },
+        );
+      }
       return Response.json({ features: data.features }, { headers });
     }
     if (

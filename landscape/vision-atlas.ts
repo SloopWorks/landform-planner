@@ -1,4 +1,5 @@
 import type { AtlasLayer } from "../shared/providers/atlas-contract.ts";
+import { radarDay } from "./atlas-crops.ts";
 import type { AtlasFact } from "./vision-contract.ts";
 
 // Derive the bounded snapshot from map counts and cell values only. Atlas
@@ -116,6 +117,7 @@ export function factText(f: AtlasFact) {
     case "JRC GSW":
       return lead + "Peak water occurrence " + f.peakOccurrencePct + "%, " + f.samples + " samples";
     case "NASA OPERA S1":
-      return lead + f.openWaterPct + "% open water, " + f.samples + " samples";
+      return f.source + " · " + radarDay(f.date) + " · Observation day unverified · " +
+        f.openWaterPct + "% open water, " + f.samples + " mapped samples";
   }
 }

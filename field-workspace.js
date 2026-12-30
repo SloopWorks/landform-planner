@@ -131,7 +131,7 @@ window.LandformFieldWorkspace = (() => {
       },
     });
     const readout = document.getElementById("atlas-probe");
-    let probeFrame, probePosition, transform;
+    let probeFrame, transform;
     function readPoint(p) {
       if (
         !site ||
@@ -162,7 +162,7 @@ window.LandformFieldWorkspace = (() => {
     }
     const probe = (e) => {
       if (e.buttons || drawing) return;
-      probePosition = window.LandformFieldVertices.local(
+      const probePosition = window.LandformFieldVertices.local(
         map,
         e.clientX,
         e.clientY,
@@ -764,7 +764,9 @@ window.LandformFieldWorkspace = (() => {
           site.boundary,
         ]);
         transform = window.LandformIO.transform(site);
+        cancelAnimationFrame(probeFrame);
         readout.hidden = true;
+        readout.replaceChildren();
         field.setSite(next, !!fieldDraft);
         field.setEngineeringRaster?.(null);
         // A new grade changes the grid without changing the property. Preserve

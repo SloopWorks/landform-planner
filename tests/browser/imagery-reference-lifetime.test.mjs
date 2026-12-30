@@ -68,6 +68,12 @@ async function mount(page) {
   await page.waitForFunction(() => window.referenceState().map && window.referenceState().credit);
 }
 
+async function closeReferenceLegend(page) {
+  await page.click(".atlas-legend > summary");
+  await page.locator("#map-legend").filter({ hasText: satelliteLabel }).waitFor();
+  await page.click(".atlas-legend > summary");
+}
+
 const redTerrain = page => page.evaluate(async () => {
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   const canvas = document.querySelector("#terrain-3d");
@@ -129,6 +135,7 @@ test("history clears displayed and pending references synchronously and retains 
   });
   await Promise.all([page.waitForRequest(source("roads")), page.check(input("roads"))]);
   await preview(page);
+  await closeReferenceLegend(page);
   await page.route("**/api/v1/me", async route => {
     await account.promise;
     return route.fulfill({ status: 503, json: {} });
@@ -311,6 +318,7 @@ test("denial on reselect clears a previously printed reference and stops repeat 
   const { page, bound } = await study(t);
   await mount(page);
   await preview(page);
+  await closeReferenceLegend(page);
   await page.click("#layers-button");
   await page.click(".ft-open");
   await page.uncheck(input("satellite"));
@@ -405,9 +413,7 @@ test("a dated NC flight excludes the 2021 reference from both sides, the sheet a
   const { page, bound } = await study(t);
   await mount(page);
   await preview(page);
-  await page.click(".atlas-legend > summary");
-  await page.locator("#map-legend").filter({ hasText: satelliteLabel }).waitFor();
-  await page.click(".atlas-legend > summary");
+  await closeReferenceLegend(page);
   await page.click("#view-terrain");
   await page.locator('#terrain-3d[data-aerial-status="ready"]').waitFor();
   assert.ok(await redTerrain(page));

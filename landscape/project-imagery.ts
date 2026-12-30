@@ -1,5 +1,6 @@
 import { imageryStopped } from "../shared/evidence/imagery-access.ts";
 import { originalDays } from "./imagery-credit.ts";
+import { originalSatellite } from "./imagery-model.ts";
 import { imagerySession } from "./imagery-session.ts";
 import { validAerialSample } from "./imagery-sampling.ts";
 import { visualOnlyAerial, type Dataset } from "./model.ts";
@@ -9,6 +10,7 @@ type Detail = {
   image?: ImageBitmap | HTMLCanvasElement;
   degraded?: boolean;
   contributingDates?: string[];
+  deliveredSpacingFt?: number;
   close?(): void;
 };
 type Provider = {
@@ -88,10 +90,28 @@ export function canRefine(dataset?: Dataset): boolean {
   if (!session && dataset?.aerial && acceptedImages.get(dataset)?.source === dataset.aerial) return false;
   const native = dataset?.detailSource?.imagerySpacing;
   const overview = dataset?.detailSource?.overviewImagerySpacing;
-  if (!dataset?.live || !dataset.aerial || !native || !overview || !(native > 0 && overview > 0))
+  if (!dataset?.live || !dataset.aerial || !native || !overview || !(native > 0 && overview > 0) ||
+      !Number.isFinite(native) || !Number.isFinite(overview))
     return false;
   const { columns, rows, pitch } = refinementGrid(dataset);
-  return pitch < overview * 0.99 && Math.min(columns, rows) >= 2;
+  if (!(pitch < overview * 0.99) || Math.min(columns, rows) < 2) return false;
+  if (dataset.aerialType !== "Satellite imagery") return true;
+  const needed = new Set(originalDays(dataset));
+  if (!needed.size) return false;
+  // A full-frame reread cannot reach a finer TIFF level simply by asking
+  // for more output pixels. A smaller viewport can still reach that level.
+  const original = originalSatellite(dataset);
+  const pins = original?.originalContributors;
+  if (!original || !pins?.length) return true;
+  for (const item of original.observations) {
+    if (!item.date || !pins.includes(item.id)) continue;
+    const color = item.support?.color;
+    const step = color ? Math.max(color.dx, color.dy) : item.colorStep && Math.max(...item.colorStep);
+    // Older inspections may omit level metadata. A fresh read must
+    // still prove its delivered spacing and all contributing days.
+    if (step === undefined || step < overview * .3048 * .99) needed.delete(item.date);
+  }
+  return !needed.size;
 }
 
 function encode(image: HTMLImageElement | ImageBitmap | HTMLCanvasElement, aerial: boolean) {
@@ -143,6 +163,15 @@ async function refined(dataset: Dataset, assertCurrent: () => void) {
     // The v1 grid stores the original overview shares. Different centers
     // can change proportions, but cannot silently substitute or lose a day.
     if (dataset.aerialType === "Satellite imagery") {
+      // A decoded overview can be coarser than the requested output grid.
+      // Both must improve on the original before it can be replaced.
+      const delivered = detail.deliveredSpacingFt;
+      if (
+        delivered === undefined || !Number.isFinite(delivered) || delivered <= 0 ||
+        delivered < Math.max(pitch, sourcePitch) - 1e-6 ||
+        delivered >= dataset.detailSource!.overviewImagerySpacing! * 0.99
+      )
+        return;
       const expected = new Set(originalDays(dataset));
       const actual = new Set(detail.contributingDates);
       if (!expected.size || expected.size !== actual.size || ![...expected].every(day => actual.has(day)))

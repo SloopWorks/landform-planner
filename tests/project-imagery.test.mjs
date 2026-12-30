@@ -88,6 +88,7 @@ test("finer project imagery requires precisely the original contributing days", 
     let released = 0;
     globalThis.LandformDetail = { request: async () => ({
       bounds: [0,0,640,320], image: { width: 640, height: 320 }, contributingDates: dates,
+      deliveredSpacingFt: 1,
       close() { released++; },
     }) };
     const { image, refined } = await projectImage(dataset, true);
@@ -95,6 +96,88 @@ test("finer project imagery requires precisely the original contributing days", 
     assert.equal(refined, dates?.[0] === second);
     assert.equal(released, 1);
   }
+});
+
+test("a larger satellite JPEG must improve the actual delivered spacing", async t => {
+  const calls = images(t);
+  const day = "2024-06-01";
+  const feet = m => m / .3048;
+  const side = feet(12000);
+  const dataset = {
+    ...live(), width: side, height: side, aerialType: "Satellite imagery",
+    detailSource: { imagerySpacing: feet(10), overviewImagerySpacing: feet(20) },
+    imageryContributions: [{ date: day, percent: 100 }],
+  };
+  const pitch = side / 1024;
+  for (const [deliveredSpacingFt, expected] of [
+    [undefined, false], [NaN, false], [Infinity, false], [-1, false], [0, false],
+    [feet(9), false], [feet(10), false], [String(pitch), false],
+    [feet(20), false], [feet(25), false], [feet(19.9), false],
+    [feet(15), true], [pitch, true],
+  ]) {
+    calls.length = 0;
+    let closed = 0;
+    globalThis.LandformDetail = { request: async () => ({
+      bounds: [0, 0, side, side], image: { width: 1024, height: 1024 },
+      contributingDates: [day], deliveredSpacingFt, close() { closed++; },
+    }) };
+    const { image, refined } = await projectImage(dataset, true);
+    assert.ok(image);
+    assert.equal(refined, expected, "delivered feet " + deliveredSpacingFt);
+    assert.equal(calls.includes("decode"), !expected);
+    assert.equal(closed, 1);
+  }
+});
+
+test("a satellite project cannot sharpen a full frame already limited by its decoded pyramid level", async t => {
+  images(t);
+  const day = "2024-06-01";
+  const feet = m => m / .3048;
+  const dataset = {
+    ...live(), width: feet(12000), height: feet(12000), aerialType: "Satellite imagery",
+    detailSource: { imagerySpacing: feet(10), overviewImagerySpacing: feet(20) },
+    imageryContributions: [{ date: day, percent: 100 }],
+  };
+  const coarse = { id: "coarse", date: day, support: { color: { dx: 20, dy: 20 } } };
+  const fine = { id: "alternative", date: "2024-06-02", support: { color: { dx: 10, dy: 10 } } };
+  const inspection = {
+    columns: 768, rows: 768, originalContributors: ["coarse"],
+    observations: [coarse, fine],
+  };
+  Object.defineProperty(dataset, "satelliteOverview", { value: inspection });
+  let reads = 0;
+  globalThis.LandformDetail = { request: async () => { reads++; return null; } };
+  assert.equal(canRefine(dataset), false);
+  assert.equal((await projectImage(dataset, true)).refined, false);
+  assert.equal(reads, 0, "a finer display crop is still available without a redundant full-frame request");
+  coarse.support = null;
+  coarse.colorStep = [20, 20];
+  assert.equal(canRefine(dataset), false);
+  inspection.originalContributors.push(fine.id);
+  dataset.imageryContributions = [{ date: day, percent: 80 }, { date: fine.date, percent: 20 }];
+  assert.equal(canRefine(dataset), false, "every contributing day needs a finer option");
+  coarse.colorStep = [10, 10];
+  assert.equal(canRefine(dataset), true);
+  dataset.imageryContributions.length = 0;
+  assert.equal(canRefine(dataset), false);
+});
+
+test("improved satellite pitch and matching days cannot hide an alpha gap", async t => {
+  images(t);
+  const date = "2024-06-01";
+  const dataset = { ...live(), aerialType: "Satellite imagery", imageryContributions: [{ date, percent: 100 }] };
+  const base = "data:image/jpeg;base64,/9j/AAAA";
+  const encoded = [];
+  globalThis.document.createElement = () => ({
+    getContext() { return { drawImage() {}, getImageData: () => ({ data: [10,20,30,this.width === 160 ? 255 : 0] }) }; },
+    toDataURL() { encoded.push(this.width); return base; },
+  });
+  globalThis.LandformDetail = { request: async () => ({
+    bounds: [0,0,640,320], image: { width: 640, height: 320 },
+    deliveredSpacingFt: 1, contributingDates: [date],
+  }) };
+  assert.deepEqual(await projectImage(dataset, true), { image: base, refined: false });
+  assert.deepEqual(encoded, [160]);
 });
 
 test("only a recoverable refinement error may fall back to the original", async t => {

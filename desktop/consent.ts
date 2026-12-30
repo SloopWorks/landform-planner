@@ -1,6 +1,6 @@
 import { desktopOrigin, productionOrigin, type VisionJob } from "../landscape/vision-contract.ts";
 import { knownImageCredit } from "../landscape/imagery-credit.ts";
-import { model } from "./runner.ts";
+import { model, radarTiming } from "./runner.ts";
 import { guideFocus, type GuideJob, type Focus } from "../landscape/capture-guide-contract.ts";
 
 // This function runs in a separate, loopback-only document. The host page never gets the nonce.
@@ -105,6 +105,7 @@ function consent(
         data.rocks.length +
         (data.rocks.length === 1 ? " rock unit" : " rock units") +
         (data.atlas?.length ? " · " + data.atlas.length + " whole-study atlas summaries" : "");
+      id("radar-day").hidden = !data.atlas?.some((f) => f?.source === "NASA OPERA S1");
       id("data").textContent = details;
       id("inspect").hidden = false;
       id("file-warning").hidden = !!sender;
@@ -226,6 +227,7 @@ export function consentPage(nonce: string, api: boolean, guiding = false) {
  <pre id="data"></pre></div>`
      : `
  <img id="photo" hidden alt="The masked aerial grid to be sent"><p id="image-credit"></p><p id="count"></p>
+ <p id="radar-day" hidden>${radarTiming}</p>
  <details id="inspect" hidden><summary>Inspect included data</summary><pre id="data"></pre></details>
  <p>OpenAI receives the image, selected source attributes and terrain measurements. The image itself may identify the location. This review uses account quota.</p>
  <p id="file-warning">Only open files you exported from Landform Planner. The JPEG is sent unchanged. Images from other sources can contain hidden location metadata.</p>

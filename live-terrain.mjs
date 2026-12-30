@@ -1,6 +1,7 @@
 import proj4 from "proj4";
 import { fromArrayBuffer } from "geotiff";
 import { tileDate } from "./landscape/imagery-date.ts";
+import { maxSurveyCells } from "./landscape/survey-grid.ts";
 import { sampleAxis, sampleRgba, validAerialSample } from "./landscape/imagery-sampling.ts";
 import { shareImageryCooldowns } from "./shared/evidence/imagery-cooldown.ts";
 import { coversImageryRegion } from "./shared/evidence/imagery-grid.ts";
@@ -12,7 +13,6 @@ import { canadianSurveyProjects, sourcesForArea, loadRegionalTerrain, loadRegion
 
 const feetPerMeter = 1 / .3048;
 const noData = -32768;
-const maxCells = 1_300_000;
 const maxSpan = 100_000;
 const maxDetailPixels = 1024;
 const usElevationRequestFloor = .75;
@@ -309,7 +309,7 @@ async function loadUSImagery(frame, signal, refine = false, budget) {
 }
 
 function normalizeElevation(data, frame) {
-  if (!data?.elevations || data.elevations.length !== frame.columns * frame.rows || data.elevations.length > maxCells) return null;
+  if (!data?.elevations || data.elevations.length !== frame.columns * frame.rows || data.elevations.length > maxSurveyCells) return null;
   const feet = new Float32Array(data.elevations.length);
   let valid = 0;
   let low = Infinity;
@@ -1107,7 +1107,10 @@ export async function requestPropertyDetail(dataset, request, signal) {
       // Numbered reviews may use just a subset of the original years.
       // Keep scene IDs and sampling closures out of non-display results.
       if (!request.display && data?.sample)
-        provenance = { contributingDates: data.contributions?.filter(c => c.pixels > 0).map(c => c.date) };
+        provenance = {
+          contributingDates: data.contributions?.filter(c => c.pixels > 0).map(c => c.date),
+          deliveredSpacingFt: data.sampleSpacing * feetPerMeter,
+        };
       if (request.display && data?.sample) {
         provenance = satelliteDetail(data, bounds);
         if (data.degraded) context.onLimit?.(context.zoom.stopped ?? Error("Detail unavailable here."));

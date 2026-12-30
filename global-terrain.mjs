@@ -4,11 +4,12 @@ import { sentinelCredit, validSentinelDay as validDay } from "./landscape/imager
 import { workSlice } from "./landscape/cover-work.ts";
 import { projectedCenters } from "./landscape/imagery-projection.ts";
 import { mapPlane } from "./landscape/imagery-sampling.ts";
-import { borderIndex, cell, hasColor, nativeClass, nativeSupport, sameSupport, supportBytes, validColor } from "./landscape/imagery-support.ts";
+import { borderIndex, cell, hasColor, knownNativeGap, nativeClass, nativeSupport, sameSupport, supportBytes, validColor } from "./landscape/imagery-support.ts";
 import { imagerySupplier } from "./shared/evidence/imagery-cooldown.ts";
 import { ProviderError, providerError, providerHeaders } from "./shared/evidence/transport.ts";
 import { imageryNoData, validateImageryGrid } from "./shared/evidence/imagery-grid.ts";
 import { isByteFill, sentinelFill } from "./shared/providers/sentinel-contract.ts";
+import { maxSurveyCells } from "./landscape/survey-grid.ts";
 
 const noData = -32768;
 const sentinelBucket = "sentinel-cogs.s3.us-west-2.amazonaws.com";
@@ -209,12 +210,12 @@ function tileFor(lon, lat) {
   return `${coordinateLabel(south, "N", "S", 2)}_${coordinateLabel(west, "E", "W", 3)}`;
 }
 
-function validateFrame(frame) {
+function validateFrame(frame, maxCells = maxCropPixels) {
   const { west, south, east, north, columns, rows, lon, lat } = frame;
   if (![west, south, east, north, lon, lat].every(Number.isFinite)
       || east <= west || north <= south || Math.max(east - west, north - south) > 117_000
       || Math.abs(lat) > 90 || !Number.isSafeInteger(columns) || !Number.isSafeInteger(rows)
-      || columns < 2 || rows < 2 || columns * rows > maxCropPixels
+      || columns < 2 || rows < 2 || columns * rows > maxCells
       || typeof frame.toGeographic !== "function") {
     throw sourceError("The study area is outside the supported terrain footprint. Try a smaller area.", "frame-limit");
   }
@@ -929,7 +930,8 @@ export async function mapSatellitePlane(item, scene, parent, frame, signal = new
     const code = nativeClass(support, east, north);
     const color = cell(grid, east, north);
     let prior = plane.classes[i];
-    if (!clearClasses.has(code) || !hasColor(support, color)) {
+    if (!clearClasses.has(code) || !hasColor(support, color) ||
+        (support.nativeGaps && knownNativeGap(support, east, north))) {
       pixels[i] = 0;
     } else if (native) {
       // The nearest display sample can belong to the next TCI pixel. Find
@@ -1084,16 +1086,23 @@ function changedMask(prior, footprint, { grid, crop }, flags) {
 
 // A shift by half a pixel can skip the first row or column even at
 // native pitch. Check the entire overlap at the same decoded level.
-function lostNativeColor(prior, { grid, crop }, pixels) {
-  if (prior.color.dx !== grid.sx || prior.color.dy !== -grid.sy ||
-      (!pixels.includes(0) && (!grid.missing || !pixels.includes(grid.missing)))) return false;
+function lostNativeColor(prior, { grid, base, crop }, pixels) {
+  const sameLevel = prior.color.dx === grid.sx && prior.color.dy === -grid.sy;
+  // A transparent 10 m cell under a valid overview isn't a changed scene.
+  // Keep its exact location so a later outage cannot paint across the gap.
+  const gaps = grid === base && prior.nativeGaps;
+  if ((!sameLevel && !gaps) || (!pixels.includes(0) && (!grid.missing || !pixels.includes(grid.missing)))) return false;
   const [left, top] = crop.window;
   for (let i = 0; i < pixels.length; i += 3) {
     if (validColor(pixels, i, grid.missing)) continue;
     const east = grid.cx + (left + i / 3 % crop.width) * grid.sx;
     const north = grid.cy + (top + Math.floor(i / 3 / crop.width)) * grid.sy;
-    if (hasColor(prior, cell(prior.color, east, north)) && clearClasses.has(nativeClass(prior, east, north)))
+    if (gaps) {
+      const k = cell(gaps, east, north);
+      if (k >= 0) gaps.bits[k >> 3] |= 1 << (k & 7);
+    } else if (hasColor(prior, cell(prior.color, east, north)) && clearClasses.has(nativeClass(prior, east, north))) {
       return true;
+    }
   }
   return false;
 }
@@ -1189,15 +1198,13 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
     else withdraw("Colour samples are no longer supported.");
   }
   const rgba = texture?.rgba ?? new Uint8ClampedArray(indices.length * 4);
-  let count = 0, lostColor = false;
+  const coarser = rgb !== photo.base && prior;
+  let count = 0;
   for (let j = 0; j < eligible; j++) {
     const i = clear[j], src = sceneIndex(photo, positions, i) * 3;
     const red = pixels[src], green = pixels[src + 1], blue = pixels[src + 2];
-    const valid = validColor(pixels, src, rgb.missing);
-    if (!valid && prior && !prior.changed &&
-        hasColor(prior, cell(prior.color, positions[i*2], positions[i*2+1]))) changedSupport(previous);
-    if (!valid && held?.support && !lostColor)
-      lostColor = hasColor(held.support, cell(held.support.color, positions[i*2], positions[i*2+1]));
+    const valid = validColor(pixels, src, rgb.missing) &&
+      !(coarser && knownNativeGap(coarser, positions[i*2], positions[i*2+1]));
     if (texture && (valid || !texture.provenance[i])) {
       const fallback = texture.provenance[i] ? fallbackBit : 0;
       texture.provenance[i] = slot + fallback + (valid ? colorBit : 0) + flags[sceneIndex(masked, positions, i)];
@@ -1210,7 +1217,8 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
     count++;
   }
   if (!count && !pinned) {
-    if (held && (lostColor || !pixels.some((_, i) => i % 3 === 0 && validColor(pixels, i, rgb.missing))))
+    if (held?.support?.color.dx === rgb.sx && held.support.color.dy === -rgb.sy &&
+        !pixels.some((_, i) => i % 3 === 0 && validColor(pixels, i, rgb.missing)))
       withdraw("The updated scene has no valid colour samples.");
     return;
   }
@@ -1220,7 +1228,7 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
       sceneIndex(photo, positions, 0) !== 0 ||
       sceneIndex(photo, positions, indices.length-1) !== photo.crop.width * photo.crop.height - 1
     );
-    loaded.observation.support = nativeSupport(masked, flags, photo, pixels, border);
+    loaded.observation.support = nativeSupport(masked, flags, photo, pixels, border, rgb !== photo.base);
   }
   return loaded;
 }
@@ -1357,7 +1365,9 @@ export function satelliteReport(s) {
 export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, onEmpty, recheck, onConflict, scenes: sourceScenes, pixels = 768,
   textureOnly = false, nativeZoom = false, allowRecovery = true, finalGrid = false, overview, planeBytes = maxPlaneBytes, reserveRegional = false, start, end, date, acquisition,
   budget = { remaining: 40 * 1024 * 1024, requests: 32 } }) {
-  validateFrame(frame);
+  // The incoming survey locates the window. Its row count is independent
+  // of the output texture and the separate limits on decoded TIFF crops.
+  validateFrame(frame, maxSurveyCells);
   signal?.throwIfAborted();
   const original = nativeZoom && sourceScenes !== undefined && overview;
   const observe = nativeZoom && sourceScenes !== undefined && onConflict;

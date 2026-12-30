@@ -29,7 +29,10 @@ test("vegetation, landform and wetness palettes preserve gaps and exclusive uppe
   const v = view("index");
   assert.deepEqual(studyLegend(v), []);
   v.data.photo = {};
-  assert.deepEqual(labels(studyLegend(v)[0]), ["<0", "0–<0.2", "0.2–<0.4", "0.4–<0.6", "≥0.6"]);
+  const [index] = studyLegend(v);
+  assert.equal(index.title, "Relative greenness · uncalibrated");
+  assert.match(index.note, /missing or possibly clipped samples stay blank/i);
+  assert.deepEqual(labels(index), ["<0", "0–<0.2", "0.2–<0.4", "0.4–<0.6", "≥0.6"]);
   v.data.terrain = { landform: { values: Uint8Array.of(0, 8, 8, 255, 1) } };
   v.maps.mode = "landforms";
   assert.deepEqual(labels(studyLegend(v)[0]), ["Valley bottom", "Ridge"]);

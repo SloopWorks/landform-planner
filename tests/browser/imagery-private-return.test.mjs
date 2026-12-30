@@ -479,6 +479,39 @@ for (const [kind, action] of [
   });
 }
 
+test("same-survey project replacement removes the previous Atlas date and probe reading", async t => {
+  const { page, save, open } = await packagedStudy(t);
+  await save();
+  await page.click("#open-atlas");
+  await page.click('[data-atlas="lens:field"]');
+  await page.selectOption('[data-atlas="id"]', "hls");
+  const caption = page.locator("#atlas-caption");
+  assert.match(await caption.innerText(), /\d{4}-\d\d-\d\d.*NDVI/s);
+  await page.click("#atlas-info-tab");
+  await open();
+  assert.equal(await caption.textContent(), "");
+
+  // An already painted map coordinate and a hover queued for the next
+  // frame must both leave with this project during a history transition.
+  const probe = await page.locator("#map").evaluate(async map => {
+    const badge = document.getElementById("atlas-probe");
+    const { x, y, width, height } = map.getBoundingClientRect();
+    const hover = () => map.dispatchEvent(new PointerEvent("pointermove", {
+      pointerType: "mouse", clientX: x + width / 2, clientY: y + height / 2,
+    }));
+    hover();
+    await new Promise(requestAnimationFrame);
+    const shown = !badge.hidden && /°.*Ground/.test(badge.textContent);
+    hover();
+    dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    const cleared = () => badge.hidden && !badge.textContent;
+    const immediate = cleared();
+    await new Promise(requestAnimationFrame);
+    return { shown, immediate, nextFrame: cleared() };
+  });
+  assert.deepEqual(probe, { shown: true, immediate: true, nextFrame: true });
+});
+
 test("same-survey project replacement discards visible and still decoding reference maps", async t => {
   const { page, save, open } = await packagedStudy(t);
   await save();

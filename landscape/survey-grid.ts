@@ -1,5 +1,8 @@
 import type { Dataset } from "./model.ts";
 
+// The terrain footprint can have more cells than a decoded imagery crop.
+export const maxSurveyCells = 1_300_000;
+
 type Samples = Int16Array | Float32Array;
 interface Grid extends Dataset {
   columns: number;
@@ -36,7 +39,7 @@ export function hasGrid(d: Dataset): d is Grid {
       elevations instanceof Float32Array ||
       (d.proposedGrade === true && elevations instanceof Float64Array)) &&
     elevations.length === columns * rows &&
-    elevations.length <= 1_300_000
+    elevations.length <= maxSurveyCells
   );
 }
 

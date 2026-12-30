@@ -274,9 +274,12 @@ export function mount(api: Bridge) {
     clearInference();
     api.restorePlan();
     id("ls-credit").hidden = true;
-    id("ss-probe").hidden = true;
-    id("atlas-caption").hidden = true;
-    id("gw-caption").hidden = true;
+    // These readings live on the map, outside the inspector we reset below.
+    for (const name of ["ss-probe", "atlas-caption", "gw-caption"]) {
+      const badge = id(name);
+      badge.hidden = true;
+      badge.replaceChildren();
+    }
     groundUI.reset();
     atlasUI.reset(atlas);
     loading?.abort();

@@ -216,7 +216,13 @@
     return imagery()?.displayLabels(imageContributors()) ?? imageView();
   }
   function drawLegend(print = false) {
-    if ((!print && !legend.open) || !window.LandformLandscape) return;
+    // A closed key can otherwise retain withdrawn sources until it reopens.
+    const key = byId(print ? "sheet-legend" : "map-legend");
+    if (!print && !legend.open) {
+      if (key.firstChild) key.replaceChildren();
+      return;
+    }
+    if (!window.LandformLandscape) return;
     const {dataset} = state.site;
     const flat = print || state.view === "map";
     const render = flat ? undefined : terrainView?.legendState();
@@ -250,8 +256,7 @@
     const view = flat ? "map" : slice ? "surface" : "terrain";
     const design = soilOnly ? [] : fieldWorkspace?.getLegend(view, !print && animatedFlow, render?.scene) ?? [];
     const study = landscape?.legend(flat, print, studyFlow, render) ?? [];
-    window.LandformLandscape.renderLegend(byId(print ? "sheet-legend" : "map-legend"),
-      render?.empty ? [] : [...study, ...design, ...sections], print);
+    window.LandformLandscape.renderLegend(key, render?.empty ? [] : [...study, ...design, ...sections], print);
   }
   legend.addEventListener("toggle", () => drawLegend());
   function updateTerrainView() {
@@ -1190,7 +1195,6 @@
     const paused = fieldWorkspace?.field.setImageryPreview(Boolean(imageView() || landscape?.showingStudyImagery()),
       visualOnlyAerial(dataset) && activeSurface === "aerial");
     if (paused) {
-      if (!legend.open) byId("map-legend").replaceChildren();
       if (!preview.hidden) openPrint();
       else if (byId("sheet-map").querySelector("[data-field-surface]")) clearPrintImages();
     }
@@ -2049,7 +2053,6 @@
   function clearProjectOutputs() {
     fieldWorkspace?.field.clearCaptures?.();
     fieldWorkspace?.field.clearReferences();
-    if (!legend.open) byId("map-legend").replaceChildren();
     state.printReturn = null;
     clearPrintImages();
     byId("sheet-map").removeAttribute("viewBox");

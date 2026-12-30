@@ -14,7 +14,7 @@ test("invited example, layer comparison, export and explicit consent for a match
     args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-accelerated-2d-canvas"],
   });
   t.after(() => browser.close());
-  const context = await browser.newContext({ viewport: { width: 1270, height: 900 } });
+  const context = await browser.newContext({ viewport: { width: 1270, height: 900 }, offline: true, serviceWorkers: "block" });
   const root = fileURLToPath(new URL("../../", import.meta.url));
   const errors = [];
   const incoming = [];
@@ -97,6 +97,9 @@ test("invited example, layer comparison, export and explicit consent for a match
   await act("vision:connect").waitFor();
   const plain = visionJob.parse(JSON.parse((await dl("vision-job")).toString()));
   assert.equal(plain.atlas, undefined);
+  const summaries = page.locator('[data-section="atlas-review"]');
+  await summaries.locator("summary").click();
+  assert.match(await summaries.innerText(), /NASA OPERA S1 · Requested catalog day 2026-12-06 · Observation day unverified/);
   assert.equal(await act("vision:atlas").getAttribute("aria-pressed"), "false");
   await act("vision:atlas").click();
   assert.equal(await act("vision:atlas").getAttribute("aria-pressed"), "true");
@@ -120,6 +123,7 @@ test("invited example, layer comparison, export and explicit consent for a match
   assert.equal(incoming.length, 0);
   assert.equal(await popup.locator("#photo").getAttribute("src"), job.image);
   assert.match(await popup.locator("#count").innerText(), /whole-study atlas summaries/);
+  assert.match(await popup.locator("main").innerText(), /NASA OPERA S1 date is the requested catalog day\. The observation day is unverified/);
   assert.deepEqual(JSON.parse(await popup.locator("#data").textContent()).atlas, job.atlas);
   await popup.click("#submit");
   await page.getByText("<em>Untrusted example</em>", { exact: true }).waitFor();
@@ -186,6 +190,7 @@ test("companion shows only a single recognized JPEG credit on a decoded file pre
     return page.locator("main").innerText();
   };
   assert.ok((await select([credit])).includes("Image credit reported by the file · " + credit));
+  assert.doesNotMatch(await page.locator("main").innerText(), /OPERA/);
   for (const comments of [[], ["<b>untrusted</b>"], [credit + "\0"], [credit, credit], ["other", credit]]) {
     assert.doesNotMatch(await select(comments), /Image credit|Sentinel|untrusted/);
   }

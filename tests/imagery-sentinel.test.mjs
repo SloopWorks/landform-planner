@@ -8,6 +8,25 @@ import { chooseImagery } from "../landscape/imagery-choice.ts";
 import { describeObservation } from "../landscape/imagery-inspect.ts";
 import { feature, frame, install, MiB, studyImages, tiff } from "./fixtures/sentinel-scenes.mjs";
 
+test("Sentinel validates the terrain frame separately from the smaller image and TIFF crops", async t => {
+  const log = install(t, [feature(1)], (_, mask) => tiff(mask, mask ? 4 : 120, 220));
+  const area = { ...frame, east:2200, north:2200 };
+  const period = { start:"2024-06-01", end:"2024-06-01" };
+  for (const columns of [1024, 1100]) {
+    const library = studyImages({ ...area, columns, rows:columns });
+    await library.load("sentinel-2", library.context.signal, period);
+    const [item] = library.items;
+    assert.equal(item.delivered, 10);
+    assert.equal(item.support.color.columns, 220);
+    assert.equal(item.support.color.rows, 220);
+    assert.equal(item.rgba[3], 255);
+  }
+  const before = log.requests.length;
+  await assert.rejects(loadGlobalImagery({ frame:{ ...area, columns:1301, rows:1000 } }), {code:"frame-limit"});
+  await assert.rejects(loadGlobalImagery({ frame:{ ...area, columns:1100, rows:1100 }, pixels:1025 }), {code:"raster-limit"});
+  assert.equal(log.requests.length, before);
+});
+
 test("a later clear sample wins locally, same-day holes stay distinct and acquisition filters are exact", async t => {
   const early = feature(1), west = feature(2), east = feature(2, 1), cloudy = feature(3);
   const list = [east, early, west, cloudy, early];

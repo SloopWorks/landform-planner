@@ -82,6 +82,16 @@ test("fractional spacing includes a center on the left cut and excludes it on th
   assert.deepEqual(points[112], { east: 116.5 * spacing, start: true });
 });
 
+test("fractional grid edges classify the last row and column by their actual centers", () => {
+  const spacing = 0.7;
+  const d = { columns: 3, rows: 3, spacing, width: 3 * spacing, height: 3 * spacing };
+  for (const point of [[2.5, 1.5], [0.5, 2.5], [2.5, 2.5]]) {
+    assert.equal(sampling(d, point[0] * spacing, point[1] * spacing), "Grid center");
+  }
+  assert.equal(sampling(d, 2.51 * spacing, 1.5 * spacing), "Grid edge");
+  assert.equal(sampling(d, 1.5 * spacing, 2.51 * spacing), "Grid edge");
+});
+
 test("a mismatched offline outline cannot add columns outside the grid", () => {
   const site = make(4);
   site.boundary = [[-20, 0], [50, 0], [50, 2], [-20, 2]];

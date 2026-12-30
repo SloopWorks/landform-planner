@@ -77,6 +77,8 @@ Times identify the start of each local wave to the nearest few minutes. Configur
 
 - At `66028fc` land and privacy review passed. Correctness review found that a late ground update could re-upload a photo canvas while it was being painted. A synthetic four-tile test reproduced a blue second tile with an empty probe and only the first credit. Ground updates now keep the first upload together with its matching masks and attribution. The final upload replaces the complete set. All ten focused imagery tests passed after correction. The offline test on the superseded candidate timed out during its initial click. The new clean run retains the original test and deadline.
 
+- At `3f94afc` a simulated first texture upload failure reproduced a retry of the changing canvas with stale metadata. The renderer now recognizes the pending photo from its active record even after upload failure. The same review found a 0.7 ft grid could label its last center as a grid edge. The label now uses the same center coordinates as the trace. Both tests failed before correction and all 23 section and photo cases passed after. The full Node run on that intermediate revision again timed out clicking Open Landscape. Run the offline browser alone as well as in the full suite.
+
 ## Timing evidence
 
 Node 24.13.0, Chromium 161.0.8219.4, ANGLE Vulkan SwiftShader. One complete matched run per layout and version. Time in ms from navigation to two animation frames after load, from the seven-step change to the installed mesh, then from there to the settled zoom limit. Frame columns use twelve alternated keyboard moves at maximum. Heap is a 25 ms sample of used JS memory in MiB. See [the measurement protocol](README.md#matched-comparisons).

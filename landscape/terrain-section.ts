@@ -42,7 +42,10 @@ export function* stations(site: Site, [x, y]: XY) {
 export function sampling(d: Dataset, x: number, y: number) {
   const col = x / d.spacing - 0.5,
     row = y / d.spacing - 0.5;
-  if (col < 0 || row < 0 || x > d.width - d.spacing / 2 || y > d.height - d.spacing / 2) return "Grid edge";
+  const columns = d.columns ?? Math.round(d.width / d.spacing),
+    rows = d.rows ?? Math.round(d.height / d.spacing);
+  const edge = (at: number, count: number) => at < 0.5 * d.spacing || at > (count - 0.5) * d.spacing;
+  if (edge(x, columns) || edge(y, rows)) return "Grid edge";
   const center = (v: number) => Math.abs(Math.round(v) - v) < 1e-9;
   return center(col) && center(row) ? "Grid center" : "Interpolated";
 }

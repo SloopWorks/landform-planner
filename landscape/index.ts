@@ -1,5 +1,6 @@
 export { overviewCoverage } from "./property-catalog.ts";
-export { bindProviderProfile, providerHeaders, providerError } from "../shared/evidence/transport.ts";
+import type { StudyServices } from "../shared/evidence/transport.ts";
+export { bindProviderProfile, providerHeaders, providerError, stopService } from "../shared/evidence/transport.ts";
 export { hasRegionalImagery } from "./imagery-discovery.ts";
 export { mountImageryPanel, appendImageryAttribution } from "./imagery-panel.ts";
 export { beginImagery, imagerySession, imageryView, previewImagery } from "./imagery-session.ts";
@@ -63,6 +64,19 @@ import { readOffline, saveOffline } from "./offline.ts";
 
 export { renderLegend, mapLegend } from "./legend.ts";
 export { surveyDataset };
+
+// The field map and terrain detail run in separate bundles. Bind their
+// service stops to the original survey, including through grade and undo.
+const servicesBySurvey = new WeakMap<Dataset, StudyServices>();
+export function studyServices(dataset?: Dataset): StudyServices {
+  const survey = surveyDataset(dataset);
+  const existing = survey && servicesBySurvey.get(survey);
+  if (existing) return existing;
+  const services = { sda: {}, terrascope: {}, elevation: {} };
+  if (survey) servicesBySurvey.set(survey, services);
+  return services;
+}
+
 export { visualOnlyAerial } from "./model.ts";
 export * as scene from "./scene.ts";
 export { openFlowScenario } from "./flow-scenario.ts";
@@ -108,6 +122,7 @@ const checked = (name: string, value: boolean) => {
 export function mount(api: Bridge) {
   const { root, units: u, ground } = api;
   let demo = !!api.demo;
+  let services: StudyServices;
   let fieldAR: ReturnType<typeof openAR>;
   let site: Site, plan: Plan, transform: Transform | null, edits: Edits, storage: string;
   let sub: SubState,
@@ -316,7 +331,8 @@ export function mount(api: Bridge) {
       badge.replaceChildren();
     }
     groundUI.reset();
-    atlasUI.reset(atlas);
+    services = studyServices(next.dataset);
+    atlasUI.reset(atlas, services);
     loading?.abort();
     loading = undefined;
     site = next;
@@ -416,7 +432,7 @@ export function mount(api: Bridge) {
               data.cover = c;
             }),
           );
-        soilJobs ??= soilReader(frame);
+        soilJobs ??= soilReader(frame, services.sda);
         geologyJobs ??= geologyReader(frame);
         for (const job of soilJobs(token.signal, deferred))
           jobs.push(

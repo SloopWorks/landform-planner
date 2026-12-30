@@ -2,7 +2,7 @@ import { ProviderError } from "../shared/evidence/transport.ts";
 import clipping from "polygon-clipping";
 import { fromArrayBuffer } from "geotiff";
 import { readCoverRaster, type CoverAccess } from "./cover-raster.ts";
-import { expireSiteSession, siteDeadline, siteRetryAt, siteRetryGate } from "./site-request.ts";
+import { expireSiteSession, siteDeadline, siteRetryAt, siteRetryGate, type SiteAccess } from "./site-request.ts";
 import { area, bounds, center } from "./model.ts";
 import {
   fieldScale,
@@ -90,6 +90,7 @@ function project(frame: Frame, polygons: Ring[][]): Ring[][] {
 
 async function localSurvey(frame: Frame, box: Bounds, signal: AbortSignal, gate: SoilGate): Promise<Soils> {
   const data = await localRequest<SurveyData>("ssurgo", box, signal, gate);
+  if (gate.access.refusal) throw gate.access.refusal;
   signal.throwIfAborted();
   const units = data.units.flatMap(({ polygons, ...soil }) =>
     project(frame, polygons).map((rings) => ({ ...soil, rings })),
@@ -471,7 +472,7 @@ function empty(notes: string[] = []): Soils {
 
 // A study owns both chains. Keep a successful local response (including an
 // empty extent) separate from its fallback, so a retry never drops that result.
-export function soilReader(frame: Frame) {
+export function soilReader(frame: Frame, sda?: SiteAccess) {
   let box: Bounds;
   try {
     box = fieldBounds(frame);
@@ -485,7 +486,7 @@ export function soilReader(frame: Frame) {
   let soilResult = empty(),
     floodResult = empty();
   let model: Soils | undefined, river: Soils | undefined;
-  const ssurgo = siteRetryGate(), fema = siteRetryGate(), glofas = siteRetryGate();
+  const ssurgo = siteRetryGate(sda), fema = siteRetryGate(), glofas = siteRetryGate();
   const hiHydro = siteRetryGate(), soilGrids = siteRetryGate();
   let texture: RegionalTexture = {};
   let progress: TextureProgress = { samples: new Map(), complete: false };

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { providerError } from "../shared/evidence/transport.ts";
 import { writeArrayBuffer } from "geotiff";
 import { loadGlobalImagery, rasterRequest } from "../global-terrain.mjs";
 import { loadLiveTerrain, requestPropertyDetail } from "../live-terrain.mjs";
@@ -331,3 +332,52 @@ for (const status of [401, 403, 410, 429, 503])
     }
     assert.equal(await request({}), null, "a new study can read independently");
   });
+
+for (const status of [403, 410, 429, 503]) {
+  for (const first of ["contours", "elevation"]) {
+    test("3DEP " + first + " " + status + " shares a stop with the other rendering of the same DEM", async t => {
+      const setTime = clock(t);
+      const previous = globalThis.LandformLandscape;
+      t.after(() => { globalThis.LandformLandscape = previous; });
+      const scopes = new WeakMap();
+      function studyServices(d) {
+        if (!scopes.has(d)) scopes.set(d, { elevation: {} });
+        return scopes.get(d);
+      }
+      globalThis.LandformLandscape = { studyServices };
+      let crops = 0;
+      t.mock.method(globalThis, "fetch", async raw => {
+        const url = new URL(raw, "https://planner.test");
+        assert.equal(url.pathname, "/api/us/elevation");
+        if (url.searchParams.has("sourceIds") && ++crops === 1 && first === "elevation")
+          return limited(status, "120");
+        return terrain(url.searchParams);
+      });
+      const open = async () => (await loadLiveTerrain({ lat: 36, lon: -81 })).site.dataset;
+      const dataset = await open();
+      const { elevation } = studyServices(dataset);
+      const request = d => requestPropertyDetail(d, { bounds: [0, 0, 200, 200], pixels: 128, elevation: true });
+      const terminal = status === 403 || status === 410;
+      if (first === "contours") {
+        if (terminal) elevation.refusal = providerError(limited(status));
+        else elevation.retryAt = start + 120_000;
+      } else {
+        const result = request(dataset);
+        if (terminal) await assert.rejects(result, { status });
+        else assert.ok(!(await result).elevation);
+        if (terminal) assert.equal(elevation.refusal?.reason, status === 410 ? "retired" : "denied");
+        else assert.equal(elevation.retryAt, start + 120_000);
+      }
+      const expected = Number(first === "elevation");
+      setTime(61_000);
+      if (terminal && expected) await assert.rejects(request(dataset), { status });
+      else assert.ok(!(await request(dataset)).elevation);
+      assert.equal(crops, expected);
+      setTime(121_000);
+      if (!terminal) assert.ok((await request(dataset)).elevation);
+      assert.equal(crops, expected + Number(!terminal));
+      assert.ok((await request(await open())).elevation);
+      assert.equal(crops, expected + Number(!terminal) + 1);
+    });
+  }
+}

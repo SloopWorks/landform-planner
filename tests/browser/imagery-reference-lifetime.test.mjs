@@ -18,8 +18,27 @@ const frame = page => page.evaluate(() => new Promise(r => requestAnimationFrame
 const clean = { map: false, print: false, credit: false, selected: false };
 const inspect = page => page.evaluate(() => window.referenceState());
 
-async function study(t, { shade = false, original = true, onQuery } = {}) {
-  const { page, hosts } = await openImagery(t, browser, { onQuery });
+// Keep the fixture's registered 2 m overview. A pinned 1 m source makes
+// zooming in 3D eligible for a real elevation detail request.
+async function fineElevationPage(options) {
+  const page = await browser.newPage(options);
+  await page.addInitScript(() => {
+    const fetch = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await fetch(...args);
+      if (!response.ok || !response.url.includes("/api/us/elevation?")) return response;
+      const headers = new Headers(response.headers);
+      headers.set("X-Terrain-Native-Meters", "1");
+      headers.set("X-Raster-Source-Ids", "27");
+      return new Response(response.body, { headers });
+    };
+  });
+  return page;
+}
+
+async function study(t, { shade = false, original = true, onQuery, fineElevation, sideMeters } = {}) {
+  const pages = fineElevation ? { newPage: fineElevationPage } : browser;
+  const { page, hosts } = await openImagery(t, pages, { onQuery, sideMeters });
   const png = await page.evaluate(() => {
     window.referenceState = () => {
       const remote = id => {
@@ -394,6 +413,107 @@ for (const [status, hint] of [[502, 8], [429, 12], [429, undefined]]) {
     assert.match(await page.textContent(".ft-map-key"), /U\.S\. 2 ft contours/);
     assert.deepEqual(bound, ["river", "river"]);
     assert.equal(await page.isDisabled(input("us-contour-5")), status === 429);
+  });
+}
+
+async function openReferences(page) {
+  if (await page.isVisible(".ft-done")) return;
+  await page.click("#layers-button");
+  await page.click(".ft-open");
+}
+
+async function tryReference(page, id) {
+  await openReferences(page);
+  const box = page.locator(input(id));
+  if (await box.isDisabled()) return;
+  const row = page.locator('.ft-reference:has([data-reference="' + id + '"])');
+  if (await box.isChecked()) await row.getByRole("button", { name: /Retry/ }).click();
+  else await box.click();
+  await row.locator("input:disabled, button").waitFor();
+}
+
+async function tryWorldCereal(page) {
+  const panel = page.locator("#landscape-tools .pa");
+  if (await page.isVisible(".ft-done")) {
+    await page.click(".ft-done");
+    await page.click("#mobile-editor");
+    await page.click("#open-atlas");
+    await panel.locator('[data-atlas="lens:field"]').click();
+    await panel.locator('[data-atlas="id"]').selectOption("worldcereal");
+  }
+  const load = panel.locator('[data-atlas="load:worldcereal"]');
+  if (await load.isDisabled()) return;
+  await load.click();
+  await panel.getByRole("alert").waitFor();
+}
+
+async function tryElevation(page) {
+  if (await page.isVisible(".ft-done")) {
+    await page.click(".ft-done");
+    await page.click("#view-terrain");
+    await page.selectOption("#terrain-surface", "relief");
+  } else {
+    await page.locator("#terrain-3d").press("Home");
+    await page.locator('#terrain-3d[data-lod-zoom="1"]').waitFor();
+  }
+  await page.locator("#zoom-in").evaluate(button => { for (let i = 0; i < 12; i++) button.click(); });
+  // A denied elevation request withdraws the imagery session. A held
+  // request or a temporary outage leaves the overview in the 3D view.
+  await page.waitForFunction(() => document.querySelector("#satellite-review").hidden ||
+    document.querySelector("#terrain-3d").dataset.lodStatus === "fallback");
+}
+
+const cereal = "**/api/atlas/crops/worldcereal?**";
+for (const [service, id, other, tryOther] of [
+  ["Terrascope", "satellite", cereal, tryWorldCereal],
+  ["3DEP", "us-contour-2", "**/api/us/elevation?**", tryElevation],
+]) {
+  for (const [status, referenceFirst] of [[403, true], [410, false], [429, true], [429, false]]) {
+    test(service + " " + status + " across controls, reference " + (referenceFirst ? "first" : "second"), async t => {
+      const { page, bound } = await study(t, { fineElevation: service === "3DEP", sideMeters: 200 });
+      const now = Date.UTC(2026, 11, 1, 12);
+      await page.clock.setFixedTime(now);
+      const reads = [];
+      for (const path of [source(id), other]) {
+        await page.route(path, route => {
+          reads.push(path);
+          return route.fulfill({ status, headers: status === 429 ? { "Retry-After": "120" } : {} });
+        });
+      }
+      const reference = () => tryReference(page, id);
+      const [first, second] = referenceFirst ? [reference, tryOther] : [tryOther, reference];
+      await first(page);
+      const initial = referenceFirst ? source(id) : other;
+      assert.deepEqual(reads, [initial]);
+      await page.clock.setFixedTime(now + 119999);
+      await second(page);
+      assert.deepEqual(reads, [initial], "the other control cannot resend the study");
+      if (status === 429) {
+        await page.clock.setFixedTime(now + 120000);
+        await frame(page);
+        assert.deepEqual(reads, [initial], "expiry does not retry automatically");
+        await second(page);
+        assert.deepEqual(reads, [initial, referenceFirst ? other : source(id)]);
+      }
+      await openReferences(page);
+      await Promise.all([page.waitForResponse(source("counties")), page.check(input("counties"))]);
+      assert.deepEqual(bound, ["river"], "an unrelated service remains available");
+    });
+  }
+}
+
+for (const local of [false, true]) {
+  test("Terrascope reference 410 across controls, " + (local ? "local delivery" : "upstream"), async t => {
+    const { page } = await study(t, { sideMeters: 200 });
+    const lookup = t.mock.fn(route => route.fulfill({ status: 404 }));
+    await page.route(cereal, lookup);
+    await page.route(satellite, route => route.fulfill({
+      status: 410, headers: local ? { "X-Landform-Retired": "delivery" } : {},
+    }));
+    await tryReference(page, "satellite");
+    assert.ok(await page.isDisabled(input("satellite")));
+    await tryWorldCereal(page);
+    assert.equal(lookup.mock.callCount(), local ? 1 : 0, "only a local retirement leaves WorldCereal available");
   });
 }
 

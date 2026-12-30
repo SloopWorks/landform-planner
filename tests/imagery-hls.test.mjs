@@ -548,15 +548,54 @@ test("HLS breaks NDVI ties by distinct native support for the other indices", as
   assert.equal((await load(site)).frames[0].date, january[0].date);
 });
 
-function resizedReference(bbox) {
+function resizedReference(bbox, mask = 0) {
   const [west, south, east, north] = bbox.split(",").map(Number);
-  const bytes = writeArrayBuffer(new Uint16Array([1000, 3000, 2000, 0, 255]), {
+  const bytes = writeArrayBuffer(new Uint16Array([1000, 3000, 2000, mask, 255]), {
     width: 1, height: 1, SamplesPerPixel: 5,
     BitsPerSample: Array(5).fill(16), SampleFormat: Array(5).fill(1),
     PhotometricInterpretation: 1, GTRasterTypeGeoKey: 1, GTModelTypeGeoKey: 2, GeographicTypeGeoKey: 4326,
     ModelPixelScale: [east - west, north - south, 0], ModelTiepoint: [0, 0, 0, west, north, 0],
   });
   return new Response(bytes, { headers: { "Content-Type": "image/tiff" } });
+}
+
+for (const first of ["native", "reference"]) {
+  test(`HLS ranks measurements, visible references and masked grids with ${first} first`, async (t) => {
+    const [observed, preview] = first === "native" ? january : january.toReversed();
+    let corner = cloudy,
+      mask = 0;
+    fixture(t, {
+      catalog: januaryOnly,
+      response: (id, bbox) => id === preview.id
+        ? new Response(null, { status: 404 })
+        : native(id, bbox, { sample: (x, y) => x < 590100 && y > 3985530 ? corner : cloudy }),
+      reference: (bbox) => resizedReference(bbox, mask),
+    });
+    const visual = await load();
+    assert.deepEqual(visual.frames.map((f) => f.date), [preview.date]);
+    assert.equal(visual.evidence, "reference");
+    assert.equal(visual.empty, false);
+    assert.ok(visual.frames[0].grid.values.every((n) => n === 0.5));
+    assert.ok(visual.series.every((s) => s.values[0] === null));
+    assert.match(visual.note, /resized reference.*no checked native scene.*coverage, medians or change/i);
+    assert.equal(Object.fromEntries(visual.metrics)["Dates with clear centers"], "Unknown");
+
+    mask = 2;
+    const blank = await load();
+    assert.deepEqual(blank.frames.map((f) => f.date), [observed.date]);
+    assert.equal(blank.empty, true);
+    assert.deepEqual(blank.series.find((s) => s.unit === "%").values, [0]);
+    assert.match(comparison.hlsProbe(blank.frames[0], [12, 12]), /Fmask 2 · cloud/);
+
+    mask = 0;
+    corner = water;
+    const partial = await load();
+    assert.deepEqual(partial.frames.map((f) => f.date), [observed.date]);
+    assert.equal(partial.empty, false);
+    assert.deepEqual(partial.series.find((s) => s.unit === "NDVI").values, [null]);
+    assert.deepEqual(partial.series.find((s) => s.unit === "MNDWI").values, [0.333]);
+    assert.deepEqual(partial.series.find((s) => s.unit === "%").values, [0]);
+  });
 }
 
 test("A complete legacy HLS reference leaves room for a native observation", async (t) => {

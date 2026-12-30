@@ -31,7 +31,7 @@ import {
 } from "./atlas-imagery.ts";
 import { previewArea, resetArea, useArea } from "./atlas-imagery-area.ts";
 import { areaStatus } from "./atlas-imagery-view.ts";
-import { ProviderError, requestScope, watershedRefusal } from "../shared/evidence/transport.ts";
+import { ProviderError, requestScope, watershedRefusal, type StudyServices } from "../shared/evidence/transport.ts";
 import type { ViewState } from "./view.ts";
 import type { Ring, XY } from "./types.ts";
 import { center, inRing, type Site } from "./model.ts";
@@ -88,7 +88,7 @@ export function atlasControls(api: {
       document.getElementById("atlas-caption")?.replaceChildren();
     }
   }
-  const reset = (a?: AtlasState) => {
+  const reset = (a?: AtlasState, shared?: StudyServices) => {
     pause(a);
     if (a) clearAtlasImagery(a);
     cancelAnimationFrame(nextHistoryPaint);
@@ -96,7 +96,7 @@ export function atlasControls(api: {
     study.abort();
     rangeStops.clear();
     study = new AbortController();
-    task = requestScope(study.signal);
+    task = requestScope(study.signal, shared);
   };
   function cancel(a: AtlasState) {
     task.abort();

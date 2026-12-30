@@ -801,7 +801,13 @@ function registerDetail(dataset, frame, terrain, imagery, context) {
   if (Number.isFinite(nativeElevation) && nativeElevation > 0 && elevationLimit < overviewElevation * .99) {
     if (elevation?.kind === "us" && elevation.sourceIds) {
       readElevation = async (crop, signal) => {
-        const result = await loadUSElevation({ ...crop, sourceIds: elevation.sourceIds }, signal, elevationBudget());
+        // Both reference contour intervals use this same 3DEP service.
+        // Their refusal leaves the existing elevation survey usable.
+        const service = globalThis.LandformLandscape?.studyServices?.(dataset).elevation;
+        if (service?.refusal || service?.retryAt > Date.now()) return null;
+        const result = await loadUSElevation({ ...crop, sourceIds: elevation.sourceIds }, signal,
+          { ...elevationBudget(), service });
+        if (service?.refusal) return null;
         return result && compatibleIds(elevation.sourceIds, result.detail.sourceIds)
           && (!elevation.survey || (result.areaPixels && elevation.survey === result.detail.survey && result.units === "m"))
           && result.source.verticalDatum === terrain.source.verticalDatum

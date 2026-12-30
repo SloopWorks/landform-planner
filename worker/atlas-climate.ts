@@ -11,6 +11,7 @@ import {
 } from "../shared/evidence/climate.ts";
 import { completeRain, decodeMeasurement } from "../shared/evidence/units.ts";
 import { UpstreamStatus } from "./providers/atlas-response.ts";
+import { checkAerialError, checkAerialStatus } from "./providers/imagery-http.ts";
 import { stations } from "./atlas-stations.ts";
 const invalid = (): never => {
   throw Error("Provider did not return a complete result.");
@@ -26,7 +27,10 @@ function csvRow(line: string) {
     (x[1] ?? x[2]).replaceAll('""', '"'),
   );
 }
-async function boundedText(signal: AbortSignal, fetcher: typeof fetch, url: string, body?: string) {
+async function boundedText(
+  signal: AbortSignal, fetcher: typeof fetch, url: string,
+  { body, arcgis }: { body?: string; arcgis?: boolean } = {},
+) {
   signal.throwIfAborted();
   const response = await fetcher(url, {
     signal,
@@ -37,11 +41,13 @@ async function boundedText(signal: AbortSignal, fetcher: typeof fetch, url: stri
     },
     ...(body ? { method: "POST", body: new URLSearchParams(body) } : {}),
   });
+  const limit = 1_400_000;
+  if (arcgis) await checkAerialStatus(response, signal, limit, "access");
   if (response.status !== 200) throw new UpstreamStatus(response);
   if (!response.body) return invalid();
-  const text = await readText(response.body, 1_400_000);
+  const text = await readText(response.body, limit);
   signal.throwIfAborted();
-  return text;
+  return { text, response };
 }
 
 // Packed daily tenths of a millimetre. The 2025 DAS describes the scale,
@@ -49,7 +55,7 @@ async function boundedText(signal: AbortSignal, fetcher: typeof fetch, url: stri
 const packing = { unit: "mm", scale: 0.1, offset: 0, fill: 32767, min: 0, max: 32766 * 0.1 } as const;
 async function weather(lat: number, lon: number, signal: AbortSignal, fetcher: typeof fetch) {
   const cell = gridCell(lat, lon);
-  const text = await boundedText(
+  const { text } = await boundedText(
     signal,
     fetcher,
     `https://thredds.northwestknowledge.net/thredds/dodsC/MET/pr/pr_2025.nc.ascii?precipitation_amount%5B0:1:364%5D%5B${cell.row}%5D%5B${cell.column}%5D`,
@@ -92,7 +98,7 @@ export async function climate(
   signal: AbortSignal,
   fetcher = fetch,
 ): Promise<ClimateLayer> {
-  const read = (url: string, body?: string) => boundedText(signal, fetcher, url, body);
+  const read = async (url: string, body?: string) => (await boundedText(signal, fetcher, url, { body })).text;
   const base = { id, scope: "regional", date: date(), evidence: "modeled" } as const;
   const box = (km: number) => {
     const dy = km / 111.2,
@@ -219,13 +225,15 @@ export async function climate(
     };
   }
   if (id === "mtbs") {
-    const data = JSON.parse(
-      await read(
-        "https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_MTBS_01/MapServer/63/query?geometry=" +
-          box(10) +
-          "&geometryType=esriGeometryEnvelope&inSR=4326&returnGeometry=false&outFields=year,fire_name,acres&f=json",
-      ),
+    const { text, response } = await boundedText(
+      signal, fetcher,
+      "https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_MTBS_01/MapServer/63/query?geometry=" +
+        box(10) +
+        "&geometryType=esriGeometryEnvelope&inSR=4326&returnGeometry=false&outFields=year,fire_name,acres&f=json",
+      { arcgis: true },
     );
+    const data = JSON.parse(text);
+    checkAerialError(data, response);
     if (!Array.isArray(data.features) || data.exceededTransferLimit) return invalid();
     const events = data.features
       .map(({ attributes: a }: { attributes: Record<string, unknown> }) => ({

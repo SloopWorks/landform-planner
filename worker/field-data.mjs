@@ -30,7 +30,10 @@ export function referenceRetirement(path) {
   const [source] = layers;
   if (binding && layers.length === 1 && source.enabled === true && source.protocol === undefined &&
       source.link === binding.link && source.wms === binding.wms && source.time === binding.time) return;
-  return new Response(null, { status: 410, headers: { "Cache-Control": "private, no-store" } });
+  // Other deliveries on the same WMS can remain available after a local withdrawal.
+  return new Response(null, {
+    status: 410, headers: { "Cache-Control": "private, no-store", "X-Landform-Retired": "delivery" },
+  });
 }
 
 /** @param {URLSearchParams} params */
@@ -219,7 +222,7 @@ export async function handleFieldData(request, fetcher = globalThis.fetch) {
     if (arcgis) await checkAerialStatus(response, signal, errorLimit, "access");
     if (!response.ok) {
       if ([401, 403, 410, 429, 503].includes(response.status) ||
-          (reference && response.status !== 404 && response.headers.has("Retry-After")))
+          (response.status !== 404 && response.headers.has("Retry-After")))
         return new UpstreamStatus(response).reply();
       await response.body?.cancel();
       return fail(response.status === 404 ? 404 : 502, "Raster provider unavailable.");
@@ -255,7 +258,7 @@ export async function handleFieldData(request, fetcher = globalThis.fetch) {
     // ArcGIS can put a refusal in a 200 response, even with a raster MIME.
     if (arcgis && !isPng && !isTiff && body.length <= errorLimit) {
       const data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
-      checkAerialError(data, reference ? response : undefined);
+      checkAerialError(data, response);
     }
     if (isPng) {
       if (body.length < 24 || body[12] !== 73 || body[13] !== 72 || body[14] !== 68 || body[15] !== 82)

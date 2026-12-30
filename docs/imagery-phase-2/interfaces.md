@@ -62,3 +62,16 @@ A 429 or a service failure with a valid `Retry-After` stops the budget that rece
 Use [evidence changes](selection.md#when-evidence-changes) to invalidate every view of a withdrawn observation, including already rendered Atlas panels. A new view cancels outstanding display crops. A discovery refresh charges original and replacement planes to the same limit, counting a shared buffer only once. Verify the current owner before applying a correction. A stale crop from a previous selection cannot invalidate the new view.
 
 The older [reference map](controls.md) uses `field-tools.js` and `worker/field-data.mjs`. It shares the profile check with the live imagery viewer. Scope reference choices, loading, print and capture to the current account and study. The two USGS contour intervals share a [retry deadline](../../tests/browser/imagery-reference-lifetime.test.mjs) on a throttle or temporary service failure with a retry hint. Changing intervals, resetting the controls or cancelling the response cannot shorten the wait. A 429 stops the selected interval and holds its sibling until the validated deadline, using 60 seconds if no valid hint arrived. A refusal or retirement stops both intervals of that ImageServer for the study. Another supplier remains available. Keep local rendering controls independent of hosted access.
+
+## Shared services
+
+A user can reach the same upstream service from different controls. The open survey holds [transient service decisions](../../landscape/index.ts) across those controls, including after grading and undo. A refusal or retirement blocks further requests to the service. A validated wait blocks them until its deadline passes. Neither starts a retry. Different services keep their own limits. A local delivery retirement applies only to that delivery. The Worker's `X-Landform-Retired: delivery` marker on the reference route identifies this case. An upstream response cannot set the marker.
+
+| Service | Controls that share a stop |
+| --- | --- |
+| USGS 3DEP ImageServer | Both contour intervals and new elevation detail in 3D. The original elevation survey remains unchanged. |
+| Terrascope WMS | WorldCover satellite reference and WorldCereal temporary crops. They have separate uses and credits. |
+| USDA Soil Data Access | SSURGO polygons and profiles in Landscape, plus the ecological site lookup in Atlas. FEMA has its own access decision. |
+| GBIF occurrence search | General, iNaturalist and Bee Lab calendars. A rate limit on an optional row leaves the primary calendar usable and pauses the three controls. |
+
+Access decisions carry only the error or retry time. They confer no permission and stay outside saved studies and projects. [Transport tests](../../tests/imagery-linked-suppliers.test.mjs) exercise simultaneous and queued requests, cancellation after headers, a new survey and unrelated operation. [Worker tests](../../tests/imagery-atlas-service.test.mjs) check limits and ArcGIS responses. [Elevation fixtures](../../tests/imagery-cooldown.test.mjs) exercise both orders at 61 and 121 seconds for a two-minute wait. The browser checks cover [reference maps and 3D](../../tests/browser/imagery-reference-lifetime.test.mjs) and [the two USDA controls](../../tests/browser/imagery-landscape-lifetime.test.mjs).

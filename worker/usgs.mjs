@@ -130,11 +130,12 @@ async function fetchService(service, operation, parameters, { signal, deadline, 
     throw new ProviderFailure(503);
   }
   await checkAerialStatus(response, requestSignal, catalogSizeLimit, service === elevationService ? "access" : "strict");
-  if ([410, 429, 503].includes(response.status)) throw new UpstreamStatus(response);
-  if (!response.ok || !response.body) {
-    await response.body?.cancel();
+  if (!response.ok) {
+    const error = new UpstreamStatus(response);
+    if ([410, 429, 503].includes(error.status) || error.retryAt !== undefined) throw error;
     throw new ProviderFailure(502);
   }
+  if (!response.body) throw new ProviderFailure(502);
   return response;
 }
 
@@ -181,7 +182,7 @@ async function queryCatalog(catalog, frame, relation, options) {
     if (options.signal?.aborted) throw error;
     throw new ProviderFailure(502);
   }
-  checkAerialError(result);
+  checkAerialError(result, response);
   if (!result || typeof result !== "object" || !("features" in result) || !Array.isArray(result.features)
       || result.features.length > 64 || ("exceededTransferLimit" in result && result.exceededTransferLimit !== false))
     throw new ProviderFailure(502);
@@ -409,7 +410,7 @@ async function rasterStream(response, contentType, signal) {
   // An object may start with "{", a UTF-8 BOM, or JSON whitespace.
   if (image && ![0x7b, 0xef, 9, 10, 13, 32].includes(first.value[0])) return stream;
   const error = await readText(stream, catalogSizeLimit).then(JSON.parse).catch(() => null);
-  checkAerialError(error);
+  checkAerialError(error, response);
   throw new ProviderFailure(502);
 }
 

@@ -10,7 +10,7 @@ import { projectedCenters } from "./landscape/imagery-projection.ts";
 import { mapPlane, sampleAxis } from "./landscape/imagery-sampling.ts";
 import { borderIndex, cell, hasColor, knownNativeGap, nativeClass, nativeColorConflict, nativeSupport, sameSupport, supportBytes, validColor } from "./landscape/imagery-support.ts";
 import { imagerySupplier } from "./shared/evidence/imagery-cooldown.ts";
-import { ProviderError, providerError, providerHeaders, refusalPriority } from "./shared/evidence/transport.ts";
+import { ProviderError, providerError, providerHeaders, refusalPriority, stopService } from "./shared/evidence/transport.ts";
 import { imageryNoData, validateImageryGrid } from "./shared/evidence/imagery-grid.ts";
 import { isByteFill } from "./shared/providers/sentinel-contract.ts";
 import { epsgNumber, sameClaim, sameProjectedBounds, sentinelClaim } from "./shared/providers/sentinel-claim.ts";
@@ -124,6 +124,8 @@ export async function rasterRequest(path, signal, budget, limit, headers, reserv
   });
   const cancel = () => { void response.body?.cancel().catch(() => {}); };
   const error = !response.ok || !response.body || (headers && response.status !== 206) ? providerError(response) : undefined;
+  // A study may also reach this service through a non-raster control.
+  if (error && budget?.service && !signal?.aborted) stopService(budget.service, error);
   // Overlapping reads can return a later deadline even after the first
   // exhausted this budget. Only the originating budget stops permanently.
   if (error?.retryAt != null) {

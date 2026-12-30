@@ -377,7 +377,11 @@ test("partial terrain stays single and pinned detail cannot combine changed surv
 });
 
 test("candidate discovery tolerates an outage but stops on cooldown or cancellation", async () => {
-  for (const status of [502, 429, 503, 401, 403, 410, 0]) {
+  for (const [status, hint, expected] of [
+    [502, null, 200], [502, "invalid", 200], [503, null, 200], [503, "invalid", 200],
+    [502, "8", 502], [503, "8", 503], [429, "8", 429],
+    [401, "8", 403], [403, "8", 403], [410, "8", 410], [0],
+  ]) {
     const controller = new AbortController();
     const provider = upstream({ covering: [medium] });
     const work = usgsElevation(frame, {
@@ -388,17 +392,41 @@ test("candidate discovery tolerates an outage but stops on cooldown or cancellat
           controller.abort();
           throw controller.signal.reason;
         }
-        return new Response(null, { status, headers: { "Retry-After": "8" } });
+        return new Response(null, { status, headers: hint ? { "Retry-After": hint } : {} });
       }
     });
     if (!status) await assert.rejects(work, { name: "AbortError" });
     else {
       const result = await work;
-      assert.equal(result.status, status === 502 ? 200 : status === 401 ? 403 : status);
+      assert.equal(result.status, expected);
+      assert.equal(result.headers.get("Retry-After"), [429, 502, 503].includes(expected) ? hint : null);
       assert.equal(result.headers.get("X-Terrain-Candidates"), null);
       await result.arrayBuffer();
     }
-    assert.equal(provider.calls.length, status === 502 ? 2 : 1);
+    assert.equal(provider.calls.length, expected === 200 ? 2 : 1);
+  }
+});
+
+test("elevation catalog, candidate discovery and raster export honor embedded ArcGIS retry hints", async () => {
+  for (const stage of ["catalog", "discovery", "export"]) {
+    for (const [code, hint] of [[429, "120"], [503, "Wed, 01 Jan 2031 00:00:00 GMT"], [502, "120"]]) {
+      const calls = [];
+      const result = await usgsElevation(frame, {
+        async fetch(url) {
+          const step = url.pathname.endsWith("/exportImage") ? "export" :
+            url.searchParams.get("spatialRel") === "esriSpatialRelWithin" ? "catalog" : "discovery";
+          calls.push(step);
+          if (step !== stage) return catalogue([stage === "discovery" ? medium : project]);
+          return Response.json({ error: { code, message: "supplier details" } }, {
+            headers: { "Content-Type": step === "export" ? "image/tiff" : "application/json", "Retry-After": hint },
+          });
+        },
+      });
+      assert.deepEqual(calls, stage === "catalog" ? [stage] : ["catalog", stage]);
+      assert.equal(result.status, code);
+      assert.equal(result.headers.get("Retry-After"), hint);
+      assert.doesNotMatch(await result.text(), /supplier details/);
+    }
   }
 });
 

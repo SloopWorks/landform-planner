@@ -361,6 +361,7 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
       native,
       count,
       secondary,
+      usable: count > 0 || secondary > 0,
       complete: native && count === plan.indices.length && secondary === 2 * unique.length,
       valid,
       ndvi: center(values),
@@ -369,10 +370,20 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
     };
   }
 
+  type Reading = Awaited<ReturnType<typeof read>>;
+  function prefer(row: Reading, old: Reading) {
+    // A visible preview beats a blank map. Prefer native measurements
+    // when both are usable, and the verified mask when both are blank.
+    if (row.usable !== old.usable) return row.usable;
+    if (row.native !== old.native) return row.native;
+    if (row.count !== old.count) return row.count > old.count;
+    return row.secondary > old.secondary;
+  }
+
   // Each round gives unfinished months one turn. The first pass and ties
   // keep calendar order. Failed reads spend a turn just like cloudy scenes.
   const candidates = [...months.values()].sort(([a], [b]) => a.date.localeCompare(b.date));
-  const winners = new Map<string, Awaited<ReturnType<typeof read>>>();
+  const winners = new Map<string, Reading>();
   const current = (s: Scene) => winners.get(s.date.slice(0, 7));
   const coverage = (s: Scene) => {
     const row = current(s);
@@ -396,13 +407,7 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
       const key = row.item.date.slice(0, 7);
       const old = winners.get(key);
       // Preserve the initial cloud and scene-ID order on equal support.
-      if (
-        !old ||
-        (row.native === old.native
-          ? row.count > old.count || (row.count === old.count && row.secondary > old.secondary)
-          : row.native && (row.count > 0 || row.secondary > 0))
-      )
-        winners.set(key, row);
+      if (!old || prefer(row, old)) winners.set(key, row);
     }
   }
   const items = [...winners.values()].sort((a, b) => a.item.date.localeCompare(b.item.date));
@@ -425,7 +430,7 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
           [...new Set(dates.map((date) => date.slice(0, 4)))].join(", ")
         : ""),
     evidence: references && !verified.length ? "reference" : "observed",
-    empty: !items.some((x) => x.count > 0 || x.ndmi !== null || x.mndwi !== null),
+    empty: !items.some((x) => x.usable),
     summary: vegetationSummary(verified.length, clear, references),
     note:
       `One catalog page per UTC year (${now - 1} and ${now}, up to ${pageSize} records each) may omit scenes.` +
@@ -438,7 +443,7 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
         ? " Older S30 processing can miss data loss or leave artifacts near swath edges. Cross-check other dates."
         : "") +
       (references
-        ? " Resized references can repeat pixels. They are excluded from clear sample counts, medians and change estimates."
+        ? " A resized reference appears only if no checked native scene yielded an index at a study center that month. Its pixels can repeat and never count toward coverage, medians or change."
         : "") +
       gap(catalogs.failed + failed),
     metrics: [

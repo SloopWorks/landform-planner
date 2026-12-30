@@ -1,4 +1,5 @@
 import { readBytes } from "../shared/providers/response.ts";
+import { retryAfter } from "../shared/evidence/transport.ts";
 import { fieldScale, usSurveyArea, type Bounds } from "../shared/providers/soils-contract.ts";
 import { lifeRegion } from "../shared/providers/atlas-life-region.ts";
 import type { AtlasLayer } from "../shared/providers/atlas-contract.ts";
@@ -44,10 +45,12 @@ function integer(v: unknown): number {
 }
 
 class RateLimit extends Error {
+  status: 429 | 503;
   retryAfter: string;
-  constructor(delay: string | null) {
+  constructor(status: 429 | 503, delay: string) {
     super("Provider rate limit");
-    this.retryAfter = delay && /^\d{1,6}$/.test(delay) ? delay : "60";
+    this.status = status;
+    this.retryAfter = delay;
   }
 }
 
@@ -62,7 +65,10 @@ async function bounded(url: string, signal: AbortSignal, limit: number, init: Re
     throw new UpstreamStatus(r);
   if (!r.ok || !r.body || Number(r.headers.get("content-length")) > limit) {
     void r.body?.cancel().catch(() => {});
-    if (r.status === 429) throw new RateLimit(r.headers.get("Retry-After"));
+    const hint = r.headers.get("Retry-After");
+    const delay = hint && retryAfter(hint) !== undefined ? hint : null;
+    if (r.status === 429) throw new RateLimit(429, delay ?? "60");
+    if (r.status >= 500 && delay) throw new RateLimit(503, delay);
     throw Error("Source unavailable.");
   }
   return { bytes: await readBytes(r.body, limit), response: r, inspectError };
@@ -150,7 +156,7 @@ export async function transouSpecies(signal: AbortSignal) {
   return series;
 }
 
-async function calendar(id: string, box: Bounds, signal: AbortSignal): Promise<AtlasLayer> {
+async function calendar(id: string, box: Bounds, signal: AbortSignal, headers: Headers): Promise<AtlasLayer> {
   const bees = id === "bees";
   const data = await occurrences(box, id, signal);
   const metrics: [string, string][] = [];
@@ -214,6 +220,7 @@ async function calendar(id: string, box: Bounds, signal: AbortSignal): Promise<A
           if (sub.count) series.push(report(title, sub.values));
         } catch (e) {
           if (!(e instanceof RateLimit)) throw e;
+          headers.set("Retry-After", e.retryAfter);
           note += " GBIF limited requests. Some group rows are unavailable. Retry later.";
           break;
         }
@@ -426,11 +433,13 @@ async function flowers(box: Bounds, signal: AbortSignal): Promise<AtlasLayer> {
   };
 }
 
-function error(status: number) {
-  return Response.json(
-    { message: status === 400 ? "Invalid atlas request." : "Life data unavailable." },
-    { status, headers: { "Cache-Control": "no-store" } },
-  );
+function error(status: number, delay?: string) {
+  const headers = new Headers({ "Cache-Control": "no-store" });
+  if (delay) headers.set("Retry-After", delay);
+  const message = status === 400 ? "Invalid atlas request."
+    : status === 429 ? "The provider is temporarily limiting requests. Retry later."
+    : "Life data unavailable.";
+  return Response.json({ message }, { status, headers });
 }
 function numbers(s: string | null, n: number) {
   if (!s || s.length > 80 || !s.split(",").every((x) => /^-?\d{1,3}(\.\d{1,8})?$/.test(x))) return null;
@@ -487,16 +496,12 @@ export async function handleAtlasLife(request: Request): Promise<Response> {
           ? await invasives(box, signal)
           : id === "phenology"
             ? await flowers(box, signal)
-            : await calendar(id, box, signal);
+            : await calendar(id, box, signal, headers);
     }
     return Response.json(layer, { headers });
   } catch (e) {
     if (e instanceof UpstreamStatus) return e.reply();
-    if (e instanceof RateLimit)
-      return Response.json(
-        { message: "The provider is temporarily limiting requests. Retry later." },
-        { status: 429, headers: { "Cache-Control": "no-store", "Retry-After": e.retryAfter } },
-      );
+    if (e instanceof RateLimit) return error(e.status, e.retryAfter);
     return error(503);
   }
 }

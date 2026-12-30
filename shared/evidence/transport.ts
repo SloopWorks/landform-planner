@@ -73,6 +73,30 @@ export function providerError(response: Response) {
   }
 }
 
+// A supplier can serve several independent controls in one study. Share
+// access decisions only, never registrations, pixels, locations or grants.
+export interface ServiceAccess {
+  refusal?: Error;
+  retryAt?: number;
+}
+export interface StudyServices {
+  sda: ServiceAccess;
+  terrascope: ServiceAccess;
+  elevation: ServiceAccess;
+}
+
+export function stopService(access: ServiceAccess, error: ProviderError) {
+  if (refusalPriority(error) > refusalPriority(access.refusal)) access.refusal = error;
+  if (error.retryAt != null) access.retryAt = Math.max(access.retryAt ?? 0, error.retryAt);
+}
+
+const occurrenceService = "life/gbif";
+function atlasService(family: string, endpoint: string) {
+  // These are separate registrations, all sent to one occurrence search.
+  if (family === "life" && (endpoint === "inat" || endpoint === "bees")) return occurrenceService;
+  return family + "/" + atlasRouteId(family, endpoint);
+}
+
 const responseBytes = 2 * 1024 * 1024;
 const studyBytesPerMinute = 32 * 1024 * 1024;
 const basinService = "vectors/hydrobasins";
@@ -87,8 +111,21 @@ interface Work {
 class Queue {
   active = new Map<string, number>();
   pending = new Map<string, Work>();
-  cooldown = new Map<string, number>();
-  stopped = new Map<string, ProviderError>();
+  private services = new Map<string, ServiceAccess>();
+  constructor(shared?: StudyServices) {
+    if (shared) {
+      this.services.set("life/edit", shared.sda);
+      this.services.set("crops/worldcereal", shared.terrascope);
+    }
+  }
+  access(service: string) {
+    let current = this.services.get(service);
+    if (!current) {
+      current = {};
+      this.services.set(service, current);
+    }
+    return current;
+  }
   private expired?: ProviderError;
   keyUntil = 0;
   operations = 0;
@@ -98,9 +135,10 @@ class Queue {
     const now = Date.now();
     for (const job of [...this.pending.values()].sort((a, b) => Number(b.visible) - Number(a.visible))) {
       const { service, path } = job;
-      const after = this.cooldown.get(service) ?? 0;
       if (this.running.has(job)) continue;
-      const refusal = this.expired ?? this.stopped.get(service);
+      const access = this.access(service);
+      const after = access.retryAt ?? 0;
+      const refusal = this.expired ?? access.refusal;
       if (refusal) {
         this.finish(job, undefined, refusal);
         continue;
@@ -172,16 +210,16 @@ class Queue {
     const failure = wbd === "403" || wbd === "410"
       ? providerError(new Response(null, { status: Number(wbd) }))
       : response.ok ? undefined : providerError(response);
+    const access = this.access(service);
+    if (failure) stopService(access, failure);
     if (failure && (failure.reason === "denied" || failure.reason === "retired")) {
       if (failure.sessionExpired) this.expired = failure;
-      else if (refusalPriority(failure) > refusalPriority(this.stopped.get(service)))
-        this.stopped.set(service, failure);
       if (!response.ok) void response.body?.cancel().catch(() => {});
       // Block starts immediately. Let already resolved headers update the
       // refusal before aborting siblings. Never await an outstanding fetch.
       await Promise.resolve();
       controller.signal.throwIfAborted();
-      const reason = this.expired ?? this.stopped.get(service) ?? failure;
+      const reason = this.expired ?? access.refusal ?? failure;
       for (const other of this.pending.values()) {
         if (other === job || (!this.expired && other.service !== service)) continue;
         this.finish(other, undefined, reason);
@@ -190,11 +228,17 @@ class Queue {
       if (reason !== failure) throw reason;
       if (!response.ok) return new Response(null, { status: response.status, headers: response.headers });
     }
-    // The caller may cancel before the WBD cooldown in the basin JSON arrives.
-    const after = !failure && service === basinService
-      ? retryAfter(response.headers.get("Retry-After"))
-      : failure?.retryAt;
-    if (after != null) this.cooldown.set(service, Math.max(after, this.cooldown.get(service) ?? 0));
+    // GBIF calendars and basins can retain a usable primary result.
+    // Apply an optional row's cooldown before the caller can cancel its body.
+    if (!failure && (service === basinService || service === occurrenceService)) {
+      // Successful partial replies with zero seconds use the same minimum pause as a 429.
+      const after = retryAfter(response.headers.get("Retry-After"));
+      if (after != null) access.retryAt = Math.max(Date.now() + 1000, after, access.retryAt ?? 0);
+    }
+    if (!failure && access.refusal) {
+      void response.body?.cancel().catch(() => {});
+      throw access.refusal;
+    }
     if (response.status === 304) throw new ProviderError("invalid", "No retained copy for this response.");
     const reader = response.body?.getReader();
     if (!reader) return response;
@@ -214,28 +258,30 @@ class Queue {
       void reader.cancel().catch(() => {});
       throw error;
     }
+    if (!failure && access.refusal) throw access.refusal;
     return new Response(new Blob(body), { status: response.status, headers: response.headers });
   }
 }
 const scopes = new WeakMap<AbortSignal, Queue>();
-function queue(signal: AbortSignal) {
-  const scope = scopes.get(signal) ?? new Queue();
+function queue(signal: AbortSignal, shared?: StudyServices) {
+  const scope = scopes.get(signal) ?? new Queue(shared);
   scopes.set(signal, scope);
   return scope;
 }
 // WBD can refuse or rate limit inside a successful primary response. Both
 // the combined query and the focused retry would contact that same service.
 export function watershedRefusal(signal: AbortSignal) {
-  return scopes.get(signal)?.stopped.get(basinService);
+  const error = scopes.get(signal)?.access(basinService).refusal;
+  return error instanceof ProviderError ? error : undefined;
 }
 export function watershedCooldown(signal: AbortSignal, until: number) {
-  const scope = queue(signal);
-  scope.cooldown.set(basinService, Math.max(until, scope.cooldown.get(basinService) ?? 0));
+  const access = queue(signal).access(basinService);
+  access.retryAt = Math.max(until, access.retryAt ?? 0);
 }
-export function requestScope(parent: AbortSignal) {
+export function requestScope(parent: AbortSignal, shared?: StudyServices) {
   const controller = new AbortController();
   const signal = AbortSignal.any([parent, controller.signal]);
-  scopes.set(signal, queue(parent));
+  scopes.set(signal, queue(parent, shared));
   return { signal, abort: () => controller.abort() };
 }
 
@@ -264,7 +310,7 @@ export async function controlledFetch(
   const visible = options.priority !== "background";
   const job: Work = scope.pending.get(path) ?? {
     path,
-    service: match[1] + "/" + atlasRouteId(match[1], match[2]),
+    service: atlasService(match[1], match[2]),
     controller: new AbortController(),
     init,
     visible,

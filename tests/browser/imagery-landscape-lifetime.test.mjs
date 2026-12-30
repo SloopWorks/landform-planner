@@ -16,6 +16,43 @@ const photo = '#map [data-layer="aerial"] image';
 const me = "**/api/v1/me";
 const reloadFailed = page => page.waitForEvent("requestfailed", { predicate: request => request.isNavigationRequest() });
 
+for (const [source, status] of [["Landscape", 403], ["Atlas", 410]]) {
+  test(`USDA Soil Data Access stops across both views after ${source} receives ${status}`, async t => {
+    const { page } = await openImagery(t, browser, { sideMeters: 180, waitForRefinement: false });
+    const soil = [];
+    let floods = 0;
+    // Opening Atlas also starts Landscape. Leave the survey retryable until Atlas replies.
+    await page.route("**/api/soils/ssurgo?*", route => {
+      soil.push("ssurgo");
+      return route.fulfill({ status: source === "Landscape" ? status : 503 });
+    });
+    await page.route("**/api/atlas/life/edit?*", route => {
+      soil.push("edit");
+      return route.fulfill({ status });
+    });
+    await page.route("**/api/soils/fema?*", route => {
+      floods++;
+      return route.fulfill({ status: 503 });
+    });
+    await page.click("#open-atlas");
+    await page.locator("#ls-save:enabled").waitFor();
+    assert.deepEqual(soil, ["ssurgo"]);
+    await page.click('[data-atlas="lens:plant"]');
+    await page.selectOption('[data-atlas="id"]', "edit");
+    await page.click('[data-atlas="load:edit"]');
+    const alert = page.locator(".pa [role=alert]").first();
+    assert.match(await alert.innerText(), status === 403 ? /declined access/ : /no longer available/);
+
+    await page.click('[data-do="mode:land"]');
+    await page.click('[data-section="sources"] summary');
+    await page.click('[data-do="retry"]');
+    await page.locator("#ls-save:enabled").waitFor();
+    assert.deepEqual(soil, source === "Landscape" ? ["ssurgo"] : ["ssurgo", "edit"]);
+    assert.equal(floods, 2, "FEMA still accepts a separate retry");
+    assert.ok(await page.locator(photo).count());
+  });
+}
+
 async function stalledStudy(t, viewport = {}) {
   const { page } = await openImagery(t, browser, { ...viewport, sideMeters: 180, waitForRefinement: false });
   await page.route(page.url(), route => route.request().isNavigationRequest() ? route.abort("aborted") : route.fallback());

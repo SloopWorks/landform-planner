@@ -1,4 +1,4 @@
-import { providerError, ProviderError, providerHeaders, refusalPriority, retryAfter } from "../shared/evidence/transport.ts";
+import { providerError, ProviderError, providerHeaders, refusalPriority, retryAfter, type ServiceAccess } from "../shared/evidence/transport.ts";
 
 // Retry is shared by several layers. A refusal stops the affected provider
 // until the study changes. Accept finite retry hints across bundle boundaries.
@@ -8,15 +8,11 @@ export function siteRetryAt(error: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-export interface SiteAccess {
-  refusal?: Error;
-  retryAt?: number;
-}
+export type SiteAccess = ServiceAccess;
 
 // A retry can replace a request signal. Provider stops still belong to
 // this study, across dashboard retries and concurrent parts of a layer.
-export function siteRetryGate() {
-  const access: SiteAccess = {};
+export function siteRetryGate(access: SiteAccess = {}) {
   function ready(deferred?: (until: number) => void) {
     const deadline = access.refusal ? Infinity : (access.retryAt ?? 0);
     if (Date.now() >= deadline) return true;
@@ -26,7 +22,8 @@ export function siteRetryGate() {
   function pause(error: unknown) {
     const next = siteRetryAt(error);
     if (next == null) return false;
-    if (next === Infinity && error instanceof Error) access.refusal = error;
+    if (next === Infinity && error instanceof Error && refusalPriority(error) > refusalPriority(access.refusal))
+      access.refusal = error;
     access.retryAt = Math.max(access.retryAt ?? 0, next);
     return true;
   }

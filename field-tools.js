@@ -660,7 +660,7 @@ window.LandformFieldTools = (() => {
       referenceDenied,
       generation = 0;
     const choices = new Map(), refused = new Map(), displayed = new Set();
-    const referenceRetryAt = new Map();
+    const referenceAccess = new Map();
     const el = (selector) => page.querySelector(selector);
     const units = { opacity: "%", exaggeration: "×", azimuth: "°", altitude: "°", shadow: "%", brightness: "%" };
     function range(key, label, min, max, step, parent) {
@@ -1001,6 +1001,14 @@ window.LandformFieldTools = (() => {
 
     // Both contour intervals use one service. Never key a stop by the study URL.
     const referenceService = option => option.link ?? option.id;
+    function accessForReference(option) {
+      const study = window.LandformLandscape?.studyServices?.(site.dataset);
+      if (study && option.id === "satellite") return study.terrascope;
+      if (study && option.id.startsWith("us-contour-")) return study.elevation;
+      const service = referenceService(option);
+      if (!referenceAccess.has(service)) referenceAccess.set(service, {});
+      return referenceAccess.get(service);
+    }
     function stopReferences(options, message, response) {
       for (const { id } of options) {
         clearReference(id);
@@ -1025,7 +1033,15 @@ window.LandformFieldTools = (() => {
     function loadReference(option, url, status, checkbox) {
       if (!checkbox.isConnected || !checkbox.checked || checkbox.disabled) return;
       const service = referenceService(option);
-      if (referenceRetryAt.get(service) > Date.now()) return offerRetry();
+      const access = accessForReference(option);
+      const stopRelated = response => {
+        const related = referenceOptions.filter(item => referenceService(item) === service);
+        const message = response.status === 403 ? "This provider declined access." : "This reference map is no longer available.";
+        stopReferences(related, message, response);
+      };
+      const blocked = () => stopRelated({ status: access.refusal.reason === "retired" ? 410 : 403 });
+      if (access.refusal) return blocked();
+      if (access.retryAt > Date.now()) return offerRetry();
       const controller = new AbortController();
       const entry = { option, controller, image: null };
       const key = generation;
@@ -1039,22 +1055,24 @@ window.LandformFieldTools = (() => {
         if (key !== generation || choices.get(option.id) !== entry) return;
         if (!response.ok) {
           const error = window.LandformLandscape.providerError(response);
-          if (error.retryAt) referenceRetryAt.set(service, Math.max(error.retryAt, referenceRetryAt.get(service) ?? 0));
+          // A local delivery retirement leaves other products on the WMS independent.
+          if (response.status !== 410 || response.headers.get("X-Landform-Retired") !== "delivery")
+            window.LandformLandscape.stopService(access, error);
           void response.body?.cancel().catch(() => {});
           if (error.sessionExpired && referenceDenied) return referenceDenied(response);
           if (response.status === 429)
             return stopReferences([option], "Requests are temporarily limited. Try again in a later study.", response);
-          if (response.status === 403 || response.status === 410) {
-            const related = referenceOptions.filter(item => referenceService(item) === service);
-            const message = response.status === 403 ? "This provider declined access." : "This reference map is no longer available.";
-            return stopReferences(related, message, response);
-          }
+          if (response.status === 403 || response.status === 410) return stopRelated(response);
           throw error;
         }
         const image = option.decode ? await option.decode(response) : await createImageBitmap(await response.blob());
         if (key !== generation || choices.get(option.id) !== entry) {
           image.close?.();
           return;
+        }
+        if (access.refusal) {
+          image.close?.();
+          return blocked();
         }
         entry.image = image;
         displayed.add(option.id);
@@ -1067,7 +1085,7 @@ window.LandformFieldTools = (() => {
         change(false);
       });
       function offerRetry() {
-        const until = referenceRetryAt.get(service);
+        const until = access.retryAt;
         status.textContent = until > Date.now()
           ? "Retry after " + new Date(until).toLocaleString() + ". "
           : "Could not load for this field. ";
@@ -1189,7 +1207,7 @@ window.LandformFieldTools = (() => {
         if (!sameSurvey) {
           generation++;
           refused.clear();
-          referenceRetryAt.clear();
+          referenceAccess.clear();
           displayed.clear();
           for (const id of choices.keys()) clearReference(id);
           showReferences();

@@ -36,6 +36,7 @@ export async function satelliteModelPixels(
   const [west, south, east, north] = original.referenceFrame ?? [];
   const epsg = Number(original.crs?.replace(/^EPSG:/, ""));
   const { columns, rows, observations, scenes } = inspection;
+  const contributes = (id: string) => inspection.originalContributors?.includes(id) ?? true;
   const parent = { epsg, west, south, east, north, columns, rows };
   const { left, top, width, height } = frame;
   const crop = cropFrame(parent, [left, top, left + width, top + height], 1024, 10);
@@ -58,6 +59,7 @@ export async function satelliteModelPixels(
   for (const [i, item] of observations.entries()) {
     signal.throwIfAborted();
     if (!remaining) break;
+    if (!contributes(item.id)) continue;
     const mapped = item.support && await mapSatellitePlane(item, scenes[i], parent, grid, signal);
     const pixels = mapped && new Uint32Array(mapped.rgba.buffer);
     let j = 0;
@@ -74,7 +76,7 @@ export async function satelliteModelPixels(
     }
   }
   signal.throwIfAborted();
-  if (observations.some(o => o.support?.changed) || originalSatellite(dataset) !== inspection)
+  if (observations.some(o => contributes(o.id) && o.support?.changed) || originalSatellite(dataset) !== inspection)
     throw new DOMException("The satellite evidence changed.", "AbortError");
   return new Uint8ClampedArray(output.buffer);
 }

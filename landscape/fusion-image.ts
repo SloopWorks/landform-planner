@@ -1,4 +1,5 @@
 import { imageryStopped } from "../shared/evidence/imagery-access.ts";
+import { originalCredit, sentinelCredit, validSentinelDay } from "./imagery-credit.ts";
 import { overviewDate } from "./imagery-date.ts";
 import { satelliteLimit } from "./imagery-model.ts";
 import { surveyDataset } from "./grade.ts";
@@ -18,6 +19,7 @@ type Aerial = Dataset & {
 type Detail = {
   bounds: number[];
   image?: HTMLCanvasElement | ImageBitmap;
+  contributingDates?: string[];
   close?(): void;
 };
 interface Host {
@@ -35,6 +37,7 @@ export interface Photo {
   rgba: Uint8ClampedArray;
   bands?: Float32Array<ArrayBuffer>[];
   source: string;
+  credit?: string;
 }
 
 // The packaged example never requests live imagery, including when opened
@@ -103,7 +106,10 @@ async function liveDetail(
     if (!ctx) return null;
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(detail.image, 0, 0);
-    return { frame: { ...area, columns, rows }, rgba: ctx.getImageData(0, 0, columns, rows).data };
+    const days = detail.contributingDates;
+    const dates = dataset.aerialType === "Satellite imagery" && days?.length && days.every(validSentinelDay)
+      ? [...new Set(days)].sort() : undefined;
+    return { frame: { ...area, columns, rows }, rgba: ctx.getImageData(0, 0, columns, rows).data, dates };
   } finally {
     detail?.close?.();
   }
@@ -158,11 +164,17 @@ export async function fusionPhoto(
     });
     signal.throwIfAborted();
     checkImage();
-    if (result) return { ...result, source: source + " · detail" + date };
+    if (result) {
+      const { dates, ...pixels } = result;
+      const when = dates ? " · " + dates[0] + (dates.length > 1 ? " to " + dates.at(-1) : "") + " UTC" : date;
+      const credit = dates ? sentinelCredit(dates) : originalCredit(dataset);
+      return { ...pixels, source: source + " · detail" + when, credit };
+    }
   }
   const fallback = await overview(site, signal, area, maxSide);
   signal.throwIfAborted();
   checkImage();
   const limit = satelliteLimit(dataset);
-  return { ...fallback, source: source + " · overview" + date + (limit ? " · " + limit : "") };
+  return { ...fallback, source: source + " · overview" + date + (limit ? " · " + limit : ""),
+    credit: originalCredit(dataset) };
 }

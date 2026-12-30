@@ -1,5 +1,6 @@
 import { analysisPhoto } from "./spectral.ts";
 import { workSlice } from "./cover-work.ts";
+import { originalCredit } from "./imagery-credit.ts";
 import { guardModelImage } from "./imagery-regions.ts";
 import { originalSatellite, satelliteLimit, satelliteModelPixels } from "./imagery-model.ts";
 import { sampleAxis, sampleRgba } from "./imagery-sampling.ts";
@@ -273,6 +274,7 @@ export async function infer(
   const { validation, note } = compare(train, test, codes);
   const sparse = train.some((g) => g.pixels.length < 32);
   const limit = !bands && satelliteLimit(site.dataset);
+  const credit = !bands && originalCredit(site.dataset);
   return {
     classes: { ...frame, values: codes },
     agreement: { ...frame, values: votes },
@@ -288,6 +290,7 @@ export async function infer(
       "% of study cells. " +
       note +
       (limit ? " " + limit : "") +
-      (sparse ? " Few training pixels for some classes. Draw more examples." : ""),
+      (sparse ? " Few training pixels for some classes. Draw more examples." : "") +
+      (credit ? " " + credit : ""),
   };
 }

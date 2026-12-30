@@ -21,6 +21,8 @@ For a particular field, start with the original study and its attribution. Open 
 
 **Memory** allows working samples during the study. **View** and **Screen** limit processing to display and local screening. **Original** in an output column refers to the existing permitted study image, subject to the destination checks and user action. **Review** means the operation is disabled pending clearance. **No** means the planner excludes it here. These are application decisions. They do not amend a publisher's license. No new persistent provider cache, training, commercial activation or general redistribution is approved. A local session still needs permission for each hosted request.
 
+**Training** is closed for every delivery. Do not retain imagery as a training corpus, pool properties, keep learned weights or train a reusable model. Only the three original rows marked **Original** for derived products retain the [existing within-study classifier](../imagery-fusion.md). Its 25 trees fit in this browser from selected study labels and eligible pixels. A separate **Original** export permits a masked, numbered JPEG from the approved original under [review and destination controls](../intelligence.md). A new regional display, four-band screening window or comparison date cannot supply this job. These decisions give no provider permission to train on user data.
+
 ## Aerial programs available for lookup
 
 Each program below has a browser path and a Worker adapter. Verification used synthetic responses through those adapters. No request was made to check live availability or local ground accuracy. Figures describe publisher sampling. The delivered pitch depends on the selected window, masks and renderer.

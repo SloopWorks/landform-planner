@@ -132,6 +132,7 @@ test("Sentinel model crops keep native support between clear overview centers", 
     const photo = await overview(site, signal);
     const { train, test: held } = await samples(photo.frame, site.boundary, photo.rgba, data, edits, signal);
     const result = await infer(site, data, edits, signal);
+    assert.ok(result.summary.includes(image.credit));
     checkSuggestions(result);
     for (const group of [...train, ...held]) {
       assert.ok(group.pixels.every(i => !unsupported(photo.frame, i)));

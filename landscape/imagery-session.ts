@@ -1,6 +1,6 @@
-import { sentinelCredit } from "../global-terrain.mjs";
+import { sentinelCredit } from "./imagery-credit.ts";
 import { imagerySource } from "../shared/sources/imagery.ts";
-import { chooseImagery } from "./imagery-choice.ts";
+import { chooseImagery, hasImageryFilter } from "./imagery-choice.ts";
 import { StudyImages, type Period } from "./imagery-discovery.ts";
 import { imageryProbe, paintedImage, tileDate } from "./imagery-inspect.ts";
 import { sampleAxis } from "./imagery-sampling.ts";
@@ -114,8 +114,7 @@ export class ImagerySession {
   get mappedDays(){return this.library.mappedDays;}
   get analysisVisible(){
     const p=this.preference;
-    return !this.original && this.analysis && p.priority==="analysis" &&
-      !p.acquisition && !p.collection && !p.season && !p.date ? this.analysis : undefined;
+    return !this.original && this.analysis && p.priority==="analysis" && !hasImageryFilter(p) ? this.analysis : undefined;
   }
   private get active(){
     return !this.context.site.privateProject && !this.context.denied && !this.lifetime.signal.aborted && !this.context.signal.aborted;
@@ -362,6 +361,12 @@ export class ImagerySession {
   private paint(event:Change) {
     this.selected.abort();
     this.selected=new AbortController();
+    // StudyImages reports withdrawal before admitting a replacement, even
+    // with the same ID. Flight-map corrections retain the primary photo.
+    // Only an explicit new choice can bind a withdrawn ID again.
+    const {acquisition,priority}=this.preference;
+    if(acquisition && !this.items.some(item=>item.id===acquisition))
+      this.preference={priority,withdrawnAcquisition:acquisition};
     const {preference:p,library,items}=this;
     this.choice=chooseImagery(items,this.inside,p);
     const {source}=this.choice;
@@ -376,8 +381,7 @@ export class ImagerySession {
       contributors.push(contributor(item,i));
     }
     const selected=items.filter((_,i)=>seen[i]);
-    const unfiltered=!p.acquisition && !p.collection && !p.date && !p.season;
-    const overview=unfiltered && p.priority==="detail" && this.matchesStartingImage(selected.length);
+    const overview=!hasImageryFilter(p) && p.priority==="detail" && this.matchesStartingImage(selected.length);
     this.view=undefined;
     if(!this.original && !overview){
       this.view=neutral(p.priority==="analysis"?"Analysis · no matching evidence":"No matching image");

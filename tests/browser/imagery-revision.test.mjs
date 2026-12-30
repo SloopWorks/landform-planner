@@ -28,13 +28,19 @@ async function pick(page, fraction) {
   await page.mouse.click(box.x + fraction * box.width, box.y + 0.48 * box.height);
 }
 
-async function openFlight(t, options) {
+async function openPhotos(t, options) {
   const journey = await openImagery(t, browser, options);
   const { page } = journey;
   await page.click("#atlas-info-tab");
   await page.click("#imagery-review-lookup > summary");
   await page.selectOption("#imagery-provider", "nc-2024");
   await search(page);
+  return journey;
+}
+
+async function openFlight(t, options) {
+  const journey = await openPhotos(t, options);
+  const { page } = journey;
   await page.selectOption("#satellite-date", february);
   const { left, right } = await mapPixels(page);
   assert.deepEqual([left, right], [photo, gap]);
@@ -56,9 +62,9 @@ async function zoom(page) {
   await page.locator("#zoom-in").evaluate(button => { button.click(); button.click(); });
 }
 
-async function withdrawn(page, requests) {
+async function withdrawn(page, requests, selected = february) {
   const date = page.locator("#satellite-date");
-  assert.equal(await date.inputValue(), february);
+  assert.equal(await date.inputValue(), selected);
   assert.match(await date.locator("option:checked").textContent(), /no longer verified/i);
   assert.equal(Number.parseFloat(await page.textContent("#satellite-status")), 0);
   assert.match(await page.textContent("#satellite-probe"), /No eligible sample/);
@@ -76,6 +82,60 @@ async function withdrawn(page, requests) {
   assert.equal(requests.length, before);
   await page.click("#fit-map");
 }
+
+test("an exact NC photograph requires a new choice when its ID is reused for a different year", async t => {
+  let revised = false;
+  const { page, requests } = await openPhotos(t, {
+    onQuery(delivery, features) {
+      if (!revised) return;
+      if (delivery === "nc-2024") {
+        const tile = features[0].attributes;
+        tile.name = tile.name.replace("20260228", "20250228");
+        tile.date = Date.UTC(2025, 0, 1);
+      }
+      if (delivery === "seams")
+        features.forEach(({ attributes }, i) => { attributes.imagedate = Date.UTC(2025, 1, 28 + 2 * i); });
+    },
+  });
+  const date = page.locator("#satellite-date"), item = "item:nc-2024:301";
+  const pins = () => requests.filter(url => url.pathname === ncImage).map(url => url.searchParams.get("pins"));
+  await date.selectOption(item);
+  await pick(page, 0.38);
+  assert.match(await page.textContent("#satellite-probe"), /2026-02-28.*nc-2024:301/);
+  revised = true;
+  await search(page);
+  const [old, current] = pins();
+  assert.match(current, /^301\./);
+  assert.notEqual(current, old);
+  const before = requests.length;
+  const inactive = await date.inputValue();
+  assert.notEqual(inactive, item);
+  assert.match(await page.textContent("#imagery-selected"), /nc-2024:301.*no longer verified/);
+  assert.ok(await date.locator("option:checked[data-withdrawn]").isDisabled());
+  assert.equal(await date.locator('option[value="' + item + '"]:enabled').count(), 1);
+  await page.selectOption("#imagery-priority", "recent");
+  await withdrawn(page, requests, inactive);
+  await page.click("#view-terrain");
+  const terrain = page.locator("#terrain-3d");
+  await terrain.waitFor();
+  await page.locator("#zoom-in").evaluate(button => { for (let i = 0; i < 10; i++) button.click(); });
+  await page.clock.runFor(400);
+  assert.equal(await terrain.getAttribute("data-aerial-status"), "unavailable");
+  assert.equal(await terrain.getAttribute("data-lod-image-width"), "0");
+  assert.ok(await page.isHidden("#map-credit"));
+  await page.click("#fit-map");
+  await page.click("#view-map");
+  assert.equal(requests.length, before);
+  await date.selectOption(item);
+  assert.equal(await date.locator("option[data-withdrawn]").count(), 0);
+  assert.match(await page.textContent("#satellite-probe"), /2025-02-28.*nc-2024:301/);
+  const { left, right } = await mapPixels(page);
+  assert.deepEqual([left, right], [photo, photo]);
+  assert.equal(requests.length, before);
+  await zoom(page);
+  await mapPixels(page, detail);
+  assert.deepEqual([...new Set(pins().slice(2))], [current]);
+});
 
 function atlas(page, name) {
   return page.locator('#landscape-tools [data-atlas="' + name + '"]').first();

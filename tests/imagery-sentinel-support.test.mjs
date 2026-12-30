@@ -58,6 +58,57 @@ for (const edit of [
   assert.ok(!logs.requests.some(u=>u.pathname.includes(a.id)));
 });
 
+for (const scope of ["item", "visual", "scl"]) for (const [field, value] of [
+  ["proj:projjson", { id: { authority: "EPSG", code: 32656 } }],
+  ["proj:wkt2", 'PROJCRS["WGS 84 / UTM zone 56N",ID["EPSG",32656]]'],
+]) test("an unsupported " + scope + " " + field + " withdraws only that scene before raster reads", async t => {
+  const clean = feature(1), disputed = feature(1), other = feature(2);
+  const target = scope === "item" ? disputed.properties : disputed.assets[scope];
+  target["proj:epsg"] = frame.epsg;
+  target[field] = value;
+  let records = [clean];
+  const logs = install(t, () => records);
+  const [held] = (await loadGlobalImagery({ frame })).scenes;
+  const start = logs.requests.length;
+  for (records of [[clean, disputed, other], [disputed, clean, other], [disputed, other]]) {
+    const withdrawals = [];
+    const image = await loadGlobalImagery({ frame, recheck(id) {
+      if (id === clean.id) return { scene: held, withdraw: reason => withdrawals.push(reason) };
+    } });
+    assert.deepEqual(image.inspection.observations.map(o => o.id), [other.id]);
+    assert.equal(withdrawals.length, 1);
+    assert.match(withdrawals[0], /conflicting.*ID/i);
+  }
+  assert.ok(!logs.requests.slice(start).some(url => url.pathname.includes(clean.id)));
+});
+
+test("an alternate CRS without an item code still conflicts with another record for the same ID", async t => {
+  const clean = feature(1), disputed = feature(1), other = feature(2);
+  delete disputed.properties["proj:epsg"];
+  disputed.properties["proj:projjson"] = { id: { authority: "EPSG", code: 32656 } };
+  const logs = install(t, [clean, disputed, other]);
+  const image = await loadGlobalImagery({ frame });
+  assert.deepEqual(image.inspection.observations.map(o => o.id), [other.id]);
+  assert.equal(logs.requests.length, 3);
+});
+
+test("null WKT2 and PROJJSON neither override a checked EPSG code nor supply a missing one", async t => {
+  const clean = feature(1), duplicate = feature(1), missing = feature(2);
+  for (const row of [duplicate, missing]) {
+    delete row.properties["proj:epsg"];
+    for (const target of [row.properties, row.assets.visual, row.assets.scl]) {
+      target["proj:wkt2"] = null;
+      target["proj:projjson"] = null;
+    }
+  }
+  duplicate.properties["proj:code"] = "EPSG:32756";
+  const logs = install(t, [clean, duplicate, missing]);
+  const image = await loadGlobalImagery({ frame });
+  assert.deepEqual(image.inspection.observations.map(o => o.id), [clean.id]);
+  assert.deepEqual(image.inspection.catalog, { returned: 3, rejected: 1, filtered: 0, duplicates: 1 });
+  assert.equal(logs.requests.length, 3);
+});
+
 test("equivalent fill aliases agree, conflicting STAC entries never win by order", async t => {
   const a=feature(1), b=feature(1), good=feature(2);
   a.assets.scl["raster:bands"]=[{nodata:0}];

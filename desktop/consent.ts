@@ -1,9 +1,16 @@
 import { desktopOrigin, productionOrigin, type VisionJob } from "../landscape/vision-contract.ts";
+import { knownImageCredit } from "../landscape/imagery-credit.ts";
 import { model } from "./runner.ts";
 import { guideFocus, type GuideJob, type Focus } from "../landscape/capture-guide-contract.ts";
 
 // This function runs in a separate, loopback-only document. The host page never gets the nonce.
-function consent(api: boolean, trusted: string[], nonce: string, guiding: boolean) {
+function consent(
+  api: boolean,
+  trusted: string[],
+  nonce: string,
+  guiding: boolean,
+  acceptsCredit: typeof knownImageCredit,
+) {
   const id = (s: string) => document.getElementById(s)!;
   const submit = id("submit") as HTMLButtonElement,
     cancel = id("cancel") as HTMLButtonElement;
@@ -29,16 +36,23 @@ function consent(api: boolean, trusted: string[], nonce: string, guiding: boolea
     const raw = atob(src.slice(src.indexOf(",") + 1));
     if (!raw.endsWith("\xff\xd9")) return false;
     const word = (at: number) => raw.charCodeAt(at) * 256 + raw.charCodeAt(at + 1);
-    let pos = 2;
+    let pos = 2,
+      frame = false,
+      comment: string | undefined;
     while (pos + 4 < raw.length && raw.charCodeAt(pos) === 0xff) {
       while (raw.charCodeAt(pos) === 0xff) pos++;
       const marker = raw.charCodeAt(pos++),
         length = word(pos);
-      if (length < 2 || pos + length > raw.length || marker === 0xda) return false;
+      if (length < 2 || pos + length > raw.length) return false;
+      // Stop at the first scan. A second header comment makes the credit ambiguous.
+      if (marker === 0xda)
+        return frame && { credit: comment && acceptsCredit(comment) ? comment : "" };
+      if (marker === 0xfe) comment = comment === undefined ? raw.slice(pos + 2, pos + length) : "";
       if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
         const height = word(pos + 3),
           width = word(pos + 5);
-        return length >= 8 && width > 0 && height > 0 && Math.max(width, height) <= 1024;
+        if (frame || length < 8 || !width || !height || Math.max(width, height) > 1024) return false;
+        frame = true;
       }
       pos += length;
     }
@@ -59,10 +73,10 @@ function consent(api: boolean, trusted: string[], nonce: string, guiding: boolea
     try {
       if (file) data = JSON.parse(await file.text());
       if (current !== generation) return;
+      if (!data || data.version !== 1) throw Error();
+      const jpeg = boundedJpeg(data.image);
       if (
-        !data ||
-        data.version !== 1 ||
-        !boundedJpeg(data.image) ||
+        !jpeg ||
         ![data.cells, data.soils, data.rocks].every((items) => Array.isArray(items) && items.length <= 144) ||
         (data.atlas !== undefined && (!Array.isArray(data.atlas) || data.atlas.length > 12)) ||
         !data.cells.length
@@ -82,6 +96,7 @@ function consent(api: boolean, trusted: string[], nonce: string, guiding: boolea
       job = data;
       parentOrigin = sender;
       photo.hidden = false;
+      if (jpeg.credit) id("image-credit").textContent = "Image credit reported by the file · " + jpeg.credit;
       id("count").textContent =
         data.cells.length +
         (data.cells.length === 1 ? " grid center · " : " grid centers · ") +
@@ -210,7 +225,7 @@ export function consentPage(nonce: string, api: boolean, guiding = false) {
    .join("")}</select></label>
  <pre id="data"></pre></div>`
      : `
- <img id="photo" hidden alt="The masked aerial grid to be sent"><p id="count"></p>
+ <img id="photo" hidden alt="The masked aerial grid to be sent"><p id="image-credit"></p><p id="count"></p>
  <details id="inspect" hidden><summary>Inspect included data</summary><pre id="data"></pre></details>
  <p>OpenAI receives the image, selected source attributes and terrain measurements. The image itself may identify the location. This review uses account quota.</p>
  <p id="file-warning">Only open files you exported from Landform Planner. The JPEG is sent unchanged. Images from other sources can contain hidden location metadata.</p>
@@ -218,5 +233,5 @@ export function consentPage(nonce: string, api: boolean, guiding = false) {
  <p id="status" role="status">Waiting for Landform Planner, or choose an exported job.</p>
  <p id="result"></p>`
  }<button id="submit" hidden disabled>Send to OpenAI</button><a hidden id="save" download="landform-result.json">Save result</a><button id="cancel" hidden>Cancel</button>
- </main><script nonce="${nonce}">(${consent.toString()})(${api},${JSON.stringify(origins)},${JSON.stringify(nonce)},${guiding})</script></html>`;
+ </main><script nonce="${nonce}">(${consent.toString()})(${api},${JSON.stringify(origins)},${JSON.stringify(nonce)},${guiding},${knownImageCredit.toString()})</script></html>`;
 }

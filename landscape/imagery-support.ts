@@ -69,6 +69,23 @@ export function nativeSupport(mask: Raster, flags: Uint8Array, photo: Raster, rg
   return support;
 }
 
+export function sameBytes(a?: Uint8Array | Uint8ClampedArray, b?: Uint8Array | Uint8ClampedArray) {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+// A recheck can reuse already charged masks only with identical native
+// grids, quality, missing color cells and boundary samples.
+export function sameSupport(a?: SatelliteSupport | null, b?: SatelliteSupport | null) {
+  if (a?.changed || b?.changed) return false;
+  if (a === b) return true;
+  return !!a && !!b && a.uniform === b.uniform &&
+    JSON.stringify([a.mask,a.color]) === JSON.stringify([b.mask,b.color]) &&
+    sameBytes(a.classes,b.classes) && sameBytes(a.gaps,b.gaps) && sameBytes(a.border,b.border);
+}
+
 export function supportBytes(support?: SatelliteSupport | null) {
   return (support?.classes?.byteLength ?? 0) + (support?.gaps?.byteLength ?? 0) + (support?.border?.byteLength ?? 0);
 }

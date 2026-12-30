@@ -2464,15 +2464,28 @@
           line:{mode,grade,gradePreference,bearing,start,destination,lineType,direction}};
       },
       saved(keepOriginal){
+        const firstSave = !state.site.privateProject;
         state.site.privateProject = true;
         const { dataset } = state.site;
-        if (imageryTask && imageryTask.dataset === dataset) {
-          // First save keeps the open survey. As on reopen, a private
-          // project has no live lookup, zoom grant or comparison session.
-          delete dataset.detailSource;
-          delete dataset.satelliteOverview;
-          delete dataset.aerialAlternative;
-          stopImagery(!keepOriginal && !!dataset.aerial);
+        const survey = window.LandformLandscape?.surveyDataset?.(dataset) ?? dataset;
+        if (firstSave && survey?.live && !survey.localImport) {
+          // A grade or undo may have already ended the lookup. Retire live
+          // metadata on both surfaces before another review can use it.
+          for (const source of new Set([dataset, survey])) {
+            delete source.detailSource;
+            delete source.satelliteOverview;
+            delete source.aerialAlternative;
+          }
+          if (imageryTask?.dataset === dataset) {
+            stopImagery(!keepOriginal && !!dataset.aerial);
+          } else if (!keepOriginal && dataset.aerial) {
+            clearLiveImage(dataset);
+            exitPreview();
+            paintImagery(dataset);
+          } else {
+            clearPrintImages();
+            landscape.revokeImagery();
+          }
           renderTerrainInfo(dataset);
         }
         farmSession = null;

@@ -77,6 +77,26 @@ function images(t) {
   return calls;
 }
 
+test("finer project imagery requires precisely the original contributing days", async t => {
+  images(t);
+  const day = "2026-05-27", second = "2026-05-04", other = "2026-05-06";
+  const dataset = {
+    ...live(), aerialType: "Satellite imagery",
+    imageryContributions: [{ date: day, percent: 80 }, { date: second, percent: 20 }],
+  };
+  for (const dates of [undefined, [], [day], [day, other], [day, second, other], [second, day, day]]) {
+    let released = 0;
+    globalThis.LandformDetail = { request: async () => ({
+      bounds: [0,0,640,320], image: { width: 640, height: 320 }, contributingDates: dates,
+      close() { released++; },
+    }) };
+    const { image, refined } = await projectImage(dataset, true);
+    assert.ok(image);
+    assert.equal(refined, dates?.[0] === second);
+    assert.equal(released, 1);
+  }
+});
+
 test("only a recoverable refinement error may fall back to the original", async t => {
   const calls = images(t);
   for (const error of [

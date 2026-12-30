@@ -158,6 +158,7 @@ export function imageryProbe(
   if (index < 0 || index >= choice.source.length) return "Outside the image.";
   const item = items[choice.source[index]];
   if (!item) {
+    if (filter?.withdrawnAcquisition !== undefined) return "No eligible sample here.";
     const candidate = items.find(
       (p) =>
         p.classes &&

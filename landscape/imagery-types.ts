@@ -16,6 +16,7 @@ export type ImageryPreference = {
   priority: ImageryPriority;
   date?: string; // exact UTC satellite day or publisher flight day
   acquisition?: string; // single observation ID
+  withdrawnAcquisition?: string; // retained for display only, never eligible again
   collection?: string; // edition, including undated primary records
   season?: [string, string]; // inclusive YYYY-MM bounds
 };
@@ -95,6 +96,8 @@ export type SatelliteInspection = {
   columns: number;
   rows: number;
   observations: ImageryObservation[];
+  /** Scene IDs that won at least one center in the original RGBA image. */
+  originalContributors?: string[];
   start?: string;
   end?: string;
   planeBytes: number;

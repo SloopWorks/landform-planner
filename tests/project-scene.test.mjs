@@ -120,6 +120,64 @@ test("a narrow portrait DEM keeps inclusive endpoints and unknown cells", () => 
   assert.equal(scene.elevations.at(-1), -250);
 });
 
+const portableImage = "data:image/jpeg;base64,/9j/2Q==";
+
+function satelliteField() {
+  const view = field();
+  view.site.dataset = {
+    width: 1200, height: 720, spacing: 10, live: true,
+    aerial: "data:image/png;base64,AA==",
+    aerialType: "Satellite imagery",
+    aerialCredit: "Unverified credit 2019",
+    aerialDate: "2020-01-02",
+    imageryContributions: [
+      { date: "2025-01-01", percent: 40 },
+      { date: "2024-09-10", percent: 30 },
+      { date: "2024-02-29", percent: 20 },
+      { date: "2023-12-31", percent: 10 },
+    ],
+  };
+  return view;
+}
+
+test("a graded scene keeps the full Sentinel credit and grade warning within the terrain note limit", () => {
+  const view = satelliteField();
+  view.site.dataset.proposedGrade = true;
+  view.site.dataset.source = { name: "Synthetic elevation ".repeat(20) };
+  const scene = sceneSchema.parse(buildScene(view, {}, portableImage));
+  assert.equal(scene.image, portableImage);
+  assert.match(scene.terrainNote, /^Proposed grade · base /);
+  assert.ok(scene.terrainNote.length <= 240);
+  assert.match(scene.terrainNote, /Contains modified Copernicus Sentinel data 2023, 2024, 2025/);
+  assert.deepEqual(scene.terrainNote.match(/\b\d{4}\b/g), ["2023", "2024", "2025"]);
+  assert.doesNotMatch(JSON.stringify(scene), /Unverified credit/);
+});
+
+test("only valid Sentinel observation dates with a positive share add years to a scene", () => {
+  const view = satelliteField();
+  view.site.dataset.imageryContributions = [
+    { date: "2024-02-29", percent: 70 },
+    { date: "2023-02-29", percent: 10 },
+    { date: "2022-01-01T00:00:00Z", percent: 10 },
+    { date: "2015-06-22", percent: 10 },
+    { date: "2021-01-02", percent: 0 },
+  ];
+  const { terrainNote } = sceneSchema.parse(buildScene(view, {}, portableImage));
+  assert.match(terrainNote, /Contains modified Copernicus Sentinel data 2024/);
+  assert.deepEqual(terrainNote.match(/\b\d{4}\b/g), ["2024"]);
+});
+
+test("an omitted image or a different imagery source cannot carry a Sentinel credit", () => {
+  const view = satelliteField();
+  const omitted = sceneSchema.parse(buildScene(view, {}));
+  assert.equal(omitted.image, undefined);
+  view.site.dataset.aerialType = "Aerial imagery";
+  const aerial = sceneSchema.parse(buildScene(view, {}, portableImage));
+  assert.equal(aerial.image, portableImage);
+  for (const scene of [omitted, aerial])
+    assert.doesNotMatch(JSON.stringify(scene), /Copernicus Sentinel|Unverified credit/);
+});
+
 test("Quest-style annotations require a revision, UUID and positions with elevation", () => {
   const mark = {
     revision: 1,

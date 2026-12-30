@@ -141,7 +141,8 @@ for (const conflict of ["SCL","color","grid"]) {
     await assert.rejects(crop(),{name:"AbortError"});
     assert.equal(session.choice.clear,0);
     assert.equal(session.view.url,null);
-    assert.equal(context.dataset.aerialClipped,true);
+    // The rejected day never contributed to the newer original.
+    assert.equal(context.dataset.aerialClipped,undefined);
     assert.match(session.notice,/changed.*Search again/);
     assert.ok(session.version>version);
     assert.deepEqual(session.items.map(o=>o.id),[feature(2).id]);
@@ -152,7 +153,80 @@ for (const conflict of ["SCL","color","grid"]) {
     assert.match(at(session),/2024-06-02/);
     session.restore();
     assert.equal(context.dataset.aerial,initial.url);
-    assert.doesNotMatch(at(session),/Vegetation/);
+    assert.match(at(session),/2024-06-02.*Vegetation/);
+  });
+}
+
+// The later acquisition wins the original everywhere, or the earlier
+// acquisition owns exactly one center. On one day, stable ID breaks the tie.
+for (const sameDay of [false, true]) for (const ownsOne of [false, true]) {
+  test("a changed observation affects only its own original · same day " + sameDay + ", one winner " + ownsOne, async t => {
+    const winner = sameDay ? feature(1) : feature(2);
+    const other = sameDay ? feature(1, 1) : feature(1);
+    let repeat = false;
+    const period = { start: day, end: "2024-06-02" };
+    install(t, [other, winner], (id, mask) => tiff(mask, i => {
+      if (mask) return repeat && id === other.id ? 9 : 4;
+      return ownsOne && id === winner.id && i < 3 ? 0 : 110;
+    }, 4));
+    const image = await loadGlobalImagery({ frame:grid, ...period });
+    const context = studyImages(grid, image.inspection).context;
+    context.dataset.aerial = image.url;
+    const session = beginImagery(context, () => {});
+    t.after(() => session.dispose());
+    await session.ready();
+    assert.deepEqual(image.contributions.map(row => row.pixels), ownsOne ? [15, 1] : [16]);
+    repeat = true;
+    await session.search("sentinel-2", period);
+    assert.deepEqual(session.items.map(o => o.id), [winner.id]);
+    assert.equal(!!context.dataset.aerialClipped, ownsOne);
+    assert.equal(session.choice.clear, ownsOne ? 15 : 16);
+    assert.deepEqual(image.inspection.originalContributors, ownsOne ? [winner.id, other.id] : [winner.id]);
+  });
+}
+
+for (const revised of [false, true]) {
+  test("an identical native mask is shared at the study limit · revised " + revised, async t => {
+    const area = { ...grid, east:8400, north:8400, columns:768, rows:768 };
+    const budget = { requests:32, remaining:40 * 1024 * 1024 };
+    const features = Array.from({length:7}, (_,i) => feature(i + 1));
+    const newest = features.at(-1);
+    // Two partial tiles keep the first pass at 27 reads. The five remaining
+    // reads fetch all of the newest scene, including its unchanged support.
+    const masks = features.map((_,i) => tiff(true, p => p === 9 ? 6 : 4, i < 2 ? 490 : 840));
+    const photos = features.map((_,i) => tiff(false, p => p === i * 3 ? 0 : 110, i < 2 ? 490 : 840));
+    let repeat = false;
+    const logs = install(t, () => repeat ? [newest] : features, (id, mask) =>
+      (mask ? masks : photos)[features.findIndex(f => f.id === id)]);
+    const last = "2024-06-07";
+    const image = await loadGlobalImagery({ frame:area, start:day, end:last, budget });
+    const context = studyImages(area, image.inspection).context;
+    context.discovery = budget;
+    context.dataset.aerial = image.url;
+    const session = beginImagery(context, () => {});
+    t.after(() => session.dispose());
+    await session.ready();
+    const prior = session.items.find(o => o.id === newest.id);
+    const before = session.library.remainingBytes;
+    assert.ok(prior.support.classes && prior.support.gaps);
+    assert.equal(session.items.length, 7);
+    assert.equal(logs.requests.length, 27);
+    assert.ok(before >= 768 ** 2 * 5 && before < 768 ** 2 * 5 + prior.support.classes.length);
+    if (revised) masks[6] = tiff(true, p => p === 9 ? 9 : 4, 840);
+    repeat = true;
+    await session.search("sentinel-2", { start:last, end:last });
+    assert.equal(logs.requests.length, 32);
+    assert.equal(budget.requests, 0);
+    assert.ok(budget.remaining > 0 && session.library.remainingBytes >= 0);
+    assert.equal(!!context.dataset.aerialClipped, revised);
+    const current = session.items.find(o => o.id === newest.id);
+    if (revised) {
+      assert.notEqual(current, prior);
+      assert.notEqual(current?.support, prior.support);
+    } else {
+      assert.equal(current, prior);
+      assert.equal(session.library.remainingBytes, before);
+    }
   });
 }
 

@@ -1,7 +1,7 @@
 import { checkRegionalReserve, loadGlobalImagery, mapSatellitePlane, satelliteReport, stopFallback } from "../global-terrain.mjs";
 import { sampleAxis, validAerialSample } from "./imagery-sampling.ts";
 import { projectedCenters } from "./imagery-projection.ts";
-import { supportBytes } from "./imagery-support.ts";
+import { sameBytes, sameSupport, supportBytes } from "./imagery-support.ts";
 import { shareImageryCooldowns } from "../shared/evidence/imagery-cooldown.ts";
 import { coversImageryFrame, intersectsImagery, type Footprint } from "../shared/evidence/imagery-grid.ts";
 import { imageryDeliveries, imagerySource } from "../shared/sources/imagery.ts";
@@ -32,21 +32,10 @@ function exposureKey(records: AerialRead["exposures"]) {
   return records.map(record => JSON.stringify(record)).sort().join("\n");
 }
 
-function sameBytes(a?: Uint8Array | Uint8ClampedArray, b?: Uint8Array | Uint8ClampedArray) {
-  if (a === b) return true;
-  if (!a || !b || a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-  return true;
-}
-
 // A STAC ID identifies the acquisition. It is not a version of the
 // classification, color or native support returned on a later read.
 function sameSatellite(a: ImageryObservation, b: ImageryObservation) {
-  const x = a.support, y = b.support;
-  return a.date === b.date && a.delivered === b.delivered &&
-    !x?.changed && x?.uniform === y?.uniform &&
-    JSON.stringify([x?.mask,x?.color]) === JSON.stringify([y?.mask,y?.color]) &&
-    sameBytes(x?.classes,y?.classes) && sameBytes(x?.gaps,y?.gaps) && sameBytes(x?.border,y?.border) &&
+  return a.date === b.date && a.delivered === b.delivered && sameSupport(a.support, b.support) &&
     sameBytes(a.classes,b.classes) && sameBytes(a.rgba,b.rgba);
 }
 
@@ -174,8 +163,10 @@ export class StudyImages {
     if (!this.items.includes(item)) return;
     const constituent = this.originalTile(this.pins.get(item.id));
     this.remove(item);
-    if (item.overview || constituent || this.context.satellite?.observations.some(o => o.id === item.id))
-      this.dropOriginal();
+    const satellite = this.context.satellite;
+    const contributed = satellite?.originalContributors?.includes(item.id) ??
+      satellite?.observations.some(o => o.id === item.id);
+    if (item.overview || constituent || contributed) this.dropOriginal();
     this.correct(item.id + " · " + why);
   }
 
@@ -386,7 +377,7 @@ export class StudyImages {
       signal.throwIfAborted();
       const prior = this.scenes.has(item.id) ? this.items.find(o => o.id === item.id) : undefined;
       const shared = this.context.satellite === s;
-      const extra = shared ? 0 : supportBytes(item.support);
+      const extra = shared || prior?.support === item.support ? 0 : supportBytes(item.support);
       const required = extra + (shared && !enlarged ? 0 : 5 * columns * rows);
       if (!prior && (this.items.length >= 32 || required > this.remainingBytes)) {
         this.reports.push(memory);

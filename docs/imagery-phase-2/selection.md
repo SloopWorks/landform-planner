@@ -35,7 +35,9 @@ The working grid can miss a narrow tile or flight. At zoom, recheck intersecting
 
 A day or scene ID alone cannot identify the version of a mask. On a repeat search, a verified change to the [primary aerial record](pixels.md#footprints-and-flight-days), Sentinel-2 grid, classification, color or valid samples invalidates the earlier observation. The planner re-evaluates alternatives at each center. A selected day stays selected, even if that leaves an empty view. A conflicting zoom read can disprove a scene, but cannot replace the entire study with its crop. Search again to review a new full-frame observation. A temporary failure without contradictory evidence leaves the previous observation available.
 
-**Original overview** shows the unchanged starting image. When a conflict invalidates its support, that image is a visual reference. The planner withholds its local readings and project JPEG. A replacement stays in the temporary viewer.
+An individual record selection applies to that version of the observation. If a publisher replaces a tile under the same identifier, the old choice stays marked **no longer verified**. The replacement is a separate choice. Changing priority cannot authorize it. A correction to a flight boundary on the same photograph changes its day evidence without silently choosing a different photograph.
+
+**Original overview** shows the unchanged starting image. When a conflict invalidates its support, that image is a visual reference. The planner withholds its local readings and project JPEG. A replacement stays in the temporary viewer. The browser records which Sentinel scene IDs contributed to that image, including same-day tiles. Correcting an unused alternative leaves the original eligible. Even a single contributed pixel makes a changed observation relevant to the original.
 
 ## Reproduce the result
 
@@ -43,7 +45,8 @@ With Node 24 and the [isolated environment](../../AGENTS.md), run the correctnes
 
 ```sh
 ./node_modules/.bin/tsc -p tsconfig.json
-node --test tests/imagery-choice.test.mjs tests/imagery-phase2.test.mjs tests/imagery-inspect.test.mjs
+node --test tests/imagery-choice.test.mjs tests/imagery-phase2.test.mjs tests/imagery-inspect.test.mjs tests/imagery-acquisition.test.mjs tests/imagery-refresh.test.mjs
+node --test tests/browser/imagery-revision.test.mjs
 node --test --test-name-pattern="a million sample centers" tests/imagery-choice.test.mjs
 ```
 

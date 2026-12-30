@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { writeArrayBuffer } from "geotiff";
 import { decodeStudy } from "../../landscape/offline-codec.ts";
+import { visionJob } from "../../landscape/vision-contract.ts";
 import { makeArea, makeFrame } from "../../live-terrain.mjs";
 
 const origin = "https://sentinel.test";
@@ -288,7 +289,7 @@ for (const mode of ["Map", "3D"]) {
   });
 }
 
-function grayScene() {
+function grayScene(date = newer) {
   // A complete, opaque original is initially eligible for a project JPEG.
   // The ordinary narrow stripe fixtures already have gaps at their edges.
   const cols = Math.ceil((frame.east - frame.west) / 20);
@@ -296,7 +297,7 @@ function grayScene() {
   const mask = new Uint8Array(cols * rows).fill(5);
   const classification = () => raster(cols, rows, frame.west, frame.north, 20, 1, mask);
   const observation = {
-    ...sceneRecord(newer),
+    ...sceneRecord(date),
     scl: classification(),
     tci: raster(cols * 2, rows * 2, frame.west, frame.north, 10, 3, new Uint8Array(cols * rows * 12).fill(120)),
   };
@@ -326,25 +327,61 @@ async function changingStudy(t) {
 }
 
 async function projectDrawer(page) {
+  const projects = new URL("/api/v1/projects", page.url()).href;
   const project = { id: crypto.randomUUID(), name: input.name, role: "owner", revision: 1, updatedAt: 1 };
   let saved;
-  await page.route("**/api/v1/projects", route => {
+  await page.route(projects, route => {
     if (route.request().method() === "GET") return route.fulfill({ json: { projects: saved ? [project] : [] } });
+    assert.equal(route.request().method(), "POST");
     saved = route.request().postDataJSON();
     return route.fulfill({ json: { project } });
   });
-  await page.route(origin + "/api/v1/projects/" + project.id, route => {
-    assert.equal(route.request().method(), "GET");
-    return route.fulfill({ json: { project, snapshot: saved.snapshot, notes: saved.notes ?? "" } });
+  await page.route(projects + "/" + project.id, route => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: { project, snapshot: saved.snapshot, notes: saved.notes ?? "" } });
+    assert.equal(route.request().method(), "PUT");
+    saved = route.request().postDataJSON();
+    project.revision++;
+    return route.fulfill({ json: { project } });
   });
-  await page.route("**/api/v1/projects/*/room", route =>
-    route.fulfill({ json: { annotations: [], participants: [], layers: [], role: "owner", revision: 1 } }));
+  await page.route(projects + "/" + project.id + "/room", route =>
+    route.fulfill({ json: { annotations: [], participants: [], layers: [], role: "owner", revision: project.revision } }));
   async function newProject() {
     await page.click("#project-workspace");
     await page.click(".wp-drawer [data-wp=create]");
     return page.locator(".wp-drawer [name=finer]").count();
   }
   return { newProject, written: () => saved };
+}
+
+function jpegComments(src) {
+  const bytes = Buffer.from(src.split(",")[1], "base64");
+  assert.equal(bytes.readUInt16BE(0), 0xffd8);
+  const comments = [];
+  // Read complete JPEG header segments up to the first scan.
+  for (let i = 2; bytes.readUInt16BE(i) !== 0xffda;) {
+    const length = bytes.readUInt16BE(i + 2);
+    assert.ok(length >= 2 && i + 2 + length <= bytes.length);
+    if (bytes.readUInt16BE(i) === 0xfffe) comments.push(bytes.toString("latin1", i + 4, i + 2 + length));
+    i += 2 + length;
+  }
+  return comments;
+}
+
+async function prepareReview(page, saved, years = "2026") {
+  await page.click("#atlas-landscape-tab");
+  await page.click('[data-do="mode:online"]');
+  await page.click('[data-do="vision:prepare"]');
+  await page.locator('[data-do="vision-job"]').waitFor();
+  const description = await page.innerText(".ls-online");
+  assert.match(description, /Sentinel-2 · overview/);
+  assert.equal(description.includes("Saved pixels only. The native cloud mask is unavailable."), saved);
+  const credit = "Contains modified Copernicus Sentinel data " + years;
+  const preview = await page.locator(".ls-preview").getAttribute("src");
+  assert.deepEqual({
+    visible: description.match(/Contains modified Copernicus Sentinel data \d{4}(?:, \d{4})*/g) ?? [],
+    comments: jpegComments(preview),
+  }, { visible: [credit], comments: [credit] });
 }
 
 test("Sentinel review after first save and reopen uses only saved pixels without a new lookup", async t => {
@@ -359,9 +396,7 @@ test("Sentinel review after first save and reopen uses only saved pixels without
   unavailable.add(newer + " TCI");
   const start = reads.length;
   async function review(saved) {
-    await page.click("#atlas-landscape-tab");
-    await page.click('[data-do="mode:online"]');
-    await page.click('[data-do="vision:prepare"]');
+    await prepareReview(page, saved);
     const [ground, cloud] = await page.locator(".ls-preview").evaluate(async image => {
       await image.decode();
       const canvas = document.createElement("canvas");
@@ -372,9 +407,6 @@ test("Sentinel review after first save and reopen uses only saved pixels without
     });
     assert.ok(ground.slice(0, 3).every(c => Math.abs(c - 120) < 3), "Review must use the gray original");
     assert.ok(cloud.slice(0, 3).every(c => Math.abs(c - (saved ? 120 : 0)) < 8), "Cloud sample " + cloud);
-    const description = await page.innerText(".ls-online");
-    assert.match(description, /Sentinel-2 · overview/);
-    assert.equal(description.includes("Saved pixels only. The native cloud mask is unavailable."), saved);
   }
   await review(false);
   assert.deepEqual([...new Set(reads.slice(start))], [newer + " SCL", newer + " TCI"]);
@@ -384,6 +416,7 @@ test("Sentinel review after first save and reopen uses only saved pixels without
   await page.locator(".wp-drawer").getByText(/Project saved/).waitFor();
   const { snapshot: { grid }, scene: savedScene } = written();
   assert.equal(grid.aerialDate, newer);
+  assert.deepEqual(grid.imageryContributions.map(c => c.date), [newer]);
   assert.ok(grid.aerial?.startsWith("data:image/jpeg;") && grid.aerial === savedScene.image);
   assert.equal(grid.satelliteOverview, undefined);
   assert.equal(grid.detailSource, undefined);
@@ -402,6 +435,111 @@ test("Sentinel review after first save and reopen uses only saved pixels without
   await review(true);
   assert.equal(reads.length, done);
 });
+
+test("Sentinel review after first save credits each contributing year once in ascending order", async t => {
+  const recent = grayScene(), middle = grayScene("2026-05-30"), first = grayScene(older);
+  recent.cloud(360, 8);
+  middle.cloud(360, 3);
+  const { page } = await openStudy(t, [recent.observation, middle.observation, first.observation]);
+  const { newProject, written } = await projectDrawer(page);
+  await newProject();
+  await page.click(".wp-drawer [data-form=save] [type=submit]");
+  await page.locator(".wp-drawer").getByText(/Project saved/).waitFor();
+  const dates = written().snapshot.grid.imageryContributions.map(c => c.date);
+  assert.deepEqual(dates.sort(), [older, "2026-05-30", newer]);
+  await page.click(".wp-drawer [data-wp=close]");
+  await prepareReview(page, true, "2025, 2026");
+  const [download] = await Promise.all([page.waitForEvent("download"), page.click('[data-do="vision-job"]')]);
+  const job = visionJob.parse(JSON.parse(await readFile(await download.path(), "utf8")));
+  await download.delete();
+  assert.ok(job.image === await page.locator(".ls-preview").getAttribute("src"), "Export must use the credited preview");
+});
+
+for (const mode of ["grade", "grade then undo", "grade with partial imagery"]) {
+  test("Sentinel first save retires the pre-save review after " + mode, async t => {
+    const { openImagery } = await import("../fixtures/imagery-browser.mjs");
+    // The 2 m Ontario DEM supports grading. Padding the wider outline
+    // takes the survey beyond the 1 km image without moving the brush.
+    const partial = mode === "grade with partial imagery";
+    const { page, requests } = await openImagery(t, browser, { region: "on", sideMeters: partial ? 900 : 320 });
+    const { newProject, written } = await projectDrawer(page);
+    const before = requests.length;
+    await page.click("#atlas-edit-tab");
+    await page.click("[data-tool=grade]");
+    await page.fill("#edit-radius", "100");
+    await page.fill("#edit-delta", "2");
+    await page.click("[data-edit=draw]");
+    const box = await page.locator("#map").boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.move(x - 40, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 40, y, { steps: 8 });
+    await page.mouse.up();
+    await page.click("#field-draw-bar [data-finish]");
+    await page.click("[data-edit=apply-grade]");
+    await page.locator("[data-edit=undo-grade]").waitFor();
+    const undo = mode === "grade then undo";
+    if (undo) await page.click("[data-edit=undo-grade]");
+
+    // Grade closes the provider, but the original survey can still
+    // validate an in-memory review until the first private save.
+    await prepareReview(page, false);
+    assert.equal(await newProject(), 0);
+    const submit = page.locator(".wp-drawer [data-form=save] [type=submit]");
+    await submit.click();
+    await page.locator(".wp-drawer").getByText(/Project saved/).waitFor();
+    const { snapshot, scene } = written();
+    assert.equal(snapshot.gradeStrokes?.length ?? 0, undo ? 0 : 1);
+    assert.equal(!!snapshot.grid.aerial, !partial);
+    assert.ok(snapshot.grid.aerial === scene.image);
+    assert.equal(await page.locator('.ls-preview,[data-do="vision-job"]').count(), 0);
+    await page.click(".wp-drawer [data-wp=close]");
+    await prepareReview(page, true);
+    if (partial) {
+      await page.click("#project-workspace");
+      await page.click(".wp-drawer [data-wp=edit]");
+      await submit.click();
+      await page.locator(".wp-drawer").getByText(/Project updated/).waitFor();
+      assert.equal(written().snapshot.grid.aerial, undefined);
+      assert.equal(written().scene.image, undefined);
+    }
+    assert.equal(requests.length, before);
+  });
+}
+
+for (const dropsDay of [true, false]) {
+  test("a sharper Sentinel project keeps the credited days · " + (dropsDay ? "changed" : "same"), async t => {
+    const recent = grayScene(), prior = grayScene(older);
+    if (dropsDay) {
+      // The overview samples column 814. All the finer grid centers miss
+      // that column, so the older day would disappear from the JPEG.
+      const width = 2 * Math.ceil((frame.east - frame.west) / 20);
+      const height = 2 * Math.ceil((frame.north - frame.south) / 20);
+      const colors = new Uint8Array(width * height * 3).fill(120);
+      for (let x = 814; x < width * height; x += width) colors.fill(0, x * 3, x * 3 + 3);
+      recent.observation.tci = raster(width, height, frame.west, frame.north, 10, 3, colors);
+    } else recent.cloud(360, 8); // Different shares at the same two dates.
+    const { page } = await openStudy(t, [recent.observation, prior.observation]);
+    const { newProject, written } = await projectDrawer(page);
+    assert.equal(await newProject(), 1);
+    await page.check(".wp-drawer [name=finer]");
+    await page.click(".wp-drawer [data-form=save] [type=submit]");
+    const status = page.locator(".wp-drawer .wp-status");
+    await status.filter({ hasText:/Project saved/ }).waitFor();
+    const { snapshot: { grid }, scene } = written();
+    assert.deepEqual(grid.imageryContributions.map(c => c.date).sort(), [older, newer]);
+    assert.match(scene.terrainNote, /Contains modified Copernicus Sentinel data 2025, 2026/);
+    assert.ok(grid.aerial && grid.aerial === scene.image);
+    assert.match(await status.innerText(), dropsDay ? /Overview saved/ : /Finer image saved/);
+    const width = await page.evaluate(async url => {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      return img.naturalWidth;
+    }, grid.aerial);
+    assert.equal(width, dropsDay ? 768 : 1024);
+  });
+}
 
 for (const change of ["cloud", "color fill", "outage", "unchanged"]) {
   test("a sharper first project save rechecks native support without a preceding zoom · " + change, async t => {

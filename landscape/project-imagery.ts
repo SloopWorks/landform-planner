@@ -1,4 +1,5 @@
 import { imageryStopped } from "../shared/evidence/imagery-access.ts";
+import { originalDays } from "./imagery-credit.ts";
 import { imagerySession } from "./imagery-session.ts";
 import { validAerialSample } from "./imagery-sampling.ts";
 import { visualOnlyAerial, type Dataset } from "./model.ts";
@@ -7,6 +8,7 @@ type Detail = {
   bounds: number[];
   image?: ImageBitmap | HTMLCanvasElement;
   degraded?: boolean;
+  contributingDates?: string[];
   close?(): void;
 };
 type Provider = {
@@ -138,6 +140,14 @@ async function refined(dataset: Dataset, assertCurrent: () => void) {
       !(pitch < dataset.detailSource!.overviewImagerySpacing! * 0.99)
     )
       return;
+    // The v1 grid stores the original overview shares. Different centers
+    // can change proportions, but cannot silently substitute or lose a day.
+    if (dataset.aerialType === "Satellite imagery") {
+      const expected = new Set(originalDays(dataset));
+      const actual = new Set(detail.contributingDates);
+      if (!expected.size || expected.size !== actual.size || ![...expected].every(day => actual.has(day)))
+        return;
+    }
     return encode(image, dataset.aerialType === "Aerial imagery");
   } finally {
     if (detail?.close) detail.close();

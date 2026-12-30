@@ -1,3 +1,4 @@
+import { hasImageryFilter } from "./imagery-choice.ts";
 import { describeObservation, exposureOptions, flight, imageryAcknowledgements, imageryReferences, metres, tileDate } from "./imagery-inspect.ts";
 import { sampling } from "./imagery-window.ts";
 import type { ImagerySession } from "./imagery-session.ts";
@@ -204,15 +205,15 @@ export function mountImageryPanel(options: { center(): void; openInfo(): void })
 
   function updateFilter(p: ImageryPreference) {
     const season = p.season?.join(" to ");
-    const value = p.date ?? (p.acquisition ? "item:" + p.acquisition :
+    const value = p.withdrawnAcquisition ? "withdrawn:" + p.withdrawnAcquisition : p.date ?? (p.acquisition ? "item:" + p.acquisition :
       p.collection ? "group:" + p.collection : season ? "season" : "");
-    // Keep an active date explicit if a revised flight map withdraws it.
-    // Dropping the label would suggest the empty view had no filter.
+    // Keep the old filter visible. A replacement with the same record ID
+    // must have its own selectable option, distinct from the disabled one.
     const missing = value && !season && !acquisitions.some(a => a.key === value);
     const withdrawn = date.querySelector<HTMLOptionElement>("option[data-withdrawn]");
     if (withdrawn && (!missing || withdrawn.value !== value)) withdrawn.remove();
     if (missing && withdrawn?.value !== value) {
-      const option = new Option(value + " · no longer verified", value);
+      const option = new Option((p.withdrawnAcquisition ?? value) + " · no longer verified", value);
       option.dataset.withdrawn = "";
       option.disabled = true;
       date.append(option);
@@ -355,8 +356,7 @@ export function mountImageryPanel(options: { center(): void; openInfo(): void })
         date.replaceChildren(new Option("Best available coverage", ""),
           ...acquisitions.map(a => new Option(a.label, a.key)));
       }
-      byId("imagery-filter").hidden = !acquisitions.length &&
-        !(preference.date || preference.acquisition || preference.collection || preference.season);
+      byId("imagery-filter").hidden = !acquisitions.length && !hasImageryFilter(preference);
       byId("imagery-guide-compare").hidden = items.length < 2;
       write("imagery-guide-date", acquisitions.length ? "Choose a loaded acquisition or season, then select a priority."
         : review.hidden ? "No additional imagery is available for this study." :

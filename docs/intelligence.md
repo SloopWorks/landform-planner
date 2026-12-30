@@ -47,7 +47,7 @@ Finer spatial detail comes from requesting a smaller window from an appropriate 
 
 ## Data path and operation
 
-The [imagery guide](imagery-fusion.md) describes the masked JPEG and allowed attributes. A photograph and attribute combinations can still identify a location. The browser keeps the working image, annotations and georeferencing. A new canvas image omits source metadata. Foreign job files can contain metadata. A request uses the OpenAI account's applicable terms and data controls.
+The [imagery guide](imagery-fusion.md) describes the masked JPEG and allowed attributes. A photograph and attribute combinations can still identify a location. The browser keeps the working image, annotations and georeferencing. The browser re-encodes the numbered image and omits original file metadata. For a credited live or saved original it adds a standard JPEG comment with the [source and date credit](imagery-fusion.md#what-leaves-the-browser). The review window shows a recognized credit before you send. This reports the job's claim. It cannot verify its origin. Foreign job files can contain additional metadata. A request uses the OpenAI account's applicable terms and data controls.
 
 The companion binds only to IPv4 loopback. Use it on a trusted device. It checks the Host, same-origin JSON requests, a short-lived page nonce, bounded image and attribute sizes, and permits one active request. The browser validates the popup source and origin. Automatic pairing is allowed for the production site and the local development URL on port 8789. No credentials are passed to the planner. Origin checks protect against unrelated web pages. They cannot protect against software already running on the same computer.
 

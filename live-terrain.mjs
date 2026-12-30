@@ -1104,6 +1104,10 @@ export async function requestPropertyDetail(dataset, request, signal) {
         releaseImage(data?.image);
         return null;
       }
+      // Numbered reviews may use just a subset of the original years.
+      // Keep scene IDs and sampling closures out of non-display results.
+      if (!request.display && data?.sample)
+        provenance = { contributingDates: data.contributions?.filter(c => c.pixels > 0).map(c => c.date) };
       if (request.display && data?.sample) {
         provenance = satelliteDetail(data, bounds);
         if (data.degraded) context.onLimit?.(context.zoom.stopped ?? Error("Detail unavailable here."));

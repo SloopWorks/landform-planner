@@ -11,6 +11,11 @@ const analysis =
 const noMatch = "No loaded image matches these dates or this acquisition.";
 const month = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 
+export function hasImageryFilter(p: Preference) {
+  return p.date !== undefined || p.acquisition !== undefined || p.withdrawnAcquisition !== undefined ||
+    p.collection !== undefined || p.season !== undefined;
+}
+
 // A zero exposure code expressly means unknown. Never substitute a tile date,
 // a program's start date or the date of a neighboring exposure.
 function flight(item: Observation, code: number) {
@@ -84,6 +89,7 @@ function exclusion(item: Observation, size: number, p: Preference) {
   )
     return "Invalid acquisition period.";
   if (
+    p.withdrawnAcquisition !== undefined ||
     (p.acquisition !== undefined && item.id !== p.acquisition) ||
     (p.collection !== undefined && item.collection !== p.collection) ||
     (p.season &&
@@ -419,15 +425,11 @@ export function chooseImagery(
     .join(". ");
   if (!total) reason = "No sample centers inside the outline.";
   else if (preference.priority === "analysis") reason = analysis;
+  else if (preference.withdrawnAcquisition !== undefined)
+    reason = "The selected acquisition is no longer verified. Choose an image again.";
   else if (!covered) {
-    const filtered = [
-      preference.date,
-      preference.acquisition,
-      preference.collection,
-      preference.season,
-    ].some((filter) => filter !== undefined);
     reason =
-      filtered && !planes.some((plane) => plane.matches)
+      hasImageryFilter(preference) && !planes.some((plane) => plane.matches)
         ? noMatch
         : "No usable image inside the outline.";
   } else {

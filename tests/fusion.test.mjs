@@ -93,7 +93,7 @@ function browser(t, color = colors) {
       }),
       toDataURL(format) {
         seen.format = format;
-        return "data:image/jpeg;base64,/9j/AA==";
+        return seen.jpeg ?? "data:image/jpeg;base64,/9j/AA==";
       },
     }),
   };
@@ -209,6 +209,33 @@ for (const mode of ["detail", "overview"])
       await assert.rejects(training(fusion, [{ id: 1, code: 30 }], signal()), /Unknown/);
     },
   );
+
+test("review credits the pinned years used by the detail and counts the JPEG comment toward its cap", async (t) => {
+  const seen = browser(t);
+  const site = live();
+  Object.assign(site.dataset, {
+    aerialType: "Satellite imagery",
+    aerialDate: "2025-12-28 to 2026-01-02",
+    imageryContributions: [{ date: "2025-12-28", percent: 50 }, { date: "2026-01-02", percent: 50 }],
+    aerialCredit: "Untrusted sender data",
+  });
+  const provider = globalThis.LandformDetail.request;
+  globalThis.LandformDetail.request = async (...args) =>
+    ({ ...(await provider(...args)), contributingDates: ["2025-12-28"] });
+  const prefix = "data:image/jpeg;base64,";
+  const jpeg = "\xff\xd8\xff\xe0\x00\x04AB\xff\xe2\x00\x03C";
+  seen.jpeg = prefix + btoa(jpeg + "\xff\xd9");
+  const prepare = () => prepareFusion(site, emptyEvidence(), emptyEdits(), signal());
+  const { source, request } = await prepare();
+  const text = "Contains modified Copernicus Sentinel data 2025";
+  assert.ok(source.includes(text));
+  assert.doesNotMatch(source, /2026|Untrusted/);
+  assert.equal(atob(request.image.slice(prefix.length)),
+    jpeg + "\xff\xfe\x00" + String.fromCharCode(text.length + 2) + text + "\xff\xd9");
+  seen.jpeg = prefix + btoa(jpeg + "A".repeat(1_462_456) + "\xff\xd9");
+  assert.ok(seen.jpeg.length <= 1_950_000);
+  await assert.rejects(prepare(), /smaller study/);
+});
 
 test("a black sample with valid satellite coverage remains visible", async (t) => {
   const seen = browser(t, () => [0, 0, 0, 255]);

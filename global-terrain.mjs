@@ -1,9 +1,10 @@
 import { BaseClient, BaseResponse, fromCustomClient } from "geotiff";
 import proj4 from "proj4";
+import { sentinelCredit, validSentinelDay as validDay } from "./landscape/imagery-credit.ts";
 import { workSlice } from "./landscape/cover-work.ts";
 import { projectedCenters } from "./landscape/imagery-projection.ts";
 import { mapPlane } from "./landscape/imagery-sampling.ts";
-import { borderIndex, cell, hasColor, nativeClass, nativeSupport, supportBytes, validColor } from "./landscape/imagery-support.ts";
+import { borderIndex, cell, hasColor, nativeClass, nativeSupport, sameSupport, supportBytes, validColor } from "./landscape/imagery-support.ts";
 import { imagerySupplier } from "./shared/evidence/imagery-cooldown.ts";
 import { ProviderError, providerError, providerHeaders } from "./shared/evidence/transport.ts";
 import { imageryNoData, validateImageryGrid } from "./shared/evidence/imagery-grid.ts";
@@ -503,12 +504,6 @@ function geographicBoxes(frame) {
 const sceneId = /^S2[A-D]_(0[1-9]|[1-5]\d|60)([C-HJ-NP-X])([A-HJ-NP-Z]{2})_(20\d\d)(\d\d)(\d\d)_\d{1,2}_L2A$/;
 const sentinelPrefix = "/api/global/sentinel/";
 
-function validDay(day) {
-  if (typeof day !== "string" || !/^20\d\d-\d\d-\d\d$/.test(day) || day < "2015-06-23") return false;
-  const ms = Date.parse(day);
-  return ms <= Date.now() && new Date(ms).toISOString().slice(0, 10) === day;
-}
-
 function identity(id) {
   const match = typeof id === "string" && sceneId.exec(id);
   if (!match) return;
@@ -597,7 +592,7 @@ function catalogPin(feature, period) {
   if ((period.start || feature?.collection !== undefined) && feature?.collection !== "sentinel-2-l2a") return;
   const fields = feature?.properties, instant = acquisitionInstant(fields?.datetime);
   const identityFields = identity(feature?.id);
-  if (!instant || !identityFields || (fields["proj:epsg"] === undefined && fields["proj:code"] === undefined)) return;
+  if (!instant || !identityFields) return;
   // Establish the scene identity independently of metadata that might
   // contradict it. Invalid paths and unrelated collections have no say.
   const { date, epsg } = identityFields;
@@ -611,7 +606,10 @@ function catalogPin(feature, period) {
   const platform = "sentinel-2" + pin.id[2].toLowerCase();
   const differentPlatform = value => value !== undefined &&
     (typeof value !== "string" || value.toLowerCase() !== platform);
+  // STAC permits null for an unavailable alternate CRS representation.
+  // A populated definition can disagree with its own EPSG identifier.
   const differentGrid = value => value["proj:epoch"] !== undefined ||
+    value["proj:wkt2"] != null || value["proj:projjson"] != null ||
     ["proj:epsg", "proj:code"].some(k => value[k] !== undefined && epsgNumber(value[k]) !== epsg);
   let conflict = instant.slice(0, 10) !== date || differentPlatform(fields.platform) || differentGrid(fields);
   for (const key of ["visual", "scl"]) {
@@ -631,6 +629,8 @@ function catalogPin(feature, period) {
       transform: asset["proj:transform"] ?? fields["proj:transform"],
     };
   }
+  // Preserve conflicts for duplicate and held IDs even without an item code.
+  if (!conflict && fields["proj:epsg"] === undefined && fields["proj:code"] === undefined) return;
   const cloud = fields["eo:cloud_cover"];
   return { ...pin, grids, conflict, cloud: Number.isFinite(cloud) && cloud >= 0 && cloud <= 100 ? cloud : 101 };
 }
@@ -1182,11 +1182,6 @@ export function classificationLabel(code) {
   return classifications[code] ?? "Unknown quality";
 }
 
-export function sentinelCredit(dates) {
-  const years = [...new Set(dates.map(day => day.slice(0, 4)))].sort();
-  return "Contains modified Copernicus Sentinel data " + years.join(", ");
-}
-
 function canvasFor(rgba, columns, rows) {
   const canvas = document.createElement("canvas");
   canvas.width = columns;
@@ -1245,13 +1240,14 @@ function satelliteInspection(loaded, columns, rows, report) {
 function displayScene(loaded, columns, rows, report, texture) {
   const totalPixels = columns * rows;
   const rgba = texture?.rgba ?? new Uint8ClampedArray(totalPixels * 4);
-  const scenes = [], contributions = [];
+  const scenes = [], contributions = [], originalContributors = [];
   let covered = 0, sampleSpacing = 0;
   const ranked = [...loaded].sort(byDay);
   for (const item of ranked) {
     const pixels = texture ? item.count : fillGaps(rgba, item.observation.rgba);
     if (!pixels) continue;
     scenes.push(item.scene);
+    originalContributors.push(item.id);
     contributions.push({ date: item.scene.date, pixels });
     sampleSpacing = Math.max(sampleSpacing, item.delivered);
     covered += pixels;
@@ -1269,7 +1265,7 @@ function displayScene(loaded, columns, rows, report, texture) {
       degraded: report.checked < texture.pins.length && covered < totalPixels || report.unavailable,
     } : { url: canvas.toDataURL("image/png") }),
     credit: dates.length ? sentinelCredit(dates) : "", scenes,
-    inspection: texture ? undefined : satelliteInspection(ranked, columns, rows, report),
+    inspection: texture ? undefined : satelliteInspection(ranked, columns, rows, { ...report, originalContributors }),
     contributions, totalPixels, date, nativeSpacing: 10, sampleSpacing,
     coveragePercent: 100 * covered / totalPixels, coverage: covered / totalPixels, class: "satellite",
   };
@@ -1444,7 +1440,13 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
     if (!item) continue;
     if (!texture) {
       space -= planeSize;
-      const extra = supportBytes(item.observation.support);
+      // A repeated lookup can fit its display plane but lack room for a
+      // second copy of identical native support. Share only after checking
+      // its full contents against a still-authorized scene.
+      const prior = held?.support;
+      const reuse = prior && recheck?.(pin.id)?.support === prior && sameSupport(prior, item.observation.support);
+      if (reuse) item.observation.support = prior;
+      const extra = reuse ? 0 : supportBytes(item.observation.support);
       if (extra > space) {
         item.observation.support = null;
         report.stop = "Retained image memory limit reached. No finer cached mask for this scene.";

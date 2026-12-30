@@ -2,9 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   chooseImagery,
+  detailChoice,
+  matchesWindow,
+  maxObservations,
   observationDay,
-  observationMatches,
 } from "../landscape/imagery-choice.ts";
+import { observationMatches } from "./fixtures/imagery-choice.mjs";
+import { composePixels, imageryProbe } from "../landscape/imagery-inspect.ts";
 
 const detail = { priority: "detail" };
 const recent = { priority: "recent" };
@@ -290,9 +294,7 @@ test("use real sampling, flags, alignment, uncertainty, coverage then stable ide
   }
 });
 
-test("a selected exposure, an overview fallback and a gap reach the probe unchanged", async () => {
-  const { imageryProbe, composePixels } =
-    await import("../landscape/imagery-inspect.ts");
+test("a selected exposure, an overview fallback and a gap reach the probe unchanged", () => {
   const local = plane("county", "1100", {
     native: 0.3,
     delivered: 0.3,
@@ -324,12 +326,18 @@ test("a selected exposure, an overview fallback and a gap reach the probe unchan
   );
 });
 
+test("overview and streamed detail admit the same 32 observations", () => {
+  assert.equal(maxObservations, 32);
+  const items = Array.from({ length: maxObservations }, (_, i) => plane(String(i)));
+  const streamed = detailChoice(Uint8Array.of(1, 1, 1, 1), detail);
+  for (const item of items) streamed.add(item, () => {});
+  assert.equal(select(items).covered, 4);
+  assert.throws(() => streamed.add(plane("extra"), () => {}), /unexpected/i);
+  assert.throws(() => select([...items, plane("extra")]), /budget/i);
+});
+
 test("the selector rejects ambiguous identities and over-budget grids", () => {
   assert.throws(() => select([plane("one"), plane("one")]), /duplicate/i);
-  assert.throws(
-    () => select(Array.from({ length: 33 }, (_, i) => plane(String(i)))),
-    /budget/i,
-  );
   assert.throws(
     () => chooseImagery([], new Uint8Array(1024 ** 2 + 1), detail),
     /budget/i,
@@ -378,8 +386,7 @@ test("a checked label without the supporting controls never beats a verified gri
   assert.deepEqual(select([a,plane("aligned","1111",{registration:"checked",checkpoints:4,residualM:0})]).ids,Array(4).fill("aligned"));
 });
 
-test("window selection matches full planes for every input order, exposure and mask", async () => {
-  const { detailChoice } = await import("../landscape/imagery-choice.ts");
+test("window selection matches full planes for every input order, exposure and mask", () => {
   const items = [
     plane("a", "1011", { native: 0.1, delivered: 0.2, date: null,
       days: { labels: ["2025-06-01", day], index: Uint8Array.of(1,1,2,0) } }),
@@ -402,8 +409,7 @@ test("window selection matches full planes for every input order, exposure and m
   }
 });
 
-test("a grid label cannot override failed independent checks in the preview, probe or detail", async () => {
-  const { detailChoice } = await import("../landscape/imagery-choice.ts");
+test("a grid label cannot override failed independent checks in the preview, probe or detail", () => {
   const base = plane("national");
   const date = "2025-06-28";
   for (const evidence of [
@@ -427,7 +433,9 @@ test("a grid label cannot override failed independent checks in the preview, pro
       const choice = select([base, wrong], p);
       assert.deepEqual(choice.ids, Array(4).fill(p.date ? null : base.id));
       assert.match(choice.reasons[1], /checkpoint|residual/i);
-      assert.equal(observationMatches(wrong, 0, p), false);
+      const probe = imageryProbe([base, wrong], choice, 0, p);
+      if (p.date) assert.equal(probe, "No eligible sample here.");
+      else assert.match(probe, /national · Clarity unknown/);
       detailChoice(Uint8Array.of(1, 1, 1, 1), p).add(wrong, () => assert.fail("an offset crop won"));
     }
   }
@@ -443,8 +451,7 @@ test("a grid label cannot override failed independent checks in the preview, pro
   }
 });
 
-test("without a maximum, RMS and count must rule out errors above one pixel", async () => {
-  const { detailChoice, matchesWindow } = await import("../landscape/imagery-choice.ts");
+test("without a maximum, RMS and count must rule out errors above one pixel", () => {
   // Four exact matches and one 1.05 m error give a passing RMS on a 1 m grid.
   const ambiguous = { checkpoints: 5, residualM: 1.05 / Math.sqrt(5) };
   for (const registration of ["grid", "checked"]) {
@@ -464,20 +471,21 @@ test("without a maximum, RMS and count must rule out errors above one pixel", as
         const preview = select([item], detail, "1");
         let streamed = false;
         detailChoice(Uint8Array.of(1), detail).add(item, () => { streamed = true; });
+        const probe = imageryProbe([item], preview, 0, detail);
+        if (accepted) assert.match(probe, /crop · Clarity unknown/);
+        else assert.equal(probe, "No eligible sample here.");
         assert.deepEqual({
           preview: preview.covered === 1,
-          probe: observationMatches(item, 0, detail),
           window: matchesWindow(item, detail),
           streamed,
-        }, { preview: accepted, probe: accepted, window: accepted, streamed: accepted }, JSON.stringify(summary));
+        }, { preview: accepted, window: accepted, streamed: accepted }, JSON.stringify(summary));
       }
     }
   }
 });
 
 for (const preference of [detail, recent])
-  test(preference.priority + " only skips uniformly weaker reads after every zoom center is covered", async () => {
-    const { detailChoice } = await import("../landscape/imagery-choice.ts");
+  test(preference.priority + " only skips uniformly weaker reads after every zoom center is covered", () => {
     const crop = detailChoice(Uint8Array.of(1, 1, 1, 0), preference);
     const fine = { native: .3, delivered: .31 };
     const old = plane("old", "1111", { native: .3, delivered: .8, date: "2021-04-01" });

@@ -7,11 +7,21 @@ import {
 } from "../shared/sources/imagery.ts";
 import {
   imageryPath,
+  minimumRequestSpacingM,
   parseImageryRequest,
   readImageryCatalog,
   readImageryConflicts,
   imagePins,
 } from "../shared/providers/imagery-contract.ts";
+
+test("request floors retain their service-specific units and published native spacing", () => {
+  for (const [id, metres] of [
+    ["usgs-naip", 0.15], ["fpac-naip", 0.3], ["in-current", 0.0762],
+    ["nc-2024", 600 / 3937], ["ct-2023", 300 / 3937],
+  ]) {
+    assert.equal(minimumRequestSpacingM(imagerySource(id)), metres, id);
+  }
+});
 
 const frame = {
   epsg: 32617,

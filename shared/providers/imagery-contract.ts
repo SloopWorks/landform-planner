@@ -58,6 +58,13 @@ export type ImageryCatalog = z.infer<typeof catalog>;
 export type ImageryPin = z.infer<typeof identity>;
 export type { ImageryFrame };
 
+// Some catalogs carry the native spacing per tile. Their request floor is
+// a service limit and cannot establish the resolution of a returned image.
+export function minimumRequestSpacingM(source: ImageryDelivery) {
+  return source.native ??
+    (source.id === "fpac-naip" ? 0.3 : source.region === "in" ? 0.0762 : 0.15);
+}
+
 export function validImageryFrame(
   source: ImageryDelivery,
   frame: ImageryFrame,
@@ -66,9 +73,7 @@ export function validImageryFrame(
   const { west, south, east, north, columns, rows } = frame;
   const width = east - west,
     height = north - south;
-  const floor =
-    source.native ??
-    (source.id === "fpac-naip" ? 0.3 : source.region === "in" ? 0.0762 : 0.15);
+  const floor = minimumRequestSpacingM(source);
   const max = source.operation === "analysis" ? 3657.6 : 100_000;
   return (
     Math.min(width / columns, height / rows) >= floor - 0.000001 &&

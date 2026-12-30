@@ -5,7 +5,8 @@ import { sameBytes, sameSupport, supportBytes } from "./imagery-support.ts";
 import { shareImageryCooldowns } from "../shared/evidence/imagery-cooldown.ts";
 import { coversImageryFrame, intersectsImagery, type Footprint } from "../shared/evidence/imagery-grid.ts";
 import { imageryDeliveries, imagerySource } from "../shared/sources/imagery.ts";
-import { validImageryFrame, type ImageryFrame } from "../shared/providers/imagery-contract.ts";
+import { minimumRequestSpacingM, validImageryFrame, type ImageryFrame } from "../shared/providers/imagery-contract.ts";
+import { maxObservations } from "./imagery-choice.ts";
 import { catalogByteLimit, imageByteLimit, readCatalog, readPinnedImage, type AerialCatalog } from "./imagery-read.ts";
 import { clipAerial, decodeAerial, naipTiming, outsideFootprints } from "./imagery-raster.ts";
 import { imageGrid, mapPlane, planeLimit, retainedBytes, sampling } from "./imagery-window.ts";
@@ -57,8 +58,7 @@ function sameSamples(a: ImageryObservation, b: ImageryObservation) {
 function sourceFrame(id: string, frame: ImageryFrame) {
   const d = imagerySource(id);
   if (!d || d.operation !== "display") return;
-  const floor = d.native ?? (d.region === "in" ? 0.0762 : id === "fpac-naip" ? 0.3 : 0.15);
-  const grid = imageGrid(frame, workingWidth, floor);
+  const grid = imageGrid(frame, workingWidth, minimumRequestSpacingM(d));
   return validImageryFrame(d, grid) ? grid : undefined;
 }
 
@@ -393,7 +393,7 @@ export class StudyImages {
       gaps[i >> 3] |= 1 << (i & 7);
     }
     const required = 4 * this.grid.columns * this.grid.rows + (gaps?.byteLength ?? 0);
-    if (required > this.remainingBytes || this.items.length >= 32) {
+    if (required > this.remainingBytes || this.items.length >= maxObservations) {
       this.reports.push(memory);
       return;
     }
@@ -412,7 +412,7 @@ export class StudyImages {
   }
 
   private get room() {
-    return Math.min(32 - this.items.length, Math.floor(
+    return Math.min(maxObservations - this.items.length, Math.floor(
       this.remainingBytes/(5*this.grid.columns*this.grid.rows),
     ));
   }
@@ -446,7 +446,7 @@ export class StudyImages {
       const shared = this.context.satellite === s;
       const extra = shared || prior?.support === item.support ? 0 : supportBytes(item.support);
       const required = extra + (shared && !enlarged ? 0 : 5 * columns * rows);
-      if (!prior && (this.items.length >= 32 || required > this.remainingBytes)) {
+      if (!prior && (this.items.length >= maxObservations || required > this.remainingBytes)) {
         this.reports.push(memory);
         continue;
       }

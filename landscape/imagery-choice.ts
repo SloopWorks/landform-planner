@@ -5,6 +5,8 @@ import type {
   ImageryPreference as Preference,
 } from "./imagery-types.ts";
 
+// Bound the selected planes separately from the provider request budgets.
+export const maxObservations = 32;
 const noSource = 255;
 const analysis =
   "Display RGB cannot support measurements. Check calibrated bands in Property atlas.";
@@ -158,21 +160,6 @@ export function visibleDays(item: Observation, inside: Uint8Array) {
     if (day !== undefined) days.add(day);
   }
   return days;
-}
-
-export function observationMatches(
-  item: Observation,
-  index: number,
-  preference: Preference,
-): boolean {
-  return (
-    Number.isInteger(index) &&
-    index >= 0 &&
-    index < item.rgba.length / 4 &&
-    !exclusion(item, item.rgba.length / 4, preference) &&
-    usable(item, index) &&
-    matchesTime(item, flight(item, item.days?.index[index] ?? 0), preference)
-  );
 }
 
 const decision = {
@@ -360,7 +347,7 @@ export function detailChoice(inside: Uint8Array, preference: Preference) {
       return false;
     },
     add(item: Observation, accept: (index: number) => void) {
-      if (ids.has(item.id) || ids.size >= 32) throw Error("Unexpected imagery window input.");
+      if (ids.has(item.id) || ids.size >= maxObservations) throw Error("Unexpected imagery window input.");
       ids.add(item.id);
       const plane = prepare(item, ids.size - 1, inside, preference);
       const key = plane.byCode.map((entry) => {
@@ -400,7 +387,7 @@ export function chooseImagery(
   preference: Preference,
 ): ImageryChoice {
   const size = inside.length;
-  if (size > 1024 ** 2 || items.length > 32)
+  if (size > 1024 ** 2 || items.length > maxObservations)
     throw Error("Imagery selection exceeds the working grid budget.");
   if (new Set(items.map((item) => item.id)).size !== items.length)
     throw Error("Duplicate observation ID.");

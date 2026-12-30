@@ -1,6 +1,6 @@
 import { sentinelCredit } from "./imagery-credit.ts";
 import { imagerySource } from "../shared/sources/imagery.ts";
-import { chooseImagery, hasImageryFilter } from "./imagery-choice.ts";
+import { chooseImagery, hasImageryFilter, maxObservations } from "./imagery-choice.ts";
 import { StudyImages, type Period } from "./imagery-discovery.ts";
 import { imageryProbe, paintedImage, tileDate } from "./imagery-inspect.ts";
 import { sampleAxis } from "./imagery-sampling.ts";
@@ -112,8 +112,8 @@ export class ImagerySession {
 
   get targets(){return this.library.targets;}
   get items(){return this.library.items;}
-  // Up to 32 observations can enter or leave after a corrected catalog.
-  get version(){return this.library.evidenceChanges * 33 + this.items.length;}
+  // A corrected catalog needs a fresh version even if it loses every item.
+  get version(){return this.library.evidenceChanges * (maxObservations + 1) + this.items.length;}
   get grid(){return this.library.grid;}
   get reports(){return this.library.reports;}
   get mappedDays(){return this.library.mappedDays;}

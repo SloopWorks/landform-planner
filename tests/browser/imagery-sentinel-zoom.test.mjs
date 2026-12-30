@@ -723,9 +723,11 @@ test("corrected Sentinel coverage cancels a pending offline save and preserves t
   assert.deepEqual(errors, []);
 });
 
-for (const failed of [older + " SCL", newer + " TCI"]) {
-  test("original zoom preserves cached neighbours during the " + failed + " outage", async t => {
-    const { page, unavailable } = await openStudy(t, "outage");
+for (const view of ["original", "finest"]) for (const failed of [older + " SCL", newer + " TCI"]) {
+  test(view + " zoom preserves cached neighbours during the " + failed + " outage", async t => {
+    const { page, reads, unavailable } = await openStudy(t, "outage");
+    if (view === "original") await page.click("#imagery-original");
+    const start = reads.length;
     unavailable.add(failed);
     await page.click("#imagery-center");
     await zoom(page, "Map", 7);
@@ -761,8 +763,14 @@ for (const failed of [older + " SCL", newer + " TCI"]) {
     }).join("");
     assert.match(expected, /B/);
     assert.equal(line, expected);
-    assert.match(await page.locator("#map").evaluate(el => el.imageCredits.join(" ")),
-      /Copernicus Sentinel data 2025, 2026/);
+    assert.ok(reads.slice(start).includes(failed), "The requested outage must be exercised");
+    // Original carries one combined credit. The priority view tracks
+    // contributors independently. Both display each year exactly once.
+    const credit = "Contains modified Copernicus Sentinel data 2025, 2026";
+    const map = page.locator("#map");
+    if (view === "original") assert.deepEqual(await map.evaluate(el => el.imageCredits), [credit]);
+    assert.deepEqual(await map.evaluate(el => el.imageContributors.map(c => c.date).sort()), [older, newer]);
+    assert.equal(await page.textContent("#map-credit"), credit);
   });
 }
 

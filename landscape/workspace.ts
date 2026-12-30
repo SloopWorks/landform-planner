@@ -499,9 +499,13 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
         previous ? "PUT" : "POST",
         { name, notes, revision: previous?.revision, drafts, snapshot, scene },
       );
-      // First save keeps the same map and local reconstruction batch.
-      // Opening a different study or saving a copy still clears private files.
-      if (!previous && active) clearProject();
+      // Every new property retires captures, sheets and reference choices,
+      // even when a deleted project's map is still open. A first save
+      // keeps the local reconstruction batch. A copy closes the old project.
+      if (!previous) {
+        if (active) clearProject();
+        else bridge.clearProjectOutputs?.();
+      }
       active = { project, notes };
       onSaved();
       if (!previous) observe(false);

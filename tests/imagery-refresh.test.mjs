@@ -327,7 +327,38 @@ test("equivalent metadata agrees. A submillisecond conflict removes both claims 
   }
 });
 
-for (const change of ["asset date", "asset resolution", "item instant", "item day", "item projection",
+for (const part of ["properties", "scl", "visual"]) {
+  test("only an ordered " + part + " interval covering the instant on its UTC day can support a scene", async t => {
+    const row = feature(1);
+    const fields = row.assets[part] ?? row.properties;
+    // UTC offsets, nanosecond precision and legacy items without an interval.
+    const start = day + "T11:23:41.782000000+01:00";
+    const end = day + "T06:23:41.782000001-04:00";
+    let rows = [feature(1), row];
+    const logs = install(t, () => rows);
+    Object.assign(fields, { start_datetime: start, end_datetime: end });
+    assert.equal((await loadGlobalImagery({ frame, ...period })).coverage, 1);
+    assert.equal(logs.requests.length, 3);
+    for (const [from, to] of [
+      ["2024-06-02T10:23:41.782Z", "2024-06-02T10:24:41.782Z"],
+      ["2024-05-31T23:59:59Z", end], [start, "2024-06-02T00:00:00Z"],
+      [end, end], [end, start], [day + "T10:00:00Z", day + "T10:23:41.781999999Z"],
+      [start, undefined], [undefined, end], [null, end], ["invalid", end],
+    ]) {
+      Object.assign(fields, { start_datetime: from, end_datetime: to });
+      for (rows of [[row], [row, feature(1)], [feature(1), row]]) {
+        let stop;
+        const before = logs.requests.length;
+        assert.equal(await loadGlobalImagery({ frame, ...period, onEmpty: s => { stop = s; } }), null,
+          part + " " + from + " to " + to);
+        assert.equal(logs.requests.length - before, 1, "Catalog only");
+        assert.match(stop, /conflicting.*ID/i);
+      }
+    }
+  });
+}
+
+for (const change of ["asset date", "asset interval", "item interval", "asset resolution", "item instant", "item day", "item projection",
     "conflicting codes", "item epoch", "asset epoch", "mask fill", "color fill"]) {
   test("a rechecked " + change + " conflict withdraws the original even without a replacement", async t => {
     const a = feature(1);
@@ -341,6 +372,8 @@ for (const change of ["asset date", "asset resolution", "item instant", "item da
     await session.ready();
     repeat = true;
     if (change === "asset date") a.assets.scl.datetime = "2024-06-30T10:23:41.782Z";
+    else if (change.endsWith(" interval")) Object.assign(change === "asset interval" ? a.assets.scl : a.properties,
+      { start_datetime: "2024-06-02T10:23:41.782Z", end_datetime: "2024-06-02T10:24:41.782Z" });
     else if (change === "asset resolution") a.assets.visual.gsd = 20;
     else if (change === "item day") a.properties.datetime = "2024-06-02T10:23:41.782Z";
     else if (change === "item projection") a.properties["proj:epsg"] = 32755;

@@ -18,6 +18,7 @@ export type ImageryPreference = {
   acquisition?: string; // single observation ID
   withdrawnAcquisition?: string; // retained for display only, never eligible again
   collection?: string; // edition, including undated primary records
+  period?: string; // Atlas group key for unknown-day samples with the same bounds or tile date
   season?: [string, string]; // inclusive YYYY-MM bounds
 };
 export type ExposureDays = { labels: string[]; index: Uint8Array }; // one-based, zero unknown

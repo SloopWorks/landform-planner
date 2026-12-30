@@ -554,6 +554,16 @@ function acquisitionInstant(value) {
   return new Date(ms).toISOString().slice(0, 19) + "." + (match[1] ?? "").padEnd(9, "0") + "Z";
 }
 
+// Items can declare a time span as well as an instant. Accept a span
+// only if the entire acquisition belongs to that UTC day. Compare canonical
+// timestamps to keep the provider's precision at the interval boundaries.
+function supportsInstant({ start_datetime, end_datetime }, instant, day) {
+  if (start_datetime === undefined && end_datetime === undefined) return true;
+  const start = acquisitionInstant(start_datetime), end = acquisitionInstant(end_datetime);
+  return !!(start && end && start.slice(0, 10) === day && end.slice(0, 10) === day &&
+    start <= instant && instant <= end);
+}
+
 function checkedPin({ rgb, mask, date, epsg, grid, instant, rgbNoData, maskNoData } = {}) {
   if (typeof rgb !== "string" || !rgb.startsWith(sentinelPrefix) || rgb.length > 160) return;
   const [zone, band, square, year, month, id, file, ...extra] = rgb.slice(sentinelPrefix.length).split("/");
@@ -611,10 +621,12 @@ function catalogPin(feature, period) {
   const differentGrid = value => value["proj:epoch"] !== undefined ||
     value["proj:wkt2"] != null || value["proj:projjson"] != null ||
     ["proj:epsg", "proj:code"].some(k => value[k] !== undefined && epsgNumber(value[k]) !== epsg);
-  let conflict = instant.slice(0, 10) !== date || differentPlatform(fields.platform) || differentGrid(fields);
+  let conflict = instant.slice(0, 10) !== date || !supportsInstant(fields, instant, date) ||
+    differentPlatform(fields.platform) || differentGrid(fields);
   for (const key of ["visual", "scl"]) {
     const asset = feature.assets[key];
-    if ((asset.datetime !== undefined && acquisitionInstant(asset.datetime) !== instant) ||
+    if (!supportsInstant(asset, instant, date) ||
+        (asset.datetime !== undefined && acquisitionInstant(asset.datetime) !== instant) ||
         (asset.gsd !== undefined && asset.gsd !== (key === "scl" ? 20 : 10)) ||
         differentPlatform(asset.platform) || differentGrid(asset)) conflict = true;
     const fill = sentinelFill(fields, asset, key === "scl" ? 1 : 3);
@@ -1070,8 +1082,8 @@ function changedMask(prior, footprint, { grid, crop }, flags) {
   return false;
 }
 
-// A decimated window can skip a colour cell sampled by the old overview.
-// Check gaps in the bounded crop only at the same decoded level.
+// A shift by half a pixel can skip the first row or column even at
+// native pitch. Check the entire overlap at the same decoded level.
 function lostNativeColor(prior, { grid, crop }, pixels) {
   if (prior.color.dx !== grid.sx || prior.color.dy !== -grid.sy ||
       (!pixels.includes(0) && (!grid.missing || !pixels.includes(grid.missing)))) return false;
@@ -1133,7 +1145,7 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
     held = undefined;
   }
   const prior = previous?.cached.support;
-  const reference = previous?.observed ? prior : held?.support;
+  const reference = prior ?? held?.support;
   const samples = previous?.observed && prior === null ? previous : held?.samples;
   if ((reference && changedMask(reference, support, masked, flags)) ||
       (samples && await changedCenters(samples, geometry, masked, flags, false, signal))) {
@@ -1147,10 +1159,6 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
     const k = sceneIndex(masked, positions, i);
     if (k < 0) continue;
     const value = flags[k] === mask.missing ? 0 : flags[k];
-    if (prior && !previous.observed && !prior.changed) {
-      const before = nativeClass(prior, positions[i*2], positions[i*2+1]);
-      if (before !== 255 && before !== value) changedSupport(previous);
-    }
     if (classes) classes[i] = value;
     if (clearClasses.has(value)) clear[eligible++] = i;
     else if (texture && !texture.provenance[i]) texture.provenance[i] = slot + value;
@@ -1175,12 +1183,11 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
   signal.throwIfAborted();
   if (pixels.length !== photo.crop.width * photo.crop.height * 3)
     throw sourceError("The true colour image is incomplete.", "raster-grid");
-  if (samples && await changedCenters(samples, geometry, photo, pixels, true, signal)) {
+  if ((reference && lostNativeColor(reference, photo, pixels)) ||
+      (samples && await changedCenters(samples, geometry, photo, pixels, true, signal))) {
     if (previous) changedSupport(previous);
     else withdraw("Colour samples are no longer supported.");
   }
-  if (previous?.observed && prior && sampleSpacing > Math.min(rgb.sx, -rgb.sy) && lostNativeColor(prior, photo, pixels))
-    changedSupport(previous);
   const rgba = texture?.rgba ?? new Uint8ClampedArray(indices.length * 4);
   let count = 0, lostColor = false;
   for (let j = 0; j < eligible; j++) {

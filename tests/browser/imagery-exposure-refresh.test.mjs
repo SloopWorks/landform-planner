@@ -180,6 +180,12 @@ test("NC repeat lookup refreshes both cached Fields panes, coverage and probes w
   assert.deepEqual(await samples(canvas), [photo, gap, gap]);
   await key("split").press("Home");
   assert.deepEqual(await samples(canvas), [gap, gap, photo]);
+  const options = await key("pin").locator("option").allTextContents();
+  const year = options.findIndex(label => label.includes("2026-01-01 to 2026-12-31 · day unknown"));
+  assert.ok(year >= 0, "the disputed strip retains its tile year");
+  await key("pin").selectOption(String(year));
+  await key("split").press("End");
+  assert.deepEqual(await samples(canvas), [gap, photo, gap]);
 });
 
 test("rechecking NC after the first flight service outage verifies a previously unknown date", async t => {

@@ -1183,7 +1183,8 @@ window.LandformFieldTools = (() => {
     if (referenceLayers) setReferences(referenceLayers, referenceImageUrl);
     return {
       ...shell, setSite, hideOverlays, setReferences, setImageryPreview, setEngineeringRaster, applyMap, getLegend,
-      getSurface: () => sceneSurface, clearCaptures: cameraControls.clearCaptures
+      getSurface: () => sceneSurface, clearCaptures: cameraControls.clearCaptures,
+      clearReferences: () => setReferences(referenceOptions, referenceUrl, referenceDenied)
     };
   }
   return { mount };

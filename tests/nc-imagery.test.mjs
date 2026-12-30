@@ -385,7 +385,7 @@ test("disagreeing footprints, mixed editions, over-limit catalogs and reissued t
   }
 });
 
-test("zero, fill and clipped NIR or red never acquire a greenness value from a neighbor", async (t) => {
+test("zero, fill and red or NIR ceilings never acquire a greenness value from a neighbor", async (t) => {
   const c = study();
   transport(t, {
     tags: { GDAL_NODATA: "27" },
@@ -397,6 +397,7 @@ test("zero, fill and clipped NIR or red never acquire a greenness value from a n
       data[16] = 255;
       data[23] = 255;
       data[24] = 27;
+      data[29] = data[30] = 255;
     },
   });
   const result = await readNcAnalysis(c, signal());
@@ -407,6 +408,34 @@ test("zero, fill and clipped NIR or red never acquire a greenness value from a n
   for (let i = 0; i < 7; i++) assert.match(result.sample(x(i), 10.01), /No valid/);
   assert.match(result.sample(x(7), 10.01), /0\.60/);
   assert.equal(paint[31], 255);
+});
+
+test("focused packaged RGBN applies the same missing-band and red or NIR ceiling screen", async () => {
+  const dataset = {
+    width: 1024,
+    height: 512,
+    aerial: "assets/transou-aerial.jpg",
+    crs: "EPSG:6543",
+    extent: [1000, 2000, 2024, 2512],
+  };
+  const site = { dataset, boundary: rect(0, 0, 1024, 512) };
+  const rgbn = new Uint8Array(32 * 16 * 4).fill(20);
+  const photo = { left: 0, top: 0, width: 1024, height: 512, columns: 32, rows: 16, rgbn };
+  const start = 16 * 4;
+  for (let band = 0; band < 4; band++) rgbn[start + 4 * band + band] = 0;
+  rgbn[start + 16] = rgbn[start + 23] = 255;
+  rgbn.set([40, 255, 255, 160], start + 24);
+  const before = rgbn.slice();
+  const { frame, rgba, bands } = await fusionPhoto(site, photo, signal(), [768, 256], true);
+  assert.equal(frame.left, 512);
+  assert.equal(frame.columns, 16);
+  for (let i = 0; i < 6; i++) {
+    assert.equal(rgba[4 * i + 3], 0);
+    assert.ok(Number.isNaN(bands[1][i]));
+  }
+  assert.equal(rgba[27], 255);
+  assert.equal(bands[1][6].toFixed(2), "0.60");
+  assert.deepEqual(rgbn, before);
 });
 
 test("reject shifted, malformed, mislabeled or oversized RGBN data", async (t) => {

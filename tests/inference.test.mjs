@@ -4,6 +4,7 @@ import { infer, overview } from "../landscape/inference.ts";
 import { samples } from "../landscape/inference-labels.ts";
 import { emptyEdits, emptyEvidence, groundValue } from "../landscape/model.ts";
 import { decodeStudy } from "../landscape/study.ts";
+import { greenness } from "../landscape/spectral.ts";
 
 const rect = (x, y, w, h) => [
   [x, y],
@@ -262,6 +263,18 @@ test("Transou uses the embedded image and its actual local-foot frame, with boun
   assert.match(out.summary, /near infrared/);
   assert.equal(out.classes.columns, 384);
   assert.equal(out.classes.rows, 309);
+  const index = greenness(data.photo);
+  let withheld = 0;
+  for (let i = 0; i < index.values.length; i++) {
+    if (data.photo.rgbn[4 * i] !== 255) continue;
+    const x = index.left + ((i % index.columns) + 0.5) * index.width / index.columns;
+    const y = index.top + (Math.floor(i / index.columns) + 0.5) * index.height / index.rows;
+    assert.equal(groundValue(index, x, y), null);
+    assert.equal(out.classes.values[i], 0);
+    assert.ok(Number.isNaN(out.agreement.values[i]));
+    withheld++;
+  }
+  assert.equal(withheld, 84);
   assert.ok(out.validation.samples > 100);
   assert.ok(!seen.path);
   // Older RGB-only copies still use the registered image overview.

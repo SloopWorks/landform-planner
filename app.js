@@ -2044,11 +2044,12 @@
     announce("Private property closed. Reopen it from Projects after signing in.");
   }
 
-  // Project changes can leave the same packaged survey on screen. Its
-  // identity cannot authorize a capture or sheet containing private marks.
+  // A project can reuse the packaged survey from the example or another
+  // property. Its identity cannot carry a reference choice or a capture.
   function clearProjectOutputs() {
-    if (!currentStudy.privateProject) return;
     fieldWorkspace?.field.clearCaptures?.();
+    fieldWorkspace?.field.clearReferences();
+    if (!legend.open) byId("map-legend").replaceChildren();
     state.printReturn = null;
     clearPrintImages();
     byId("sheet-map").removeAttribute("viewBox");

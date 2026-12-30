@@ -114,11 +114,16 @@ test("landform classes, wetness and spectral bands preserve ramp edges and NoDat
   ]);
   e.photo = {
     ...frame,
-    columns: 4,
+    columns: 7,
     rows: 1,
-    rgbn: Uint8Array.of(0, 0, 0, 0, 5, 0, 0, 3, 4, 0, 0, 4, 1, 0, 0, 10),
+    rgbn: Uint8Array.of(
+      0, 0, 0, 0, 5, 1, 1, 3, 4, 1, 1, 4, 1, 1, 1, 10,
+      5, 0, 1, 3, 255, 1, 1, 3, 5, 1, 1, 255,
+    ),
   };
-  assert.deepEqual(hex(render("index", e)[0]), [transparent, "645583dc", "e5c78adc", "185335dc"]);
+  assert.deepEqual(hex(render("index", e)[0]), [
+    transparent, "645583dc", "e5c78adc", "185335dc", transparent, transparent, transparent,
+  ]);
 });
 
 test("canopy thresholds and image-supported crown masks keep gaps transparent", (t) => {

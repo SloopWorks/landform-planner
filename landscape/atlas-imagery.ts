@@ -1,5 +1,5 @@
-import { chooseImagery, observationDay } from "./imagery-choice.ts";
-import { exposureOptions, imageryProbe, tileDate, type Acquisition } from "./imagery-inspect.ts";
+import { chooseImagery, periodKey, visibleDays } from "./imagery-choice.ts";
+import { imageryProbe, tileDate, type Acquisition } from "./imagery-inspect.ts";
 import { imagerySession, type ImagerySession } from "./imagery-session.ts";
 import type { ImageryChoice, ImageryObservation } from "./imagery-types.ts";
 import { fieldMask } from "./imagery-window.ts";
@@ -10,75 +10,63 @@ import type { AtlasState } from "./atlas.ts";
 import type { XY } from "./types.ts";
 
 type Observation = ImageryObservation;
+type TimelineDate = Acquisition & { periodCaption?: string };
 
 // A flight day can span more than one tile. Keep a combined day and the
-// individual acquisitions on that day. Never invent a day from an edition.
+// individual acquisitions on that day. Group unknown days only when the
+// collection and its catalog date or acquisition bounds agree.
 export function atlasDates(items: readonly Observation[], inside: Uint8Array) {
   const { valid } = chooseImagery(items, inside, { priority: "detail" });
-  const eligible = items.filter((_, i) => valid[i] > 0);
   const days = new Map<string, Observation[]>();
-  for (const item of eligible) {
-    const used = new Set<string>();
-    if (item.days) {
-      const { index } = item.days;
-      const seen = new Set<number>();
-      for (let i = 0; i < inside.length; i++) {
-        if (!inside[i] || !index[i] || seen.has(index[i]) || item.rgba[4 * i + 3] !== 255) continue;
-        seen.add(index[i]);
-        const date = observationDay(item, i);
-        if (date) used.add(date);
+  const periods = new Map<string, Observation>();
+  items.forEach((item, i) => {
+    if (!valid[i]) return;
+    for (const date of visibleDays(item, inside)) {
+      if (date) {
+        const group = days.get(date) ?? [];
+        group.push(item);
+        days.set(date, group);
+      } else {
+        const key = periodKey(item);
+        if (!key) continue;
+        const prior = periods.get(key);
+        if (!prior || item.id < prior.id) periods.set(key, item);
       }
-    } else if (item.date) used.add(item.date);
-    for (const date of used) {
-      const group = days.get(date) ?? [];
-      group.push(item);
-      days.set(date, group);
     }
-  }
-  const entries: { order: string; item: Acquisition }[] = [];
-  for (const item of exposureOptions(eligible)) {
-    const { date, collection } = item.preference;
-    if (date) {
-      const group = days.get(date);
-      if (!group?.length) continue;
-      const day = date + (group.every((x) => x.product === "satellite") ? " UTC" : "");
-      entries.push({ order: date, item: { ...item, label: day } });
-      if (group.length > 1)
-        for (const acquisition of group) {
-          const stamp = date + (acquisition.product === "satellite" ? " UTC" : "");
-          entries.push({
-            order: date,
-            item: {
-              key: date + "|" + acquisition.id,
-              label: stamp + " · " + acquisition.id,
-              preference: { date, acquisition: acquisition.id },
-            },
-          });
-        }
-    } else if (collection) {
-      const group = eligible.filter((i) => i.collection === collection);
-      const record = group[0]?.recordDate;
-      if (record && group.every((i) => i.recordDate === record && !i.date && !i.days)) {
+  });
+  const entries: { order: string; item: TimelineDate }[] = [];
+  for (const [date, group] of days) {
+    const label = date + (group.every((x) => x.product === "satellite") ? " UTC" : "");
+    entries.push({ order: date, item: { key: date, label, preference: { date } } });
+    if (group.length > 1)
+      for (const acquisition of group) {
+        const stamp = date + (acquisition.product === "satellite" ? " UTC" : "");
         entries.push({
-          order: record,
-          item: { ...item, label: tileDate(record) + " · " + (group[0].label ?? collection) },
+          order: date,
+          item: {
+            key: date + "|" + acquisition.id,
+            label: stamp + " · " + acquisition.id,
+            preference: { date, acquisition: acquisition.id },
+          },
         });
-        continue;
       }
-      if (group.some((i) => i.date || i.days?.labels.length || !i.start || !i.end)) continue;
-      const from = group.map((i) => i.start!).sort()[0];
-      const until = group
-        .map((i) => i.end!)
-        .sort()
-        .at(-1);
-      entries.push({
-        order: from,
-        item: {
-          ...item,
-          label: (group[0].label ?? collection) + " · " + from + " to " + until + " · day unknown",
-        },
-      });
-    }
+  }
+  for (const [key, { collection, label, recordDate, start, end }] of periods) {
+    const name = label ?? collection;
+    const year = start?.slice(0, 4);
+    const annual = start === year + "-01-01" && end === year + "-12-31";
+    const range = start + " to " + end;
+    entries.push({
+      order: recordDate ?? start!,
+      item: {
+        key,
+        label: recordDate
+          ? tileDate(recordDate) + " · " + name
+          : name + " · " + range + " · day unknown",
+        periodCaption: recordDate ? "Tile date " + recordDate : annual ? year + " · day unknown" : range,
+        preference: { collection, period: key },
+      },
+    });
   }
   return entries
     .sort((a, b) => a.order.localeCompare(b.order) || a.item.key.localeCompare(b.item.key))
@@ -145,7 +133,7 @@ interface Listing {
   version: number;
   inside: Uint8Array;
   display: ReturnType<typeof displayFootprint>;
-  dates: Acquisition[];
+  dates: TimelineDate[];
 }
 
 export interface ImagePane {
@@ -255,11 +243,17 @@ export function startAtlasImagery(a: AtlasState, site: Site) {
   let preferred = acquisition
     ? list.dates.findIndex(({ preference: p }) => p.acquisition === acquisition && (!date || p.date === date))
     : -1;
+  if (preferred < 0 && selected && !date) {
+    const days = visibleDays(selected, list.display.visible);
+    preferred = list.dates.findIndex(({ preference: p }) => !!p.date && days.has(p.date));
+    if (preferred < 0 && days.has(null)) {
+      const period = periodKey(selected);
+      preferred = list.dates.findIndex((entry) => entry.key === period);
+    }
+  }
   if (preferred < 0) {
-    const day = date ?? (selected && selected.date);
-    const edition = collection ?? (selected && selected.collection);
     preferred = list.dates.findIndex(
-      ({ preference: p }) => !!((day && p.date === day) || (edition && p.collection === edition)),
+      ({ preference: p }) => !!((date && p.date === date) || (collection && p.collection === collection)),
     );
   }
   const review: ImageryReview = {

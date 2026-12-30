@@ -26,11 +26,10 @@ export function areaStatus(v: ViewState) {
 export function imageryCaption(review: ImageryReview) {
   const stamp = (index: number) => {
     const {
-      label,
-      preference: { date, collection, acquisition },
+      label, periodCaption,
+      preference: { date, acquisition },
     } = review.dates[index];
-    if (collection && label.startsWith("Tile date ")) return label.split(" · ")[0];
-    if (collection) return label.split(" · ").slice(0, 2).join(" · ") + " edition";
+    if (periodCaption) return periodCaption;
     const stamp = date + (label.includes("UTC") ? " UTC" : "");
     if (!acquisition) return stamp;
     const short = acquisition.split(":").at(-1)!;

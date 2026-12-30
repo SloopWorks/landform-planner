@@ -111,16 +111,33 @@ test("HLS references remain visual through a timeline drag, comparison and singl
     assert.match(await panel.innerText(), /Right · .*Fmask 0/);
     assert.ok(await panel.locator(".pa-chart i.focus").count());
     assert.ok(await panel.evaluate((p) => p.scrollWidth <= p.clientWidth + 1));
-    assert.ok(await caption.locator("b").evaluate((dates) => {
-      const node = dates.firstChild;
-      const parts = [...node.data.matchAll(/\d{4}-\d\d-\d\d/g)];
-      return parts.length === 2 && parts.every(({ index }) => {
-        const range = document.createRange();
-        range.setStart(node, index);
-        range.setEnd(node, index + 10);
-        return range.getClientRects().length === 1;
-      });
-    }), "Both dates should stay readable at " + width);
+    // The panel changes synchronously. The map and its caption follow on
+    // the next animation frame, even when a drag returns to its first value.
+    const pair = caption.getByText(preview + " / " + year + "-01-01", { exact: true });
+    await pair.waitFor();
+    const lines = await pair.evaluate((dates) => {
+      const box = dates.closest("#atlas-caption");
+      const check = () => {
+        const counts = [];
+        const walker = document.createTreeWalker(dates, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode())
+          for (const { index } of node.data.matchAll(/\d{4}-\d\d-\d\d/g)) {
+            const range = document.createRange();
+            range.setStart(node, index);
+            range.setEnd(node, index + 10);
+            counts.push(range.getClientRects().length);
+          }
+        return { counts, fits: box.scrollWidth <= box.clientWidth + 1 };
+      };
+      const normal = check();
+      // A narrow map can coincide with desktop font metrics.
+      box.style.maxWidth = "182px";
+      const narrow = check();
+      box.style.removeProperty("max-width");
+      return [normal, narrow];
+    });
+    assert.deepEqual(lines, [{ counts: [1, 1], fits: true }, { counts: [1, 1], fits: true }],
+      "Both dates should stay readable at " + width);
     await control("compare").click();
   }
   assert.equal(reads, 5);

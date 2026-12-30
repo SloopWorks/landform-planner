@@ -361,6 +361,9 @@
 #atlas-caption b:is(.pa-radar, .pa-hls) {
   text-wrap: balance;
 }
+#atlas-caption .pa-hls time {
+  white-space: nowrap;
+}
 #atlas-caption strong {
   font-size: 15px;
 }

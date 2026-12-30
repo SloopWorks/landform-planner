@@ -121,3 +121,29 @@ test("a repeated search that cannot verify the new color retains an unchanged or
   assert.equal(session.items[0].support, null);
   assert.equal(session.library.remainingBytes, before);
 });
+
+for (const route of ["display", "project", "standalone"]) for (const pixels of [7, 6]) for (const wasClear of [true, false]) {
+  test("a decoded color gap on the " + route + " crop edge checks the old " + (wasClear ? "clear" : "cloudy") +
+      " center with " + pixels + " new columns", async t => {
+    let repeat = false;
+    install(t, [feature(1)], (_, mask) => tiff(mask, mask
+      ? i => !wasClear && i === 0 ? 9 : 4
+      : i => repeat && i < 3 ? 0 : 120));
+    const initial = await loadGlobalImagery({frame});
+    const onConflict = t.mock.fn();
+    repeat = true;
+    // The first sampled center falls in native column 1, but the decoded
+    // window spans column 0 too. Its old clear pixel was at (5,75).
+    const read = loadGlobalImagery({
+      frame:{...frame, west:5, east:75, north:75, south:5}, pixels,
+      nativeZoom:true, textureOnly:true, scenes:initial.scenes,
+      overview:{grid:frame, observations:initial.inspection.observations},
+      onConflict:route === "standalone" ? undefined : onConflict, allowRecovery:route !== "project",
+    });
+    const abort = wasClear && route !== "standalone";
+    if (abort) await assert.rejects(read, {name:"AbortError"});
+    else assert.ok((await read).coverage > 0);
+    assert.equal(onConflict.mock.callCount(), abort ? 1 : 0);
+    assert.equal(!!initial.inspection.observations[0].support.changed, wasClear && route === "standalone");
+  });
+}

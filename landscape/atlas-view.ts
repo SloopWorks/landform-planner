@@ -410,7 +410,8 @@ export function atlasCaption(v: ViewState) {
     active = a.opacity ? a.visible.filter((id) => isSpatial(a.layers[id])) : [];
   const primary = active.includes(a.id) ? a.id : active[0];
   const panes = atlasPasses(a).passes.filter(({ id, frame }) => id === primary && frame);
-  const dates = panes.map(({ frame }) => frame?.date).join("  /  ");
+  const labels = panes.map(({ frame }) => frame!.date);
+  const dates = labels.join("  /  ");
   const radar = primary === "opera" && !!dates;
   const label =
     a.lens === "plant" && a.line.length
@@ -432,7 +433,9 @@ export function atlasCaption(v: ViewState) {
     .join(" / ");
   const days = radar
     ? `<b class="pa-radar">${e(radarDay(dates, panes.length > 1))}</b>`
-    : dates && `<b${primary === "hls" ? ' class="pa-hls"' : ""}>${e(dates)}</b>`;
+    : primary === "hls" && dates
+      ? `<b class="pa-hls">${labels.map((date) => `<time>${e(date)}</time>`).join(" / ")}</b>`
+      : dates && `<b>${e(dates)}</b>`;
   return `<div><strong>${e(label)}${radar ? " preview" : ""}</strong>${days}</div>${radar ? "Observation day unverified.<br>" : ""}${probe ? `<small>${location} · ${e(probe)}</small>` : ""}${legend(a, true)}`;
 }
 function layers(v: ViewState) {

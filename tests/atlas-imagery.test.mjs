@@ -114,6 +114,66 @@ test("timeline groups tiles by day, distinguishes acquisitions, limits approxima
   );
 });
 
+test("one collection can contain several year-only editions and separate catalog dates", (t) => {
+  const { session, site, atlas } = study(t);
+  const annual = (id, year, mask) => ({
+    ...image(id, null, mask), collection: "regional", label: "Regional · 2024–27",
+    start: year + "-01-01", end: year + "-12-31",
+  });
+  const items = [
+    annual("earlier west", 2025, west),
+    annual("earlier east", 2025, east),
+    annual("later west", 2026, west),
+    { ...image("tile", null, east), collection: "regional", recordDate: "2026-01-01" },
+  ];
+  const mask = Uint8Array.from(full);
+  assert.equal(atlasDates(items.slice(0, 3), mask).length, 2, "the two years remain distinct");
+  session.items.splice(0, session.items.length, ...items);
+  session.preference = { priority: "detail", acquisition: "later west" };
+  const review = startAtlasImagery(atlas, site);
+  assert.equal(review?.dates.length, 3);
+  assert.deepEqual(atlasDates([...items].reverse(), mask), review.dates);
+  assert.match(review.dates[review.index].label, /2026-01-01 to 2026-12-31 · day unknown/);
+  assert.match(review.dates[0].label, /2025-01-01 to 2025-12-31 · day unknown/);
+  review.pin = 0;
+  assert.match(imageryCaption(review), /2025 · day unknown.*2026 · day unknown/);
+  const [left, right] = imagePair(atlas);
+  assert.deepEqual(left.choice.selected, [4, 4, 0, 0]);
+  assert.deepEqual(right.choice.selected, [0, 0, 4, 0]);
+  assert.deepEqual(imageSupport(atlas), { total: 8, valid: [8, 4], common: 4 });
+  assert.match(imageAt(review, right, [350, 50]), /No eligible/);
+  review.index = review.dates.findIndex((d) => d.label.startsWith("Tile date 2026-01-01"));
+  assert.ok(review.index > 0);
+  assert.match(imageryCaption(review), /Tile date 2026-01-01/);
+  assert.deepEqual(imagePair(atlas)[1].choice.selected, [0, 0, 0, 4]);
+  session.items.pop();
+  syncAtlasImagery(atlas, site);
+  assert.equal(atlasImagery(atlas), false, "a withdrawn tile date cannot transfer to its year");
+});
+
+test("a partially mapped flight separates unassigned centers from known days and invalid codes", (t) => {
+  const { session, site, atlas } = study(t);
+  const date = "2025-04-04";
+  const tile = {
+    ...image("mixed", null, [1, 1, 1, 0, 1, 1, 1, 0]),
+    collection: "nc-2024", start: "2025-01-01", end: "2025-12-31",
+    days: { labels: [date], index: Uint8Array.of(1, 1, 0, 0, 1, 1, 2, 0) },
+  };
+  session.items.splice(0, session.items.length, tile);
+  session.preference = { priority: "detail", date };
+  const review = startAtlasImagery(atlas, site);
+  assert.equal(review.dates.length, 2);
+  assert.equal(review.index, 1);
+  assert.match(review.dates[0].label, /2025-01-01 to 2025-12-31 · day unknown/);
+  review.pin = 0;
+  const [interval, day] = imagePair(atlas);
+  assert.deepEqual([...interval.choice.source], [255, 255, 0, 255, 255, 255, 255, 255]);
+  assert.deepEqual([...day.choice.source], [0, 0, 255, 255, 0, 0, 255, 255]);
+  assert.deepEqual(imageSupport(atlas), { total: 8, valid: [1, 4], common: 0 });
+  assert.match(imageAt(review, interval, [250, 50]), /Exposure day unknown/);
+  assert.deepEqual(atlasDates([tile], Uint8Array.from(west)), [review.dates[1]]);
+});
+
 test("visual swipes use the original study grid, with independent support, credits and masks", (t) => {
   const { session, view, atlas: a, site } = study(t);
   const before = JSON.stringify(a);

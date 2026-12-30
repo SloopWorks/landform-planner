@@ -286,28 +286,30 @@ test("a cached account check preserves an independent local mark draft and packa
   assert.match(await page.getAttribute(photo, "href"), /transou-aerial/);
 });
 
-// Two saved projects can use the same packaged terrain and still have
-// different access, marks and notes. Exercise a real replay and a PNG
-// whose encoder completes only after leaving the private project.
-async function recordedProject(t) {
+// Two saved projects and the local example share one packaged survey.
+async function packagedStudy(t) {
   const { page } = await openImagery(t, browser);
   await page.click("#atlas-property-menu > summary");
   await page.click("#farm-button");
   const first = { id: crypto.randomUUID(), name: "East field", role: "owner", revision: 1, updatedAt: 1 };
   const second = { ...first, id: crypto.randomUUID(), name: "West field" };
-  let snapshot;
+  let snapshot, deleted = false;
   const mark = {
     id: crypto.randomUUID(), label: "Private orchard", kind: "pin", version: 1,
     author: "River", authorId: "river", color: "#084021", points: [[2000, 1200, 0]],
   };
   await page.route("**/api/v1/projects", route => {
     if (route.request().method() === "GET")
-      return route.fulfill({ json: { projects: snapshot ? [first, second] : [] } });
+      return route.fulfill({ json: { projects: snapshot && !deleted ? [first, second] : [] } });
     const project = snapshot ? second : first;
     snapshot = route.request().postDataJSON().snapshot;
     return route.fulfill({ json: { project } });
   });
   await page.route("**/api/v1/projects/" + first.id, route => {
+    if (route.request().method() === "DELETE") {
+      deleted = true;
+      return route.fulfill({ json: {} });
+    }
     assert.equal(route.request().method(), "PUT");
     first.revision++;
     return route.fulfill({ json: { project: first } });
@@ -318,14 +320,31 @@ async function recordedProject(t) {
     participants: [], layers: [], revision: route.request().url().includes(first.id) ? first.revision : 1,
     role: "owner", annotations: route.request().url().includes(first.id) ? [mark] : [],
   } }));
-  await page.click("#project-workspace");
-  await drawer(page, "create");
-  await page.fill(".wp-drawer [name=name]", first.name);
-  await page.click(".wp-drawer [data-form=save] [type=submit]");
-  await page.locator(".wp-drawer").getByText(/Project saved/).waitFor();
-  await drawer(page, "close");
-  assert.equal(snapshot.kind, "transou");
-  await page.locator(marker).filter({ hasText: mark.label }).waitFor({ state: "attached" });
+  const save = async () => {
+    await page.click("#project-workspace");
+    await drawer(page, "create");
+    await page.fill(".wp-drawer [name=name]", deleted ? second.name : first.name);
+    await page.click(".wp-drawer [data-form=save] [type=submit]");
+    await page.locator(".wp-drawer").getByText(/Project saved/).waitFor();
+    await drawer(page, "close");
+    assert.equal(snapshot.kind, "transou");
+    if (!deleted) await page.locator(marker).filter({ hasText: mark.label }).waitFor({ state: "attached" });
+    else assert.equal(await page.locator(marker).count(), 0);
+  };
+  const open = async () => {
+    await page.click("#project-workspace");
+    await page.click('.wp-drawer [data-wp=open][data-id="' + second.id + '"]');
+    await confirm(page);
+    await page.locator(".wp-drawer").getByText(/Project opened/).waitFor();
+    await drawer(page, "close");
+    assert.match(await page.getAttribute(photo, "href"), /transou-aerial/);
+    assert.equal(await page.locator(marker).count(), 0);
+  };
+  return { page, save, open };
+}
+
+// Exercise a real replay and a PNG whose encoder completes after the switch.
+async function recordView(page) {
   await page.click("#view-terrain");
   await page.locator('#terrain-3d[data-aerial-status="ready"]:not([data-preview-only])').waitFor();
   await page.click(".ft-camera summary");
@@ -368,7 +387,13 @@ async function recordedProject(t) {
     URL.createObjectURL = create;
     return types;
   });
-  return { page, inspect, finish };
+  return { inspect, finish };
+}
+
+async function recordedProject(t) {
+  const { page, save, open } = await packagedStudy(t);
+  await save();
+  return { page, open, ...await recordView(page) };
 }
 
 const noRecording = { replay: false, player: false, source: false, link: false, readable: false };
@@ -407,17 +432,105 @@ test("history removes private 3D captures before the same packaged survey reappe
 });
 
 test("a second private project on the same survey cannot inherit the first recording or a late PNG", async t => {
-  const { page, inspect, finish } = await recordedProject(t);
+  const { page, open, inspect, finish } = await recordedProject(t);
   await page.click(".ft-playback button");
-  await page.click("#project-workspace");
-  await drawer(page, "open");
-  await confirm(page);
-  await page.locator(".wp-drawer").getByText(/Project opened/).waitFor();
-  await drawer(page, "close");
-  assert.match(await page.getAttribute(photo, "href"), /transou-aerial/);
-  assert.equal(await page.locator(marker).count(), 0);
+  await open();
   assert.deepEqual(await inspect(), noRecording);
   assert.deepEqual(await finish(), []);
+});
+
+const sheet = page => page.evaluate(() => ({
+  viewBox: document.querySelector("#sheet-map").hasAttribute("viewBox"),
+  children: [...document.querySelectorAll("#print-preview [id^=sheet-]")].filter(el => el.childNodes.length).map(el => el.id),
+}));
+const emptySheet = { viewBox: false, children: [] };
+
+for (const [kind, action] of [
+  ["open", "opening a saved project from the example"],
+  ["save", "saving a first project from the example"],
+  ["replace", "saving a new project after deleting the previous one"],
+]) {
+  test(action + " drops the prior recording, delayed PNG and closed sheet", async t => {
+    const { page, save, open } = await packagedStudy(t);
+    if (kind === "open") {
+      await save();
+      for (const button of ["#sample-button", "#farm-button"]) {
+        await page.click("#atlas-property-menu > summary");
+        await page.click(button);
+      }
+    } else if (kind === "replace") {
+      await save();
+      await page.click("#project-workspace");
+      await drawer(page, "edit");
+      await drawer(page, "delete");
+      await confirm(page);
+      await page.locator(".wp-drawer").getByText(/Saved project deleted/).waitFor();
+      await drawer(page, "close");
+    }
+    await page.click("#print-button");
+    assert.match(await page.getAttribute('#sheet-map [data-layer="aerial"] image', "href"), /transou-aerial/);
+    await page.click("#back-from-print");
+    const { inspect, finish } = await recordView(page);
+    await page.click(".ft-playback button");
+    assert.ok((await sheet(page)).viewBox);
+    await (kind === "open" ? open() : save());
+    assert.deepEqual({ replay: await inspect(), downloads: await finish(), sheet: await sheet(page) },
+      { replay: noRecording, downloads: [], sheet: emptySheet });
+  });
+}
+
+test("same-survey project replacement discards visible and still decoding reference maps", async t => {
+  const { page, save, open } = await packagedStudy(t);
+  await save();
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 32;
+    canvas.getContext("2d").fillRect(0, 0, 32, 32);
+    return canvas.toDataURL().split(",")[1];
+  });
+  const requests = [];
+  await page.route("**/api/reference/**", route => {
+    requests.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ contentType: "image/png", body: Buffer.from(png, "base64") });
+  });
+  await page.click("#layers-button");
+  await page.click(".ft-open");
+  await page.check('.ft-reference input[data-reference="satellite"]');
+  await page.locator("#map image[data-field-surface]").waitFor({ state: "attached" });
+  assert.match(await page.textContent(".ft-map-key"), /ESA WorldCover/);
+  await page.evaluate(() => {
+    const bitmap = window.createImageBitmap;
+    window.createImageBitmap = async (...args) => {
+      const image = await bitmap(...args);
+      if (image.width === 32 && image.height === 32) {
+        window.lateImage = image;
+        await new Promise(resolve => { window.releaseDecode = resolve; });
+      }
+      return image;
+    };
+  });
+  await page.check('.ft-reference input[data-reference="roads"]');
+  await page.waitForFunction(() => !!window.releaseDecode);
+  await page.click(".ft-done");
+  await page.click(".atlas-legend > summary");
+  await page.locator('#map-legend [data-key="field-references"]').waitFor();
+  await page.click(".atlas-legend > summary");
+  await open();
+  const inspect = () => page.evaluate(() => ({
+    selected: document.querySelectorAll(".ft-reference input:checked").length,
+    overlay: !!document.querySelector("#map image[data-field-surface]"),
+    credit: !!document.querySelector(".ft-map-key").textContent ||
+      !!document.querySelector('#map-legend [data-key="field-references"]'),
+  }));
+  const before = await inspect();
+  const width = await page.evaluate(async () => {
+    window.releaseDecode();
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return window.lateImage.width;
+  });
+  const empty = { selected: 0, overlay: false, credit: false };
+  assert.deepEqual({ before, after: await inspect(), width }, { before: empty, after: empty, width: 0 });
+  assert.deepEqual(requests, ["/api/reference/satellite", "/api/reference/roads"]);
 });
 
 test("updating notes keeps a recording but saving a different property discards it", async t => {
@@ -446,11 +559,7 @@ test("a closed private print sheet leaves no photograph, text or geometry after 
   await page.click("#atlas-property-menu > summary");
   await page.click("#farm-button");
   const check = async () => {
-    assert.equal(await page.locator("#sheet-map image").count(), 0);
-    assert.equal(await page.getAttribute("#sheet-map", "viewBox"), null);
-    assert.deepEqual(await page.evaluate(() =>
-      [...document.querySelectorAll("#print-preview [id^=sheet-]")].filter(el => el.childNodes.length).map(el => el.id)
-    ), []);
+    assert.deepEqual(await sheet(page), emptySheet);
   };
   await check();
   await checkHistory(t, page, check);

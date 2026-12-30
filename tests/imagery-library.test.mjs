@@ -7,6 +7,7 @@ import { StudyImages } from "../landscape/imagery-discovery.ts";
 import { fieldMask, planeLimit, retainedBytes } from "../landscape/imagery-window.ts";
 import { imageryProbe, exposureOptions } from "../landscape/imagery-inspect.ts";
 import { chooseImagery } from "../landscape/imagery-choice.ts";
+import { atlasDates } from "../landscape/atlas-imagery.ts";
 import { imageryService, primaryFrame } from "./fixtures/imagery-service.mjs";
 
 function study(t, options={}) {
@@ -1165,6 +1166,20 @@ for (const first of ["ok","outage"]) test("NC checks each flight year independen
   const total = choice().total;
   assert.equal(exact(recent), first === "ok" ? total/2 : 0);
   assert.equal(exact(old), total);
+  if (first === "outage") {
+    const mask = new Uint8Array(choice().source.length).fill(1);
+    const dates = atlasDates(library.items, mask);
+    assert.equal(dates.length, 2, "a known flight and a year-only record are both available");
+    assert.deepEqual(atlasDates([...library.items].reverse(), mask), dates);
+    assert.equal(dates[0].preference.date, old);
+    assert.match(dates[1].label, /2026-01-01 to 2026-12-31 · day unknown/);
+    for (const [i, id] of ["nc-2024:302", "nc-2024:301"].entries()) {
+      const selected = choice(dates[i].preference);
+      assert.equal(selected.covered, total);
+      assert.equal(selected.valid[library.items.findIndex(item => item.id === id)], total);
+      assert.equal(selected.valid.filter(Boolean).length, 1);
+    }
+  }
   const before = hits.length;
   phase = first === "ok" ? "outage" : "ok";
   await load();

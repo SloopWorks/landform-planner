@@ -8,7 +8,7 @@ import { cropFrame } from "./imagery-window.ts";
 import { stopImageryReads } from "./imagery-zoom.ts";
 import { stamp, type Frame } from "./inference-labels.ts";
 import { inRing } from "./model.ts";
-import { relativeGreenness, vegetationLegend } from "./spectral.ts";
+import { relativeGreenness, validRgbn, vegetationLegend } from "./spectral.ts";
 import type { XY } from "./types.ts";
 
 // Session-only view. Never attach these samples to the survey, the imagery
@@ -185,19 +185,8 @@ export async function readNcAnalysis(
       total = 0;
     for (let i = 0; i < mask.length; i++) {
       total += mask[i];
-      // The service reports 1–255 in each band. Do not infer an index
-      // across a masked, unsupported or clipped red/NIR sample.
       const p = 4 * i;
-      if (
-        !mask[i] ||
-        !rgbn[p] ||
-        !rgbn[p + 1] ||
-        !rgbn[p + 2] ||
-        !rgbn[p + 3] ||
-        rgbn[p] === 255 ||
-        rgbn[p + 3] === 255
-      )
-        rgbn.fill(0, p, p + 4);
+      if (!mask[i] || !validRgbn(rgbn, p)) rgbn.fill(0, p, p + 4);
       else covered++;
     }
     if (!covered) return null;

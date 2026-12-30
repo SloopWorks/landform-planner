@@ -13,7 +13,15 @@ const month = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 
 export function hasImageryFilter(p: Preference) {
   return p.date !== undefined || p.acquisition !== undefined || p.withdrawnAcquisition !== undefined ||
-    p.collection !== undefined || p.season !== undefined;
+    p.collection !== undefined || p.period !== undefined || p.season !== undefined;
+}
+
+// An edition can span several survey years. Keep a catalog date separate
+// from an acquisition interval even when they share a calendar boundary.
+export function periodKey(item: Observation): string | undefined {
+  if (!item.collection || item.product !== "aerial") return;
+  if (item.recordDate) return "tile:" + item.collection + "|" + item.recordDate;
+  return item.start && item.end ? "interval:" + item.collection + "|" + item.start + "|" + item.end : undefined;
 }
 
 // A zero exposure code expressly means unknown. Never substitute a tile date,
@@ -92,6 +100,7 @@ function exclusion(item: Observation, size: number, p: Preference) {
     p.withdrawnAcquisition !== undefined ||
     (p.acquisition !== undefined && item.id !== p.acquisition) ||
     (p.collection !== undefined && item.collection !== p.collection) ||
+    (p.period !== undefined && periodKey(item) !== p.period) ||
     (p.season &&
       (!month.test(p.season[0]) ||
         !month.test(p.season[1]) ||
@@ -106,7 +115,7 @@ function matchesTime(
   day: string | null | undefined,
   p: Preference,
 ) {
-  if (day === undefined || (p.date !== undefined && day !== p.date))
+  if (day === undefined || (p.date !== undefined && day !== p.date) || (p.period !== undefined && day !== null))
     return false;
   if (!p.season) return true;
   // Only a wholly contained period can stand in for an unknown flight day.
@@ -121,6 +130,22 @@ function usable(item: Pick<Observation, "rgba" | "classes">, index: number) {
   if (item.rgba[index * 4 + 3] !== 255) return false;
   const scl = item.classes?.[index];
   return scl === undefined || scl === 4 || scl === 5 || scl === 6;
+}
+
+// Call on an eligible observation. Zero is an unknown day, whereas a
+// malformed code is unusable even in an interval-only view.
+export function visibleDays(item: Observation, inside: Uint8Array) {
+  const days = new Set<string | null>();
+  if (!item.days) return days.add(item.date);
+  const seen = new Uint8Array(256);
+  for (let i = 0; i < inside.length; i++) {
+    const code = item.days.index[i];
+    if (!inside[i] || seen[code] || !usable(item, i)) continue;
+    seen[code] = 1;
+    const day = flight(item, code);
+    if (day !== undefined) days.add(day);
+  }
+  return days;
 }
 
 export function observationMatches(
@@ -249,7 +274,7 @@ function prepare(
       if (!valid) first = i;
       valid++;
     }
-    if (!matches && (preference.date !== undefined || preference.season))
+    if (!matches && (preference.date !== undefined || preference.period !== undefined || preference.season))
       reason = noMatch;
     else if (!valid) reason = "No usable sample inside the outline.";
   }

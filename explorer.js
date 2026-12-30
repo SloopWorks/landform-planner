@@ -236,7 +236,7 @@ window.LandformExplorer = (() => {
     return dialog;
   }
 
-  function create({ button, onLoad, apiBase, initialLocation, viewKey = "landform-explorer-camera-v1" } = {}) {
+  function create({ button, onLoad, onExpiredSession, apiBase, initialLocation, viewKey = "landform-explorer-camera-v1" } = {}) {
     if (!button || typeof onLoad !== "function") return;
     const dialog = makeDialog();
     const elements = Object.fromEntries(Array.from(dialog.querySelectorAll("[data-ui]"), el => [el.dataset.ui, el]));
@@ -312,6 +312,16 @@ window.LandformExplorer = (() => {
       elements["search-credit"].hidden = true;
       elements.census.hidden = true;
       showResults([]);
+    }
+
+    function expireSession(error) {
+      if (!dialog.open || !onExpiredSession || error?.status !== 401) return false;
+      // A failed reload must not leave this profile's other lookup active.
+      stopProbe();
+      dismissSearch();
+      dialog.close();
+      onExpiredSession(error);
+      return true;
     }
 
     function setLoadStatus(message, error = false) {
@@ -578,7 +588,12 @@ window.LandformExplorer = (() => {
         const {source,meters}=sample,fmt=window.LandformFieldUnits.format;
         const spacing=source.nativeSpacing?fmt(source.nativeSpacing/.3048,"ft",1)+" native spacing":"native spacing unknown";
         text.textContent=coordinatesText({lon,lat})+" · "+fmt(meters/.3048,"ft",1)+" · "+source.name+" · "+spacing+" · "+(source.verticalDatum||"vertical datum unconfirmed");
-      }catch{if(serial===probeSerial)text.textContent="Survey query unavailable. Use the terrain preview or retry.";}
+      } catch (error) {
+        if (serial !== probeSerial || !dialog.open || expireSession(error)) return;
+        text.textContent = error.status === 403 ? "The survey provider declined access."
+          : error.status === 410 ? "This survey is no longer available."
+          : "Survey query unavailable. Use the terrain preview or retry.";
+      }
     };
     function addMapLayers() {
       if (map.getSource("explorer-study-area")) return;
@@ -695,10 +710,16 @@ window.LandformExplorer = (() => {
     async function findAddress(value, signal, census) {
       const key = (census ? "census:" : "world:") + value.replace(/\s+/g, " ").toLowerCase();
       if (addressCache.has(key)) return addressCache.get(key);
-      const response = await fetch(new URL("/api/search", apiBase || location.origin), {
-        method: "POST", headers: { "Content-Type": "application/json" },
+      const endpoint = new URL("/api/search", apiBase || location.origin);
+      const sameOrigin = endpoint.origin === location.origin;
+      const headers = { "Content-Type": "application/json" };
+      const response = await fetch(endpoint, {
+        method: "POST", redirect: sameOrigin ? "error" : "follow",
+        headers: sameOrigin ? window.LandformLandscape?.providerHeaders?.(endpoint.pathname, headers) ?? headers : headers,
         body: JSON.stringify({ query: value, provider: census ? "census" : undefined }), signal
       });
+      signal.throwIfAborted();
+      if (sameOrigin && expireSession(response)) return [];
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.message || "Address search is temporarily unavailable. Try again or enter GPS coordinates.");
       let results = payload.results;

@@ -3,6 +3,7 @@ import { fromArrayBuffer } from "geotiff";
 import { tileDate } from "./landscape/imagery-date.ts";
 import { maxSurveyCells } from "./landscape/survey-grid.ts";
 import { sampleAxis, sampleRgba, validAerialSample } from "./landscape/imagery-sampling.ts";
+import { refusalPriority } from "./shared/evidence/transport.ts";
 import { shareImageryCooldowns } from "./shared/evidence/imagery-cooldown.ts";
 import { coversImageryRegion } from "./shared/evidence/imagery-grid.ts";
 import { imagerySource } from "./shared/sources/imagery.ts";
@@ -561,18 +562,36 @@ export async function surveyAtPoint({ lat, lon, signal }) {
   const candidates = await sourcesForArea(area);
   const ca = candidates.find(source => source.id === "ca");
   const useUS = supportsUS(area) && (!ca || ca.crossesBorder);
-  const results = await Promise.allSettled([
-    useUS ? loadUSElevation(frame, signal) : null,
-    candidates.length ? loadRegionalTerrain(frame, signal, undefined, candidates, { deferSurveys: true }) : null
+  const probes = new AbortController();
+  const active = signal ? AbortSignal.any([signal, probes.signal]) : probes.signal;
+  async function read(request) {
+    try {
+      return { surface: await request };
+    } catch (error) {
+      active.throwIfAborted();
+      // Session expiry cannot wait for a stalled border survey. Other
+      // failures still need both outcomes to distinguish refusal from gaps.
+      if (error.status === 401) {
+        probes.abort(error);
+        throw error;
+      }
+      return { error };
+    }
+  }
+  const results = await Promise.all([
+    read(useUS ? loadUSElevation(frame, active) : null),
+    read(candidates.length ? loadRegionalTerrain(frame, active, undefined, candidates, { deferSurveys: true }) : null)
   ]);
-  signal?.throwIfAborted();
-  const failure = results.find(result => result.status === "rejected");
-  for (const result of results) if (result.status === "rejected" && stopFallback(result.reason)) throw result.reason;
-  const surfaces = results.flatMap(result => result.status === "fulfilled" && result.value ? [result.value] : []);
+  active.throwIfAborted();
+  const failures = results.map(result => result.error).filter(Boolean)
+    .sort((a, b) => refusalPriority(b) - refusalPriority(a));
+  const stop = failures.find(stopFallback);
+  if (stop) throw stop;
+  const surfaces = results.map(result => result.surface);
   const i = Math.floor((frame.north - y) / frame.spacing) * frame.columns + Math.floor((x - frame.west) / frame.spacing);
   // Each result is a point measurement in its own published datum, with no averaging.
   const surface = surfaces.filter(t => t && validElevation(t, t.elevations[i])).sort((a, b) => surveyQuality(b) - surveyQuality(a))[0];
-  if (!surface && failure) throw failure.reason;
+  if (!surface && failures.length) throw failures[0];
   return surface ? { meters: surface.elevations[i], source: surface.source } : null;
 }
 
@@ -680,7 +699,8 @@ export async function loadLiveTerrain({ lat, lon, name, boundary, signal: parent
   const imageryContext = { dataset, site, frame, discovery: optional, domestic: useUS,
     zoom: { remaining: 64 * 1024 * 1024, requests: 32 },
     reads: new AbortController(), signal: parent ?? new AbortController().signal };
-  shareImageryCooldowns(optional, imageryContext.zoom);
+  const access = shareImageryCooldowns(optional, imageryContext.zoom);
+  access.onRefusal = error => denyStudy(imageryContext, error);
   // Drop pinned provider handles, but keep the cancellation reason for
   // callers already holding the study. A closed study cannot start a read.
   imageryContext.signal.addEventListener("abort", () => {
@@ -751,6 +771,7 @@ export async function loadLiveTerrain({ lat, lon, name, boundary, signal: parent
       registerDetail(dataset, frame, terrain, imagery, imageryContext);
     } catch (error) {
       parent?.throwIfAborted();
+      error = optional.access?.refusal ?? error;
       if (error.reason === "denied" || error.reason === "retired") {
         denyStudy(imageryContext, error);
         if (error.reason === "denied") throw error;
@@ -773,12 +794,14 @@ function registerDetail(dataset, frame, terrain, imagery, context) {
   const nativeImagery = imagery?.nativeSpacing;
   const overviewImagery = imagery?.sampleSpacing;
   const elevation = terrain.detail;
+  const access = context.zoom.access;
+  const elevationBudget = () => ({ remaining: 40 * 1024 * 1024, requests: 48, access });
   const elevationLimit = elevation?.kind === "us" ? Math.max(usElevationRequestFloor, nativeElevation ?? 0) : nativeElevation;
   let readElevation;
   if (Number.isFinite(nativeElevation) && nativeElevation > 0 && elevationLimit < overviewElevation * .99) {
     if (elevation?.kind === "us" && elevation.sourceIds) {
       readElevation = async (crop, signal) => {
-        const result = await loadUSElevation({ ...crop, sourceIds: elevation.sourceIds }, signal);
+        const result = await loadUSElevation({ ...crop, sourceIds: elevation.sourceIds }, signal, elevationBudget());
         return result && compatibleIds(elevation.sourceIds, result.detail.sourceIds)
           && (!elevation.survey || (result.areaPixels && elevation.survey === result.detail.survey && result.units === "m"))
           && result.source.verticalDatum === terrain.source.verticalDatum
@@ -786,11 +809,11 @@ function registerDetail(dataset, frame, terrain, imagery, context) {
           && (!terrain.source.date || result.source.date === terrain.source.date) ? result : null;
       };
     } else if (elevation?.kind === "regional") {
-      readElevation = (crop, signal) => loadRegionalDetail(crop, signal, elevation);
+      readElevation = (crop, signal) => loadRegionalDetail(crop, signal, elevation, access);
     } else if (elevation?.kind === "copernicus") {
-      readElevation = (crop, signal) => loadGlobalTerrain({ frame: crop, signal, tiles: elevation.tiles });
+      readElevation = (crop, signal) => loadGlobalTerrain({ frame: crop, signal, tiles: elevation.tiles, budget:elevationBudget() });
     } else if (elevation?.kind === "gem") {
-      readElevation = loadGemTerrain;
+      readElevation = (crop, signal) => loadGemTerrain(crop, signal, elevationBudget());
     }
   }
   const imageryLimit = imagery?.sourceIds ? Math.max(usImageryRequestFloor, nativeImagery ?? 0) : nativeImagery;
@@ -804,7 +827,8 @@ function registerDetail(dataset, frame, terrain, imagery, context) {
           result = await loadUSImagery({ ...crop, sourceIds: imagery.sourceIds }, signal, true, budget);
         } catch (error) {
           signal.throwIfAborted();
-          if (error.status === 409) context.onOriginalConflict?.(imagery.sourceIds);
+          if (error.status === 409 || (error.status === 404 && error.naipPinsEmpty && contains(crop, frame)))
+            context.onOriginalConflict?.(imagery.sourceIds);
           throw error;
         }
         signal.throwIfAborted();
@@ -848,6 +872,11 @@ function registerDetail(dataset, frame, terrain, imagery, context) {
   }
 }
 
+function contains(a, b) {
+  return a.west <= b.west + 1e-6 && a.north >= b.north - 1e-6 &&
+    a.east >= b.east - 1e-6 && a.south <= b.south + 1e-6;
+}
+
 // A subwindow can legitimately intersect fewer pins. A full-frame read
 // cannot lose one. A square-pixel request may pad the bottom or right edge,
 // so a partial footprint only contradicts a covering one inside its bounds.
@@ -856,8 +885,6 @@ function changedAerialPins(original, result, frame, crop) {
   if (!compatibleIds(expected, actual)) return expected;
   if (result.nativeSpacing && result.nativeSpacing !== original.nativeSpacing ||
       /^\d{4}-\d\d-\d\d$/.test(result.date) && result.date !== original.date) return actual;
-  const contains = (a, b) => a.west <= b.west + 1e-6 && a.north >= b.north - 1e-6 &&
-    a.east >= b.east - 1e-6 && a.south <= b.south + 1e-6;
   if (original.coverage === "footprint" && result.coverage === "partial" && contains(frame, crop)) return actual;
   const full = contains(crop, frame);
   return expected.filter(id => actual.includes(id)
@@ -1041,6 +1068,8 @@ async function registeredDetailImage(data, crop, signal, inspect, onIncomplete) 
 // elevation crop shares its cancellation and refusal, even in separate
 // renderer calls. Do not wait for a stalled sibling to clear the display.
 function denyStudy(context, error) {
+  // Parallel reads may have already received a stronger refusal at headers.
+  error = context.zoom.access?.refusal ?? error;
   if (context.signal.aborted || context.denied ||
       (error?.reason !== "denied" && error?.reason !== "retired")) return;
   context.denied = error.status ?? 403;
@@ -1098,7 +1127,7 @@ export async function requestPropertyDetail(dataset, request, signal) {
       // A separately authorized project or analysis read retains its own
       // per-operation allowance and observes the same supplier deadlines.
       const budget = request.display ? context.zoom :
-        { ...originalImageryBudget(), cooldowns: context.discovery.cooldowns };
+        { ...originalImageryBudget(), cooldowns: context.discovery.cooldowns, access: context.zoom.access };
       const data = await readImagery(photoFrame, active, request.pixels, budget, !!request.display);
       if (dataset.aerialClipped || (!request.display && data?.degraded)) {
         releaseImage(data?.image);

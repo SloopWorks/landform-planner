@@ -1,7 +1,7 @@
 import { imageryRegionPoint } from "../shared/evidence/imagery-grid.ts";
 import { imagerySource } from "../shared/sources/imagery.ts";
 import { surveyDataset } from "./grade.ts";
-import { originalSatellite } from "./imagery-model.ts";
+import { modelExclusionSignal, originalSatellite } from "./imagery-model.ts";
 import { bounds, inRing, visualOnlyAerial, type Site, type Dataset } from "./model.ts";
 import type { XY } from "./types.ts";
 
@@ -16,14 +16,17 @@ export function modelImage(dataset?: Dataset) {
   return originalSurvey(dataset)?.aerial;
 }
 
-export function guardModelImage(site: Site) {
+export function guardModelImage(site: Site, { acquiringDetail = false } = {}) {
   const { dataset } = site;
   const original = dataset?.aerial;
   const satellite = originalSatellite(dataset);
+  const exclusions = acquiringDetail ? undefined : modelExclusionSignal(satellite);
   return (current = site) => {
     if (!original || current !== site || site.dataset !== dataset || modelImage(dataset) !== original ||
         originalSatellite(dataset) !== satellite)
       throw new DOMException("The study image changed. Reload the study before review.", "AbortError");
+    if (exclusions?.aborted)
+      throw new DOMException("New satellite gaps were found. Run the image review again.", "AbortError");
   };
 }
 

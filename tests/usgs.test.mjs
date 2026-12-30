@@ -123,6 +123,45 @@ test("the adjacent imagery fallback preserves alpha and omits mixed acquisition 
 const overview = "http://localhost/api/us/imagery?" + new URLSearchParams({ ...frame, lat: 36, lon: -80 });
 const local = { LOCAL_TERRAIN: "1" };
 
+test("only a complete empty masked pin lookup marks the NAIP 404", async t => {
+  for (const [suffix, marked, queries] of [
+    ["&mask=1", false, 2],
+    ["&sourceIds=100", false, 2],
+    ["&mask=1&sourceIds=100", true, 2],
+    ["&mask=1&sourceIds=202,201", true, 1],
+    ["&mask=1&sourceIds=" + (2 ** 31 + 100), true, 2],
+  ]) {
+    const provider = upstream();
+    const transport = t.mock.method(globalThis, "fetch", provider.fetch);
+    const result = await worker.fetch(new Request(overview + suffix), local);
+    transport.mock.restore();
+    assert.equal(result.status, 404);
+    assert.equal(result.headers.get("X-Imagery-Pins"), marked ? "empty-v1" : null, suffix);
+    assert.equal(result.headers.get("Cache-Control"), "private, no-store");
+    assert.deepEqual(provider.calls.map(url => url.searchParams.get("spatialRel")),
+      ["esriSpatialRelWithin", "esriSpatialRelIntersects"].slice(-queries));
+  }
+});
+
+test("filtered rows, incomplete pages and provider errors cannot prove missing NAIP pins", async () => {
+  const pinned = { ...frame, sourceIds: [100] };
+  for (const [first, second, status] of [
+    [catalogue([{ OBJECTID: 100 }]), catalogue([]), 404],
+    [catalogue([]), catalogue([fineImagery]), 404],
+    [catalogue([]), Response.json({ features: [], exceededTransferLimit: true }), 502],
+    [catalogue([]), Response.json({ features: Array(65).fill({}) }), 502],
+    [catalogue([]), Response.json({ features: [] }, { headers: { "Content-Length": String(256 * 1024 + 1) } }), 502],
+    [catalogue([]), Response.json({ features: [] }, { status: 206 }), 502],
+    [catalogue([]), Response.json({ features: [], error: { code: 500 } }), 502],
+    [catalogue([]), new Response(null, { status: 404, headers: { "X-Imagery-Pins": "empty-v1" } }), 502],
+  ]) {
+    const result = await usgsImagery(pinned, { mask: true, fetch: async url =>
+      url.searchParams.get("spatialRel") === "esriSpatialRelWithin" ? first : second });
+    assert.equal(result.status, status);
+    assert.equal(result.headers.has("X-Imagery-Pins"), false);
+  }
+});
+
 test("the NAIP mask changes only the format of a complete overview or pinned crop", async t => {
   const fpac = { OBJECTID: 42, Name: "m_3608054_sw_17_030_20250627", QQNAME: "3608054SW030", QQDATE: Date.UTC(2025, 5, 27) };
   const usgs = "imagery.nationalmap.gov";

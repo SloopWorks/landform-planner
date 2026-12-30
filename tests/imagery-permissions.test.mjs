@@ -9,6 +9,7 @@ import activeWorker from "../worker/index.mjs";
 import { registerProviders } from "../worker/providers/remote.ts";
 import { defineSources, sourceFor } from "../shared/sources/atlas.ts";
 import { controlledFetch, providerError, requestScope } from "../shared/evidence/transport.ts";
+import { refusals, simultaneous } from "./fixtures/imagery-refusals.mjs";
 import { hlsVisualFallback } from "../shared/evidence/hls-grid.ts";
 
 const scene = "HLS.S30.T17SNV.2024060T154021.v2.0";
@@ -209,5 +210,33 @@ for(const status of [403,410,401]){
       gates[2].resolve(new Response(null,{status:200}));
       assert.equal((await other).status,200);
     }
+  });
+}
+
+for (const { pair, expected } of refusals) {
+  test("Atlas stops at the strongest completed headers before starting a queued read " + pair, async t => {
+    const life = new AbortController();
+    let cancelled = 0;
+    const fetch = t.mock.method(globalThis, "fetch", simultaneous(pair, () => { cancelled++; }));
+    const read = async service => {
+      try {
+        const reply = await controlledFetch("/api/atlas/crops/" + service + "/2024",
+          {signal:requestScope(life.signal).signal});
+        return providerError(reply);
+      } catch (error) {
+        return error;
+      }
+    };
+    const work = Promise.all(["scenes", "hls-native", "hls"].map(read));
+    const expired = expected === 401;
+    const check = error => {
+      assert.equal(error.reason, "denied");
+      assert.equal(error.sessionExpired, expired);
+    };
+    (await work).forEach(check);
+    check(await read("hls-native"));
+    if (expired) check(await read("opera"));
+    assert.equal(fetch.mock.callCount(), 2);
+    assert.equal(cancelled, 2);
   });
 }

@@ -2242,7 +2242,8 @@
       button: explorerButton,
       viewKey: localKey("landform-explorer-camera-v1"),
       initialLocation: { lat: 36.16849, lon: -80.36104, name: "Pfafftown, North Carolina" },
-      onLoad: loadExplorerField
+      onLoad: loadExplorerField,
+      onExpiredSession: expiredSession
     });
     if (hosted) {
       fieldWorkspace.refreshStorage();

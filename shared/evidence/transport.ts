@@ -28,6 +28,15 @@ export class ProviderError extends Error {
   }
 }
 
+// A session expiry applies across services, even when a sibling request
+// for one of them has just failed. Recognize errors from both bundles.
+export function refusalPriority(error: unknown) {
+  const e = error as { status?: number; reason?: string; sessionExpired?: boolean } | null;
+  if (e?.sessionExpired || e?.status === 401) return 3;
+  if (e?.reason === "denied" || e?.status === 403) return 2;
+  return e?.reason === "retired" || e?.status === 410 ? 1 : 0;
+}
+
 export function retryAfter(value: string | null, now = Date.now()) {
   if (!value) return;
   const raw = value.trim();
@@ -159,15 +168,20 @@ class Queue {
     const failure = response.ok ? undefined : providerError(response);
     if (failure && (failure.reason === "denied" || failure.reason === "retired")) {
       if (failure.sessionExpired) this.expired = failure;
-      else this.stopped.set(service, failure);
-      // Stop the queue at response headers. No sibling should start while
-      // a reader consumes (or waits for) an unsuccessful provider body.
+      else if (refusalPriority(failure) > refusalPriority(this.stopped.get(service)))
+        this.stopped.set(service, failure);
+      void response.body?.cancel().catch(() => {});
+      // Block starts immediately. Let already resolved headers update the
+      // refusal before aborting siblings. Never await an outstanding fetch.
+      await Promise.resolve();
+      controller.signal.throwIfAborted();
+      const reason = this.expired ?? this.stopped.get(service) ?? failure;
       for (const other of this.pending.values()) {
         if (other === job || (!this.expired && other.service !== service)) continue;
-        this.finish(other, undefined, failure);
-        other.controller.abort(failure);
+        this.finish(other, undefined, reason);
+        other.controller.abort(reason);
       }
-      void response.body?.cancel().catch(() => {});
+      if (reason !== failure) throw reason;
       return new Response(null, { status: response.status, headers: response.headers });
     }
     const after = failure?.retryAt;

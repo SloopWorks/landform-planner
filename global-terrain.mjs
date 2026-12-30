@@ -10,7 +10,7 @@ import { projectedCenters } from "./landscape/imagery-projection.ts";
 import { mapPlane, sampleAxis } from "./landscape/imagery-sampling.ts";
 import { borderIndex, cell, hasColor, knownNativeGap, nativeClass, nativeColorConflict, nativeSupport, sameSupport, supportBytes, validColor } from "./landscape/imagery-support.ts";
 import { imagerySupplier } from "./shared/evidence/imagery-cooldown.ts";
-import { ProviderError, providerError, providerHeaders } from "./shared/evidence/transport.ts";
+import { ProviderError, providerError, providerHeaders, refusalPriority } from "./shared/evidence/transport.ts";
 import { imageryNoData, validateImageryGrid } from "./shared/evidence/imagery-grid.ts";
 import { isByteFill } from "./shared/providers/sentinel-contract.ts";
 import { epsgNumber, sameClaim, sameProjectedBounds, sentinelClaim } from "./shared/providers/sentinel-claim.ts";
@@ -82,6 +82,8 @@ function rasterLimit(budget) {
 // while reading, including responses without a trustworthy Content-Length.
 export async function rasterRequest(path, signal, budget, limit, headers, reserve) {
   signal?.throwIfAborted();
+  const access = budget?.access;
+  if (access?.refusal) throw access.refusal;
   if (budget?.stopped) throw budget.stopped;
   const cooldowns = budget?.cooldowns;
   const supplier = cooldowns && imagerySupplier(path);
@@ -92,11 +94,17 @@ export async function rasterRequest(path, signal, budget, limit, headers, reserv
   function fail(error) {
     // Two responses can arrive in either order. A quota stop never hides
     // revoked access, and a session expiry requires the account check.
-    if (budget && stopFallback(error) && (!budget.stopped || error.status === 401 ||
-        ([403, 410].includes(error.status) && ![401, 403, 410].includes(budget.stopped.status)))) {
-      budget.stopped = error;
+    const rank = refusalPriority(error);
+    if (access && rank > refusalPriority(access.refusal)) {
+      // Close every budget at headers. Coalesce already resolved refusals
+      // before cancelling pending siblings, independent of the caller.
+      const first = !access.refusal;
+      access.refusal = error;
+      if (first && access.onRefusal) queueMicrotask(() => access.onRefusal(access.refusal));
     }
-    throw budget?.stopped ?? error;
+    if (budget && stopFallback(error) && (!budget.stopped || rank > refusalPriority(budget.stopped)))
+      budget.stopped = error;
+    throw access?.refusal ?? budget?.stopped ?? error;
   }
   const tooLarge = () => sourceError("The raster transfer limit was reached. Choose a smaller area.", "raster-limit");
   const exhausted = rasterLimit(budget);
@@ -120,16 +128,22 @@ export async function rasterRequest(path, signal, budget, limit, headers, reserv
   // exhausted this budget. Only the originating budget stops permanently.
   if (supplier && error?.retryAt != null)
     cooldowns.set(supplier, Math.max(error.retryAt, cooldowns.get(supplier) ?? 0));
-  if (signal?.aborted || (budget?.stopped && ![401, 403, 410].includes(response.status))) {
+  if (signal?.aborted || ((access?.refusal || budget?.stopped) && !refusalPriority(response))) {
     cancel();
     signal?.throwIfAborted();
-    throw budget.stopped;
+    throw access?.refusal ?? budget.stopped;
   }
   const size = Number(response.headers.get("Content-Length"));
   // A refusal or expired session takes precedence over any error-body length.
   if (error) {
     cancel();
-    if (response.status === 404 && !stopFallback(error)) return null;
+    if (response.status === 404 && !stopFallback(error)) {
+      // Only a complete, repeated query for pinned aerial records can
+      // prove absence. A normal missing crop or older Worker cannot.
+      if (path.startsWith("/api/us/imagery?") && response.headers.get("X-Imagery-Pins") === "empty-v1")
+        throw Object.assign(error, {status:404, naipPinsEmpty:true});
+      return null;
+    }
     // A rejected catalog can disprove a held scene. Its bounded comparison
     // records never supply imagery, downloads or a search candidate.
     if (response.status === 502 && path.startsWith("/api/remote/earth?")) {
@@ -150,6 +164,7 @@ export async function rasterRequest(path, signal, budget, limit, headers, reserv
   const body = response.body.pipeThrough(new TransformStream({
     transform(chunk, controller) {
       signal?.throwIfAborted();
+      if (access?.refusal) throw access.refusal;
       if (budget?.stopped) throw budget.stopped;
       bytes += chunk.byteLength;
       const exceeds = chunk.byteLength > budget?.remaining;

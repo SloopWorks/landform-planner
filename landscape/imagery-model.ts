@@ -20,6 +20,23 @@ export function originalSatellite(dataset?: Dataset) {
   return original.satelliteOverview;
 }
 
+function contributes(inspection: SatelliteInspection, id: string) {
+  return inspection.originalContributors?.includes(id) ?? true;
+}
+
+// The terrain reader and Landscape can run in different bundles. Keep
+// the signal with the shared native bits, only while a model needs them.
+export function modelExclusionSignal(inspection?: SatelliteInspection) {
+  if (!inspection) return;
+  const signals: AbortSignal[] = [];
+  for (const { id, support } of inspection.observations) {
+    const grid = support?.nativeColor;
+    if (grid && contributes(inspection, id))
+      signals.push((grid.modelReaders ??= new AbortController()).signal);
+  }
+  return signals.length > 1 ? AbortSignal.any(signals) : signals[0];
+}
+
 export function satelliteLimit(dataset?: Dataset) {
   return dataset?.aerialType === "Satellite imagery" && !originalSatellite(dataset)
     ? "Saved pixels only. The native cloud mask is unavailable."
@@ -36,7 +53,7 @@ export async function satelliteModelPixels(
   const [west, south, east, north] = original.referenceFrame ?? [];
   const epsg = Number(original.crs?.replace(/^EPSG:/, ""));
   const { columns, rows, observations, scenes } = inspection;
-  const contributes = (id: string) => inspection.originalContributors?.includes(id) ?? true;
+  const exclusions = modelExclusionSignal(inspection);
   const parent = { epsg, west, south, east, north, columns, rows };
   const { left, top, width, height } = frame;
   const crop = cropFrame(parent, [left, top, left + width, top + height], 1024, 10);
@@ -59,7 +76,7 @@ export async function satelliteModelPixels(
   for (const [i, item] of observations.entries()) {
     signal.throwIfAborted();
     if (!remaining) break;
-    if (!contributes(item.id)) continue;
+    if (!contributes(inspection, item.id)) continue;
     const mapped = item.support && await mapSatellitePlane(item, scenes[i], parent, grid, signal);
     const pixels = mapped && new Uint32Array(mapped.rgba.buffer);
     let j = 0;
@@ -76,7 +93,8 @@ export async function satelliteModelPixels(
     }
   }
   signal.throwIfAborted();
-  if (observations.some(o => contributes(o.id) && o.support?.changed) || originalSatellite(dataset) !== inspection)
+  if (exclusions?.aborted || observations.some(o => contributes(inspection, o.id) && o.support?.changed) ||
+      originalSatellite(dataset) !== inspection)
     throw new DOMException("The satellite evidence changed.", "AbortError");
   return new Uint8ClampedArray(output.buffer);
 }

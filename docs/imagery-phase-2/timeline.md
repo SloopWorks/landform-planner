@@ -31,6 +31,8 @@ In [Fields](../property-atlas.md#compare-two-dates), **Compare** offers the same
 
 A missing registration, incompatible pair or inadequate sample count leaves a reason in place of a change estimate. RGB photographs never supply those measurements.
 
+During a drag the date label and the probe refer to the same acquisition. Values that need recalculation disappear until you release the slider or return to the previous observation. Annual charts highlight the selected year only when that year appears on the chart. HLS can include multiple acquisitions in a year and highlights the selected observation.
+
 ## Session and checks
 
 The [timeline](../../landscape/atlas-imagery.ts) and [temporary area](../../landscape/atlas-imagery-area.ts) belong to the active browser view. At most two comparison canvases are retained. Replacing the study or losing access clears the review. Preview images, date pins, quality masks and temporary boundaries stay out of printed maps, atlas downloads, saved studies, shared projects, AI, AR and Quest. The [original overview and separate project refinement](../decisions/006-imagery-views.md) keep their own destination rules.

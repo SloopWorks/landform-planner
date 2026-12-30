@@ -197,3 +197,36 @@ for (const status of [403, 410, 200, 503]) {
     assert.equal(downloads.length, 1);
   });
 }
+
+test("a simultaneous HLS refusal cannot suppress an expired session before reload", async t => {
+  const { page, load } = await inspect(t, "hls", "field");
+  const aerial = '#map [data-layer="aerial"] image';
+  assert.ok(await page.locator(aerial).count());
+  // Deliver both sets of headers in one turn so network scheduling cannot
+  // turn this into the simpler case of a single denial and an aborted read.
+  await page.evaluate(() => {
+    const serve = window.fetch.bind(window);
+    const pending = [];
+    window.sceneProfiles = [];
+    window.fetch = (path, init) => {
+      if (!new URL(path, location.href).pathname.startsWith("/api/atlas/crops/scenes/")) return serve(path, init);
+      window.sceneProfiles.push(new Headers(init.headers).get("X-Landform-Profile"));
+      const request = Promise.withResolvers();
+      pending.push(request);
+      if (pending.length === 2) {
+        pending[0].resolve(new Response(null, { status: 403 }));
+        pending[1].resolve(new Response(null, { status: 401 }));
+      }
+      return request.promise;
+    };
+  });
+  await page.route(page.url(), route => route.request().isNavigationRequest() ? route.abort("aborted") : route.fallback());
+  const reload = page.waitForEvent("requestfailed", {
+    predicate: req => req.isNavigationRequest(),
+    timeout: 10_000,
+  });
+  await Promise.all([reload, load()]);
+  assert.deepEqual(await page.evaluate(() => window.sceneProfiles), ["river", "river"]);
+  assert.equal(await page.locator(aerial).count(), 0);
+  assert.equal(await page.locator("#satellite-date option").count(), 0);
+});

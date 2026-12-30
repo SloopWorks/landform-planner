@@ -4,6 +4,7 @@ export { hasRegionalImagery } from "./imagery-discovery.ts";
 export { mountImageryPanel, appendImageryAttribution } from "./imagery-panel.ts";
 export { beginImagery, imagerySession, imageryView, previewImagery } from "./imagery-session.ts";
 import { modelImage } from "./imagery-regions.ts";
+import { modelExclusionSignal, originalSatellite } from "./imagery-model.ts";
 import { permitted, excluded, atlasFor } from "./evidence.ts";
 import { tracePointOnStudy, type FlowChecks, type TraceStart } from "./flow-inspector.ts";
 import { siteModel } from "./site-model.ts";
@@ -210,6 +211,7 @@ export function mount(api: Bridge) {
       edits,
       probe,
       (result) => {
+        if (result || vision.prepared) watchModelExclusions();
         if (result) {
           data = { ...data, online: result };
           surface = undefined;
@@ -236,11 +238,50 @@ export function mount(api: Bridge) {
   const input = <T extends HTMLElement>(s: string) => root.querySelector<T>(s);
   const active = () => enabled && !root.hidden;
   const panelOnly = () => maps.mode === "subsurface" || maps.mode === "atlas" || maps.mode === "groundwater";
+  let modelGaps: AbortSignal | undefined;
+  function watchModelExclusions() {
+    if (modelGaps) return;
+    modelGaps = modelExclusionSignal(originalSatellite(site.dataset));
+    modelGaps?.addEventListener("abort", expireEstimates, { once: true });
+  }
+  function expireEstimates() {
+    modelGaps = undefined;
+    // A review acquiring fresh detail can itself discover this gap. Drop
+    // the earlier estimates and any already prepared or submitted review.
+    const estimates = !!data.inference || !!data.online;
+    if (!vision.discardStale(site) && !modelJob && !estimates) return;
+    // An open viewer can hold its own copy of a surface or review pins.
+    // Check its current selection before rebuilding the available choices.
+    if (data.online?.points.length) {
+      fieldAR?.close();
+      models.close();
+    } else if (estimates) {
+      for (const id of ["ai", "online"]) {
+        fieldAR?.withdrawAtlas(id);
+        models.withdrawAtlas(id);
+      }
+    }
+    clearEstimates();
+    checks = surface = undefined;
+    if (estimates) {
+      fieldAR?.refresh();
+      models.refresh();
+    }
+    if (enabled && plan) {
+      if (root.hidden) rebuild(state());
+      refresh();
+    }
+  }
   function clearInference() {
+    modelGaps?.removeEventListener("abort", expireEstimates);
+    modelGaps = undefined;
+    vision.reset();
+    clearEstimates();
+  }
+  function clearEstimates() {
     modelJob?.abort();
     modelJob = undefined;
     analysisError = "";
-    vision.reset();
     // Replacing the evidence object also invalidates in-flight exports.
     data = { ...data, inference: undefined, online: undefined };
     maps.match = false;
@@ -249,6 +290,7 @@ export function mount(api: Bridge) {
   async function analyze() {
     if (modelJob || pending || !modelImage(site.dataset)) return;
     const job = (modelJob = new AbortController());
+    if (!data.photo) watchModelExclusions();
     analysisError = "";
     refresh();
     try {

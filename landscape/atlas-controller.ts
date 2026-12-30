@@ -593,26 +593,25 @@ export function atlasControls(api: {
       el.setAttribute("aria-valuetext", text);
       const play = api.root.querySelector('[data-atlas="play"]');
       if (play) play.textContent = "Play";
-      // A drag updates the map before the panel rebuilds on change.
-      // Avoid showing the previous date’s comparison during that preview.
+      // The map follows input. Frame readings are rebuilt only on change.
       if (key === "index") {
         // Returning to the starting thumb position need not fire change.
         const moved = el.value !== el.defaultValue;
-        const report = el.closest(".pa-time")?.querySelector<HTMLElement>(".pa-comparison");
-        if (report) report.hidden = moved;
-        if (images || a.id === "hls") {
-          const current = api.root.querySelector<HTMLElement>(".pa-controls strong");
-          if (current) current.textContent = text;
-        }
-        if (images) {
-          const details = api.root.querySelector<HTMLElement>(".pa-image-details");
-          if (details) details.hidden = moved;
-        } else if (a.id === "hls") {
-          // The map caption follows the drag. Each HLS chart has one slot per date.
-          const readings = ".pa-frame-summary, .pa-hls-probe, .pa-sample, .pa-check";
-          for (const node of api.root.querySelectorAll<HTMLElement>(readings)) node.hidden = moved;
+        const current = el.closest(".pa-time")?.querySelector(".pa-controls strong");
+        if (current) current.textContent = text;
+        const readings = images
+          ? ".pa-image-details"
+          : ".pa-comparison, .pa-frame-summary, .pa-hls-probe, .pa-sample, .pa-check, .pa-frame-detail, .pa-legend";
+        for (const node of api.root.querySelectorAll<HTMLElement>(readings)) node.hidden = moved;
+        if (!images) {
+          // Preserve the space above the slider so it stays under the pointer.
+          const context = api.root.querySelector<HTMLElement>(".pa-frame-context");
+          if (context) context.style.visibility = moved ? "hidden" : "";
+          // HLS has one slot per frame. Annual charts show only the latest 24 years.
           for (const chart of api.root.querySelectorAll(".pa-chart"))
-            chart.querySelectorAll("i").forEach((bar, i) => bar.classList.toggle("focus", i === a.index));
+            chart.querySelectorAll("i").forEach((bar, i) =>
+              bar.classList.toggle("focus", a.id === "hls" ? i === a.index : bar.dataset.date === text),
+            );
         }
       }
       preview = requestAnimationFrame(() => {

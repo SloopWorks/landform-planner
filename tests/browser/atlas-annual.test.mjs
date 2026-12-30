@@ -33,7 +33,8 @@ function geographicImage(url, size, bands, values) {
 }
 
 function annualMap(url, year) {
-  const classes = new Uint8Array(16).map((_, i) => ((i + year) % 4 === 0 ? 41 : 81));
+  const dominant = year === 2023 ? 41 : 81;
+  const classes = new Uint8Array(16).map((_, i) => ((i + year) % 4 === 0 ? 42 : dominant));
   const data = geographicImage(url, 4, 1, classes);
   return {
     body: Buffer.from(data),
@@ -167,7 +168,8 @@ test("invited Atlas · independent years, late history, interruption and targete
       const date = file.split("/").at(-1);
       radarReads.push(date);
       if (date === radarDays[2]) return route.fulfill({ status: 410 });
-      const data = geographicImage(url, 1, 3, Uint8Array.of(0, 0, 255));
+      const rgb = date === radarDays[0] ? Uint8Array.of(255, 255, 255) : Uint8Array.of(0, 0, 255);
+      const data = geographicImage(url, 1, 3, rgb);
       return route.fulfill({ body: Buffer.from(data), contentType: "image/tiff" });
     }
     const scenes = /^api\/atlas\/crops\/scenes\/(\d{4})$/.exec(file);
@@ -204,6 +206,37 @@ test("invited Atlas · independent years, late history, interruption and targete
   const settled = () => control("cancel").waitFor({ state: "detached" });
   const caption = page.locator("#atlas-caption");
   const output = panel.locator(".pa-controls strong");
+  const scrubDates = async (early, late) => {
+    const index = control("index");
+    const readings = panel
+      .locator(".pa-frame-summary, .pa-sample, .pa-check, .pa-comparison, .pa-frame-context")
+      .filter({ visible: true });
+    const original = await readings.allInnerTexts();
+    assert.ok(await panel.locator(".pa-check").count());
+    assert.ok((await panel.locator(".pa-sample b").innerText()).endsWith(late.sample));
+    const drag = async (value, { date, sample }) => {
+      await index.evaluate((slider, value) => {
+        slider.value = value;
+        slider.dispatchEvent(new Event("input", { bubbles: true }));
+      }, value);
+      await caption.locator("small").filter({ hasText: new RegExp(sample + "$") }).waitFor();
+      assert.ok((await caption.locator("b").innerText()).endsWith(date));
+      assert.equal(await output.innerText(), date);
+      assert.equal(await index.getAttribute("aria-valuetext"), date);
+      const charts = panel.locator(".pa-chart");
+      assert.equal(await charts.locator(`b[title^="${date}"]:has(i.focus)`).count(), await charts.count());
+    };
+    await drag("0", early);
+    assert.equal(await readings.count(), 0);
+    // A drag back to the starting value can finish without a change event.
+    await drag("1", late);
+    assert.deepEqual(await readings.allInnerTexts(), original);
+    await drag("0", early);
+    await index.dispatchEvent("change");
+    assert.ok((await panel.locator(".pa-sample b").innerText()).endsWith(early.sample));
+    assert.match(await panel.locator(".pa-frame-summary").innerText(), early.summary);
+    assert.ok((await panel.locator(".pa-check").first().innerText()).includes(early.date));
+  };
   const area = async (annual = false) => {
     const report = panel.locator(".pa-comparison");
     const full = await report.innerText();
@@ -274,6 +307,13 @@ test("invited Atlas · independent years, late history, interruption and targete
   await act("compare");
   await compare();
   await area(true);
+  await scrubDates(
+    { date: "2023", sample: "Deciduous forest", summary: /2023 · 30 m source · Deciduous forest/ },
+    { date: "2025", sample: "Pasture or hay" },
+  );
+  assert.match(await panel.locator(".pa-annual").innerText(), /2023 · 320 of 320 classified samples/);
+  await control("index").press("End");
+  await compare();
   assert.deepEqual(requests, [2023, 2025]);
   const split = control("split");
   await split.evaluate((el) => {
@@ -446,7 +486,10 @@ test("invited Atlas · independent years, late history, interruption and targete
   assert.deepEqual(radarReads, []);
   await refresh("opera");
   assert.equal(await control("index").getAttribute("aria-label"), "Requested catalog day");
-  await control("index").press("Home");
+  await scrubDates(
+    { date: radarDays[0], sample: "Land", summary: /^0 water or inundated vegetation/ },
+    { date: radarDays[1], sample: "Open water" },
+  );
   assert.match(await caption.innerText(), /Requested catalog day 2025-01-01.*observation day unverified/is);
   await control("index").press("End");
   assert.match(await caption.innerText(), /Requested catalog day 2025-01-02.*observation day unverified/is);

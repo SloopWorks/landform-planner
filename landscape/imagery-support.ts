@@ -23,7 +23,7 @@ export type SatelliteSupport = {
   classes?: Uint8Array;
   gaps?: Uint8Array;
   // Native TCI observations underneath a reduced colour plane.
-  nativeColor?: Extent & { bits: Uint8Array };
+  nativeColor?: Extent & { bits: Uint8Array; modelReaders?: AbortController };
   border?: Uint8Array;
   changed?: boolean;
 };
@@ -125,6 +125,13 @@ export function nativeColorConflict(grid: NonNullable<SatelliteSupport["nativeCo
   const state = valid ? 2 : 1;
   if (seen) return seen !== state;
   grid.bits[i >> 2] |= state << shift;
+  // A newly excluded cell can invalidate a model without contradicting
+  // the reduced picture. Readers of the updated mask get a fresh signal.
+  if (!valid && grid.modelReaders) {
+    const readers = grid.modelReaders;
+    grid.modelReaders = undefined;
+    readers.abort();
+  }
   return false;
 }
 

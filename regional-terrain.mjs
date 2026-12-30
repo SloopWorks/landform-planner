@@ -289,8 +289,8 @@ export async function loadRegionalTerrain(frame, signal, onProgress, candidates,
   return null;
 }
 
-export function loadRegionalDetail(frame, signal, { source, files }) {
-  const budget = { remaining: 32 * 1024 * 1024, requests: 48 };
+export function loadRegionalDetail(frame, signal, { source, files }, access) {
+  const budget = { remaining: 32 * 1024 * 1024, requests: 48, access };
   return source.protocol === "stac" ? swissGrid(source, frame, signal, budget, files) : gridFromService(source, frame, signal, budget);
 }
 

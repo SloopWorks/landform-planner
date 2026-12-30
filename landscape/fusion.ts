@@ -2,7 +2,6 @@ import { workSlice } from "./cover-work.ts";
 import { fusionPhoto, type Photo } from "./fusion-image.ts";
 import { centerIndex, training } from "./fusion-labels.ts";
 import { knownImageCredit } from "./imagery-credit.ts";
-import { guardModelImage } from "./imagery-regions.ts";
 import { fitForest } from "./inference-forest.ts";
 import { labelMask, modelMask } from "./inference-labels.ts";
 import { photoFeatures, type Inference } from "./inference.ts";
@@ -29,7 +28,6 @@ interface Request {
 /** Only request is for the online service. The working pixels, spatial reference,
  * outline mask and mapped or user training labels stay in the browser. */
 export interface Fusion extends Photo {
-  checkImage: (current?: Site) => void;
   request: Request;
   valid: Uint8Array;
   mask: Uint8Array;
@@ -124,11 +122,10 @@ export async function prepareFusion(
   focus?: XY,
   embedded = false,
 ): Promise<Fusion> {
-  const checkImage = guardModelImage(site);
   const photo = await fusionPhoto(site, e.photo, signal, focus, embedded);
   signal.throwIfAborted();
+  const { frame, rgba, bands, checkImage } = photo;
   checkImage();
-  const { frame, rgba, bands } = photo;
   const naip = !bands && site.dataset?.aerialType === "Aerial imagery";
   const { valid, total } = modelMask(frame, site.boundary, rgba, naip);
   const pitch = Math.max(8, frame.columns / 12, frame.rows / 12);
@@ -159,7 +156,7 @@ export async function prepareFusion(
   const mask = await labelMask(frame, e, edits, signal);
   signal.throwIfAborted();
   checkImage();
-  const fusion: Fusion = { ...photo, request, height, valid, mask, total, checkImage };
+  const fusion: Fusion = { ...photo, request, height, valid, mask, total };
   if (photo.credit) fusion.source += " · " + photo.credit;
   request.image = markedImage(fusion);
   return fusion;

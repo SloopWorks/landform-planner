@@ -1,7 +1,7 @@
 import { imageryStopped } from "../shared/evidence/imagery-access.ts";
 import { originalCredit, sentinelCredit, validSentinelDay } from "./imagery-credit.ts";
 import { overviewDate } from "./imagery-date.ts";
-import { satelliteLimit } from "./imagery-model.ts";
+import { modelExclusionSignal, originalSatellite, satelliteLimit } from "./imagery-model.ts";
 import { surveyDataset } from "./grade.ts";
 import { overview } from "./inference.ts";
 import type { Dataset, Site } from "./model.ts";
@@ -20,6 +20,7 @@ type Detail = {
   bounds: number[];
   image?: HTMLCanvasElement | ImageBitmap;
   contributingDates?: string[];
+  deliveredSpacingFt?: number;
   close?(): void;
 };
 interface Host {
@@ -33,6 +34,7 @@ interface Host {
   };
 }
 export interface Photo {
+  checkImage: (current?: Site) => void;
   frame: Frame;
   rgba: Uint8ClampedArray;
   bands?: Float32Array<ArrayBuffer>[];
@@ -109,7 +111,8 @@ async function liveDetail(
     const days = detail.contributingDates;
     const dates = dataset.aerialType === "Satellite imagery" && days?.length && days.every(validSentinelDay)
       ? [...new Set(days)].sort() : undefined;
-    return { frame: { ...area, columns, rows }, rgba: ctx.getImageData(0, 0, columns, rows).data, dates };
+    const native = detail.deliveredSpacingFt != null && detail.deliveredSpacingFt <= pitch + 1e-6;
+    return { frame: { ...area, columns, rows }, rgba: ctx.getImageData(0, 0, columns, rows).data, dates, native };
   } finally {
     detail?.close?.();
   }
@@ -126,8 +129,8 @@ export async function fusionPhoto(
   const dataset = site.dataset as Aerial | undefined;
   if (!dataset?.aerial || dataset.localImport)
     throw new Error("Load a study with registered aerial imagery.");
-  const checkImage = guardModelImage(site);
-  checkImage();
+  const checkOriginal = guardModelImage(site, { acquiringDetail: true });
+  checkOriginal();
   const host = globalThis as unknown as Host;
   if (surveyDataset(dataset) === host.LandformTransou || embedded) {
     if (!photo || dataset.crs !== "EPSG:6543" || !dataset.extent)
@@ -135,6 +138,7 @@ export async function fusionPhoto(
     const area = windowArea(site, focus, 0.5);
     return {
       ...analysisPhoto(embeddedCrop(photo, area)),
+      checkImage: checkOriginal,
       source: "NC OneMap · 2026 · flight day unknown · embedded four-band overview · uncalibrated greenness",
     };
   }
@@ -156,25 +160,29 @@ export async function fusionPhoto(
     detail.overviewImagerySpacing &&
     Math.max(area.width, area.height) / maxSide < 0.99 * detail.overviewImagerySpacing
   ) {
-    const result = await liveDetail(dataset, area, host.LandformDetail, signal, checkImage).catch((error) => {
+    const exclusions = modelExclusionSignal(originalSatellite(dataset));
+    const result = await liveDetail(dataset, area, host.LandformDetail, signal, checkOriginal).catch((error) => {
       // A provider outage can leave the registered overview usable. A
       // refusal invalidates this request even if its blob still decodes.
       if (imageryStopped(error)) throw error;
       return null;
     });
     signal.throwIfAborted();
-    checkImage();
-    if (result) {
-      const { dates, ...pixels } = result;
+    checkOriginal();
+    // A native read already excludes the gaps it just discovered. If a
+    // coarser crop raced a new exclusion, resample the updated mask below.
+    if (result && (result.native || !exclusions?.aborted)) {
+      const { dates, frame, rgba } = result;
       const when = dates ? " · " + dates[0] + (dates.length > 1 ? " to " + dates.at(-1) : "") + " UTC" : date;
       const credit = dates ? sentinelCredit(dates) : originalCredit(dataset);
-      return { ...pixels, source: source + " · detail" + when, credit };
+      return { frame, rgba, checkImage: guardModelImage(site), source: source + " · detail" + when, credit };
     }
   }
+  const checkImage = guardModelImage(site);
   const fallback = await overview(site, signal, area, maxSide);
   signal.throwIfAborted();
   checkImage();
   const limit = satelliteLimit(dataset);
-  return { ...fallback, source: source + " · overview" + date + (limit ? " · " + limit : ""),
+  return { ...fallback, checkImage, source: source + " · overview" + date + (limit ? " · " + limit : ""),
     credit: originalCredit(dataset) };
 }

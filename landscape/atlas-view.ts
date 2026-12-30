@@ -183,7 +183,7 @@ function annualControls(v: ViewState) {
   ${pick("nlcdYear", "Year", landCoverYears.map(String), a.nlcdYear ?? landCoverYears[0])}
   <div class="pa-buttons">${action("load:nlcd", "Load year", 'class="pa-main"' + (busy ? ' aria-disabled="true"' : ""))}
   ${available && missing ? action("history", "Load history", busy ? 'aria-disabled="true"' : "") : ""}</div>
-  ${selected ? "<p>" + e(support) + " · Retrieved " + e(selected.retrieved.slice(0, 10)) + "</p>" : ""}
+  ${selected ? '<p class="pa-frame-context">' + e(support) + " · Retrieved " + e(selected.retrieved.slice(0, 10)) + "</p>" : ""}
   ${available && missing ? "<p>History requests " + missing + " missing " + (missing === 1 ? "year." : "years.") + "</p>" : ""}</div>`;
 }
 function access(v: ViewState) {
@@ -305,7 +305,7 @@ function bars(
   });
   const chart = vs.map(
     (n, i) =>
-      `<i class="${focus === i ? "focus" : ""}" style="bottom:${(100 * (Math.min(n ?? 0, 0) - min)) / delta}%;height:${n === null ? 0 : (Math.abs(n) * 100) / delta}%"></i>`,
+      `<i class="${focus === i ? "focus" : ""}" data-date="${e(s.dates[i + start])}" style="bottom:${(100 * (Math.min(n ?? 0, 0) - min)) / delta}%;height:${n === null ? 0 : (Math.abs(n) * 100) / delta}%"></i>`,
   );
   const precision = references && s.unit === "%" ? 3 : 2;
   return `<div class="pa-chart"><strong>${e(s.label)}</strong><span>${fmt(min, precision)} – ${fmt(max, precision)} ${e(s.unit)}</span><div role="img" aria-label="${e(labels.join(", "))}">${chart.map((x, i) => `<b title="${e(labels[i])}" class="${vs[i] === null ? "missing" : ""}">${x}</b>`).join("")}</div><small>${e(s.dates[start])}</small><small>${e(s.dates[stop - 1])}</small></div>`;
@@ -488,9 +488,9 @@ function focus(v: ViewState, l: AtlasLayer) {
   const sampleLabel = previewPair ? "Probe · left / right" : a.id === "hls" ? "Study cell center" : "Probe";
   return `${at ? `<div class="pa-sample"><span>${sampleLabel}</span> <b>${left ? e(left) + (previewPair ? " / " : " → ") : ""}${e(at)}</b></div>` : ""}
  ${samples}
- ${native ? "<p>For verified images, the probe reads the 30 m pixel containing your point. The map, charts and area comparison use study cell centers.</p>" : ""}
+ ${native ? '<p class="pa-frame-detail">For verified images, the probe reads the 30 m pixel containing your point. The map, charts and area comparison use study cell centers.</p>' : ""}
  ${a.pin >= 0 && (a.id === "hls" || a.id === "nlcd") ? action("inspect-center", "Inspect map center") : ""}
- ${near ? `<p>${e(near.feature.label)} · ${near.distance < 1 ? "at probe" : e(v.u.format(near.distance, "ft", 0)) + " away"}<br>${e(near.feature.detail)}</p>${action("visit:" + a.id, "Go to " + near.feature.label)}` : ""}
+ ${near ? `<p class="pa-frame-detail">${e(near.feature.label)} · ${near.distance < 1 ? "at probe" : e(v.u.format(near.distance, "ft", 0)) + " away"}<br>${e(near.feature.detail)}</p>${action("visit:" + a.id, "Go to " + near.feature.label, 'class="pa-frame-detail"')}` : ""}
  ${
    l.id === "alphaearth"
      ? `<div class="pa-buttons">${action("peak", a.anchor ? "Find match" : "Find peak") + action("analog", "Match this spot") + action("change", "Change", `aria-pressed="${!a.anchor}"`)}</div>
@@ -538,7 +538,7 @@ export function atlasPanel(v: ViewState, places: [string, string][]) {
      ? ""
      : l
        ? `<div class="pa-kicker">${e(evidence)} · ${e(l.scope)} · ${badge(a, id)}</div>
- ${a.lens === "water" && id === "usgs3dhp" ? water(v) : !["plants", "atlas14"].includes(id) ? `<h3 class="pa-description">${e(id === "alphaearth" ? current(a)?.summary : l.summary)}</h3>` : ""}
+ ${a.lens === "water" && id === "usgs3dhp" ? water(v) : !["plants", "atlas14"].includes(id) ? `<h3 class="pa-description${id === "alphaearth" ? " pa-frame-context" : ""}">${e(id === "alphaearth" ? current(a)?.summary : l.summary)}</h3>` : ""}
  ${timeline(v)}
  ${id === "plants" ? planting(v) : focus(v, l)}
  ${a.lens === "field" ? field(v) : ""}

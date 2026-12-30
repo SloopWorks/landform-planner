@@ -202,7 +202,8 @@ async function queryCatalog(catalog, frame, relation, options) {
       rows.set(row.OBJECTID, row);
     }
   }
-  return [...rows.values()];
+  // Filtering malformed, unrelated or ineligible rows is not proof of absence.
+  return { rows: [...rows.values()], empty: result.features.length === 0 };
 }
 
 /** @param {unknown} milliseconds */
@@ -318,9 +319,10 @@ async function projectCandidates(cover, frame, options) {
   const deadline = AbortSignal.timeout(2000);
   let rows;
   try {
-    rows = await queryCatalog(elevationCatalog, frame, "esriSpatialRelIntersects", {
+    const page = await queryCatalog(elevationCatalog, frame, "esriSpatialRelIntersects", {
       ...options, deadline: options.deadline ? AbortSignal.any([deadline, options.deadline]) : deadline
     });
+    rows = page.rows;
   } catch (error) {
     options.signal?.throwIfAborted();
     if (error instanceof ProviderFailure ||
@@ -352,15 +354,16 @@ async function selectSources(catalog, transform, sort, frame, options) {
     // Lock the original mosaic order. A nearby overlapping scene may be
     // newer or finer and still belong to a different survey than the overview.
     const overlap = await queryCatalog(catalog, frame, "esriSpatialRelIntersects", options);
-    const indexed = new Map(overlap.map(transform).filter(source => source != null).map(source => [source.id, source]));
+    const indexed = new Map(overlap.rows.map(transform).filter(source => source != null).map(source => [source.id, source]));
     const sources = frame.sourceIds.map(id => indexed.get(id)).filter(source => source != null);
     if (catalog === elevationCatalog && sources.some(row => !sameSurvey(sources[0], row)))
       return { sources: [], full: false };
-    return { sources, full: false };
+    return { sources, full: false, empty: overlap.empty };
   }
   // Within compares the search geometry to the catalog footprint. It selects
   // rasters containing the whole envelope, including the context margin.
-  const covering = (await queryCatalog(catalog, frame, "esriSpatialRelWithin", options)).map(transform).filter(source => source != null).sort(sort);
+  const within = await queryCatalog(catalog, frame, "esriSpatialRelWithin", options);
+  const covering = within.rows.map(transform).filter(source => source != null).sort(sort);
   if (covering.length) {
     const first = covering[0];
     const acquired = first.acquired;
@@ -369,8 +372,9 @@ async function selectSources(catalog, transform, sort, frame, options) {
         .sort((a, b) => (b.acquired ?? "").localeCompare(a.acquired ?? ""))[0] : undefined;
     return { sources: [first], full: true, newer };
   }
-  const overlapping = (await queryCatalog(catalog, frame, "esriSpatialRelIntersects", options)).map(transform).filter(source => source != null).sort(sort);
-  if (!overlapping.length) return { sources: [], full: false };
+  const intersects = await queryCatalog(catalog, frame, "esriSpatialRelIntersects", options);
+  const overlapping = intersects.rows.map(transform).filter(source => source != null).sort(sort);
+  if (!overlapping.length) return { sources: [], full: false, empty: within.empty && intersects.empty };
 
   const first = overlapping[0];
   // Without a covering reference, the browser cannot establish continuity
@@ -497,8 +501,12 @@ export async function usgsElevation(frame, options = {}) {
 async function aerialCrop({ delivery, catalog }, frame, options) {
   const fpac = catalog === fpacCatalog;
   try {
-    const { sources, full, newer } = await selectSources(catalog, fpac ? fpacSource : imagerySource, orderImagery, frame, options);
-    if (!sources.length) return errorResponse(404, "USDA NAIP has no public aerial imagery footprint for this area.");
+    const { sources, full, newer, empty } = await selectSources(catalog, fpac ? fpacSource : imagerySource, orderImagery, frame, options);
+    if (!sources.length) {
+      const missing = errorResponse(404, "USDA NAIP has no public aerial imagery footprint for this area.");
+      if (options.mask && frame.sourceIds && empty) missing.headers.set("X-Imagery-Pins", "empty-v1");
+      return missing;
+    }
     const headers = new Headers({
       "X-Imagery-Credit": fpac
         ? "USDA National Agriculture Imagery Program, USDA Farm Production and Conservation"

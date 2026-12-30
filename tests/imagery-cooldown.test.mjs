@@ -166,12 +166,12 @@ function original(p) {
 async function originalStudy(t, reply) {
   const setTime = clock(t);
   const calls = [];
-  t.mock.method(globalThis, "fetch", async (raw) => {
+  t.mock.method(globalThis, "fetch", async (raw, init) => {
     const { pathname, searchParams } = new URL(raw, "https://planner.test");
     if (pathname === "/api/us/elevation") return terrain(searchParams);
     if (pathname === "/api/us/imagery" && !searchParams.has("sourceIds")) return original(searchParams);
     calls.push(pathname);
-    return reply(calls.length);
+    return reply(calls.length, init.signal);
   });
   const { loadImagery, imageryContext: context } = await loadLiveTerrain({ lat: 36, lon: -81 });
   await loadImagery();
@@ -253,3 +253,48 @@ test("concurrent throttles keep the longest deadline without leaking across reci
   assert.equal(calls.length, 6);
   assert.equal(zoom.requests, 30);
 });
+
+test("a catalog denial cancels an outstanding project detail before the caller handles it", async t => {
+  const stall = Promise.withResolvers();
+  const { calls, context, lookup, detail } = await originalStudy(t, (n, signal) => {
+    if (n === 2) return new Response(null, { status: 403 });
+    signal.addEventListener("abort", () => stall.reject(signal.reason), { once: true });
+    return stall.promise;
+  });
+  const notices = [];
+  context.onDenied = status => notices.push(status);
+  const blocked = detail(false).catch(error => error.status);
+  try {
+    await assert.rejects(lookup(), { status: 403 });
+    assert.deepEqual(notices, [403]);
+    assert.ok(context.reads.signal.aborted);
+    assert.equal(await blocked, 403);
+    await assert.rejects(detail(true), { status: 403 });
+    assert.equal(calls.length, 2);
+  } finally {
+    stall.resolve(new Response(null, { status: 404 }));
+    await blocked;
+  }
+});
+
+for (const pair of [[410, 401], [401, 403]]) {
+  test("the original and the catalog share a session expiry across budgets " + pair, async t => {
+    const headers = [Promise.withResolvers(), Promise.withResolvers()];
+    const started = Promise.withResolvers();
+    const { calls, context, lookup, detail } = await originalStudy(t, n => {
+      if (n === 2) started.resolve();
+      return headers[n - 1].promise;
+    });
+    const notices = [];
+    context.onDenied = status => notices.push(status);
+    const jobs = Promise.allSettled([detail(true), lookup()]);
+    await started.promise;
+    headers.forEach((gate, i) => gate.resolve(new Response(null, { status: pair[i] })));
+    const results = await jobs;
+    assert.ok(results.every(result => result.status === "rejected"));
+    assert.deepEqual(notices, [401]);
+    assert.equal(context.denied, 401);
+    await assert.rejects(detail(false), { status: 401 });
+    assert.equal(calls.length, 2);
+  });
+}

@@ -167,12 +167,14 @@ test("OPERA retirement discards an earlier mapped day and stops later catalog an
 test("concurrent crop failures preserve access changes, retirement and rate limits in either order", async (t) => {
   let failures;
   t.mock.method(globalThis, "fetch", async () => {
-    throw providerError(new Response(null, { status: failures.shift() }));
+    assert.ok(failures.length, "no later fetch after a refusal");
+    return new Response(null, { status: failures.shift() });
   });
   for (const [lesser, stronger] of [
     [400, 429],
     [429, 410],
     [410, 403],
+    [410, 401],
     [403, 401],
   ]) {
     const { reason, sessionExpired } = providerError(new Response(null, { status: stronger }));
@@ -180,7 +182,10 @@ test("concurrent crop failures preserve access changes, retirement and rate limi
       [lesser, stronger],
       [stronger, lesser],
     ]) {
-      await assert.rejects(loadCrop("hls", study, new AbortController().signal), { reason, sessionExpired });
+      const signal = new AbortController().signal;
+      await assert.rejects(loadCrop("hls", study, signal), { reason, sessionExpired });
+      await assert.rejects(loadCrop("hls", study, signal), { reason, sessionExpired });
+      if (sessionExpired) await assert.rejects(loadCrop("opera", study, signal), { reason, sessionExpired });
       assert.deepEqual(failures, []);
     }
   }

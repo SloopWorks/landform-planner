@@ -1,4 +1,4 @@
-import { ProviderError } from "../shared/evidence/transport.ts";
+import { ProviderError, refusalPriority } from "../shared/evidence/transport.ts";
 import { annualYears } from "../shared/sources/atlas.ts";
 import type { AtlasFrame, AtlasGrid, AtlasLayer } from "../shared/providers/atlas-contract.ts";
 import type { Frame } from "./types.ts";
@@ -24,9 +24,8 @@ export function invalidatesLayer(error: unknown) {
 // restrictive response even if an ordinary request error arrived first.
 function stopPriority(error: Error) {
   if (!(error instanceof ProviderError)) return 0;
-  if (error.sessionExpired) return 4;
-  if (error.reason === "denied") return 3;
-  if (error.reason === "retired") return 2;
+  const refusal = refusalPriority(error);
+  if (refusal) return refusal + 1;
   return error.reason === "throttled" ? 1 : 0;
 }
 

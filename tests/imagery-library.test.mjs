@@ -8,6 +8,7 @@ import { fieldMask, planeLimit, retainedBytes } from "../landscape/imagery-windo
 import { imageryProbe, exposureOptions } from "../landscape/imagery-inspect.ts";
 import { chooseImagery } from "../landscape/imagery-choice.ts";
 import { atlasDates } from "../landscape/atlas-imagery.ts";
+import { refusals, simultaneous } from "./fixtures/imagery-refusals.mjs";
 import { imageryService, primaryFrame } from "./fixtures/imagery-service.mjs";
 
 function study(t, options={}) {
@@ -1448,3 +1449,27 @@ for (const first of ["ok","outage"]) test("NC checks each flight year independen
   assert.deepEqual(library.items.map(o=>o.id),["nc-2024:302"],"an unrelated outage cannot keep a deleted tile");
   assert.equal(exact(old),total);
 });
+
+for (const { pair, expected } of refusals) {
+  test("preview lookups apply the strongest simultaneous refusal " + pair, async t => {
+    images(t);
+    const { context, signal, library, choice } = study(t);
+    context.reads = new AbortController();
+    await library.load("usgs-naip", signal);
+    const notices = [];
+    context.onDenied = status => notices.push(status);
+    const start = globalThis.fetch.mock.callCount();
+    globalThis.fetch.mock.mockImplementation(simultaneous(pair));
+    const read = zoomRead(library, choice(), { priority: "detail" }, signal);
+    const results = await Promise.allSettled([
+      read([0, 0, 100, 100], 100, signal),
+      read([5, 5, 105, 105], 100, signal),
+    ]);
+    assert.ok(results.every(r => r.status === "rejected"));
+    assert.deepEqual(notices, [expected]);
+    assert.equal(context.zoom.stopped.status, expected);
+    assert.equal(context.denied, expected);
+    await assert.rejects(read([0, 0, 100, 100], 100, signal), { status: expected });
+    assert.equal(globalThis.fetch.mock.callCount() - start, 2);
+  });
+}

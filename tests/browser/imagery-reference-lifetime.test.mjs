@@ -394,6 +394,30 @@ test("a changed account clears a reference and rejects a late decode before relo
   assert.deepEqual(await inspect(page), clean);
 });
 
+async function letterPages(page, credit) {
+  await page.emulateMedia({ media: "print" });
+  const sheet = await page.innerText(".field-sheet");
+  assert.match(sheet, credit);
+  assert.match(sheet, /Verify elevations and grades/);
+  const pdf = await page.pdf({ format: "Letter", preferCSSPageSize: true, printBackground: true });
+  await page.emulateMedia({ media: null });
+  const contents = pdf.toString("latin1");
+  assert.match(contents, /\/MediaBox\s*\[0 0 612 792\]/);
+  return [...contents.matchAll(/\/Type\s*\/Page\b/g)].length;
+}
+
+test("the packaged field map fits a Letter sheet with its NC OneMap credit and field warning", async t => {
+  const page = await browser.newPage({ offline: true, serviceWorkers: "block" });
+  t.after(() => page.close());
+  await page.context().route(/^https?:/, route => route.abort());
+  await page.goto(new URL("../../index.html", import.meta.url).href);
+  await page.click("#layers-button");
+  await page.check("#layer-aerial");
+  await page.click("#layers-button");
+  await page.click("#print-button");
+  assert.equal(await letterPages(page, /NC OneMap.*NC 911 Board/), 1);
+});
+
 test("the annual reference names the recipient before selection and credits a finished map print", async t => {
   const { page, bound } = await study(t);
   const inputHint = page.locator("#ft-satellite-hint");
@@ -406,9 +430,24 @@ test("the annual reference names the recipient before selection and credits a fi
   for (const phrase of ["2021 annual median", "modified Copernicus Sentinel data (2021)",
       "Clipped and reprojected", "doi.org/10.71570/79k4-x482", "creativecommons.org/licenses/by/4.0/"])
     assert.ok((await page.locator("#sheet-legend").textContent()).includes(phrase), phrase);
+  const license = /creativecommons\.org\/licenses\/by\/4\.0\//;
+  assert.equal(await letterPages(page, license), 1);
   await page.click("#back-from-print");
   await closeReferenceLegend(page);
   assert.deepEqual(bound, ["river"]);
+
+  // Additional keys may flow onto another page. Keep their credits in full.
+  await page.click("#layers-button");
+  await page.check("#layer-slope");
+  await page.click(".ft-open");
+  await page.selectOption("#ft-mode", "color");
+  await page.click(".ft-done");
+  await page.click("#print-button");
+  assert.match(await page.innerText("#sheet-quality"), /National Agriculture Imagery Program/);
+  assert.equal(await letterPages(page, license), 2);
+  await page.setViewportSize({ width: 360, height: 800 });
+  assert.ok(await page.locator(".field-sheet").evaluate(el =>
+    el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
 });
 
 test("denial on reselect clears a previously printed reference and stops repeat attempts", async t => {

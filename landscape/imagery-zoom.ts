@@ -13,10 +13,10 @@ import type { ImageContributor, ImageryChoice, ImageryContext, ImageryObservatio
 import { cropFrame, fieldMask, imageGrid, mapPlane, sampling } from "./imagery-window.ts";
 
 export function stopImageryReads(context: ImageryContext, error: unknown) {
-  const e = error as {reason?: string; status?: number};
+  const e = (context.discovery?.access?.refusal ?? error) as {reason?: string; status?: number};
   if ((e?.reason === "denied" || e?.reason === "retired") && !context.denied) {
     context.denied = e.status ?? 403;
-    context.reads?.abort(error);
+    context.reads?.abort(e);
     context.onDenied?.(context.denied);
   } else if (!context.denied) {
     context.onLimit?.(error);

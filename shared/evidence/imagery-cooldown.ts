@@ -1,19 +1,29 @@
 import { imagerySource } from "../sources/imagery.ts";
 
+export type ImageryAccess = {
+  refusal?: Error;
+  onRefusal?(error: Error): void;
+};
+
 export type ImageryBudget = {
   remaining: number;
   requests: number;
   stopped?: Error;
   readonly cooldowns?: Map<string, number>;
+  readonly access?: ImageryAccess;
 };
 
 // The terrain loader and the viewer can be separate bundles. Bind the map to
 // the study's live budgets so both use it, without serializing supplier state.
-export function shareImageryCooldowns(discovery?: ImageryBudget, zoom?: ImageryBudget) {
+// A refusal crosses those budgets. Transfer ceilings and timeouts do not.
+export function shareImageryCooldowns(discovery?: ImageryBudget, zoom?: ImageryBudget): ImageryAccess {
   const cooldowns = discovery?.cooldowns ?? zoom?.cooldowns ?? new Map<string, number>();
+  const access = discovery?.access ?? zoom?.access ?? {};
   for (const budget of [discovery, zoom]) {
+    if (budget && !budget.access) Object.defineProperty(budget, "access", { value: access });
     if (budget && !budget.cooldowns) Object.defineProperty(budget, "cooldowns", { value: cooldowns });
   }
+  return access;
 }
 
 // Group the routes of each reviewed recipient, including its other seasons

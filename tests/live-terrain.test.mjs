@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { writeArrayBuffer } from "geotiff";
-import { loadLiveProperty, makeArea, makeFrame, normalizeElevation, projectDetailFrame, registeredDetailElevation, requestPropertyDetail } from "../live-terrain.mjs";
+import { refusals, simultaneous } from "./fixtures/imagery-refusals.mjs";
+import { loadLiveProperty, loadLiveTerrain, makeArea, makeFrame, normalizeElevation, projectDetailFrame, registeredDetailElevation, requestPropertyDetail } from "../live-terrain.mjs";
 
 test("aligns a default U.S. preview and converts valid numeric elevation to the existing atlas units", () => {
   const area = makeArea({ lat: 36.16849, lon: -80.36104 });
@@ -816,3 +817,24 @@ test("US original asks for an alpha mask and distinguishes older opaque response
   await requestPropertyDetail(dataset,{...detailRequest,elevation:false});
   assert.equal(requests.length,6,"a catalog exclusion blocks an unverified direct crop");
 });
+
+for (const { pair, expected } of refusals) {
+  test("live detail applies the strongest simultaneous refusal " + pair, async t => {
+    const fetch = t.mock.method(globalThis, "fetch", async raw => {
+      const url = new URL(raw, "https://test.invalid");
+      return url.pathname === "/api/us/elevation" ? surveyResponse(url) : photoResponse(url);
+    });
+    const { site: { dataset }, loadImagery, imageryContext } = await loadLiveTerrain(study);
+    const notices = [];
+    imageryContext.onDenied = status => notices.push(status);
+    await loadImagery();
+    t.after(() => URL.revokeObjectURL(dataset.aerial));
+    const start = fetch.mock.callCount();
+    fetch.mock.mockImplementation(simultaneous(pair));
+    await assert.rejects(requestPropertyDetail(dataset, detailRequest), { status: expected });
+    assert.deepEqual(notices, [expected]);
+    assert.equal(imageryContext.denied, expected);
+    await assert.rejects(requestPropertyDetail(dataset, detailRequest), { status: expected });
+    assert.equal(fetch.mock.callCount() - start, 2);
+  });
+}

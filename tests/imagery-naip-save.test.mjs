@@ -72,7 +72,7 @@ function codecs(t, gap) {
   };
 }
 
-async function openStudy(t, mode) {
+async function openStudy(t, mode, onCrop) {
   const fpac = mode.includes("FPAC");
   const mosaic = mode.includes("mosaic");
   const image = codecs(t, ["gap", "reduced footprint", "missing mosaic tile"].includes(mode));
@@ -105,6 +105,13 @@ async function openStudy(t, mode) {
   t.mock.method(globalThis, "fetch", async (raw, init) => {
     const url = new URL(raw, "http://127.0.0.1");
     const p = url.searchParams;
+    if (saving && url.pathname.endsWith("/query") &&
+        url.hostname === (fpac ? "apps.geo.fpac.usda.gov" : "imagery.nationalmap.gov")) {
+      if (mode.startsWith("empty ")) return Response.json({ features: [] });
+      if (mode === "limited pin") return Response.json({
+        features: [], exceededTransferLimit: p.get("spatialRel") === "esriSpatialRelIntersects",
+      });
+    }
     if (url.hostname === "imagery.nationalmap.gov" && !fpac) {
       if (saving && mode === "reduced footprint" && p.get("spatialRel") === "esriSpatialRelWithin")
         return Response.json({ features: [] });
@@ -135,6 +142,9 @@ async function openStudy(t, mode) {
     if (fpac && direct && !crop) p.set("sourceIds", String(fpacPin));
     if (crop) {
       crops.push(p.get("sourceIds"));
+      if (mode === "legacy 404") return new Response(null, { status: 404 });
+      if (mode === "invalid marker") return new Response(null, { status: 404, headers: { "X-Imagery-Pins": "empty-v2" } });
+      if (mode === "unrelated failure") return new Response(null, { status: 503, headers: { "X-Imagery-Pins": "empty-v1" } });
       if (mode === "conflict") return new Response(null, { status: 409 });
       if (mode === "refusal") return new Response(null, { status: 403 });
       if (["outage", "catalog outage", "limited catalog"].includes(mode)) return new Response(null, { status: 503 });
@@ -144,6 +154,7 @@ async function openStudy(t, mode) {
     if (mode === "legacy masked" || (crop && mode === "missing record list"))
       response.headers.delete("X-Imagery-Records");
     if (crop) {
+      onCrop?.();
       // An old response can still explicitly contradict the requested identity.
       if (mode === "different pin") {
         response.headers.delete("X-Imagery-Records");
@@ -190,7 +201,7 @@ async function withdrawn({ dataset, session, check }) {
 }
 
 for (const mode of ["record date", "native spacing", "record revision", "reduced footprint", "missing mosaic tile",
-  "FPAC date", "different pin", "conflict"]) {
+  "empty pin", "empty mosaic", "empty FPAC", "FPAC date", "different pin", "conflict"]) {
   test("a contradictory NAIP crop blocks the staged first save and withdraws the original · " + mode, async t => {
     const state = await openStudy(t, mode);
     const { dataset, check, crops, pins } = state;
@@ -201,6 +212,34 @@ for (const mode of ["record date", "native spacing", "record revision", "reduced
   });
 }
 
+test("an empty NAIP subwindow keeps the original until a full-frame repeat is empty", async t => {
+  const state = await openStudy(t, "empty mosaic");
+  const { dataset, check, crops, pins } = state;
+  const bounds = [0, 0, dataset.width / 2, dataset.height / 2];
+  const detail = await requestPropertyDetail(dataset, { bounds, imagery: true, display: true, pixels: 512 });
+  assert.equal(detail.image, undefined);
+  assert.deepEqual(crops, [pins]);
+  check();
+  assert.ok(canRefine(dataset));
+  await assert.rejects(projectImage(dataset, true, check), changed);
+  await withdrawn(state);
+  assert.deepEqual(crops, [pins, pins]);
+});
+
+test("only an active full-frame NAIP display check can withdraw the original", async t => {
+  const controller = new AbortController();
+  const state = await openStudy(t, "empty pin", () => controller.abort());
+  const { dataset, check, crops, pins } = state;
+  const request = { bounds: [0, 0, dataset.width, dataset.height], imagery: true, display: true, pixels: 512 };
+  await assert.rejects(requestPropertyDetail(dataset, request, controller.signal), { name: "AbortError" });
+  check();
+  assert.ok(canRefine(dataset));
+  const detail = await requestPropertyDetail(dataset, request);
+  assert.equal(detail.image, undefined);
+  await withdrawn(state);
+  assert.deepEqual(crops, [pins, pins]);
+});
+
 test("the first NAIP catalog withdraws a changed source record even when the ID matches", async t => {
   const state = await openStudy(t, "first catalog revision");
   await withdrawn(state);
@@ -208,7 +247,8 @@ test("the first NAIP catalog withdraws a changed source record even when the ID 
 });
 
 for (const mode of ["unchanged", "unchanged mosaic", "unchanged FPAC", "outage", "gap", "legacy RGB", "unknown date",
-  "unknown spacing", "limited catalog", "catalog outage", "legacy masked", "missing record list"]) {
+  "unknown spacing", "limited pin", "legacy 404", "invalid marker", "unrelated failure",
+  "limited catalog", "catalog outage", "legacy masked", "missing record list"]) {
   test("a first save keeps the authorized NAIP frame · " + mode, async t => {
     const { dataset, session, check, crops, pins } = await openStudy(t, mode);
     const refined = mode.startsWith("unchanged") || mode === "legacy masked";

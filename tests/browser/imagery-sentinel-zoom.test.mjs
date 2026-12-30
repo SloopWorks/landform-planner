@@ -53,6 +53,7 @@ function scene(date, scenario, previous) {
   const mask = Uint8Array.from({ length: 221 * 12 }, (_, i) => {
     const x = (i % 221 - 110) * 20;
     if (scenario === "capped" || (scenario === "cloudy" && Math.abs(x) < 1600)) return 9;
+    if (scenario === "two-gaps") return date === previous ? (x < -200 ? 6 : 3) : (x > 200 ? 5 : 9);
     if (scenario === "unused") return date === previous ? 6 : x === 0 ? 9 : 5;
     // The west edge pins the older day, beyond the eventual zoom window.
     // Its only clear sample near the probe is the stripe the overview missed.
@@ -205,6 +206,25 @@ test("a native Sentinel preview labels the fallback before any zoom or change of
 });
 
 for (const mode of ["Map", "3D"]) {
+  test(mode + " keeps the newest matching gap explanation through zoom", async t => {
+    const pair = [scene(newer, "two-gaps", older), scene(older, "two-gaps", older)];
+    const { page } = await openStudy(t, mode === "Map" ? pair : pair.reverse());
+    if (mode === "3D") {
+      await page.selectOption("#imagery-priority", "recent");
+      await page.click("#view-terrain");
+      await page.locator('#terrain-3d[data-aerial-status="ready"]').waitFor();
+    }
+    await page.click("#imagery-center");
+    const probe = page.locator("#satellite-probe");
+    const before = await probe.textContent();
+    assert.match(before, /No clear sample · 2026-06-02 UTC · Cloud · S2A_17PNK_20260602/);
+    await zoom(page, mode, mode === "Map" ? 7 : 11);
+    assert.equal(await probe.textContent(), before);
+    assert.equal(await centerColor(page, mode), "terrain");
+    await page.selectOption("#satellite-date", older);
+    assert.match(await probe.textContent(), /No clear sample · 2025-12-31 UTC · Cloud shadow · S2A_17PNK_20251231/);
+  });
+
   test(mode + " shows a finer Sentinel cloud on one UTC day and older clear water in the original", async t => {
     const { page, reads } = await openStudy(t, "mixed");
     const start = reads.length;

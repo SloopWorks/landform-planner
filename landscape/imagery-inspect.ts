@@ -2,7 +2,7 @@ import { imagerySource, newBrunswickCredit, ontarioCredit } from "../shared/sour
 import { classificationLabel } from "../global-terrain.mjs";
 import { tileDate } from "./imagery-date.ts";
 export { tileDate } from "./imagery-date.ts";
-import { observationDay } from "./imagery-choice.ts";
+import { matchesWindow, observationDay } from "./imagery-choice.ts";
 import type {
   ImageryChoice,
   ImageryObservation,
@@ -149,6 +149,23 @@ export function exposureOptions(
     ...choices.sort((a, b) => a.label.localeCompare(b.label)),
   ];
 }
+// When every image leaves a gap, explain one matching mask. Acquisition
+// order is independent of the order in which we scheduled the reads.
+export function gapOrder(a: ImageryObservation, b: ImageryObservation) {
+  return (b.date ?? "").localeCompare(a.date ?? "") || a.id.localeCompare(b.id);
+}
+
+export function gapMask(item: ImageryObservation, size: number, preference: ImageryPreference) {
+  if (item.product === "satellite" && item.date && !item.days &&
+      item.classes?.length === size && !item.sceneSignal?.aborted && matchesWindow(item, preference))
+    return item.classes;
+  return undefined;
+}
+
+export function gapLabel(item: ImageryObservation, code: number) {
+  return "No clear sample · " + flight(item) + " · " + classificationLabel(code) + " · " + item.id;
+}
+
 export function imageryProbe(
   items: readonly ImageryObservation[],
   choice: ImageryChoice,
@@ -158,29 +175,12 @@ export function imageryProbe(
   if (index < 0 || index >= choice.source.length) return "Outside the image.";
   const item = items[choice.source[index]];
   if (!item) {
-    if (filter?.withdrawnAcquisition !== undefined || filter?.period !== undefined) return "No eligible sample here.";
-    const candidate = items.find(
-      (p) =>
-        p.classes &&
-        p.classes[index] !== 255 &&
-        !p.blocked &&
-        p.registration !== "failed" &&
-        (!filter?.date || filter.date === p.date) &&
-        (!filter?.acquisition || filter.acquisition === p.id) &&
-        (!filter?.collection || filter.collection === p.collection) &&
-        (!filter?.season ||
-          (p.date &&
-            p.date.slice(0, 7) >= filter.season[0] &&
-            p.date.slice(0, 7) <= filter.season[1])),
-    );
-    return candidate && candidate.classes
-      ? "No clear sample · " +
-          flight(candidate) +
-          " · " +
-          classificationLabel(candidate.classes[index]) +
-          " · " +
-          candidate.id
-      : "No eligible sample here.";
+    const preference: ImageryPreference = { priority: "detail", ...filter };
+    for (const candidate of [...items].sort(gapOrder)) {
+      const code = gapMask(candidate, choice.source.length, preference)?.[index];
+      if (code !== undefined && code !== 255) return gapLabel(candidate, code);
+    }
+    return "No eligible sample here.";
   }
   return observationProbe(item, index, !!choice.fallback[index]);
 }

@@ -1,11 +1,11 @@
-import { classificationLabel, loadGlobalImagery, mapSatellitePlane } from "../global-terrain.mjs";
+import { loadGlobalImagery, mapSatellitePlane } from "../global-terrain.mjs";
 import { intersectsImagery } from "../shared/evidence/imagery-grid.ts";
 import { imagerySource } from "../shared/sources/imagery.ts";
 import { validImageryFrame, type ImageryFrame } from "../shared/providers/imagery-contract.ts";
 import { workSlice } from "./cover-work.ts";
 import { detailChoice, matchesWindow, observationDay } from "./imagery-choice.ts";
 import type { StudyImages } from "./imagery-discovery.ts";
-import { observationProbe, tileYear } from "./imagery-inspect.ts";
+import { gapLabel, gapMask, gapOrder, observationProbe, tileYear } from "./imagery-inspect.ts";
 import { centers } from "./imagery-projection.ts";
 import { clipAerialWindow, decodeAerial } from "./imagery-raster.ts";
 import { readPinnedImage } from "./imagery-read.ts";
@@ -234,6 +234,10 @@ export function zoomRead(library: StudyImages, choice: ImageryChoice, preference
     const size = columns*rows, provenance = new Uint16Array(size);
     const labels = ["No eligible sample here."], contributors: ImageContributor[] = [];
     const coarser = [false], alternatives = [0];
+    // Keep a rank per gap label, never another decoded image or per-cell array.
+    const order = inputs.map(({item}) => item).filter(item => item.product === "satellite")
+      .sort(gapOrder).map(item => item.id);
+    const gapRanks: number[] = [];
     const rgba = new Uint8ClampedArray(size*4), packed = new Uint32Array(rgba.buffer);
     let failed = false;
     for (const {index,item,target} of inputs) {
@@ -267,16 +271,6 @@ export function zoomRead(library: StudyImages, choice: ImageryChoice, preference
         continue;
       }
       const samples = new Uint32Array(source.rgba.buffer,source.rgba.byteOffset,size);
-      if (source.classes) {
-        const gaps = new Uint16Array(256);
-        for (let i=0; i<size; i++) {
-          const code = source.classes[i];
-          if (provenance[i] || code === 255 || source.rgba[4*i+3]) continue;
-          gaps[code] ||= labels.push("No clear sample · " + source.date + " UTC · " +
-            classificationLabel(code) + " · " + source.id) - 1;
-          provenance[i] = gaps[code];
-        }
-      }
       const codes = new Uint16Array(256);
       select.add(source,i => {
         const code = source.classes?.[i] ?? source.days?.index[i] ?? 0;
@@ -293,6 +287,20 @@ export function zoomRead(library: StudyImages, choice: ImageryChoice, preference
         provenance[i]=key;
         packed[i]=samples[i];
       });
+      const mask = gapMask(source, size, preference);
+      if (mask) {
+        const rank = order.indexOf(source.id);
+        const gaps = new Uint16Array(256);
+        for (let i=0; i<size; i++) {
+          const code = mask[i];
+          if (packed[i] || code === 255 || (provenance[i] && gapRanks[provenance[i]] <= rank)) continue;
+          if (!gaps[code]) {
+            gaps[code] = labels.push(gapLabel(source, code)) - 1;
+            gapRanks[gaps[code]] = rank;
+          }
+          provenance[i] = gaps[code];
+        }
+      }
     }
     await pause();
     const fallback = select.finish();

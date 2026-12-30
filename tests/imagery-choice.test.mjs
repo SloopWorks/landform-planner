@@ -122,6 +122,39 @@ test("a masked matching day remains distinct from an absent acquisition", () => 
   );
 });
 
+test("gap evidence follows the newest eligible mask then scene ID at each point", () => {
+  const masked = (id, date, codes) => plane(id, "0000", {
+    date, product: "satellite", classes: Uint8Array.from(codes),
+  });
+  const a = masked("a", day, [9, 255, 255, 255]);
+  const b = masked("b", day, [2, 2, 255, 255]);
+  const old = masked("old", "2024-06-01", [3, 3, 3, 255]);
+  const failed = masked("shifted", "2026-06-11", [8, 8, 8, 8]);
+  const invalid = [
+    { ...failed, checkpoints: 4, residualM: 1 },
+    { ...failed, id: "aerial", product: "aerial" },
+    { ...failed, id: "truncated", classes: Uint8Array.of(9) },
+    { ...failed, id: "withdrawn", blocked: "Retired" },
+  ];
+  for (const items of [[...invalid, old, b, a], [a, b, old, ...invalid]]) {
+    const gap = (index, preference) => {
+      const choice = select(items, preference);
+      assert.equal(choice.covered, 0);
+      return imageryProbe(items, choice, index, preference);
+    };
+    for (const preference of [detail, recent]) {
+      assert.equal(gap(0, preference), "No clear sample · 2025-06-10 UTC · Cloud · a");
+      assert.match(gap(1, preference), /2025-06-10 UTC · Dark area or terrain shadow · b$/);
+      assert.match(gap(2, preference), /2024-06-01 UTC · Cloud shadow · old$/);
+      assert.equal(gap(3, preference), "No eligible sample here.");
+    }
+    assert.match(gap(0, { ...detail, acquisition: "b" }), / · b$/);
+    assert.match(gap(0, { ...detail, season: ["2024-06", "2024-07"] }), / · old$/);
+    assert.equal(gap(2, { ...detail, date: day }), "No eligible sample here.");
+    assert.equal(gap(0, { priority: "analysis" }), "No eligible sample here.");
+  }
+});
+
 test("registration, mask shape, blocked readings and RGB analysis fail closed", () => {
   const items = [
     plane("disabled", "1111", { blocked: "Source retired" }),

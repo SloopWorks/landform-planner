@@ -29,6 +29,8 @@ test("review a grade on the map, reopen property and offline copy, undo to recov
     const page = await browser.newPage({
       viewport: { width: 1360, height: 880 },
     });
+    // Applying and undoing rebuild both full rasters on a software renderer.
+    page.setDefaultTimeout(90000);
     page.on("pageerror", (error) => errors.push(error.message));
     return page;
   };
@@ -108,7 +110,8 @@ test("review a grade on the map, reopen property and offline copy, undo to recov
   await page.fill("#edit-delta", "2");
   await tools.locator("[data-edit=draw]").click();
   const { x, y } = await page.locator("#map").evaluate((svg) => {
-    const p = new DOMPoint(2000, 1300).matrixTransform(svg.getScreenCTM());
+    // Center both passes on the packaged study's initial Landscape probe.
+    const p = new DOMPoint(...window.LandformTransou.address).matrixTransform(svg.getScreenCTM());
     return { x: p.x, y: p.y };
   });
   await page.mouse.move(x - 65, y);
@@ -159,9 +162,18 @@ test("review a grade on the map, reopen property and offline copy, undo to recov
   await page.click('.wp-drawer [data-wp="close"]');
   assert.equal(await fieldRadius.inputValue(), "75");
   assert.equal(await contours(page), proposed);
+  await page.click("#atlas-landscape-tab");
+  await page.waitForSelector("#ls-save:enabled");
+  const elevation = page.locator(".ls-stats > div").filter({ hasText: "Elevation" }).locator("strong");
+  const section = page.getByRole("slider", { name: "West–east section position" });
+  const source = page.locator('[data-section="elevation"]');
+  const original = source.locator('dt:text-is("Original height") + dd');
+  await source.locator("summary").click();
+  assert.equal(await original.innerText(), "919.46 ft");
+  assert.equal(await elevation.innerText(), "923.5 ft");
+  assert.match(await page.innerText("#ls-height"), /Proposed grade/);
+  assert.equal(await section.getAttribute("aria-valuetext"), "2,001.24 ft east · Proposed grade · 923.45 ft");
   if (process.env.LANDFORM_OFFLINE_BROWSER === "1") {
-    await page.click("#atlas-landscape-tab");
-    await page.waitForSelector("#ls-save:enabled");
     const dir = await mkdtemp(join(tmpdir(), "landform-grade-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
     const file = join(dir, "proposal.html");
@@ -188,5 +200,9 @@ test("review a grade on the map, reopen property and offline copy, undo to recov
     await page.textContent("#map-mode-label"),
     /Proposed grade/,
   );
+  await page.click("#atlas-landscape-tab");
+  assert.equal(await elevation.innerText(), "919.5 ft");
+  assert.equal(await section.getAttribute("aria-valuetext"), "2,001.24 ft east · 919.46 ft");
+  assert.equal(await original.count(), 0);
   assert.deepEqual(errors, []);
 });

@@ -431,6 +431,35 @@ test("history removes private 3D captures before the same packaged survey reappe
   assert.deepEqual(await finish(), []);
 });
 
+test("opening a project on the same survey retires the hidden marked 3D frame", async t => {
+  const { page, save, open } = await packagedStudy(t);
+  await save();
+  await page.click("#view-terrain");
+  const canvas = page.locator("#terrain-3d");
+  await page.locator('#terrain-3d[data-aerial-status="ready"]').waitFor();
+  const frame = () => canvas.evaluate(c => {
+    const gl = c.getContext("webgl");
+    const pixels = new Uint8Array(c.width * c.height * 4);
+    gl.readPixels(0, 0, c.width, c.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    return { drawn: pixels.some(Boolean), diagnostics: Object.keys(c.dataset).some(key => key.startsWith("lod")) };
+  });
+  assert.deepEqual(await frame(), { drawn: true, diagnostics: true });
+  await page.click("#view-map");
+  await open();
+  assert.deepEqual(await frame(), { drawn: false, diagnostics: false });
+  await canvas.evaluate(c => {
+    window.loss = c.getContext("webgl").getExtension("WEBGL_lose_context");
+    loss.loseContext();
+  });
+  await page.waitForFunction(() => document.querySelector("#terrain-3d").hasAttribute("aria-busy"));
+  await page.evaluate(() => loss.restoreContext());
+  await page.waitForFunction(() => !document.querySelector("#terrain-3d").hasAttribute("aria-busy"));
+  assert.deepEqual(await frame(), { drawn: false, diagnostics: false });
+  await page.click("#view-terrain");
+  await page.locator('#terrain-3d[data-aerial-status="ready"]').waitFor();
+  assert.deepEqual(await frame(), { drawn: true, diagnostics: true });
+});
+
 test("a second private project on the same survey cannot inherit the first recording or a late PNG", async t => {
   const { page, open, inspect, finish } = await recordedProject(t);
   await page.click(".ft-playback button");

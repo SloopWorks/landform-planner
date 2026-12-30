@@ -463,6 +463,45 @@ async function tryElevation(page) {
     document.querySelector("#terrain-3d").dataset.lodStatus === "fallback");
 }
 
+for (const [status, local, expected] of [
+  [403, false, "native"], [410, false, "native"], [410, true, "source"], [429, false, "source"],
+]) {
+  test("installed 3DEP preview behind Map after " + (local ? "local" : "upstream") + " contour " + status, async t => {
+    const { page } = await study(t, { fineElevation: true, sideMeters: 200 });
+    const canvas = page.locator("#terrain-3d");
+    const zoom = () => page.locator("#zoom-in").evaluate(button => { for (let i = 0; i < 12; i++) button.click(); });
+    const read = () => canvas.getAttribute("data-lod-elevation");
+    let reads = 0;
+    await page.route("**/api/us/elevation?**", route => { reads++; return route.fallback(); });
+    await page.click(".ft-done");
+    await page.click("#view-terrain");
+    await page.selectOption("#terrain-surface", "relief");
+    await zoom();
+    await page.waitForFunction(() => document.querySelector("#terrain-3d").dataset.lodElevation === "source");
+    await page.click("#view-map");
+    const afterZoom = reads;
+    assert.ok(afterZoom > 0);
+    await page.route(source("us-contour-2"), route => route.fulfill({
+      status, headers: local ? { "X-Landform-Retired": "delivery" } : {},
+    }));
+    await tryReference(page, "us-contour-2");
+    await frame(page);
+    const hidden = await read();
+    await page.click(".ft-done");
+    await page.click("#view-terrain");
+    await frame(page);
+    const reopened = await read();
+    await canvas.press("Home");
+    await page.locator('#terrain-3d[data-lod-zoom="1"]').waitFor();
+    await zoom();
+    await page.waitForFunction(() => {
+      const d = document.querySelector("#terrain-3d").dataset;
+      return d.lodBounds && ["ready", "local", "fallback", "partial"].includes(d.lodStatus);
+    });
+    assert.deepEqual([hidden, reopened, await read(), reads - afterZoom], [expected, expected, expected, 0]);
+  });
+}
+
 const cereal = "**/api/atlas/crops/worldcereal?**";
 for (const [service, id, other, tryOther] of [
   ["Terrascope", "satellite", cereal, tryWorldCereal],

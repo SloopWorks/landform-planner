@@ -77,7 +77,7 @@ function mockTerrain(
               "X-Acquisition-Date": candidates.date,
               ...(id === 19 && changes),
             }
-          : { "X-Terrain-Candidates": JSON.stringify(group) }),
+          : group && { "X-Terrain-Candidates": JSON.stringify(group) }),
       },
     });
   });
@@ -131,13 +131,23 @@ for (const [name, options] of Object.entries({
     } = await loadLiveTerrain(study);
     assert.equal(d.planningAllowed, false);
     assert.equal(d.source.nativeSpacing, 10);
-    if (options.group && !options.blindTile) assert.deepEqual(requests, [0]);
+    if (options.group && !options.blindTile) {
+      assert.deepEqual(requests, [0]);
+      assert.match(d.source.seamNote, /[Ss]earch incomplete/);
+    }
     else {
       assert.ok(requests.length > 1);
       assert.ok(d.source.seamNote);
       if (options.missing) assert.match(d.source.seamNote, /outline cells have fine terrain/);
     }
   });
+test("an omitted shortlist leaves survey availability unknown", async (t) => {
+  const requests = mockTerrain(t, { group: null });
+  const { site: { dataset: d } } = await loadLiveTerrain(study);
+  assert.deepEqual(requests, [0]);
+  assert.match(d.source.seamNote, /completeness unknown/);
+  assert.equal(d.planningAllowed, false);
+});
 for (const status of [401, 403, 410, 429])
   test("stop optional survey comparison after " + status, async (t) => {
     const requests = mockTerrain(t, { status });

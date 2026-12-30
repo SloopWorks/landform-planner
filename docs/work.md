@@ -4,6 +4,21 @@ For new briefs include the decision, evidence and missing data, affected surface
 
 ## Now
 
+### Inspect LiDAR terrain and profiles · Phase 4
+
+Preserve the finest supported ground samples so a grower can inspect a narrow feature across Map, 3D and the Landscape section and tell which heights need a field check. See the [decisions, tests and review](terrain-phase-4/README.md).
+
+This standalone browser change covers the probe, Layers, legend and Info in `landscape/` and the terrain readers. Check compatibility with `shared/`, `worker/` and `quest/`. No Product Atlas IDs are assigned. Keep imagery selection separate. Follow the [platform plan](platform-plan.md), [delivery rules](decisions/003-live-evidence.md), [save contract](decisions/004-project-payload-integrity.md) and [comparison limits](geographic-comparison.md).
+
+**Acceptance**
+
+1. At a point and along a section, distinguish surveyed ground, surface returns, canopy, interpolation, derived values and proposed grades. Identify source, date precision, model, units, native and effective spacing, reference, uncertainty and gaps. Explain fallback, rejected alternatives and incomplete searches.
+2. Compare two adjacent fine surveys with coarse full coverage. Preserve compatible detail and label coarse fallback separately. Reject unsafe joins and withhold change for inadequate support, control, registration, dates or uncertainty. Leave unsupported heights missing. Document dated publisher evidence and permitted uses for NC, 3DEP, another US jurisdiction, international and sparse coverage.
+3. Repeated zoom and refinement leave measurements, routing, grades, marks, original survey and field registration unchanged. Verify grade undo, legacy project and offline reopen. Test outages, interrupted decoding, denial, retirement and account or study changes for stale results and unauthorized disclosure at every destination.
+4. Reproduce the original limitation. Compare matched desktop and phone hillshade, relief and profiles on packaged Transou and separate synthetic fixtures. Report native limits, independent checkpoint errors, seam steps, valid coverage, retained features, timing, requests, bytes and peak memory against declared budgets. Identify unknowns and hardware checks separately.
+
+**Gates and cost** · Require design and plan review before build, full profile and applicable client checks on the final revision, and independent correctness, privacy, land and API reviews before simplification. No viability or automated snapshot gate. No blocking questions for local work. Leave unverified sources disabled. Human review before landing or use of private property data. No live probes, survey downloads, new charges, publication, rollout or expansion of hydrology or subsurface analysis.
+
 ### Choose imagery for a property · Phase 2
 
 A grower should be able to find the finest eligible detail, choose a clear recent view or a particular day or season, and tell which observations support a measurement. A complete coarse image can hide better local coverage, and the first four satellite scenes can miss a clear acquisition. Explain the winner, alternatives, gaps and search limits for the requested area.

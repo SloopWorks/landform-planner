@@ -108,3 +108,19 @@ test("point returns preserve absolute height at 1x and ignore masks, missing gro
   close(data[3] * mesh.span, 47);
   assert.equal(returns({ ...mesh, drape: () => null }, points, all).length, 0);
 });
+
+test("pick the same supported face with both index widths, including above 65535", () => {
+  const top = Float32Array.of(1, 0, 0, 0, 0, 0, -1, 0, 0, -1, 0, 0, 0, 0, 0, 1);
+  for (const offset of [0, 65536]) {
+    const vertices = new Float32Array(offset * 10 + mesh.vertices.length);
+    vertices.set(mesh.vertices, offset * 10);
+    const triangles = (offset ? Uint32Array : Uint16Array).of(offset, offset + 1, offset + 2);
+    const half = { ...mesh, vertices, triangles };
+    assert.deepEqual(pick(half, new Float32Array(), top, 1, 0.25, 0.25), [75, 25]);
+    assert.equal(pick(half, new Float32Array(), top, 1, -0.25, -0.25), null);
+    vertices[offset * 10 + 8] = -1; // no slope tint, still ground
+    assert.deepEqual(pick(half, new Float32Array(), top, 1, 0.25, 0.25), [75, 25]);
+    vertices[offset * 10 + 8] = 1; // side wall
+    assert.equal(pick(half, new Float32Array(), top, 1, 0.25, 0.25), null);
+  }
+});

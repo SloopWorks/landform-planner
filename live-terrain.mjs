@@ -160,6 +160,12 @@ async function loadUSElevation(frame, signal, budget) {
     await response.body.cancel();
     throw invalidGrid("USGS returned an unexpected elevation format.");
   }
+  // Legacy Worker responses omitted this header. An explicit contradiction
+  // must never enter the metres-to-feet path, including on a pinned crop.
+  if (response.headers.has("X-Terrain-Units") && response.headers.get("X-Terrain-Units") !== "m") {
+    await response.body.cancel();
+    throw invalidGrid("USGS returned incompatible elevation units.");
+  }
   const file = await fromArrayBuffer(await response.arrayBuffer());
   const image = await file.getImage();
   if (image.getWidth() !== frame.columns || image.getHeight() !== frame.rows ||
@@ -410,7 +416,17 @@ function projectGroup(base) {
 
 async function compareProjects(base, frame, signal, budget) {
   const group = projectGroup(base);
-  if (!group || frame.spacing > 3) return base;
+  if (!group || frame.spacing > 3) {
+    if (!base?.candidates) {
+      if (!base || base.source.class === "bare-earth") return base;
+      return { ...base, source: { ...base.source,
+        seamNote: "No adjacent project group reported. Search completeness unknown. Other surveys may exist." } };
+    }
+    const reason = frame.spacing > 3 ? "Working grid exceeds 3 m." :
+      "Could not verify candidate IDs, dates, units, reference or grid.";
+    return { ...base, source: { ...base.source,
+      seamNote: "Search incomplete. Kept the original DEM. " + reason } };
+  }
   const { ids, date, survey } = group;
   const check = base.detail.sourceIds[0];
   const keep = reason => ({ ...base, source: { ...base.source,
@@ -431,7 +447,7 @@ async function compareProjects(base, frame, signal, budget) {
     } catch (error) {
       signal.throwIfAborted();
       if (error.reason === "denied" || error.retryAt != null || error.reason === "retired") throw error;
-      return keep("A fine tile was unavailable or did not match the requested grid.");
+      return keep("Search incomplete. A fine tile was unavailable or failed grid or unit checks.");
     }
     if (!tile?.areaPixels || tile.detail.sourceIds?.length !== 1 || tile.detail.sourceIds[0] !== id || tile.units !== "m" ||
         tile.source.nativeSpacing !== 1 || tile.detail.survey !== survey || tile.source.date !== date ||
@@ -809,6 +825,8 @@ function registerDetail(dataset, frame, terrain, imagery, context) {
           { ...elevationBudget(), service });
         if (service?.refusal) return null;
         return result && compatibleIds(elevation.sourceIds, result.detail.sourceIds)
+          && (!terrain.areaPixels || result.areaPixels)
+          && (!terrain.units || result.units === terrain.units)
           && (!elevation.survey || (result.areaPixels && elevation.survey === result.detail.survey && result.units === "m"))
           && result.source.verticalDatum === terrain.source.verticalDatum
           && result.source.nativeSpacing === nativeElevation
@@ -869,6 +887,8 @@ function registerDetail(dataset, frame, terrain, imagery, context) {
   const imagerySpacing = readImagery ? imageryLimit * feetPerMeter : null;
   dataset.detailSource = Object.freeze({
     elevationSpacing,
+    // Only US detail shares a supplier with the two reference contours.
+    uses3DEP: Boolean(readElevation && elevation?.kind === "us"),
     overviewElevationSpacing: overviewElevation * feetPerMeter,
     imagerySpacing,
     overviewImagerySpacing: Number.isFinite(overviewImagery) ? overviewImagery * feetPerMeter : null,
@@ -1079,6 +1099,9 @@ function denyStudy(context, error) {
   if (context.signal.aborted || context.denied ||
       (error?.reason !== "denied" && error?.reason !== "retired")) return;
   context.denied = error.status ?? 403;
+  // A denied grant also retires the elevation capability. The loaded grid
+  // remains usable independently of the temporary display window.
+  delete context.dataset.detailSource;
   context.reads.abort(error);
   context.onDenied?.(context.denied);
 }

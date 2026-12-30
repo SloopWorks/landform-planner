@@ -4,6 +4,17 @@ Use the landform layer to find a contrast within a mapped soil unit. Compare a h
 
 Keep the original survey scale and date with each observation. A fine elevation grid can show small depressions within a broad survey polygon. The soil attributes still apply at their published scale. [USDA NRCS describes how digital soil mapping](https://www.nrcs.usda.gov/conservation-basics/soil/digital-soil-mapping-focus-team) relates environmental data to measured soil observations. This terrain analysis has no site-specific soil calibration. It never assigns a soil type, hydraulic conductivity, depth to rock, water-table depth or flood probability from terrain or imagery.
 
+## Read a section
+
+1. In **Layers** choose **Hillshade**. Open **Landscape**, then tap the feature in Map or 3D. Compare **Elevation source & limits** with **Info → Terrain & data quality**. Check the model, units, vertical reference and acquisition window. A surface model can include roofs or trees. A product edition may postdate the flight.
+2. Focus **West–east section**. Left and Right step across loaded column centers at the same northing. Home and End go to the outer stations. Tap to read between columns. The chart fits its height range automatically. A steeper-looking line on the chart does not establish a steeper grade.
+3. **Grid center** means the loaded sample at both center coordinates. Upstream resampling can precede delivery. **Interpolated** uses contributing heights between centers. At **Grid edge** sampling stops at the outermost center. A clipped span without a center uses its midpoint or the probe. Missing elevation breaks the trace. Narrow gaps can be smaller than one pixel, so check the count and the keyboard reading.
+4. Look for the trough on neighboring sections. Return dots come from a 50 ft strip and can include objects above ground. Green heights, when available, are relative to the original ground. **Proposed grade** includes reviewed edits. Read the original height in the disclosure, or undo to restore it. **Plan → Line profile** follows a selected path and has its own scrubber.
+
+**Legend & sources** separates working pitch from shading or mesh pitch. The 3D target is approximate and varies within a window. An eligible closer view can show a temporary terrain preview while photography loads. The working survey still supplies measurements, proposals and water routes. Zoom out to the study grid to save a permitted 3D image or recording. A preview interrupts recording. Survey gaps, local vertical accuracy and uncertainty about drainage remain even when the image looks smooth.
+
+US 3DEP terrain previews share a provider with the 2 ft and 5 ft reference contours. If that provider denies access or retires the service, 3D returns to the study grid even when Map is open. A temporary request limit or the removal of one local contour layer leaves an existing terrain preview available.
+
 ## Opening live terrain
 
 After **Load property terrain**, use the map, zoom or inspect a point as soon as the elevation grid appears. **Imagery loading** means the overhead view is still pending. Hillshade remains available. An image that arrives later keeps the current viewpoint and layer choices. Switching studies cancels the old request. In **Terrain & data quality**, check the source, spacing, acquisition dates when known, and any report of an unavailable survey. An outage leaves coverage unknown. Coarse and surface models remain suitable only for orientation.
@@ -20,7 +31,7 @@ If only a coarse or seamless USGS DEM covers the padded request, the planner can
 
 The fine mosaic must support the whole original outline by cell center, with at least four comparable cells from each contributor. Each tile must connect to the group through joins supported by at least four neighboring pairs. The planner checks diagonal neighbors as well as rows and columns. Area pixel registration and both near and far grid edges must agree. No coarse samples are copied into it. Overlap disagreement and jumps between neighboring tiles after subtracting covering heights are screened at 0.5 m. A field difference above 3 m also stops the switch. These conservative review thresholds can reject real terrain detail. They do not certify the survey. A covering DEM may share its source data with the tiles.
 
-Read **Info → Terrain & data quality → Survey comparison** for the selected IDs, counts and differences or a reason for retaining the cover. Without a covering reference, a partial USGS result stays a single raster at overview quality. Missing ground breaks a drainage route. Walk both ends of a suspect crossing after rain and check an independent point before planning earthwork. See [the comparison guide](geographic-comparison.md).
+Read **Info → Terrain & data quality → Survey comparison** for the selected IDs, counts and differences or a reason for retaining the cover. The US service can return one group of up to four adjacent projects. An absent group can also mean the optional search failed. Without a covering reference, a partial USGS result stays a single raster at overview quality. Missing ground breaks a drainage route. Walk both ends of a suspect crossing after rain and check an independent point before planning earthwork. See [the comparison guide](geographic-comparison.md).
 
 ## What the probe measures
 

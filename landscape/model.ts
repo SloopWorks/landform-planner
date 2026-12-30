@@ -10,6 +10,7 @@ export interface Dataset {
   noData?: number;
   detailSource?: {
     elevationSpacing?: number;
+    uses3DEP?: boolean;
     imagerySpacing?: number | null;
     overviewImagerySpacing?: number | null;
   };

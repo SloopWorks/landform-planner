@@ -356,6 +356,8 @@ window.LandformFieldTools = (() => {
     const temporary = () => canvas.dataset.previewOnly === "true";
     const restriction = () => hasSatelliteReference()
       ? "Hide Sentinel-2 imagery · 2021 in Layers. Use Field map for a credited print."
+      : canvas.dataset.lodElevation === "source"
+      ? "Zoom out to the study grid before saving a 3D view."
       : "Choose Hillshade or an eligible Original overview in Info and hide restricted layers in Atlas before saving a 3D view.";
     let captureGeneration = 0;
     function captureFrameSource() {
@@ -1001,10 +1003,11 @@ window.LandformFieldTools = (() => {
 
     // Both contour intervals use one service. Never key a stop by the study URL.
     const referenceService = option => option.link ?? option.id;
+    const is3DEPContour = option => option.id.startsWith("us-contour-");
     function accessForReference(option) {
       const study = window.LandformLandscape?.studyServices?.(site.dataset);
       if (study && option.id === "satellite") return study.terrascope;
-      if (study && option.id.startsWith("us-contour-")) return study.elevation;
+      if (study && is3DEPContour(option)) return study.elevation;
       const service = referenceService(option);
       if (!referenceAccess.has(service)) referenceAccess.set(service, {});
       return referenceAccess.get(service);
@@ -1023,12 +1026,16 @@ window.LandformFieldTools = (() => {
         input.closest(".ft-reference").querySelector('[role="status"]').textContent = message;
       }
       listActiveOverlays();
-      // A previous selection can still be in print or a recorded frame.
-      if (options.some(option => displayed.has(option.id))) {
+      const shown = options.some(option => displayed.has(option.id));
+      if (shown) {
         if (frame) cancelAnimationFrame(frame);
         paint();
-        referenceDenied?.(response);
       }
+      // Even the first contour request can withdraw an installed 3DEP
+      // mesh. A cooldown or local retirement preserves the existing mesh.
+      const retireElevation = site.dataset?.detailSource?.uses3DEP &&
+        options.some(option => is3DEPContour(option) && accessForReference(option).refusal);
+      if (shown || retireElevation) referenceDenied?.(response, { shown, retireElevation });
     }
     function loadReference(option, url, status, checkbox) {
       if (!checkbox.isConnected || !checkbox.checked || checkbox.disabled) return;

@@ -467,7 +467,8 @@
     if (dataset) contourCache.set(dataset, cache);
     const saved = cache.get(interval);
     if (saved) return saved;
-    const spacing = dataset ? dataset.spacing * Math.max(1, Math.ceil(Math.max(dataset.columns, dataset.rows) / 700)) : 8;
+    const stride = dataset ? Math.ceil(Math.max(dataset.columns, dataset.rows) / 700) : 1;
+    const spacing = dataset ? dataset.spacing * stride : 8;
     const bounds = dataset ? { x: 0, y: 0, right: dataset.width, bottom: dataset.height } : extent;
     const originX = bounds.x + (dataset ? dataset.spacing / 2 : 0);
     const originY = bounds.y + (dataset ? dataset.spacing / 2 : 0);
@@ -481,12 +482,22 @@
     /** @type {Map<number, Ring[]>} */
     const levels = new Map();
     for (let row = 0; row < rows; row++) {
-      for (let col = 0; col < cols; col++) {
+      cells: for (let col = 0; col < cols; col++) {
         const x = originX + col * spacing;
         const y = originY + row * spacing;
         const corners = [[x, y], [x + spacing, y], [x + spacing, y + spacing], [x, y + spacing]];
         const cell = [values[row][col], values[row][col + 1], values[row + 1][col + 1], values[row + 1][col]];
         if (!cell.every(Number.isFinite)) continue;
+        // A coarse contour cell also needs support between its corners.
+        if (dataset && stride > 1) {
+          for (let j = 0; j <= stride; j++) {
+            const start = (row * stride + j) * dataset.columns + col * stride;
+            for (let k = start; k <= start + stride; k++) {
+              const z = dataset.elevations[k];
+              if (!Number.isFinite(z) || z === (dataset.noData ?? -32768)) continue cells;
+            }
+          }
+        }
         for (let level = Math.ceil(Math.min(...cell) / interval) * interval; level < Math.max(...cell); level += interval) {
           /** @type {Ring} */
           const hits = corners.flatMap(([ax, ay], edge) => {
@@ -579,12 +590,21 @@
     {min:12, map:[191,119,49,100], mesh:[.77,.48,.20,.53]},
     {min:25, map:[170,82,48,144], mesh:[.69,.34,.19,.60]}
   ];
+  // Keep the SVG image on the cell-edge footprint. Only very elongated
+  // imports need a smaller raster. Mark a reduced pixel missing when any
+  // part of its footprint overlaps a void.
+  /** @param {ElevationGrid} grid */
+  function reliefSize(grid) {
+    const columns = Math.min(4096, grid.columns), rows = Math.min(4096, grid.rows);
+    return {columns, rows, dx: grid.width / columns, dy: grid.height / rows};
+  }
+
   /** @param {ElevationGrid} [dataset] */
   function terrainRasters(dataset) {
     const canvas = document.createElement("canvas");
-    const aspect = dataset ? dataset.width / dataset.height : 625 / 570;
-    canvas.width = Math.max(2, Math.round(aspect >= 1 ? 750 : 750 * aspect));
-    canvas.height = Math.max(2, Math.round(aspect >= 1 ? 750 / aspect : 750));
+    const size = dataset && reliefSize(dataset);
+    canvas.width = size?.columns ?? 750;
+    canvas.height = size?.rows ?? 684;
     const context = canvas.getContext("2d");
     if (!context) return { hillshade: "", slope: "" };
     const relief = context.createImageData(canvas.width, canvas.height);
@@ -592,29 +612,53 @@
     const noData = dataset ? context.createImageData(canvas.width, canvas.height) : null;
     let missingCells = false;
     const bounds = dataset ? { x: 0, y: 0, right: dataset.width, bottom: dataset.height } : extent;
-    /** @type {Sample} */
-    const surface = dataset ? (x, y) => ground(clamp(x, 0, dataset.width), clamp(y, 0, dataset.height), dataset) : planningElevation;
-    const delta = dataset ? dataset.spacing * 2 : 3;
+    const dxStep = size?.dx ?? 3, dyStep = size?.dy ?? 3;
+    const reduced = dataset && (dataset.columns !== canvas.width || dataset.rows !== canvas.height);
+    const valid = reduced ? new Uint8Array(canvas.width * canvas.height).fill(1) : null;
+    if (dataset && valid) {
+      const sx = canvas.width / dataset.columns, sy = canvas.height / dataset.rows;
+      for (let i = 0; i < dataset.elevations.length; i++) {
+        const value = dataset.elevations[i];
+        if (Number.isFinite(value) && value !== (dataset.noData ?? -32768)) continue;
+        const col = i % dataset.columns, row = Math.floor(i / dataset.columns);
+        for (let r = Math.floor(row * sy); r < Math.ceil((row + 1) * sy); r++)
+          for (let c = Math.floor(col * sx); c < Math.ceil((col + 1) * sx); c++) valid[r * canvas.width + c] = 0;
+      }
+    }
+    /** @param {number} column @param {number} row */
+    function valueAt(column, row) {
+      if (!dataset) return NaN;
+      const index = row * canvas.width + column;
+      if (valid) return valid[index] ? ground((column+.5)*dxStep, (row+.5)*dyStep, dataset) : NaN;
+      const value = dataset.elevations[index];
+      return value === (dataset.noData ?? -32768) ? NaN : value * (dataset.elevationScale ?? .01);
+    }
     for (let row = 0; row < canvas.height; row++) {
       for (let column = 0; column < canvas.width; column++) {
         const x = bounds.x + (bounds.right - bounds.x) * column / (canvas.width - 1);
         const y = bounds.y + (bounds.bottom - bounds.y) * row / (canvas.height - 1);
         const index = (row * canvas.width + column) * 4;
-        if (noData && !Number.isFinite(surface(x, y))) {
+        if (!dataset && inGap(x, y)) continue;
+        if (noData && !Number.isFinite(valueAt(column,row))) {
           const stripe = (row + column) % 9 < 3;
           noData.data.set(stripe ? [166, 128, 62, 158] : [239, 228, 197, 227], index);
           missingCells = true;
           continue;
         }
-        const dx = (surface(x + delta, y) - surface(x - delta, y)) / (2 * delta);
-        const dy = (surface(x, y + delta) - surface(x, y - delta)) / (2 * delta);
-        if (!Number.isFinite(dx + dy)) {
+        const l = Math.max(0,column-1), r = Math.min(canvas.width-1,column+1);
+        const t = Math.max(0,row-1), b = Math.min(canvas.height-1,row+1);
+        const dx = dataset ? (valueAt(r,row)-valueAt(l,row)) / ((r-l)*dxStep)
+          : (planningElevation(x+3,y)-planningElevation(x-3,y))/6;
+        const dy = dataset ? (valueAt(column,b)-valueAt(column,t)) / ((b-t)*dyStep)
+          : (planningElevation(x,y+3)-planningElevation(x,y-3))/6;
+        if (!Number.isFinite(dx + dy) || (!dataset &&
+            (inGap(x-3,y) || inGap(x+3,y) || inGap(x,y-3) || inGap(x,y+3)))) {
           relief.data.set([230, 233, 211, 255], index);
           continue;
         }
         const light = clamp((.7 * dx + .9 * dy) * (dataset ? 125 : 54), -47, 42);
         const valley = dataset ? 0 : 12 * Math.exp(-sq((y - valleyCenter(x)) / 150));
-        const texture = ((Math.sin(column * 27.11 + row * 71.73) * 43758.5453) % 1) * 2.7;
+        const texture = dataset ? 0 : ((Math.sin(column * 27.11 + row * 71.73) * 43758.5453) % 1) * 2.7;
         relief.data.set([231 + light - valley + texture, 236 + light - valley * .62 + texture, 212 + light - valley * .55 + texture, 255], index);
         const grade = 100 * Math.hypot(dx, dy);
         for (let i = slopeBands.length - 1; i >= 0; i--) {
@@ -692,6 +736,6 @@
   Object.assign(window, { LandformTerrain: {
     width, height, grid, slopeBands, sample, places, aerialCredit, mapping, pilotBoundary, gap,
     acreage, simplePolygon, inside, inGap, ground, trace, traceLeg, initialHeadings, pathFrom, coordList,
-    baseLayers, contourData, clamp
+    baseLayers, contourData, reliefSize, clamp
   } });
 })();

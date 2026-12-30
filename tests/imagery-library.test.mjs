@@ -917,6 +917,44 @@ test("a composite NAIP footprint can have overlapping tiles and an uncovered str
   assert.match(session.probe(260/.3048,250/.3048),/Tile date/);
 });
 
+for (const status of [409, 503]) test("an NC photo recheck after a flight outage returns HTTP " + status, async t => {
+  images(t);
+  let outage = true;
+  const {context,hits} = study(t,{refuse:4,status,onQuery(id) {
+    if (id === "seams" && outage) throw Error("Temporary flight service failure");
+  }});
+  const session = beginImagery(context,()=>{});
+  t.after(()=>session.dispose());
+  await session.ready();
+  await session.search("nc-2024");
+  const initial = session.items[0];
+  session.select({priority:"detail",acquisition:initial.id});
+  const version = session.version, crop = session.view.request;
+  assert.equal(session.choice.covered,session.choice.total);
+  assert.match(session.probe(80,80),/day unknown/);
+  outage = false;
+  await session.search("nc-2024");
+  assert.equal(hits.length,4);
+  assert.match(hits.at(-1),/pins=301\./);
+  assert.equal(session.mappedDays.size,0);
+  if (status === 409) {
+    assert.equal(session.items.length,0);
+    assert.equal(session.library.pins.size,0);
+    assert.equal(session.choice.covered,0);
+    assert.equal(session.view.url,null);
+    assert.equal(session.preference.withdrawnAcquisition,initial.id);
+    assert.ok(session.version > version);
+    assert.match(session.notice,/changed|withdrawn/i);
+    await assert.rejects(crop([0,0,100,100],192,context.signal),{name:"AbortError"});
+    assert.equal(hits.length,4);
+  } else {
+    assert.ok(session.items[0] === initial);
+    assert.equal(session.version,version);
+    assert.equal(session.choice.covered,session.choice.total);
+    assert.match(session.probe(80,80),/day unknown/);
+  }
+});
+
 for (const first of ["unavailable", "complete empty"]) {
   test("an NC lookup can recover a missing flight map only after an incomplete first read · " + first, async t => {
     images(t);
@@ -994,6 +1032,110 @@ test("a flight service outage after an NC lookup cannot erase or expand an earli
     assert.equal(library.mappedDays.size,0);
   }
   assert.equal(hits.length,before+5);
+});
+
+// The 12 returned tiles cover only the east. Tile 301 falls past the cap.
+function capNcTiles(features, otherYear = false) {
+  const east = structuredClone(features[0]);
+  for (const p of east.geometry.rings[0]) if (p[0] === primaryFrame.west) p[0] += 256;
+  if (otherYear) {
+    features.length = 0;
+    east.attributes.date = Date.UTC(2025,0,1);
+    east.attributes.name = east.attributes.name.replace("20260228","20250228");
+  }
+  for (let objectid=200; features.length<13; objectid++)
+    features.push({...east, attributes:{...east.attributes,objectid}});
+}
+
+for (const correction of ["moved","empty"]) test("a capped NC catalog checks an omitted pin against its own footprint · " + correction, async t => {
+  images(t);
+  let phase = "initial";
+  const {library,signal,choice,hits} = study(t,{onQuery(id,features,{selected}) {
+    if (phase === "initial" || selected) return;
+    if (id === "nc-2024") capNcTiles(features,phase === "other year");
+    if (id !== "seams") return;
+    if (phase === "outage") throw Error("2026 unavailable");
+    if (phase === "other year" || phase === "empty") features.length = 0;
+    if (phase === "moved") for (const f of features) for (const p of f.geometry.rings[0])
+      if (p[0] === primaryFrame.west+256) p[0] -= 128;
+  }});
+  const load = () => library.load("nc-2024",signal);
+  const west = {priority:"detail",date:"2026-02-28"}, east = {priority:"detail",date:"2026-03-02"};
+  await load();
+  const initial = library.items[0], total = choice().total;
+  library.analysisBytes = library.remainingBytes; // No room for more photographs.
+  for (phase of ["other year","outage"]) {
+    await load();
+    assert.equal(choice(west).covered,total/2);
+    assert.equal(choice(east).covered,total/2);
+    assert.equal(library.evidenceChanges,0);
+  }
+  phase = correction;
+  await load();
+  assert.equal(hits.length,5);
+  assert.ok(library.items[0] === initial);
+  assert.equal(choice().covered,total);
+  assert.equal(choice(west).covered,correction === "empty" ? 0 : total/4);
+  assert.equal(choice(east).covered,correction === "empty" ? 0 : total/2);
+  assert.equal(library.mappedDays.size,correction === "empty" ? 0 : 2);
+  assert.equal(library.evidenceChanges,1);
+  const crop = await zoomRead(library,choice(),{priority:"detail"},signal,.3)(
+    [96,96,288,288].map(m=>m/.3048),640,signal);
+  assert.match(crop.sample(180/.3048,100/.3048),/day unknown/);
+  crop.close();
+});
+
+test("an omitted NC footprint and a new flight map can exceed the catalog limit together", async t => {
+  let repeat = false;
+  // Each catalog fits on its own. The old 1,800 vertices and the new
+  // 10,800 cannot form a validated mask for this pin.
+  function densify(feature) {
+    const ring = feature.geometry.rings[0], [x,y] = ring[0];
+    ring.splice(1,0,...Array.from({length:1795},(_,i)=>[x,y+(i+1)/4]));
+  }
+  const {library,signal,choice} = study(t,{onQuery(id,features,{selected}) {
+    if (id === "nc-2024") {
+      if (!repeat) densify(features[0]);
+      else if (!selected) capNcTiles(features);
+    }
+    if (repeat && id === "seams") {
+      features.shift();
+      densify(features[0]);
+      features.push(...Array(5).fill(features[0]));
+    }
+  }});
+  await library.load("nc-2024",signal);
+  assert.equal(library.mappedDays.size,2);
+  library.analysisBytes = library.remainingBytes;
+  repeat = true;
+  await library.load("nc-2024",signal);
+  assert.equal(library.mappedDays.size,0);
+  assert.equal(choice().covered,choice().total);
+  assert.equal(choice({date:"2026-02-28"}).covered,0);
+});
+
+for (const layer of ["available","empty"]) test("a flight layer alone cannot date an omitted NC photo · " + layer, async t => {
+  let phase = "outage";
+  const {library,signal,choice,hits} = study(t,{onQuery(id,features,{selected}) {
+    if (phase === "outage" && id === "seams") throw Error("2026 unavailable");
+    if (phase !== "capped" || selected) return;
+    if (id === "nc-2024") capNcTiles(features);
+    if (id === "seams" && layer === "empty") features.length = 0;
+  }});
+  const load = () => library.load("nc-2024",signal);
+  await load();
+  const initial = library.items[0];
+  phase = "capped";
+  await load();
+  assert.ok(library.items[0] === initial);
+  assert.equal(choice().covered,choice().total);
+  assert.equal(library.mappedDays.size,0);
+  assert.equal(hits.filter(url => url.includes("pins=301.")).length,1);
+  phase = "returned";
+  await load();
+  const reverified = layer === "available";
+  assert.equal(hits.filter(url => url.includes("pins=301.")).length,reverified ? 2 : 1);
+  assert.equal(choice({date:"2026-02-28"}).covered,reverified ? choice().total/2 : 0);
 });
 
 for (const first of ["ok","outage"]) test("NC checks each flight year independently of the tile list, first " + first, async t => {

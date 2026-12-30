@@ -16,7 +16,7 @@ import type { XY } from "./types.ts";
 import { maskedPixels } from "./vision-inspect.ts";
 import { example } from "./study-review.ts";
 import type { AtlasLayer } from "../shared/providers/atlas-contract.ts";
-import { reviewFacts } from "./vision-atlas.ts";
+import { captureReviewFacts } from "./vision-atlas.ts";
 
 export interface OnlineResult {
   report: Report;
@@ -109,9 +109,9 @@ export function canReplay(site: Site, e: Evidence) {
     JSON.stringify(site.dataset.studyArea) === JSON.stringify(site.boundary)
   );
 }
-function openDesk(job: VisionJob, signal: AbortSignal, checkImage: () => void): Promise<unknown> {
+function openDesk(job: VisionJob, signal: AbortSignal, checkReview: () => void): Promise<unknown> {
   signal.throwIfAborted();
-  checkImage();
+  checkReview();
   const popup = window.open(
     desktopOrigin + "/#" + encodeURIComponent(location.origin),
     "_blank",
@@ -138,9 +138,9 @@ function openDesk(job: VisionJob, signal: AbortSignal, checkImage: () => void): 
     const receive = (event: MessageEvent) => {
       if (event.source !== popup || event.origin !== desktopOrigin) return;
       if (event.data?.type === "landform-ready" && !sent) {
-        // The original can be corrected while the companion is starting.
+        // Either the image or a contributing layer can change while the companion starts.
         try {
-          checkImage();
+          checkReview();
         } catch {
           return abort();
         }
@@ -166,20 +166,24 @@ export class VisionSession {
   progress = "";
   error = "";
   controller?: AbortController;
+  private summaries?: ReturnType<typeof captureReviewFacts>;
   reset() {
-    this.controller?.abort();
-    this.controller = undefined;
-    this.progress = this.error = "";
     this.prepared = undefined;
+    this.cancel();
   }
   cancel() {
     this.controller?.abort();
     this.controller = undefined;
     this.progress = this.error = "";
+    if (!this.prepared) this.summaries = undefined;
   }
-  private discardStale(site?: Site) {
+  private checkReview(site?: Site) {
+    this.prepared?.fusion.checkImage(site);
+    this.summaries?.check();
+  }
+  discardStale(site?: Site) {
     try {
-      this.prepared?.fusion.checkImage(site);
+      this.checkReview(site);
       return false;
     } catch {
       this.reset();
@@ -205,7 +209,7 @@ export class VisionSession {
     probe: XY,
     refresh: (next?: OnlineResult) => void,
     file?: File,
-    layers: readonly AtlasLayer[] = [],
+    eligibleLayers: () => readonly AtlasLayer[] = () => [],
   ) {
     if (this.controller) return;
     if (this.discardStale(site)) return refresh();
@@ -225,7 +229,7 @@ export class VisionSession {
     this.error = "";
     const status = (s: string) => {
       signal.throwIfAborted();
-      this.prepared?.fusion.checkImage(site);
+      this.checkReview(site);
       this.progress = s;
       refresh();
     };
@@ -233,10 +237,10 @@ export class VisionSession {
       const sample = action === "example";
       if (sample && (!canReplay(site, e) || edits.patches.length))
         throw Error("Open the original Transou study to load this review.");
-      if (action === "prepare" || action === "focus" || sample) this.prepared = undefined;
       let prepared = this.prepared;
       if (action === "prepare" || action === "focus" || sample) {
-        const optionalFacts = sample ? undefined : reviewFacts(layers);
+        this.prepared = undefined;
+        this.summaries = sample ? undefined : captureReviewFacts(eligibleLayers);
         status("Aligning imagery, terrain and survey data…");
         const fusion = await prepareFusion(
           site,
@@ -247,7 +251,8 @@ export class VisionSession {
           sample,
         );
         signal.throwIfAborted();
-        prepared = { fusion, job: assembleJob(fusion, e), optionalFacts };
+        this.summaries?.check();
+        prepared = { fusion, job: assembleJob(fusion, e), optionalFacts: this.summaries?.facts };
         if (!sample) {
           this.prepared = prepared;
           return;
@@ -263,13 +268,13 @@ export class VisionSession {
         let raw: unknown;
         if (action === "connect") {
           status("Confirm the image in the local review window. Keep this tab open.");
-          raw = await openDesk(prepared.job, signal, prepared.fusion.checkImage);
+          raw = await openDesk(prepared.job, signal, () => this.checkReview(site));
         } else {
           if (!file || file.size > 100000) throw Error("Choose a result JSON file under 100 KB.");
           raw = JSON.parse(await file.text());
         }
         signal.throwIfAborted();
-        prepared.fusion.checkImage(site);
+        this.checkReview(site);
         result = await verifiedReport(raw, prepared.job);
       }
       status("Refining boundaries from source pixels…");
@@ -277,6 +282,7 @@ export class VisionSession {
       const refined = await refineFusion(fusion, result.prediction.labels, signal);
       signal.throwIfAborted();
       fusion.checkImage(site);
+      this.summaries?.check();
       this.prepared = undefined;
       const { width, height, columns, rows } = fusion.frame;
       refresh({
@@ -301,6 +307,7 @@ export class VisionSession {
         this.controller = undefined;
         this.progress = "";
         this.discardStale(site);
+        if (!this.prepared) this.summaries = undefined;
         refresh();
       }
     }

@@ -47,6 +47,7 @@ export type ImageryObservation = {
   rgba: Uint8ClampedArray;
   classes?: Uint8Array; // Sentinel-2 SCL on matching sample centres
   support?: SatelliteSupport | null; // null means no room for native masks
+  colorStep?: [number, number]; // decoded level when only overview samples fit
   overview?: boolean;
   issues?: string[];
   blocked?: string;

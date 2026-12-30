@@ -76,9 +76,10 @@ async function refine(library:StudyImages, index:number, grid:ImageryFrame, pixe
   }
   if (scene) {
     const [lon,lat] = context.frame.toGeographic((grid.west+grid.east)/2,(grid.south+grid.north)/2);
+    const { parent, cached } = library.satelliteSamples(item);
     const image = await loadGlobalImagery({
       frame:{...context.frame,...grid,lon,lat}, pixels, scenes:[scene], nativeZoom:true, finalGrid:true, signal, budget:context.zoom,
-      overview:{ grid:library.grid, observations:[item] },
+      overview:{ grid:parent, observations:[cached] },
       onConflict:library.onSceneConflict,
     });
     const data = image?.inspection;

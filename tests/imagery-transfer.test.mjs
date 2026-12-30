@@ -79,14 +79,19 @@ test("classification, grid and memory gates bound the cost of searching twelve d
   assert.equal(twelveSparse.clear, 0);
   assert.equal(twelveSparse.colors, 0);
   assert.equal(twelveSparse.reads, 13);
-  assert.equal(twelveShift.error, "raster-grid");
-  assert.equal(twelveShift.clear, 0);
+  for (const [row, scenes] of [[satellite.sixShift, 6], [twelveShift, 12]]) {
+    assert.equal(row.error, "raster-grid");
+    assert.equal(row.clear, 0);
+    assert.equal(row.reads, 1 + 2 * scenes);
+    assert.equal(row.masks, scenes);
+    assert.equal(row.colors, scenes);
+  }
   assert.equal(full.planeBytes, 20 * 1024 ** 2);
   assert.match(full.stop, /memory/i);
   for (const row of Object.values(satellite)) {
     assert.ok(row.reads <= 32);
     assert.ok(row.bytes > 0 && row.bytes <= 40 * 1024 ** 2);
-    assert.ok(row.planeBytes <= 24 * 1024 ** 2);
+    assert.ok(row.planeBytes + row.supportBytes <= 24 * 1024 ** 2);
   }
 });
 

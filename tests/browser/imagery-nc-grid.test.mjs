@@ -48,7 +48,19 @@ async function editedWindow(t, width) {
   await page.click("#layers-button");
   await page.click("#atlas-info-tab");
   await page.click("#imagery-review-lookup > summary");
+  const before = requests.length;
+  const details = page.locator("#imagery-disclosure");
+  for (const source of ["nc-2024", "sentinel-2"]) {
+    await page.selectOption("#imagery-provider", source);
+    const scope = await details.innerText();
+    assert.match(scope, /original survey.*padding/i);
+    assert.match(scope, /edited outline/i);
+    assert.doesNotMatch(scope, /\d{5,}|\d+\.\d{4,}/);
+  }
   await page.selectOption("#imagery-provider", "nc-rgbn");
+  assert.match(await details.innerText(), /rectangle.*current outline/i);
+  assert.doesNotMatch(await details.innerText(), /original survey/i);
+  assert.equal(requests.length, before, "Describing the recipient and area must remain local");
   await page.click("#imagery-search");
   await page.waitForFunction(() => document.querySelector("#imagery-priority").value === "analysis");
   assert.match(await page.textContent("#satellite-status"), /50% valid four-band/);

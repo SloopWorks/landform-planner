@@ -73,7 +73,7 @@ To browse inside the menu, open **Layers → Legend** on the first page. **Sourc
 
 Use the arrows in **Layers** for individual switches. A check mark shows which layers are on. Dots preview the saved colors. On these topic pages **Details** opens the last overlay changed on that page, or the first if none was selected. Page through its key and full notes, or show and hide it without changing other overlays.
 
-The headset uses the saved scene and current team markers. Browser raster legends stay with their maps. Aerial photographs have no numerical color scale.
+The headset uses the saved scene and current team markers. Browser raster legends stay with their maps. Aerial photographs have no numerical color scale. For a newly saved project with a recognized original NAIP or Sentinel image, check **Sources** for the credit. The Sentinel years identify contributing acquisitions across the frame. They do not date a feature under the pointer. [Saving a sharper project image](workspace.md#save-a-sharper-view-for-quest) requires the same Sentinel days. Older scenes can lack this credit.
 
 ## Follow the runoff
 

@@ -220,9 +220,9 @@ export function mount(api: Bridge) {
         if (enabled) refresh();
       },
       file,
-      Object.values(atlas.layers).filter(
-        (l) => permitted(atlas, l.id, "ai") && !(l.id === "alphaearth" && atlas.anchor),
-      ),
+      () => Object.keys(atlas.layers)
+        .filter((id) => permitted(atlas, id, "ai") && !(id === "alphaearth" && atlas.anchor))
+        .map((id) => atlas.layers[id]),
     );
     if (maps.mode === "online") input<HTMLElement>(".ls-online")?.scrollIntoView({ block: "start" });
     return request;
@@ -489,6 +489,7 @@ export function mount(api: Bridge) {
   }
   let logProbe: XY | undefined;
   function rebuild(v: ViewState) {
+    if (maps.mode === "online") vision.discardStale(site);
     const box = root.parentElement!,
       scroll = box.scrollTop;
     const current = document.activeElement as HTMLElement | null;
@@ -884,7 +885,9 @@ export function mount(api: Bridge) {
         surface = undefined;
         return refresh();
       case "vision-job":
-        return vision.download();
+        vision.download();
+        if (!vision.prepared) refresh();
+        return;
       case "vision-import":
         return click("ls-import-review");
       case "vision-hit":
@@ -1119,7 +1122,8 @@ export function mount(api: Bridge) {
   }
   function refreshAfterWithdrawal() {
     id("atlas-caption").replaceChildren();
-    if (enabled && plan && maps.mode === "atlas") {
+    const staleReview = vision.discardStale(site);
+    if (enabled && plan && (maps.mode === "atlas" || (staleReview && maps.mode === "online"))) {
       surface = undefined;
       // Info can hide the inspector with previous dates and charts intact.
       if (root.hidden) rebuild(state());

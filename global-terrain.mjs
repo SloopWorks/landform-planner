@@ -834,7 +834,7 @@ async function sceneGeometry(frame, epsg, columns, rows, signal) {
   signal?.throwIfAborted();
   const indices = new Uint32Array(columns * rows);
   for (let i = 0; i < indices.length; i++) indices[i] = i;
-  return { epsg, positions, indices };
+  return { epsg, positions, indices, toGeographic:frame.toGeographic };
 }
 
 // A projected centre belongs to one half-open pixel footprint. Do not clamp
@@ -1014,6 +1014,41 @@ async function recoverScene(pin, geometry, window, previous, texture, ordinal, s
   return { id, scene, count, delivered, overview: true, observation: !texture && { ...observation, overview: true } };
 }
 
+// When a full native mask did not fit, the old display plane still has
+// evidence at its own centers. Recheck those exact cells inside the new
+// decoded window. No support transfers to adjacent cells or a finer grid.
+async function changedCenters({ cached, parent }, geometry, raster, values, color, signal) {
+  const { columns, rows } = parent;
+  if (!cached.classes || cached.classes.length !== columns * rows) return false;
+  const { grid } = raster;
+  if (color) {
+    const step = cached.colorStep;
+    if (!step || step[0] !== grid.sx || step[1] !== -grid.sy ||
+        (!values.includes(0) && (!grid.missing || !values.includes(grid.missing)))) return false;
+  }
+  const epsg = epsgNumber(parent.epsg);
+  const projected = epsg !== geometry.epsg && await projectedCenters(
+    { ...parent, epsg, toGeographic:geometry.toGeographic }, geometry.epsg, columns, rows, signal);
+  const xy = [0,0];
+  let changed = false;
+  function check(i, x, y) {
+    if (changed || (color ? !cached.rgba[4*i+3] : cached.classes[i] === 255)) return;
+    xy[0] = x;
+    xy[1] = y;
+    const index = projected ? sceneIndex(raster, projected, i) : sceneIndex(raster, xy, 0);
+    if (index < 0) return;
+    changed = color ? !validColor(values, 3*index, grid.missing)
+      : cached.classes[i] !== (values[index] === grid.missing ? 0 : values[index]);
+  }
+  const pause = workSlice(signal);
+  for (let row = 0; row < rows && !changed; row += 8) {
+    await pause();
+    visitGrid(parent, columns, rows, check, signal, row, Math.min(row + 8, rows));
+  }
+  signal.throwIfAborted();
+  return changed;
+}
+
 // A new working grid can skip a native mask cell that the previous overview
 // used. Compare the common 20 m cells directly, including the outer strip.
 function changedMask(prior, footprint, { grid, crop }, flags) {
@@ -1093,9 +1128,15 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
   signal.throwIfAborted();
   if (flags.length !== masked.crop.width * masked.crop.height)
     throw sourceError("The scene mask is incomplete.", "raster-grid");
+  if (held?.scene?.grid && !sameFootprint(held.scene.grid, support)) {
+    withdraw("The scene grid changed.");
+    held = undefined;
+  }
   const prior = previous?.cached.support;
   const reference = previous?.observed ? prior : held?.support;
-  if (reference && changedMask(reference, support, masked, flags)) {
+  const samples = previous?.observed && prior === null ? previous : held?.samples;
+  if ((reference && changedMask(reference, support, masked, flags)) ||
+      (samples && await changedCenters(samples, geometry, masked, flags, false, signal))) {
     if (previous) changedSupport(previous);
     else withdraw("The scene classification changed.");
   }
@@ -1134,6 +1175,10 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
   signal.throwIfAborted();
   if (pixels.length !== photo.crop.width * photo.crop.height * 3)
     throw sourceError("The true colour image is incomplete.", "raster-grid");
+  if (samples && await changedCenters(samples, geometry, photo, pixels, true, signal)) {
+    if (previous) changedSupport(previous);
+    else withdraw("Colour samples are no longer supported.");
+  }
   if (previous?.observed && prior && sampleSpacing > Math.min(rgb.sx, -rgb.sy) && lostNativeColor(prior, photo, pixels))
     changedSupport(previous);
   const rgba = texture?.rgba ?? new Uint8ClampedArray(indices.length * 4);
@@ -1295,7 +1340,9 @@ export function satelliteReport(s) {
  * A live native zoom can observe a conflict and repaint before this read aborts.
  * @param {{frame: object, signal?: AbortSignal, onProgress?: (text:string) => void,
  *   onEmpty?: (notice:string) => void, onPreview?: (view:object) => void, scenes?: object[], pixels?: number, textureOnly?: boolean,
- *   recheck?: (id:string) => {scene?: import("./landscape/imagery-types.ts").SatelliteScene, support?: import("./landscape/imagery-support.ts").SatelliteSupport|null, withdraw:(why:string)=>void}|undefined,
+ *   recheck?: (id:string) => {scene?: import("./landscape/imagery-types.ts").SatelliteScene,
+ *     samples?: {cached:import("./landscape/imagery-types.ts").ImageryObservation,parent:object},
+ *     support?: import("./landscape/imagery-support.ts").SatelliteSupport|null, withdraw:(why:string)=>void}|undefined,
  *   onConflict?: (id:string) => void,
  *   nativeZoom?: boolean, allowRecovery?: boolean, finalGrid?: boolean, overview?: { grid: object, observations: object[] }, planeBytes?: number, reserveRegional?: boolean, start?: string, end?: string, date?: string, acquisition?: string,
  *   budget?: {remaining:number, requests?:number, stopped?:Error}}} options
@@ -1448,6 +1495,8 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
       if (reuse) item.observation.support = prior;
       const extra = reuse ? 0 : supportBytes(item.observation.support);
       if (extra > space) {
+        const color = item.observation.support.color;
+        item.observation.colorStep = [color.dx, color.dy];
         item.observation.support = null;
         report.stop = "Retained image memory limit reached. No finer cached mask for this scene.";
         space = 0;

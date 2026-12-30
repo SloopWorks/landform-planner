@@ -267,13 +267,15 @@ export function mountImageryPanel(options: { center(): void; openInfo(): void })
     write("imagery-period-error", invalid ? "Choose dates in order from 23 June 2015 to today, within 370 days." : "");
     const period = sentinel ? invalid ? "" : start.value + " to " + end.value + " UTC" :
       target.start ? target.start + " to " + target.end : "All available years";
-    const scope = sentinel
-      ? "Earth Search receives the study bounds and dates. AWS receives scene and image range requests for color and quality."
-      : "Send the projected rectangle enclosing the study to " + target.recipient +
-        (analysis ? " for uncalibrated relative greenness. This clears the date filter. Up to 2 reads and 5.25 MiB. No zoom requests."
-          : " for a visual preview.");
+    const scope = analysis
+      ? "Send the projected rectangle around the current outline to " + target.recipient +
+        " for uncalibrated relative greenness. This clears the date filter. Up to 2 reads and 5.25 MiB. No zoom requests."
+      : sentinel
+        ? "Earth Search receives the study bounds and dates. AWS receives scene and image range requests for color and quality."
+        : "Send the projected rectangle to " + target.recipient + " for a visual preview.";
     write("imagery-disclosure", target.label + (period ? " · " + period : "") + ". " + scope +
-      (analysis ? "" : " Zoom may request finer detail from these sources within the study bounds."));
+      (analysis ? "" : " This covers the original survey including padding, even with an edited outline." +
+        " Zoom may request finer detail within those bounds."));
     write("imagery-remaining", "Study search · " + remaining(discovery) + "." +
       (analysis ? "" : " Zoom · " + remaining(zoom) + "."));
     write("imagery-search", "Search " + target.recipient);

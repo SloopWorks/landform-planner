@@ -425,3 +425,27 @@ test("projected bounds must agree with the decoded grid, duplicate assets and th
   rows=[a,good];
   assert.deepEqual((await loadGlobalImagery({frame})).inspection.observations.map(o=>o.id),[good.id]);
 });
+
+for (const key of ["visual", "scl"]) {
+  test("omitting a previous " + key + " fill cannot revive invalid samples", async t => {
+    const entry = feature(1);
+    entry.assets[key].nodata = key === "visual" ? 17 : 6;
+    install(t, [entry], (_, mask) => mask
+      ? tiff(true, i => i === 15 ? 6 : 4)
+      : tiff(false, i => i === 0 ? 17 : 120));
+    const image = await loadGlobalImagery({ frame, ...period });
+    const { context } = studyImages(frame, image.inspection);
+    context.dataset.aerial = image.url;
+    const session = beginImagery(context, () => {});
+    t.after(() => session.dispose());
+    await session.ready();
+    const before = session.items[0];
+    const count = key === "visual" ? 63 : 60;
+    assert.equal(session.choice.clear, count);
+    delete entry.assets[key].nodata;
+    await session.search("sentinel-2", period);
+    assert.equal(session.choice.clear, count);
+    assert.equal(session.items[0], before);
+    assert.ok(!context.dataset.aerialClipped);
+  });
+}

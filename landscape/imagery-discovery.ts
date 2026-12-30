@@ -34,8 +34,8 @@ function exposureKey(records: AerialRead["exposures"]) {
 
 // A STAC ID identifies the acquisition. It is not a version of the
 // classification, color or native support returned on a later read.
-function sameSatellite(a: ImageryObservation, b: ImageryObservation) {
-  return a.date === b.date && a.delivered === b.delivered && sameSupport(a.support, b.support) &&
+function sameSamples(a: ImageryObservation, b: ImageryObservation) {
+  return a.date === b.date && a.delivered === b.delivered &&
     sameBytes(a.classes,b.classes) && sameBytes(a.rgba,b.rgba);
 }
 
@@ -366,6 +366,21 @@ export class StudyImages {
     ));
   }
 
+  // A regridded plane without its native mask is blank. Only the exact
+  // pinned original still has observed centers for detecting corrections.
+  satelliteSamples(item: ImageryObservation) {
+    const initial = this.context.satellite;
+    const pin = this.scenes.get(item.id);
+    if (item.support === null && initial && pin) {
+      const index = initial.scenes.indexOf(pin);
+      if (index >= 0) return {
+        cached: initial.observations[index],
+        parent: { ...this.grid, columns:initial.columns, rows:initial.rows },
+      };
+    }
+    return { cached:item, parent:this.grid };
+  }
+
   private async addSatellite(s: SatelliteInspection, signal: AbortSignal) {
     this.reports.push(satelliteReport(s));
     const { columns, rows } = this.grid;
@@ -395,8 +410,22 @@ export class StudyImages {
       signal.throwIfAborted();
       if (this.context.denied || this.context.signal.aborted) return;
       if (prior) {
-        if (sameSatellite(prior, mapped) &&
-            JSON.stringify(this.scenes.get(item.id)?.grid) === JSON.stringify(s.scenes[i].grid)) continue;
+        if (sameSamples(prior, mapped) &&
+            JSON.stringify(this.scenes.get(item.id)?.grid) === JSON.stringify(s.scenes[i].grid)) {
+          if (sameSupport(prior.support, mapped.support)) continue;
+          // New storage for a previously omitted mask does not contradict
+          // the old centers. Restore it on the reviewed layer only.
+          const step = prior.colorStep;
+          if (prior.support === null && step && mapped.support &&
+              step[0] === mapped.support.color.dx && step[1] === mapped.support.color.dy) {
+            if (extra <= this.remainingBytes) {
+              prior.support = mapped.support;
+              delete prior.colorStep;
+              this.correct("Native satellite mask verified. Original samples are unchanged.");
+            } else this.reports.push(memory);
+            continue;
+          }
+        }
         this.withdraw(prior, "Updated satellite evidence. Earlier samples were withdrawn.");
         if (required > this.remainingBytes) {
           this.reports.push(memory);
@@ -418,15 +447,19 @@ export class StudyImages {
     const key = exposureKey(next);
     if (maps.some(map => exposureKey(map) === key)) return false;
     if (next.length && maps.reduce((sum, map) => sum + map.length, next.length) <= 64) {
-      // Only remove unsupported dates. The original colour and stable
-      // portions of both sides remain available for inspection.
-      prior.days = clipAerial(prior, current, this.grid, true).days;
-      (pin.confirmations ??= []).push(next);
-    } else {
-      pin.exposures = [];
-      pin.confirmations = undefined;
-      prior.days = undefined;
+      try {
+        prior.days = clipAerial(prior, current, this.grid, true).days;
+        (pin.confirmations ??= []).push(next);
+        return true;
+      } catch {
+        // A retained footprint and a new map can exceed the vertex
+        // limit together even when each catalog passed on its own.
+      }
     }
+    // Without a verifiable agreement, keep only the undated photograph.
+    pin.exposures = [];
+    pin.confirmations = undefined;
+    prior.days = undefined;
     return true;
   }
 
@@ -472,7 +505,8 @@ export class StudyImages {
         recheck: (id: string) => {
           const prior = this.scenes.has(id) ? this.items.find(o => o.id === id) : undefined;
           if (!prior) return;
-          return {support:prior.support, scene:this.scenes.get(id), withdraw:(why: string) => {
+          const samples = prior.support === null ? this.satelliteSamples(prior) : undefined;
+          return {support:prior.support, samples, scene:this.scenes.get(id), withdraw:(why: string) => {
             checkAccess();
             this.withdraw(prior, why);
           }};
@@ -519,6 +553,8 @@ export class StudyImages {
     // A comparison may shrink to reserve memory for regional imagery.
     // Request only samples that can each be represented on that grid.
     const side = Math.min(workingWidth, Math.max(this.grid.columns, this.grid.rows));
+    const exposuresFor = (item: AerialRead["item"]) => catalog.exposures.filter(e =>
+      Number(e.date.slice(0,4)) === item.year && intersectsImagery(this.grid,e.rings,item.rings));
     const reads = catalog.items.map(item => {
       const window = imageGrid(frame, side, item.native);
       window.columns = Math.min(window.columns, this.grid.columns);
@@ -531,28 +567,30 @@ export class StudyImages {
         awaitingExposures:d.region === "nc" && item.year !== null && (catalog.limits
           ? catalog.limits.missing.has(item.year)
           : catalog.limited && catalog.items.length < 12 && !catalog.exposures.length),
-        exposures:catalog.exposures.filter(e => Number(e.date.slice(0,4)) === item.year
-          && intersectsImagery(this.grid,e.rings,item.rings)),
+        exposures:exposuresFor(item),
       };
     });
     const recover = new Set<AerialRead>();
     if (d.region === "nc") {
+      // Each answered year covers the whole frame, including pins beyond
+      // the tile cap. An older limited response cannot prove an empty year.
+      const legacyLimit = catalog.limited && !catalog.limits;
+      const checkedYears = new Set(legacyLimit ? catalog.exposures.map(e => Number(e.date.slice(0,4))) :
+        reads.filter(read => !read.awaitingExposures).map(read => read.item.year));
       let changed = false;
-      for (const read of reads) {
-        const key = id + ":" + read.item.id;
-        const pin = this.pins.get(key);
+      for (const [key,pin] of this.pins) {
+        if (pin.delivery !== id || !checkedYears.has(pin.item.year)) continue;
         const prior = this.items.find(o => o.id === key);
-        if (!pin || !prior || pin.item.revision !== read.item.revision) continue;
-        // A repeat with no flight service response is not an empty map.
-        // Keep the earlier agreement, including any existing disputes.
-        if (read.awaitingExposures) continue;
+        if (!prior) continue;
+        const read = reads.find(r => r.item.id === pin.item.id);
+        const current = read ?? {...pin, exposures:exposuresFor(pin.item)};
         // A failed first lookup supplied no date evidence. A complete
-        // retry can verify the photograph and its first map together.
-        // A complete empty map or a subsequent dispute closes this path.
-        if (pin.awaitingExposures && (catalog.limits || !catalog.limited)) {
-          if (read.exposures.length) recover.add(read);
-          else pin.awaitingExposures = false;
-        } else if (this.confirmExposures(prior,pin,read)) changed = true;
+        // retry must return the same pin to verify the photograph too.
+        if (pin.awaitingExposures) {
+          if (legacyLimit) continue;
+          if (!current.exposures.length) pin.awaitingExposures = false;
+          else if (read) recover.add(read);
+        } else if (this.confirmExposures(prior,pin,current)) changed = true;
       }
       if (changed) {
         this.rebuildFlights();
@@ -614,9 +652,13 @@ export class StudyImages {
       } catch(error) {
         checkAccess();
         if (budget.stopped || stopFallback(error)) throw error;
-        if ((error as {status?:number})?.status === 409 && this.originalTile(read)) {
-          this.dropOriginal();
-          this.correct("The original tile changed. Search again to check its replacement.");
+        if ((error as {status?:number})?.status === 409) {
+          if (prior && recover.has(read)) {
+            this.withdraw(prior,"The tile changed. Earlier coverage and dates were withdrawn.");
+          } else if (this.originalTile(read)) {
+            this.dropOriginal();
+            this.correct("The original tile changed. Search again to check its replacement.");
+          }
         }
         failed++;
       }

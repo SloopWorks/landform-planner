@@ -239,7 +239,7 @@
     const sections = soilOnly ? [] : window.LandformLandscape.mapLegend({
       flat, layers:slice ? {slope:layers.slope} : layers, lines, manual, surface:surfaceFor(state.view,print),
       imagery:preview ? {label:preview.legend ?? preview.label,credit:preview.credit,analysis:Boolean(session?.analysisVisible),
-        fallback:preview.fallback || session?.choice.fallback.includes(1)}
+        fallback:Boolean(preview.fallback)}
         : visualOnlyAerial(dataset) ? {label:"Original · Visual reference only",credit:dataset.aerialCredit} : undefined,
       satellite:dataset?.aerialType === "Satellite imagery" ? dataset.aerialDate : undefined,
       aerialStatus:flat ? undefined : canvas.dataset.aerialStatus,
@@ -869,8 +869,8 @@
         ? terrainView?.sampleImagery?.(x,y) : aerialDetail?.sample?.(x,y));
       text = detail || session.probe(x,y);
     }
-    const detailTitle = visible && imageContributors() ? displayedImagery()?.legend : undefined;
-    imageryPanel?.update(session, visible, text, detailTitle);
+    const zoom = visible ? imageContributors() : undefined;
+    imageryPanel?.update(session, visible, text, zoom ? displayedImagery()?.legend : undefined, zoom);
   }
 
   function paintImagery(dataset) {
@@ -1154,13 +1154,13 @@
     if (aerial && aerialStatus === "ready" && pitch) {
       const kind = dataset?.aerialType === "Satellite imagery" ? "Satellite" : "Aerial";
       if (pitch === "mixed") label = kind + " · Mixed detail";
-      else if (Number(pitch) > 0) label = kind + " · " + U.format(Number(pitch), "ft", 2) + "/px";
+      else if (Number(pitch) > 0) label = kind + " · " + U.format(Number(pitch), "ft", 2) + "/px grid";
     }
     const preview = displayedImagery();
     if (aerial && preview) {
       label = preview.label;
       if (pitch === "mixed") label += " · Mixed detail";
-      else if (Number(pitch) > 0) label += " · " + U.format(Number(pitch), "ft", 2) + "/px";
+      else if (Number(pitch) > 0) label += " · " + U.format(Number(pitch), "ft", 2) + "/px grid";
     }
     const studyCredit = landscape?.studyImageryCredit();
     if (studyCredit !== undefined) label = studyCredit ? "Study imagery" : "Study imagery hidden";

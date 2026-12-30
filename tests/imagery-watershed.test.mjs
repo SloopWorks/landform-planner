@@ -117,6 +117,48 @@ test("WBD 503 honors a finite retry hint, then allows recovery", async t => {
   assert.deepEqual(calls, ["primary", "wbd", "wbd"]);
 });
 
+for (const [path, status, seconds] of [[basin, 429, 60], [basin + "&part=wbd", 503, 8]]) {
+  test("WBD " + status + " cooldown survives cancellation between headers and body", async t => {
+    let now = Date.UTC(2026, 0, 1) + 250;
+    t.mock.method(Date, "now", () => now);
+    const headers = status === 503 ? { "Retry-After": new Date(now + 8000).toUTCString() } : {};
+    const reply = await handleAtlasVectors(new Request("https://planner.invalid" + path), async url =>
+      url.includes("/wbd/") ? http(status, headers) : primary());
+    assert.equal(reply.status, 200);
+    let calls = 0;
+    t.mock.method(globalThis, "fetch", async (_, { signal }) => {
+      if (++calls > 1) return http(200);
+      return new Response(new ReadableStream({
+        start(controller) { signal.addEventListener("abort", () => controller.close(), { once: true }); },
+      }), { headers: reply.headers });
+    });
+    const signal = fresh();
+    const child = requestScope(signal);
+    const first = controlledFetch(path, { signal: child.signal });
+    await turn();
+    child.abort();
+    await assert.rejects(first, { name: "AbortError" });
+    now += seconds * 1000 - 1;
+    for (const target of [basin, basin + "&part=wbd"])
+      await assert.rejects(controlledFetch(target, { signal }), { reason: "throttled", retryAt: now + 1 });
+    assert.equal(calls, 1);
+    assert.equal(reply.headers.get("Retry-After"), String(seconds));
+    now++;
+    assert.equal((await controlledFetch(path, { signal })).status, 200);
+    assert.equal(calls, 2);
+  });
+}
+
+test("WBD retry hints use positive seconds and exclude malformed or terminal advice", async () => {
+  for (const [status, hint, expected] of [[429, "0", "1"], [503, "private", null],
+    [503, "999999999999999", null], [403, "40", null], [410, "50", null]]) {
+    const reply = await handleAtlasVectors(new Request("https://planner.invalid" + basin), async url =>
+      url.includes("/wbd/") ? http(status, { "Retry-After": hint }) : primary());
+    assert.equal(reply.headers.get("Retry-After"), expected);
+    assert.equal((await reply.json()).records[0].fields.hybas_id, 123);
+  }
+});
+
 test("simultaneous outages keep the longer cooldown, including the primary's", async t => {
   const now = Date.now();
   t.mock.method(Date, "now", () => now);

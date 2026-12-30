@@ -75,7 +75,7 @@ function range(route, bytes) {
     headers: { "Content-Range": "bytes " + start + "-" + last + "/" + bytes.length } });
 }
 
-async function openStudy(t, scenario, width = 1280, previous = older) {
+async function openStudy(t, scenario, width = 1280, previous = older, study = input) {
   const page = await browser.newPage({ viewport: { width, height: 820 }, offline: true, serviceWorkers: "block" });
   const errors = [], reads = [], unavailable = new Set();
   page.on("pageerror", error => errors.push(error.message));
@@ -94,7 +94,7 @@ async function openStudy(t, scenario, width = 1280, previous = older) {
       aerial: true, terrainSurface: "aerial", transects: false, keylines: false,
       guides: false, graded: false, contours: false, boundary: false,
     }));
-  }, input);
+  }, study);
   await page.context().route(/^https?:/, route => {
     const url = new URL(route.request().url());
     const file = url.pathname.slice(1) || "index.html";
@@ -173,6 +173,23 @@ async function centerColor(page, mode) {
   }, png.toString("base64"));
 }
 
+test("a native Sentinel preview labels the fallback before any zoom or change of priority", async t => {
+  const small = { ...input, boundary: [[point(-300,-80), point(300,-80), point(300,80), point(-300,80)]] };
+  const { page, reads } = await openStudy(t, "mixed", 1280, older, small);
+  const start = reads.length;
+  await page.click("#imagery-center");
+  const probe = page.locator("#satellite-probe");
+  assert.match(await probe.textContent(), /2025-12-31.*Water.*Fallback.*10 m delivered/);
+  await page.click(".atlas-legend > summary");
+  const key = page.locator('#map-legend [data-key="aerial"]');
+  await key.waitFor();
+  assert.match(await key.textContent(), /Gaps in preferred coverage/);
+  await page.click(".atlas-legend > summary");
+  await page.click("#imagery-original");
+  assert.match(await probe.textContent(), /Overview pixel.*2025-12-31.*Water.*Fallback.*10 m delivered/);
+  assert.equal(reads.length, start);
+});
+
 for (const mode of ["Map", "3D"]) {
   test(mode + " shows a finer Sentinel cloud on one UTC day and older clear water in the original", async t => {
     const { page, reads } = await openStudy(t, "mixed");
@@ -202,6 +219,11 @@ for (const mode of ["Map", "3D"]) {
     await zoom(page, mode, step);
     assert.equal(await centerColor(page, mode), "older");
     assert.match(await probe.textContent(), /2025-12-31.*Water.*S2A_17PNK_20251231.*Fallback.*10 m at source.*m delivered/);
+    const delivered = Number((await probe.textContent()).match(/([\d.]+) m delivered/)[1]);
+    assert.ok(delivered >= 10 && delivered < 10.1);
+    assert.ok((await page.textContent("#imagery-zoom-evidence")).includes(
+      "2025-12-31 UTC · " + delivered + " m delivered · Fallback"));
+    assert.match(await page.textContent("#map-mode-label"), /\/px grid|Mixed detail/);
     const pins = [newer + " SCL", newer + " TCI", older + " SCL", older + " TCI"];
     assert.deepEqual(reads.slice(restored), pins);
     const surface = page.locator(mode === "Map" ? "#map" : "#terrain-3d");
@@ -773,6 +795,9 @@ for (const mode of ["Map", "3D"]) for (const [previous, width] of [["2026-05-30"
     assert.match(await badge.textContent(), /Multiple dates/);
     const key = await legend.textContent();
     assert.ok(key.includes(previous) && key.includes(newer), key);
+    const shown = await page.textContent("#imagery-zoom-evidence");
+    assert.ok(shown.includes(newer) && shown.includes(previous), shown);
+    assert.match(shown, /UTC.*Fallback/);
     const title = await page.textContent("#imagery-title");
     assert.ok(title.includes(previous) && title.includes(newer), title);
     assert.match(key, /coarser or older/);
@@ -816,6 +841,7 @@ for (const mode of ["Map", "3D"]) for (const [previous, width] of [["2026-05-30"
     assert.doesNotMatch(await legend.textContent(), /Multiple dates|coarser or older|2025/);
     assert.ok(!(await legend.textContent()).includes(previous));
     assert.ok(!(await page.textContent("#imagery-title")).includes(previous));
+    assert.equal(await page.textContent("#imagery-zoom-evidence"), "");
     assert.doesNotMatch(await page.textContent("#map-credit"), /2025/);
     assert.equal(await surface.evaluate(el => el.imageContributors), undefined);
     await toggle.click();
@@ -868,6 +894,10 @@ for (const unknown of [false, true]) {
     assert.match(await badge.textContent(), unknown ? /unknown/i : /Multiple dates/);
     assert.match(await key.textContent(), /2026-02-28/);
     assert.match(await key.textContent(), unknown ? /unknown/i : /2026-03-02/);
+    const contributors = page.locator("#imagery-zoom-evidence");
+    assert.match(await contributors.textContent(), /Zoom window.*nc-2024:301/);
+    assert.match(await contributors.textContent(), unknown ? /unknown/i : /2026-03-02/);
+    assert.doesNotMatch(await page.textContent("#imagery-evidence"), /Preview flight days[^·]*· [^A-Za-z]*2026-03-02/);
     assert.equal((await page.textContent("#map-credit")).split("NC OneMap").length, 2);
     // The registered frame center differs from the outline-fit viewport.
     // Pick the central strip directly and verify the contributor at the tap.
@@ -879,6 +909,7 @@ for (const unknown of [false, true]) {
     await page.selectOption("#satellite-date", "2026-02-28");
     assert.match(await badge.textContent(), /2026-02-28/);
     assert.doesNotMatch(await key.textContent(), /2026-03-02|unknown/i);
+    assert.equal(await contributors.textContent(), "");
     assert.equal(await page.locator("#map").evaluate(el => el.imageContributors), undefined);
   });
 }

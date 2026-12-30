@@ -12,6 +12,8 @@ The 2D map and 3D terrain can display a registered window up to 2,048 pixels acr
 - **Quest.** [Compare the two demo textures](https://landform-planner-explorer.patjackson52.workers.dev/docs/quest-previews/compare.html) at a fixed camera position. The offline example uses a 4,000 × 2,400 mosaic from the 1 ft level. It costs about 37 MiB for the decoded RGBA image plus GPU storage. A shared property carries a bounded JPEG. The [optional project refinement](workspace.md) only accepts an opaque, correctly registered improvement over the complete frame. A JPEG by itself cannot retain a satellite transparency mask. Use the live source for coverage checks.
 - **Analysis.** The registered analysis crop, user labels and terrain stay separate from display fallback pixels. Model-assisted interpretation continues to use the workflow below. No synthetic imagery is included in the viewer, saved project or terrain.
 
+The badge gives the grid spacing or **Mixed detail**. Check **Why this image? → Zoom window** for the contributing acquisitions and delivered sampling. Inspect a point for the local quality flag and fallback. Coverage percentages in the preview describe its own samples. See [grid and source spacing](imagery-phase-2/rendering.md#read-the-dates-at-zoom).
+
 ## Inspect a single day
 
 On a live study turn on **Layers → Aerial imagery** and open **Imagery choices**. **Acquisition** filters the loaded observations before ranking. Tap the map or choose **Inspect map center**. A Sentinel-2 day is a UTC day. Adjacent tiles can supply different portions of it. Aerial dates need an explicit flight record or mapped exposure. A nominal tile date, year or campaign interval cannot establish a local day.

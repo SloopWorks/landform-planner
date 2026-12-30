@@ -1,7 +1,7 @@
 import { readText, SourceTooLarge as TooLarge } from "../shared/providers/response.ts";
 import { allowsWbd } from "./providers/remote.ts";
 import { sourceFor } from "../shared/sources/atlas.ts";
-import { basinRecords, watersheds, type WatershedResult } from "../shared/evidence/basin.ts";
+import { basinRecords, watersheds, type BasinResult, type WatershedResult } from "../shared/evidence/basin.ts";
 import { UpstreamStatus } from "./providers/atlas-response.ts";
 import { checkAerialError, checkAerialStatus } from "./providers/imagery-http.ts";
 import { z } from "zod";
@@ -262,10 +262,12 @@ export async function handleAtlasVectors(
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(14000)]);
   const retrieved = new Date().toISOString().slice(0, 10);
   const result: VectorResult = { retrieved, records: [] };
-  const response = (data: unknown, supplement?: UpstreamStatus) => {
+  const response = (data: VectorResult | BasinResult | WatershedResult, supplement?: UpstreamStatus) => {
     request.signal.throwIfAborted();
     const headers = new Headers({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
     if (refused(supplement)) headers.set("X-WBD-Status", String(supplement.status));
+    else if ("wbd" in data && data.wbd.state === "failed" && data.wbd.retryAt !== undefined)
+      headers.set("Retry-After", String(Math.max(1, Math.ceil((data.wbd.retryAt - Date.now()) / 1000))));
     return Response.json(data, { headers });
   };
   try {

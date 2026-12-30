@@ -1209,7 +1209,7 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
   }
   const rgba = texture?.rgba ?? new Uint8ClampedArray(indices.length * 4);
   const coarser = rgb !== photo.base && prior;
-  let count = 0;
+  let count = 0, fillsGap = false;
   for (let j = 0; j < eligible; j++) {
     const i = clear[j], src = sceneIndex(photo, positions, i) * 3;
     const red = pixels[src], green = pixels[src + 1], blue = pixels[src + 2];
@@ -1217,6 +1217,7 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
       !(coarser && knownNativeGap(coarser, positions[i*2], positions[i*2+1]));
     if (texture && (valid || !texture.provenance[i])) {
       const fallback = texture.provenance[i] ? fallbackBit : 0;
+      if (fallback && valid) fillsGap = true;
       texture.provenance[i] = slot + fallback + (valid ? colorBit : 0) + flags[sceneIndex(masked, positions, i)];
     }
     if (!valid) continue;
@@ -1230,6 +1231,7 @@ async function readScene(pin, geometry, sampleSpacing, budget, signal, texture, 
   // every older center. Only a disagreement in the overlap is evidence.
   if (!count && !pinned) return;
   const loaded = result(footprint, Math.max(sampleSpacing, rgb.sx, -rgb.sy), count, rgba);
+  if (fillsGap) loaded.fallback = true;
   if (loaded.observation && !pinned) {
     const border = sampleSpacing <= 10 && (
       sceneIndex(photo, positions, 0) !== 0 ||
@@ -1287,10 +1289,13 @@ function satelliteInspection(loaded, columns, rows, report) {
       if (!(x >= 0 && x < 1 && y >= 0 && y < 1)) return "Outside the overview";
       const i = Math.floor(y * rows) * columns + Math.floor(x * columns);
       const match = observations.find(o => eligible(o, key) && o.rgba[4 * i + 3]);
-      const plane = match ?? observations.find(o => eligible(o, key) && o.classes[i] !== 255);
+      const first = observations.find(o => eligible(o, key) && o.classes[i] !== 255);
+      const plane = match ?? first;
       if (!plane) return "No clear sample";
       const label = classificationLabel(plane.classes[i]);
-      return plane.date + " · " + label + (match ? "" : " · No clear sample") + " · " + plane.id;
+      return plane.date + " · " + label + (match ? "" : " · No clear sample") + " · " + plane.id +
+        (match && first && match !== first ? " · Fallback" : "") +
+        (match ? " · 10 m at source · " + Number(match.delivered.toPrecision(4)) + " m delivered" : "");
     },
     preview(key) {
       const selected = observations.filter(o => o.date === key || o.id === key);
@@ -1326,8 +1331,9 @@ function displayScene(loaded, columns, rows, report, texture) {
   return {
     ...(texture ? {
       image: canvas, sample: textureSampler(texture.provenance, columns, rows, texture.pins, ranked),
-      contributors: ranked.filter(item => item.count).map(({id, scene}) => ({
-        id, product: "satellite", date: scene.date, credit: sentinelCredit([scene.date]),
+      contributors: ranked.filter(item => item.count).map(({id, scene, delivered, overview, fallback}) => ({
+        id, product: "satellite", date: scene.date, credit: sentinelCredit([scene.date]), delivered,
+        ...(overview || fallback ? { fallback: true } : {}),
       })),
       degraded: report.checked < texture.pins.length && covered < totalPixels || report.unavailable,
     } : { url: canvas.toDataURL("image/png") }),

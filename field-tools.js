@@ -660,6 +660,7 @@ window.LandformFieldTools = (() => {
       referenceDenied,
       generation = 0;
     const choices = new Map(), refused = new Map(), displayed = new Set();
+    const referenceRetryAt = new Map();
     const el = (selector) => page.querySelector(selector);
     const units = { opacity: "%", exaggeration: "×", azimuth: "°", altitude: "°", shadow: "%", brightness: "%" };
     function range(key, label, min, max, step, parent) {
@@ -1000,6 +1001,9 @@ window.LandformFieldTools = (() => {
 
     function loadReference(option, url, status, checkbox) {
       if (!checkbox.isConnected || !checkbox.checked || checkbox.disabled) return;
+      // Both contour intervals use one service. Never key a delay by the study URL.
+      const service = option.link ?? option.id;
+      if (referenceRetryAt.get(service) > Date.now()) return offerRetry();
       const controller = new AbortController();
       const entry = { option, controller, image: null };
       const key = generation;
@@ -1036,7 +1040,12 @@ window.LandformFieldTools = (() => {
           }
           return;
         }
-        if (!response.ok) throw new Error("Unavailable for this area");
+        if (!response.ok) {
+          const until = window.LandformLandscape.retryAfter(response.headers.get("Retry-After"));
+          if (until) referenceRetryAt.set(service, Math.max(until, referenceRetryAt.get(service) ?? 0));
+          void response.body?.cancel().catch(() => {});
+          throw new Error("Unavailable for this area");
+        }
         const image = option.decode ? await option.decode(response) : await createImageBitmap(await response.blob());
         if (key !== generation || choices.get(option.id) !== entry) {
           image.close?.();
@@ -1049,16 +1058,26 @@ window.LandformFieldTools = (() => {
       })().catch(() => {
         if (key !== generation || choices.get(option.id) !== entry) return;
         choices.delete(option.id);
-        status.textContent = "Could not load for this field. ";
+        offerRetry();
+        change(false);
+      });
+      function offerRetry() {
+        const until = referenceRetryAt.get(service);
+        status.textContent = until > Date.now()
+          ? "Retry after " + new Date(until).toLocaleString() + ". "
+          : "Could not load for this field. ";
         const retry = document.createElement("button");
         retry.type = "button";
         retry.className = "text-button";
         retry.textContent = "Retry";
         retry.setAttribute("aria-label", "Retry " + option.label);
-        retry.onclick = () => loadReference(option, url, status, checkbox);
+        retry.onclick = event => {
+          // Replacing the button would look like a click outside the Layers panel.
+          event.stopPropagation();
+          loadReference(option, url, status, checkbox);
+        };
         status.append(retry);
-        change(false);
-      });
+      }
     }
     function clearReference(id) {
       const entry = choices.get(id);
@@ -1165,6 +1184,7 @@ window.LandformFieldTools = (() => {
         if (!sameSurvey) {
           generation++;
           refused.clear();
+          referenceRetryAt.clear();
           displayed.clear();
           for (const id of choices.keys()) clearReference(id);
           showReferences();

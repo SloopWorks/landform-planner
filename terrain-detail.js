@@ -262,6 +262,7 @@ window.LandformDetail = (() => {
     const image = document.createElement("canvas");
     const samples = [], replacements = [], credits = [], contributors = [];
     let next = 0, painted = 0, degraded = false, ctx;
+    let finest = Infinity, coarsest = 0;
     const check = () => {
       signal.throwIfAborted();
       if (selected(dataset) !== view) throw new DOMException("Imagery changed", "AbortError");
@@ -272,7 +273,12 @@ window.LandformDetail = (() => {
       const used = new Map();
       for (const c of contributors.flat()) {
         const key = c.id + "/" + c.date;
-        if (!used.has(key) || c.fallback) used.set(key, c);
+        const previous = used.get(key);
+        if (!previous) used.set(key, {...c});
+        else {
+          if (c.fallback) previous.fallback = true;
+          if (previous.delivered !== c.delivered) delete previous.delivered;
+        }
       }
       return [...used.values()];
     }
@@ -312,7 +318,16 @@ window.LandformDetail = (() => {
           ctx.drawImage(tile.image, col * w, row * h, w, h);
           samples[index] = tile.sample;
           replacements[index] = tile.replace;
-          if (Array.isArray(tile.contributors)) contributors[index] = tile.contributors;
+          if (Array.isArray(tile.contributors)) {
+            contributors[index] = tile.contributors;
+            // Equal output dimensions can hide different decoded TIFF
+            // levels. Compare contributions before merging repeated IDs.
+            for (const {delivered} of tile.contributors) if (delivered > 0) {
+              finest = Math.min(finest, delivered);
+              coarsest = Math.max(coarsest, delivered);
+            }
+            degraded ||= coarsest > finest * 1.001;
+          }
           if (Array.isArray(tile.credits)) credits[index] = tile.credits.filter(c => typeof c === "string" && c);
           degraded ||= Boolean(tile.degraded) || w !== actualWidth || h !== actualHeight;
           if (++painted === 1 && count > 1) onProgress?.(snapshot());

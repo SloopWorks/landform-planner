@@ -446,3 +446,27 @@ test("an empty Map window drops the old detail, probe, credit and clip despite a
   });
   assert.deepEqual(result,[0,undefined,undefined,"","",["1",null]]);
 });
+
+test("a zoom grid retains distinct Sentinel delivery spacing even on one day", async t => {
+  const page = await fixture(t);
+  const result = await page.evaluate(async () => {
+    const testWindow = async (east, sameId) => {
+      selected.request = async (bounds, pixels) => {
+        const tile = crop(bounds,pixels,"red","clear");
+        const id = sameId || !bounds[0] ? "A" : "B";
+        tile.contributors = [{
+          id, date:"2024-06-01", product:"satellite", delivered:bounds[0] ? east : 20,
+        }];
+        return tile;
+      };
+      const frame = await LandformDetail.request(dataset, {
+        bounds:[0,0,2048,512], pixels:2048, imagery:true, display:true,
+      }, new AbortController().signal);
+      const answer = [frame.degraded, frame.contributors.map(c => c.delivered ?? null)];
+      frame.close();
+      return answer;
+    };
+    return [await testWindow(10,false), await testWindow(20,false), await testWindow(10,true)];
+  });
+  assert.deepEqual(result, [[true,[20,10]], [false,[20,20]], [true,[null]]]);
+});

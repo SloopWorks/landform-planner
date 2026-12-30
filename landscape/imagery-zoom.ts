@@ -25,7 +25,7 @@ export function stopImageryReads(context: ImageryContext, error: unknown) {
 
 export function contributor(item: ImageryObservation, i: number): ImageContributor {
   const { id, product, label, credit } = item;
-  return { id, product, label, credit, date: observationDay(item, i) };
+  return { id, product, label, credit, date: observationDay(item, i), delivered: item.delivered };
 }
 
 function cropResult(

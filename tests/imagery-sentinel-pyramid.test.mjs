@@ -226,3 +226,20 @@ for (const restore of [true, false]) {
     assert.equal(logs.displays.length, paints, "an outage cannot restore disputed pixels");
   });
 }
+
+test("the original detail window retains the decoded Sentinel spacing separately from output pixels", async t => {
+  const edge = pyramid(false);
+  install(t, [feature(1)], (_, mask) => mask ? scl : edge);
+  const image = await loadGlobalImagery({frame:survey});
+  const {columns, rows, observations} = image.inspection;
+  for (const [span,pixels,support] of [[12000,1024,20], [11000,920,20], [9000,1024,10]]) {
+    const data = await loadGlobalImagery({
+      frame:{...survey,east:span,south:12000-span}, pixels, textureOnly:true, nativeZoom:true,
+      scenes:image.scenes, overview:{grid:{...survey,columns,rows},observations},
+    });
+    assert.equal(data.sampleSpacing, support);
+    assert.equal(data.contributors[0].delivered, support);
+    assert.ok(span / data.image.width <= support);
+    assert.ok(data.sample(.51,.49).includes(support + " m delivered"));
+  }
+});

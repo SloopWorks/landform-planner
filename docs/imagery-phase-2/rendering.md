@@ -18,6 +18,8 @@ If a finer source exists, both cameras allow refinement when its target spacing 
 
 The Map and 3D badge summarizes the selected overview and its installed detail. **Multiple dates** means at least two verified days contributed. **Some dates unknown** means a dated image appears alongside imagery without a verified day. Open **Legend & sources** to read the dates and credits. **Info** shows the same dates while a preview is zoomed. If more than four days contribute, the key shows the earliest and latest with the number of distinct days. Use **Inspect map center** or tap the map for the exact source at a point.
 
+The numeric badge gives the output grid spacing. A decoded image may be coarser. In the [pyramid test](../../tests/imagery-sentinel-pyramid.test.mjs) a 12 km window covers 1,024 output samples at about 11.72 m intervals. Those samples come from the 20 m level of a 10 m product. A smaller 9 km window resolves the 10 m level. **Mixed detail** covers windows with different decoded spacings even if they share one product ID and the same output grid. The window summary omits a single spacing in that case. Inspect a point for its delivery.
+
 An image ID and its observed day travel with each completed patch. Several Sentinel days in one year share one credit. Conversely, a single NC OneMap tile can cross several flight days. Unknown exposure areas keep their own status. Opaque black NAIP fill and partial alpha defer to the permitted original underneath. Fitting the study, resetting the camera or changing the selection removes the previous detail and its dates. The print sheet still uses the original overview.
 
 ### Limits and lifetime

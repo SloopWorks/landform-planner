@@ -190,7 +190,10 @@ class Queue {
       if (reason !== failure) throw reason;
       if (!response.ok) return new Response(null, { status: response.status, headers: response.headers });
     }
-    const after = failure?.retryAt;
+    // The caller may cancel before the WBD cooldown in the basin JSON arrives.
+    const after = !failure && service === basinService
+      ? retryAfter(response.headers.get("Retry-After"))
+      : failure?.retryAt;
     if (after != null) this.cooldown.set(service, Math.max(after, this.cooldown.get(service) ?? 0));
     if (response.status === 304) throw new ProviderError("invalid", "No retained copy for this response.");
     const reader = response.body?.getReader();

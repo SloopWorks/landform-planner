@@ -3,7 +3,7 @@ import { describeObservation, exposureOptions, flight, imageryAcknowledgements, 
 import { sampling } from "./imagery-window.ts";
 import { coveragePercent as percent } from "./markup.ts";
 import type { ImagerySession } from "./imagery-session.ts";
-import type { ImageryBudget, ImageryPreference } from "./imagery-types.ts";
+import type { ImageContributor, ImageryBudget, ImageryPreference } from "./imagery-types.ts";
 
 const byId = <E extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as E;
 const input = (id: string) => byId<HTMLInputElement>(id);
@@ -80,7 +80,7 @@ function summarize(session: ImagerySession) {
     ? " · " + percent(choice.clear, choice.total) + " classified clear"
     : "";
   const coverage = choice.total && preference.priority !== "analysis"
-    ? percent(choice.covered, choice.total) + " valid in outline" + clear + ". "
+    ? percent(choice.covered, choice.total) + " of preview samples inside the outline are valid" + clear + ". "
     : "";
   const tip = preference.priority === "analysis" && session.analysis && !analysisVisible
     ? " Choose Best available coverage to see the loaded four-band view." : "";
@@ -96,7 +96,7 @@ function describeGrid({ context, analysisVisible, view, grid }: ImagerySession) 
   if (!view && context.dataset.aerial) return "Original overview · " + metres(context.overviewNative) +
     " at source · " + metres(context.overviewSampling) + " delivered.";
   if (!view?.url) return "No imagery shown for this choice.";
-  return "Preview grid · " + metres(sampling(grid)) + " per sample. Zoom detail may vary.";
+  return "Preview grid · " + metres(sampling(grid)) + " per sample. Zoom can reveal finer imagery.";
 }
 
 function describeEvidence(session: ImagerySession) {
@@ -120,27 +120,53 @@ function describeEvidence(session: ImagerySession) {
   for (const report of reports) line(report);
   if (context.satellite && !context.satellite.start) line("The initial Sentinel-2 search requested the previous 370 days.");
   if (!reports.length) line("No completed catalog checks.");
+  const preview = !session.original && session.preference.priority !== "analysis";
   items.forEach((item, i) => {
-    const selected = session.original ? 0 : choice.selected[i];
-    line((session.original ? "Loaded" : selected ? "Selected" : "Alternative") + " · " + item.id, true);
+    const selected = choice.selected[i];
+    const heading = !preview ? "Loaded" : selected ? "Preview selection" : "Preview alternative";
+    line(heading + " · " + item.id, true);
     const description = line(describeObservation(item));
     appendImageryAttribution(description, item.credit);
     if (!session.original) line(choice.reasons[i]);
-    if (!session.original && choice.valid[i]) line(percent(choice.valid[i], choice.total) + " eligible in the outline · " +
-      percent(selected, choice.total) + " selected.");
+    if (!preview) return;
+    if (choice.valid[i]) line("Preview samples inside the outline · " +
+      percent(choice.valid[i], choice.total) + " eligible · " + percent(selected, choice.total) + " selected.");
     if (selected && item.days) {
       const dates = new Set<string>();
       for (let index = 0; index < choice.source.length; ++index) {
         if (choice.source[index] === i)
           dates.add(item.days.labels[item.days.index[index] - 1] ?? "Unknown day");
       }
-      line("Flight days shown · " + [...dates].sort().join(", "));
+      line("Preview flight days · " + [...dates].sort().join(", "));
     }
   });
   const notices = imageryAcknowledgements(items.map(item => item.id), context.overviewService);
-  if (notices.length) line("Contributors", true);
+  if (notices.length) line("Source credits", true);
   for (const notice of notices) line(notice);
   byId("imagery-evidence").replaceChildren(result);
+}
+
+// The displayed crop can include a flight or date that never won a
+// preview cell. Keep its evidence separate from the whole-outline counts.
+function describeZoom(items?: ImageContributor[]) {
+  const zoom = byId("imagery-zoom-evidence");
+  zoom.replaceChildren();
+  if (!items?.length) return;
+  const heading = document.createElement("h4");
+  heading.textContent = "Zoom window";
+  zoom.append(heading);
+  const line = (text: string) => {
+    const p = document.createElement("p");
+    p.textContent = text;
+    zoom.append(p);
+  };
+  for (const item of items.slice(0, 6)) {
+    const day = item.date ? item.date + (item.product === "satellite" ? " UTC" : "") : "Exposure day unknown";
+    const delivery = item.delivered ? " · " + metres(item.delivered) + " delivered" : "";
+    line(item.id + " · " + day + delivery + (item.fallback ? " · Fallback" : ""));
+  }
+  if (items.length > 6) line((items.length - 6) + " more entries in this window.");
+  line("Inspect a point to see its source and sampling.");
 }
 
 export function mountImageryPanel(options: { center(): void; openInfo(): void }) {
@@ -158,6 +184,7 @@ export function mountImageryPanel(options: { center(): void; openInfo(): void })
   let session: ImagerySession | undefined;
   let lastChoice: ImagerySession["choice"] | undefined;
   let lastReportCount = 0;
+  let lastZoom: ImageContributor[] | undefined;
   let overviewTitle = "";
   let boundary: ImagerySession["context"]["site"]["boundary"] | undefined;
   let acquisitions: ReturnType<typeof exposureOptions> = [];
@@ -305,11 +332,13 @@ export function mountImageryPanel(options: { center(): void; openInfo(): void })
     write("imagery-date-label", "Acquisition");
     summary.textContent = "Review lookup";
     lastChoice = undefined;
+    lastZoom = undefined;
+    describeZoom();
     overviewTitle = "";
     boundary = undefined;
   }
   return {
-    update(current: ImagerySession | undefined, visible: boolean, detail?: string, detailTitle?: string) {
+    update(current: ImagerySession | undefined, visible: boolean, detail?: string, detailTitle?: string, zoom?: ImageContributor[]) {
       const active = current?.context.denied || current?.context.signal.aborted ? undefined : current;
       if (active !== session) {
         clear();
@@ -321,14 +350,18 @@ export function mountImageryPanel(options: { center(): void; openInfo(): void })
       }
       choices.hidden = panel.hidden = !session;
       if (!session) return;
+      if (lastZoom !== zoom) {
+        lastZoom = zoom;
+        describeZoom(zoom);
+      }
       updateTargets(session);
       byId("imagery-hidden").hidden = visible || (!session.context.dataset.aerial && !session.view?.url);
       write("satellite-probe", detail || "Tap a point on the map or inspect the center.");
       write("imagery-notice", session.notice);
-      const { discovery, zoom } = session.context;
+      const { discovery, zoom: zoomBudget } = session.context;
       byId("imagery-limit").hidden = available(discovery) || !!session.busy;
       write("imagery-budget", "Study search · " + remaining(discovery) + " of 32 reads and 40 MiB. " +
-        "Zoom · " + remaining(zoom) + " of 32 reads and 64 MiB.");
+        "Zoom · " + remaining(zoomBudget) + " of 32 reads and 64 MiB.");
       reviewLookup();
       // A new texture can change the contributing days without changing
       // the selected overview, its coverage counts or the filter controls.

@@ -331,6 +331,9 @@ export class ImagerySession {
     const { satellite } = this.context;
     if (this.library.originalMasked) return false;
     if (!satellite) return this.items.every(item => item.overview);
+    // The original identifies the scene but lacks the comparison's
+    // fallback bit. Keep that bit visible in the probe and the legend.
+    if (this.choice.fallback.includes(1)) return false;
     const { observations } = satellite;
     // Coverage order can change in a finer window even when every scene
     // won overview centres. A scene that won none may also fill a gap there.
@@ -395,15 +398,14 @@ export class ImagerySession {
     const {preference:p,library,items}=this;
     this.choice=chooseImagery(items,this.inside,p);
     const {source}=this.choice;
-    const seen: Uint8Array[] = [], contributors: ImageContributor[] = [];
+    const seen: Uint16Array[] = [], contributors: ImageContributor[] = [];
     for (let i=0; i<source.length; i++) {
       const index = source[i], item = items[index];
       if (!item) continue;
-      const codes = seen[index] ??= new Uint8Array(256);
+      const codes = seen[index] ??= new Uint16Array(256);
       const code = item.days?.index[i] ?? 0;
-      if (codes[code]) continue;
-      codes[code] = 1;
-      contributors.push(contributor(item,i));
+      const key = codes[code] ||= contributors.push(contributor(item,i));
+      if (this.choice.fallback[i]) contributors[key-1].fallback = true;
     }
     const selected=items.filter((_,i)=>seen[i]);
     const overview=!hasImageryFilter(p) && p.priority==="detail" && this.matchesStartingImage(selected.length);

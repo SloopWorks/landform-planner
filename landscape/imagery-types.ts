@@ -151,6 +151,7 @@ export type ImageryContext = {
 // record or edition date never substitutes for an unknown exposure.
 export type ImageContributor = Pick<ImageryObservation, "id" | "date" | "product" | "credit" | "label"> & {
   fallback?: boolean;
+  delivered?: number; // metres per sample, omitted if the same pin contributed several spacings
 };
 export type ViewCrop = {
   bounds: number[];

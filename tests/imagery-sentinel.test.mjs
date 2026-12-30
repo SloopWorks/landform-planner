@@ -623,6 +623,8 @@ test("the original zoom identifies the actual finer winner and preserves classif
   assert.deepEqual([...logs.displays.at(-1).slice(0,12)],[50,50,50,255,100,100,100,255,0,0,0,0]);
   assert.match(result.sample(.05,.05),/2024-06-01.*Water.*S2A_56HKH_20240601/);
   assert.match(result.sample(.05,.05),/fallback.*10 m at source.*10 m delivered/i);
+  assert.equal(result.contributors.find(item => item.id === old.id).fallback, true);
+  assert.ok(!result.contributors.find(item => item.id === recent.id).fallback);
   assert.doesNotMatch(result.sample(.15,.05),/fallback/i);
   assert.match(result.sample(.15,.05),/2024-06-02.*Non-vegetated.*S2A_56HKH_20240602/);
   assert.match(result.sample(.30,.05),/Cloud.*No clear sample/);
@@ -1161,4 +1163,33 @@ for (const reverse of [false, true]) {
       assert.equal(context.dataset.aerial, initial.url);
     });
   }
+}
+
+for (const reverse of [false, true]) {
+  test("native Sentinel fallback keeps its probe and legend in Detail and Recent, reversed " + reverse, async t => {
+    const { ImagerySession } = await import("../landscape/imagery-session.ts");
+    const a = feature(2), b = feature(1);
+    install(t, reverse ? [b,a] : [a,b], (id, mask) => tiff(mask,
+      mask ? i => id === a.id && i % 4 === 0 ? 9 : 4 : id === a.id ? 111 : 222));
+    const initial = await loadGlobalImagery({frame, pixels:8, start:"2024-06-01", end:"2024-06-02"});
+    const { context } = studyImages(frame, initial.inspection);
+    context.dataset.aerial = initial.url;
+    const session = new ImagerySession(context, () => {});
+    t.after(() => session.dispose());
+    await session.ready();
+    for (const mode of ["default", "recent", "detail"]) {
+      if (mode !== "default") session.select({priority:mode});
+      assert.equal(session.choice.fallback[0], 1);
+      assert.match(session.probe(5/.3048,5/.3048), /2024-06-01 UTC.*Vegetation.*Fallback.*10 m delivered/);
+      assert.doesNotMatch(session.probe(55/.3048,5/.3048), /Fallback/);
+      assert.match(session.displayLabels().legend, /2024-06-01.*2024-06-02/);
+      assert.equal(session.displayLabels().fallback, true);
+    }
+    session.restore();
+    assert.equal(session.view, undefined);
+    assert.match(session.probe(5/.3048,5/.3048), /Overview pixel.*2024-06-01.*Fallback.*10 m delivered/);
+    assert.doesNotMatch(session.probe(55/.3048,5/.3048), /Fallback/);
+    assert.doesNotMatch(initial.inspection.sample(.05,.05,b.id), /Fallback/);
+    assert.equal(context.dataset.aerial, initial.url);
+  });
 }

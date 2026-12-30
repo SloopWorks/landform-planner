@@ -119,7 +119,7 @@ test("NC repeat lookup removes disputed days from Map and zoom while preserving 
   await date.selectOption("");
   assert.deepEqual(await samples(image), [photo, photo, photo]);
   assert.match(await probe.textContent(), /Exposure day unknown.*nc-2024:301/);
-  assert.match(await page.textContent("#imagery-evidence"), /Flight days shown.*2026-02-28, 2026-03-02, Unknown day/);
+  assert.match(await page.textContent("#imagery-evidence"), /Preview flight days · 2026-02-28, 2026-03-02, Unknown day/);
   await pick(page, image, west);
   assert.match(await probe.textContent(), /2026-02-28.*nc-2024:301/);
   await pick(page, image, east);
@@ -129,6 +129,13 @@ test("NC repeat lookup removes disputed days from Map and zoom while preserving 
   await page.locator("#zoom-in").evaluate(button => { button.click(); button.click(); });
   const detail = page.locator('#map [data-aerial-detail][aria-busy="false"]');
   assert.deepEqual(await samples(detail), [photo, gap, gap]);
+  assert.match(await page.textContent("#satellite-status"), /% of preview samples inside the outline are valid/);
+  assert.match(await page.textContent("#imagery-scope"), /Zoom can reveal finer imagery/);
+  const evidence = page.locator("#imagery-evidence");
+  assert.match(await evidence.textContent(), /Preview selection · nc-2024:301/);
+  const lines = await evidence.locator("p").allTextContents();
+  assert.ok(lines.includes("Preview flight days · " + february));
+  assert.ok(lines.includes("Preview samples inside the outline · " + remaining + "% eligible · " + remaining + "% selected."));
   await pick(page, image, disputed);
   assert.match(await probe.textContent(), /No eligible sample/);
   assert.ok(requests.length > before);

@@ -998,7 +998,7 @@ function aerialDetail({ credit, date, nativeSpacing, sourceIds }, [left, top, ri
   return {
     degraded: !!gaps, credits: valid ? [credit] : [],
     contributors: valid ? [{ id: sourceIds.length === 1 ? "original:" + sourceIds[0] : "original",
-      product: "aerial", date: null, credit }] : [],
+      product: "aerial", date: null, credit, delivered: pitch }] : [],
     sample(x, y) {
       if (lifetime.aborted || !(x >= left && x < right && y >= top && y < bottom)) return "";
       const col = Math.floor((x - left) * width / (right - left));

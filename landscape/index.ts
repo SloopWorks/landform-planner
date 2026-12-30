@@ -1,5 +1,5 @@
 export { overviewCoverage } from "./property-catalog.ts";
-export { bindProviderProfile, providerHeaders } from "../shared/evidence/transport.ts";
+export { bindProviderProfile, providerHeaders, retryAfter } from "../shared/evidence/transport.ts";
 export { hasRegionalImagery } from "./imagery-discovery.ts";
 export { mountImageryPanel, appendImageryAttribution } from "./imagery-panel.ts";
 export { beginImagery, imagerySession, imageryView, previewImagery } from "./imagery-session.ts";

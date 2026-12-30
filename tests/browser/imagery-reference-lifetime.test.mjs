@@ -310,6 +310,58 @@ test("terminal reference failures stop that layer and ordinary failures remain r
   }
 });
 
+test("a reference 503 with Retry-After holds Retry and reselection for that service until the deadline", async t => {
+  const { page, bound } = await study(t);
+  const now = Date.UTC(2026, 11, 1, 12);
+  await page.clock.setFixedTime(now);
+  const upstream = t.mock.fn(() => new Response(null, { status: 503, headers: { "Retry-After": "12" } }));
+  const contour = source("us-contour-2");
+  await page.route(contour, async route => {
+    const result = await handleFieldData(new Request(route.request().url()), upstream);
+    await route.fulfill({ status: result.status, headers: Object.fromEntries(result.headers), body: await result.text() });
+  });
+  // Deliver the Worker's headers but stall the error body indefinitely.
+  await page.evaluate(() => {
+    const fetch = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await fetch(...args);
+      if (!response.url.includes("/api/reference/us-contour-2?")) return response;
+      window.fetch = fetch;
+      return new Response(new ReadableStream({
+        cancel() { window.referenceBodyCancelled = true; }
+      }), response);
+    };
+  });
+  const box = page.locator(input("us-contour-2"));
+  const row = page.locator('.ft-reference:has([data-reference="us-contour-2"])');
+  const retry = row.getByRole("button", { name: /Retry/ });
+  await box.check();
+  await retry.click();
+  await row.locator("button").waitFor({ state: "attached" });
+  assert.equal(upstream.mock.callCount(), 1, "immediate Retry must not resend the study");
+  assert.equal(await page.evaluate(() => window.referenceBodyCancelled), true);
+  assert.match(await row.getByRole("status").innerText(), /Retry after/i);
+  await box.uncheck();
+  await page.clock.setFixedTime(now + 11999);
+  await box.check();
+  await retry.waitFor();
+  assert.equal(upstream.mock.callCount(), 1, "reselection must honor the same deadline");
+  await page.check(input("us-contour-5"));
+  assert.match(await page.locator('.ft-reference:has([data-reference="us-contour-5"])').innerText(), /Retry after/i);
+  assert.deepEqual(bound, [], "both contour intervals use the same service");
+  await mount(page);
+  assert.deepEqual(bound, ["river"], "other services remain available");
+  await page.uncheck(input("satellite"));
+  await page.waitForFunction(() => !window.referenceState().map);
+  await page.unroute(contour);
+  await page.clock.setFixedTime(now + 12000);
+  await frame(page);
+  assert.deepEqual(bound, ["river"], "expiry does not automatically retry");
+  await Promise.all([page.waitForResponse(contour), retry.click()]);
+  await page.waitForFunction(() => window.referenceState().map);
+  assert.deepEqual(bound, ["river", "river"]);
+});
+
 test("late reference setup cannot replay saved checkboxes after the account goes away", async t => {
   const { page, bound } = await study(t);
   const late = Promise.withResolvers();

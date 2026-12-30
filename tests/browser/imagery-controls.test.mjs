@@ -191,12 +191,17 @@ test("the original, preview and four-band samples report their own grid spacing"
     ).toPrecision(4)) + " m";
   };
   const scope = () => page.textContent("#imagery-scope");
+  const evidence = () => page.textContent("#imagery-evidence");
   await page.click("#atlas-info-tab");
   const preview = spacing("/api/imagery/usgs-naip/image");
   assert.ok((await scope()).includes(preview));
+  assert.match(await evidence(), /Preview selection · usgs-naip:201/);
+  assert.match(await evidence(), /Preview alternative · usgs-naip:100/);
   await page.click("#imagery-original");
   const original = spacing("/api/us/imagery");
   assert.ok((await scope()).includes(original));
+  assert.match(await evidence(), /Loaded · usgs-naip:201/);
+  assert.doesNotMatch(await evidence(), /Preview (selection|alternative|samples)/);
   await page.click("#imagery-review-lookup > summary");
   await page.selectOption("#imagery-provider", "nc-rgbn");
   await page.click("#imagery-search");
@@ -205,7 +210,9 @@ test("the original, preview and four-band samples report their own grid spacing"
   assert.equal(new Set([preview, original, input]).size, 3);
   assert.ok((await scope()).includes(input));
   assert.match(await scope(), /four-band/i);
-  assert.doesNotMatch(await scope(), /zoom detail/i);
+  assert.doesNotMatch(await scope(), /zoom detail|zoom can reveal/i);
+  assert.match(await evidence(), /Loaded · usgs-naip:201/);
+  assert.doesNotMatch(await evidence(), /Preview (selection|alternative|samples)/);
 });
 
 test("a late NC four-band result preserves a newer local priority and acquisition", async t => {

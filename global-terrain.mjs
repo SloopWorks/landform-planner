@@ -616,18 +616,21 @@ function byDay(a, b) {
 function pinnedScenes(scenes, period) {
   if (!Array.isArray(scenes) || scenes.length > maxScenes)
     throw sourceError("Invalid number of pinned Sentinel-2 scenes.", "raster-grid");
-  const pins = new Map();
+  const pins = new Map(), signals = [];
   for (const scene of scenes) {
+    const signal = scene?.reads?.signal;
+    if (signal?.aborted) continue;
     const pin = scene && checkedPin(scene);
     if (!pin) throw sourceError("The pinned acquisition does not match its assets.", "raster-grid");
     if (!requested(pin, period)) continue;
+    if (signal) signals.push(signal);
     // checkedPin rebuilds each scene in canonical order from verified fields.
     const previous = pins.get(pin.id);
     if (previous && JSON.stringify(previous.scene) !== JSON.stringify(pin.scene))
       throw sourceError("Two zoom pins disagree about the same scene.", "raster-grid");
     pins.set(pin.id, pin);
   }
-  return { candidates: [...pins.values()].sort(byDay) };
+  return { candidates: [...pins.values()].sort(byDay), signals };
 }
 
 function revisedScene({scene, grids}, old) {
@@ -850,7 +853,7 @@ export async function mapSatellitePlane(item, scene, parent, frame, signal = new
   const native = grid && dx <= grid.dx && dy <= grid.dy;
   const plane = mapPlane(item, parent.columns, parent.rows, frame, parent, { blank: native });
   const tile = scene.grid;
-  if (!tile || support === null || support?.changed) {
+  if (!tile || item.sceneSignal?.aborted || support === null || support?.changed) {
     plane.rgba.fill(0);
     plane.classes.fill(255);
     return plane;
@@ -930,7 +933,7 @@ export async function mapSatellitePlane(item, scene, parent, frame, signal = new
     visitGrid(frame, frame.columns, frame.rows, copy, signal, row, Math.min(row + 8, frame.rows));
   }
   // Another active window can disprove this cached support during a yield.
-  if (support?.changed) {
+  if (item.sceneSignal?.aborted || support?.changed) {
     plane.rgba.fill(0);
     plane.classes.fill(255);
   }
@@ -1279,12 +1282,19 @@ function fillGaps(image, plane) {
 }
 
 function satelliteInspection(loaded, columns, rows, report) {
+  // A progressive preview and the final overview share a pin. A later
+  // lookup of the same ID gets its own lifetime, even with identical RGB.
+  for (const { scene, observation } of loaded) {
+    if (!scene.reads) Object.defineProperty(scene, "reads", { value: new AbortController() });
+    Object.defineProperty(observation, "sceneSignal", { value: scene.reads.signal });
+  }
   const observations = loaded.map(item => item.observation);
   const scenes = loaded.map(item => item.scene);
-  const dates = [...new Set(observations.map(o => o.date))];
-  const eligible = (o, key) => key === undefined || key === "" || o.date === key || o.id === key;
+  const matches = (o, key) => o.date === key || o.id === key;
+  const eligible = (o, key) => !o.sceneSignal.aborted && (key === undefined || key === "" || matches(o, key));
   return {
-    ...report, columns, rows, observations, scenes, dates,
+    ...report, columns, rows, observations, scenes,
+    get dates() { return [...new Set(observations.filter(o => !o.sceneSignal.aborted).map(o => o.date))]; },
     planeBytes: observations.length * columns * rows * 5,
     supportBytes: observations.reduce((sum, item) => sum + supportBytes(item.support), 0),
     sample(x, y, key) {
@@ -1300,7 +1310,7 @@ function satelliteInspection(loaded, columns, rows, report) {
         (match ? " · 10 m at source · " + Number(match.delivered.toPrecision(4)) + " m delivered" : "");
     },
     preview(key) {
-      const selected = observations.filter(o => o.date === key || o.id === key);
+      const selected = observations.filter(o => !o.sceneSignal.aborted && matches(o, key));
       if (!selected.length) return null;
       const rgba = new Uint8ClampedArray(columns * rows * 4);
       let covered = 0;
@@ -1417,10 +1427,10 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
   onProgress?.("Looking for clear Sentinel-2 imagery…");
   // Leave time to apply verified mask vetoes even if a colour read times
   // out inside the 29 s display deadline or the 35 s discovery deadline.
+  const pinned = sourceScenes === undefined ? undefined : pinnedScenes(sourceScenes, period);
+  if (pinned?.signals.length) signal = AbortSignal.any(signal ? [signal, ...pinned.signals] : pinned.signals);
   const active = fetchSignal(signal, nativeZoom ? 27_000 : 34_000);
-  const search = sourceScenes === undefined
-    ? await chooseScenes(frame, active, budget, period, reserve, recheck)
-    : pinnedScenes(sourceScenes, period);
+  const search = pinned ?? await chooseScenes(frame, active, budget, period, reserve, recheck);
   active.throwIfAborted();
   const { candidates, limited, conflicts, retained } = search;
   const texture = textureOnly && candidates.length ? {
@@ -1437,7 +1447,8 @@ export async function loadGlobalImagery({ frame, signal, onProgress, onPreview, 
       report.stop = reserve ? overviewLimit("image memory").message : "Retained image memory limit reached. More scenes may exist.";
       break;
     }
-    const cached = original && pin.scene.grid && original.observations.find(o => o.id === pin.id && o.date === pin.scene.date);
+    const cached = original && pin.scene.grid &&
+      original.observations.find(o => !o.sceneSignal?.aborted && o.id === pin.id && o.date === pin.scene.date);
     const previous = cached?.classes && { cached, parent: original.grid, observed: !!observe };
     let item, held;
     function withdraw(why) {

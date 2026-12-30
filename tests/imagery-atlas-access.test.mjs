@@ -194,3 +194,83 @@ test("cancel does not renew a refused Atlas life provider or prevent other looku
   assert.equal((await read("inat", second.signal)).id, "inat");
   assert.deepEqual(requested, ["/api/atlas/life/edit", "/api/atlas/life/inat"]);
 });
+
+for (const id of ["csb", "jrc", "landfire", "hls", "gbif"]) {
+  test(id + " keeps the same supplier decision through a fresh outline but releases it on a new survey", async t => {
+    globalThis.cancelAnimationFrame = () => {};
+    t.after(() => { delete globalThis.cancelAnimationFrame; });
+    let status;
+    const calls = [];
+    let now = Date.now();
+    t.mock.method(Date, "now", () => now);
+    t.mock.method(globalThis, "fetch", async path => {
+      calls.push(path);
+      return new Response(null, { status, headers: { "Retry-After": "120" } });
+    });
+    const v = { atlas: defaultsAtlas(false), site: { boundary: study.boundary },
+      transform: { toGeo: study.toGeo, toLocal: study.toLocal }, demo: false };
+    const controls = atlasControls({ state: () => v, active: () => true, render() {} });
+    const services = () => ({ sda: {}, terrascope: {}, elevation: {} });
+    async function applyAndLoad(access) {
+      controls.reset(v.atlas, access);
+      v.site = { boundary: study.boundary.slice() };
+      v.atlas = defaultsAtlas(false);
+      controls.click({ target: { closest: () => ({ dataset: { atlas: "load:" + id } }) } });
+      for (let i = 0; i < 100 && v.atlas.pending.length; i++) await turn();
+      assert.deepEqual(v.atlas.pending, []);
+    }
+    for (status of [403, 410, 429]) {
+      calls.length = 0;
+      const access = services();
+      await applyAndLoad(access);
+      const first = calls.length;
+      assert.ok(first > 0);
+      now += 61_000;
+      await applyAndLoad(access);
+      assert.equal(calls.length, first, "no repeat at 61s for " + status);
+      now += 60_000;
+      await applyAndLoad(access);
+      assert.equal(calls.length, status === 429 ? 2 * first : first, "only a temporary pause expires");
+      const before = calls.length;
+      await applyAndLoad(services());
+      assert.equal(calls.length, before + first);
+    }
+  });
+}
+
+test("a new outline cancels stale work and keeps the survey's request budget", async t => {
+  globalThis.cancelAnimationFrame = () => {};
+  t.after(() => { delete globalThis.cancelAnimationFrame; });
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const calls = [];
+  const hold = Promise.withResolvers();
+  t.mock.method(globalThis, "fetch", async (_path, init) => {
+    calls.push(init.signal);
+    return calls.length === 1 ? hold.promise : new Response(null, { status: 404 });
+  });
+  const v = { atlas: defaultsAtlas(false), site: { boundary: study.boundary },
+    transform: { toGeo: study.toGeo, toLocal: study.toLocal }, demo: false };
+  const controls = atlasControls({ state: () => v, active: () => true, render() {} });
+  const services = { sda: {}, terrascope: {}, elevation: {} };
+  function applyAndLoad() {
+    controls.reset(v.atlas, services);
+    v.site = { boundary: study.boundary.slice() };
+    v.atlas = defaultsAtlas(false);
+    controls.click({ target: { closest: () => ({ dataset: { atlas: "load:gbif" } }) } });
+  }
+  applyAndLoad();
+  await turn();
+  assert.equal(calls.length, 1);
+  applyAndLoad();
+  assert.equal(calls[0].aborted, true);
+  hold.resolve(Response.json({ id: "gbif", scope: "regional", summary: "Old area" }));
+  await turn();
+  assert.equal(v.atlas.layers.gbif, undefined);
+  for (let i = 2; i < 81; i++) {
+    applyAndLoad();
+    await turn();
+  }
+  assert.equal(calls.length, 80);
+  assert.match(v.atlas.errors.gbif, /Study request limit/);
+});

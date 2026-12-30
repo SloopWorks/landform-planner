@@ -1,15 +1,16 @@
 import type { GroundState } from "./groundwater.ts";
-import { siteRetryGate } from "./site-request.ts";
+import { siteAccess, siteRetryGate } from "./site-request.ts";
 
-// Refresh and session suspension replace the signal, but only a new study
-// replaces GroundState. Keep service decisions out of saved studies.
-const services = () => ({ wells: siteRetryGate(), aquifers: siteRetryGate() });
-const studies = new WeakMap<GroundState, ReturnType<typeof services>>();
+// An outline change replaces GroundState. Bind the new state to the survey's
+// decisions without copying them into the saved groundwater observations.
+const studies = new WeakMap<GroundState, ReturnType<typeof bindGroundAccess>>();
 
 export function groundAccess(g: GroundState) {
-  const existing = studies.get(g);
-  if (existing) return existing;
-  const access = services();
+  return studies.get(g) ?? bindGroundAccess(g);
+}
+
+export function bindGroundAccess(g: GroundState, direct = siteAccess()) {
+  const access = { wells: siteRetryGate(direct.wells), aquifers: siteRetryGate(direct.aquifers) };
   studies.set(g, access);
   return access;
 }

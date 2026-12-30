@@ -188,10 +188,14 @@ export class StudyImages {
     if (!this.items.includes(item)) return;
     if (source === "zoom") this.zoomConflicts.add(item.id);
     const constituent = this.originalTile(this.pins.get(item.id));
-    this.remove(item);
     const satellite = this.context.satellite;
-    const contributed = satellite?.originalContributors?.includes(item.id) ??
-      satellite?.observations.some(o => o.id === item.id);
+    const pin = this.scenes.get(item.id);
+    const contributed = pin && satellite?.scenes.includes(pin) &&
+      (satellite.originalContributors?.includes(item.id) ?? true);
+    // The original and comparison can have different grids. Retire both
+    // copies of this pin without altering the retained buffers.
+    pin?.reads?.abort();
+    this.remove(item);
     if (item.overview || constituent || contributed) this.dropOriginal();
     this.correct(item.id + " · " + why);
   }
@@ -437,7 +441,7 @@ export class StudyImages {
     let projected: { epsg:number; positions:Float64Array } | undefined;
     for (const [i, item] of s.observations.entries()) {
       signal.throwIfAborted();
-      if (this.zoomConflicts.has(item.id)) continue;
+      if (item.sceneSignal?.aborted || this.zoomConflicts.has(item.id)) continue;
       const prior = this.scenes.has(item.id) ? this.items.find(o => o.id === item.id) : undefined;
       const shared = this.context.satellite === s;
       const extra = shared || prior?.support === item.support ? 0 : supportBytes(item.support);
@@ -461,7 +465,7 @@ export class StudyImages {
         mapped.colorGrid = [s.columns, s.rows];
       signal.throwIfAborted();
       if (this.context.denied || this.context.signal.aborted) return;
-      if (this.zoomConflicts.has(item.id)) continue;
+      if (item.sceneSignal?.aborted || this.zoomConflicts.has(item.id)) continue;
       if (prior) {
         if (sameSamples(prior, mapped) &&
             JSON.stringify(this.scenes.get(item.id)?.grid) === JSON.stringify(s.scenes[i].grid)) {
@@ -485,6 +489,7 @@ export class StudyImages {
           continue;
         }
       }
+      if (item.sceneSignal) Object.defineProperty(mapped, "sceneSignal", { value: item.sceneSignal });
       this.items.push(mapped);
       this.scenes.set(item.id, s.scenes[i]);
     }

@@ -10,6 +10,24 @@ export function siteRetryAt(error: unknown): number | undefined {
 
 export type SiteAccess = ServiceAccess;
 
+// Only these decisions outlive a change of outline. USDA Soil Data Access
+// already shares its survey decision with Atlas through StudyServices.
+export function siteAccess() {
+  const supplier = (): SiteAccess => ({});
+  return {
+    worldCover: supplier(),
+    canopy: supplier(),
+    openFreeMap: supplier(),
+    fema: supplier(),
+    glofas: supplier(),
+    hiHydro: supplier(),
+    soilGrids: supplier(),
+    macrostrat: supplier(),
+    wells: supplier(),
+    aquifers: supplier(),
+  };
+}
+
 // A retry can replace a request signal. Provider stops still belong to
 // this study, across dashboard retries and concurrent parts of a layer.
 export function siteRetryGate(access: SiteAccess = {}) {

@@ -65,7 +65,7 @@ The older [reference map](controls.md) uses `field-tools.js` and `worker/field-d
 
 ## Shared services
 
-A user can reach the same upstream service from different controls. The open survey holds [transient service decisions](../../landscape/index.ts) across those controls, including after grading and undo. A refusal or retirement blocks further requests to the service. A validated wait blocks them until its deadline passes. Neither starts a retry. Different services keep their own limits. A local delivery retirement applies only to that delivery. The Worker's `X-Landform-Retired: delivery` marker on the reference route identifies this case. An upstream response cannot set the marker.
+A user can reach the same upstream service from different controls. The open survey holds [transient service decisions](../../landscape/index.ts) across controls, grading, undo and changes to the outline. A refusal or retirement blocks further requests to the service. A validated wait blocks them until its deadline passes. Neither starts a retry. Different services keep their own limits. A local delivery retirement applies only to that delivery. The Worker's `X-Landform-Retired: delivery` marker on the reference route identifies this case. An upstream response cannot set the marker.
 
 | Service | Controls that share a stop |
 | --- | --- |
@@ -73,5 +73,7 @@ A user can reach the same upstream service from different controls. The open sur
 | Terrascope WMS | WorldCover satellite reference and WorldCereal temporary crops. They have separate uses and credits. |
 | USDA Soil Data Access | SSURGO polygons and profiles in Landscape, plus the ecological site lookup in Atlas. FEMA has its own access decision. |
 | GBIF occurrence search | General, iNaturalist and Bee Lab calendars. A rate limit on an optional row leaves the primary calendar usable and pauses the three controls. |
+
+Applying an unchanged or edited outline cancels work for the previous shape and starts with empty observations for the new one. The Atlas request count, byte limits, range stops and supplier decisions stay with the original survey. A newly loaded survey gets its own limits. See the [queue tests](../../tests/imagery-atlas-access.test.mjs) and [partial calendar checks](../../tests/browser/imagery-reoutline.test.mjs).
 
 Access decisions carry only the error or retry time. They confer no permission and stay outside saved studies and projects. [Transport tests](../../tests/imagery-linked-suppliers.test.mjs) exercise simultaneous and queued requests, cancellation after headers, a new survey and unrelated operation. [Worker tests](../../tests/imagery-atlas-service.test.mjs) check limits and ArcGIS responses. [Elevation fixtures](../../tests/imagery-cooldown.test.mjs) exercise both orders at 61 and 121 seconds for a two-minute wait. The browser checks cover [reference maps and 3D](../../tests/browser/imagery-reference-lifetime.test.mjs) and [the two USDA controls](../../tests/browser/imagery-landscape-lifetime.test.mjs).

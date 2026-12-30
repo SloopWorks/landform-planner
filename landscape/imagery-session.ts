@@ -347,7 +347,9 @@ export class ImagerySession {
     // The original identifies the scene but lacks the comparison's
     // fallback bit. Keep that bit visible in the probe and the legend.
     if (this.choice.fallback.includes(1)) return false;
-    const { observations } = satellite;
+    // A replacement can have the same ID and leave every winning pixel
+    // unchanged while giving different quality evidence in the gaps.
+    const observations = satellite.observations.filter(o => !o.sceneSignal?.aborted);
     // Coverage order can change in a finer window even when every scene
     // won overview centres. A scene that won none may also fill a gap there.
     // Only Restore can use the original ordering for competing zoom reads.

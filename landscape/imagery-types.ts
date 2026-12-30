@@ -27,6 +27,8 @@ export type ExposureDays = { labels: string[]; index: Uint8Array }; // one-based
 // delivered sampling are metres. A display pixel can be coarser than both.
 export type ImageryObservation = {
   id: string;
+  /** Shared by every grid derived from the same live satellite pin. */
+  sceneSignal?: AbortSignal;
   collection?: string;
   label?: string;
   product: "aerial" | "satellite";
@@ -82,6 +84,8 @@ export type AerialRead = {
 };
 export type { ImageryBudget };
 export type SatelliteScene = {
+  /** Withdraw only this version, including its pending detail reads. */
+  reads?: AbortController;
   /** Exact catalog acquisition UTC, absent on historical in-memory pins. */
   instant?: string;
   /** Effective byte fills stay bound to this live TCI/SCL pair. */

@@ -56,6 +56,7 @@ export function atlasControls(api: {
     onDone: (p: Ring) => void;
   }) => void;
 }) {
+  let survey: StudyServices | undefined;
   let study = new AbortController(),
     task = requestScope(study.signal),
     timer: number | undefined,
@@ -93,9 +94,16 @@ export function atlasControls(api: {
     if (a) clearAtlasImagery(a);
     cancelAnimationFrame(nextHistoryPaint);
     nextHistoryPaint = 0;
-    study.abort();
-    rangeStops.clear();
-    study = new AbortController();
+    // Applying an outline keeps the same survey. Cancel
+    // the old shape's reads without renewing supplier access or quotas.
+    if (shared && shared === survey) {
+      task.abort();
+    } else {
+      study.abort();
+      rangeStops.clear();
+      study = new AbortController();
+      survey = shared;
+    }
     task = requestScope(study.signal, shared);
   };
   function cancel(a: AtlasState) {

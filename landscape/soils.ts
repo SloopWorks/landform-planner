@@ -2,7 +2,7 @@ import { ProviderError } from "../shared/evidence/transport.ts";
 import clipping from "polygon-clipping";
 import { fromArrayBuffer } from "geotiff";
 import { readCoverRaster, type CoverAccess } from "./cover-raster.ts";
-import { expireSiteSession, siteDeadline, siteRetryAt, siteRetryGate, type SiteAccess } from "./site-request.ts";
+import { expireSiteSession, siteAccess, siteDeadline, siteRetryAt, siteRetryGate, type SiteAccess } from "./site-request.ts";
 import { area, bounds, center } from "./model.ts";
 import {
   fieldScale,
@@ -470,9 +470,9 @@ function empty(notes: string[] = []): Soils {
   return { units: [], zones: [], sources: [], notes };
 }
 
-// A study owns both chains. Keep a successful local response (including an
+// A frame owns both chains. Keep a successful local response (including an
 // empty extent) separate from its fallback, so a retry never drops that result.
-export function soilReader(frame: Frame, sda?: SiteAccess) {
+export function soilReader(frame: Frame, sda?: SiteAccess, direct = siteAccess()) {
   let box: Bounds;
   try {
     box = fieldBounds(frame);
@@ -486,8 +486,8 @@ export function soilReader(frame: Frame, sda?: SiteAccess) {
   let soilResult = empty(),
     floodResult = empty();
   let model: Soils | undefined, river: Soils | undefined;
-  const ssurgo = siteRetryGate(sda), fema = siteRetryGate(), glofas = siteRetryGate();
-  const hiHydro = siteRetryGate(), soilGrids = siteRetryGate();
+  const ssurgo = siteRetryGate(sda), fema = siteRetryGate(direct.fema), glofas = siteRetryGate(direct.glofas);
+  const hiHydro = siteRetryGate(direct.hiHydro), soilGrids = siteRetryGate(direct.soilGrids);
   let texture: RegionalTexture = {};
   let progress: TextureProgress = { samples: new Map(), complete: false };
   const needRiver = () => !river || (small && !river.sources.length);

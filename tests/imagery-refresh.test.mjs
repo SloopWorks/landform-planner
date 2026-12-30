@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { loadGlobalImagery } from "../global-terrain.mjs";
+import { satelliteModelPixels } from "../landscape/imagery-model.ts";
 import { beginImagery } from "../landscape/imagery-session.ts";
 import { planeLimit, retainedBytes } from "../landscape/imagery-window.ts";
 import { feature, frame, install, studyImages, tiff } from "./fixtures/sentinel-scenes.mjs";
@@ -64,7 +65,8 @@ for (const original of [true,false]) {
       if (original) {
         session.restore();
         assert.equal(context.dataset.aerial,initial.url);
-        assert.match(initial.inspection.sample(.05,.05),/Vegetation/);
+        assert.equal(initial.inspection.sample(.05,.05),"No clear sample");
+        assert.equal(initial.inspection.preview(day),null);
         assert.equal(initial.inspection.observations[0].rgba[0],110);
         assert.doesNotMatch(at(session),/Vegetation/);
         session.select({priority:"detail",date:day});
@@ -184,6 +186,106 @@ for (const sameDay of [false, true]) for (const ownsOne of [false, true]) {
     assert.equal(!!context.dataset.aerialClipped, ownsOne);
     assert.equal(session.choice.clear, ownsOne ? 15 : 16);
     assert.deepEqual(image.inspection.originalContributors, ownsOne ? [winner.id, other.id] : [winner.id]);
+    assert.equal(image.inspection.preview(other.id), null);
+    const winnerDay = winner.properties.datetime.slice(0,10);
+    assert.deepEqual(image.inspection.dates, [winnerDay]);
+    assert.equal(image.inspection.preview(winnerDay).coverage, ownsOne ? 15 / 16 : 1);
+  });
+}
+
+for (const replacement of [false, true]) {
+  test("Original overview forgets a withdrawn alternative · same ID replacement " + replacement, async t => {
+    const winner = feature(2), older = feature(1);
+    const newerDay = "2024-06-02";
+    let repeat = false;
+    const logs = install(t, () => repeat ? [older] : [winner, older], (id, mask) => {
+      if (id === winner.id) return tiff(mask, mask ? 4 : 110, 4);
+      return tiff(mask, mask ? i => {
+        const southwest = [8, 9, 12, 13].includes(i);
+        if (repeat) return replacement && southwest ? 6 : 3;
+        return southwest ? 4 : 9;
+      } : 110);
+    });
+    let first;
+    const image = await loadGlobalImagery({
+      frame, start:day, end:newerDay, onPreview:preview => { first = preview.inspection; },
+    });
+    const originalPixels = logs.displays.at(-1);
+    const { inspection } = image;
+    const { context } = studyImages(frame, inspection);
+    const { dataset, signal } = context;
+    Object.assign(dataset, {aerial:image.url, aerialType:"Satellite imagery", crs:"EPSG:32756", referenceFrame:[0,0,80,80]});
+    Object.defineProperty(dataset, "satelliteOverview", {value:inspection});
+    const session = beginImagery(context, () => {});
+    t.after(() => session.dispose());
+    await session.ready();
+    assert.deepEqual(image.contributions, [{date:newerDay, pixels:16}]);
+    assert.deepEqual(inspection.originalContributors, [winner.id]);
+    assert.equal(inspection.preview(older.id).coverage, .25);
+    assert.equal(first.preview(older.id).coverage, .25);
+    assert.match(at(session, 65, 5), /2024-06-01 · Cloud ·/);
+    const original = session.items[0];
+    repeat = true;
+    await session.search("sentinel-2", period);
+    assert.equal(session.items[0], original);
+    assert.equal(context.dataset.aerialClipped, undefined);
+    assert.equal(session.choice.clear, 16);
+    if (replacement) {
+      assert.match(at(session, 65, 5), /Cloud shadow/);
+      session.select({priority:"detail", acquisition:older.id});
+      assert.match(at(session, 5, 65), /Water/);
+    }
+    session.restore();
+    assert.equal(context.dataset.aerial, image.url);
+    assert.equal(at(session, 65, 5), "Overview pixel · No clear sample");
+    assert.match(at(session, 5, 65), /2024-06-02 · Vegetation/);
+    assert.equal(inspection.sample(.05, .8, older.id), "No clear sample");
+    assert.equal(inspection.preview(older.id), null);
+    assert.equal(first.preview(older.id), null);
+    assert.equal(inspection.preview(day), null);
+    assert.deepEqual(inspection.dates, [newerDay]);
+    assert.equal(inspection.preview(newerDay).coverage, .25);
+    assert.equal(planeLimit - session.library.remainingBytes, retainedBytes([...inspection.observations, ...session.items]));
+    const requests = logs.requests.length;
+    assert.equal(await loadGlobalImagery({frame, scenes:inspection.scenes, acquisition:older.id, nativeZoom:true,
+      textureOnly:true, overview:{grid:frame, observations:inspection.observations}}), null);
+    const model = await satelliteModelPixels(dataset, inspection, {
+      left:0, top:0, width:dataset.width, height:dataset.height, columns:8, rows:8,
+    }, signal);
+    assert.deepEqual(inspection.originalContributors, [winner.id]);
+    assert.deepEqual(model, originalPixels);
+    assert.equal(logs.requests.length, requests);
+  });
+}
+
+for (const staleClass of [4, 9]) {
+  test("an earlier detail response cannot confirm or withdraw a replacement · class " + staleClass, async t => {
+    const held = Promise.withResolvers(), release = Promise.withResolvers();
+    t.after(() => release.resolve());
+    let phase = "initial";
+    install(t, [feature(1)], async (_, mask) => {
+      if (!mask) return tiff(false, 110);
+      if (phase !== "detail") return tiff(true, phase === "initial" ? 4 : 6);
+      held.resolve();
+      await release.promise;
+      return tiff(true, staleClass);
+    });
+    const image = await loadGlobalImagery({frame, ...period});
+    const { context } = studyImages(frame, image.inspection);
+    context.dataset.aerial = image.url;
+    const session = beginImagery(context, () => {});
+    t.after(() => session.dispose());
+    await session.ready();
+    phase = "detail";
+    const detail = loadGlobalImagery({frame, scenes:image.scenes, nativeZoom:true, textureOnly:true,
+      overview:{grid:frame, observations:image.inspection.observations}, onConflict:context.onSceneConflict});
+    await Promise.race([held.promise, detail.then(() => assert.fail("detail did not start"))]);
+    phase = "refresh";
+    await session.search("sentinel-2", period);
+    assert.match(at(session), /Water/);
+    release.resolve();
+    await assert.rejects(detail, {name:"AbortError"});
+    assert.match(at(session), /Water/);
   });
 }
 

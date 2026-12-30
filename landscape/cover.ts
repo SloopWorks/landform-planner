@@ -1,6 +1,6 @@
 import { readCoverRaster, type CoverAccess } from "./cover-raster.ts";
 import { readVectors } from "./cover-vectors.ts";
-import { siteDeadline, siteRetryAt } from "./site-request.ts";
+import { siteAccess, siteDeadline, siteRetryAt } from "./site-request.ts";
 import type { Cover, Frame, Source } from "./types.ts";
 
 const worldCover: Source = {
@@ -28,12 +28,10 @@ function canopyModel(): Source {
 
 // A reader belongs to exactly one immutable study frame. Retry retains each
 // completed component and rebuilds the presentation in a deterministic order.
-export function coverReader(frame: Frame) {
+export function coverReader(frame: Frame, direct = siteAccess()) {
   type Raster = Awaited<ReturnType<typeof readCoverRaster>>;
   type Result<T> = PromiseSettledResult<T>;
-  const worldAccess: CoverAccess = {},
-    canopyAccess: CoverAccess = {},
-    mapAccess: CoverAccess = {};
+  const { worldCover: worldAccess, canopy: canopyAccess, openFreeMap: mapAccess } = direct;
   let classes: Result<Raster> | undefined, canopy: Result<Raster> | undefined;
   let features: Result<Awaited<ReturnType<typeof readVectors>>> | undefined;
   function retryTime(access: CoverAccess, state: Result<{ retry?: { retryAt?: number } }> | undefined) {

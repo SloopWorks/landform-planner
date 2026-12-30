@@ -35,7 +35,8 @@ import { infer } from "./inference.ts";
 import { coverReader } from "./cover.ts";
 import { soilReader } from "./soils.ts";
 import { loadStudy } from "./study.ts";
-import { watchSiteSession } from "./site-request.ts";
+import { siteAccess, watchSiteSession } from "./site-request.ts";
+import { bindGroundAccess } from "./groundwater-access.ts";
 import { evaluate, coverage, routeWater } from "./analysis.ts";
 import type { FieldCore, Water, Assessment } from "./analysis.ts";
 import { imageCrossings } from "./review.ts";
@@ -67,12 +68,13 @@ export { surveyDataset };
 
 // The field map and terrain detail run in separate bundles. Bind their
 // service stops to the original survey, including through grade and undo.
-const servicesBySurvey = new WeakMap<Dataset, StudyServices>();
-export function studyServices(dataset?: Dataset): StudyServices {
+type SurveyAccess = StudyServices & { direct: ReturnType<typeof siteAccess> };
+const servicesBySurvey = new WeakMap<Dataset, SurveyAccess>();
+export function studyServices(dataset?: Dataset): SurveyAccess {
   const survey = surveyDataset(dataset);
   const existing = survey && servicesBySurvey.get(survey);
   if (existing) return existing;
-  const services = { sda: {}, terrascope: {}, elevation: {} };
+  const services = { sda: {}, terrascope: {}, elevation: {}, direct: siteAccess() };
   if (survey) servicesBySurvey.set(survey, services);
   return services;
 }
@@ -122,7 +124,7 @@ const checked = (name: string, value: boolean) => {
 export function mount(api: Bridge) {
   const { root, units: u, ground } = api;
   let demo = !!api.demo;
-  let services: StudyServices;
+  let services: SurveyAccess;
   let fieldAR: ReturnType<typeof openAR>;
   let site: Site, plan: Plan, transform: Transform | null, edits: Edits, storage: string;
   let sub: SubState,
@@ -359,6 +361,7 @@ export function mount(api: Bridge) {
     const address = site.dataset?.address;
     probe = saved?.probe ?? (address && inRing(address, site.boundary) ? address : center(site.boundary));
     gw = saved?.gw ?? groundDefaults(!!offline || demo);
+    bindGroundAccess(gw, services.direct);
     atlas = saved?.atlas ?? defaultsAtlas(!!offline || demo);
     controls.reset(site);
     sub = saved?.sub ?? subDefaults(site, probe, ground);
@@ -425,15 +428,15 @@ export function mount(api: Bridge) {
         const frame = { ...bounds(site.boundary), boundary: site.boundary, ...transform };
         const delays: number[] = [];
         const deferred = (until: number) => delays.push(until);
-        coverJobs ??= coverReader(frame);
+        coverJobs ??= coverReader(frame, services.direct);
         for (const job of coverJobs(token.signal, deferred))
           jobs.push(
             job.then((c) => () => {
               data.cover = c;
             }),
           );
-        soilJobs ??= soilReader(frame, services.sda);
-        geologyJobs ??= geologyReader(frame);
+        soilJobs ??= soilReader(frame, services.sda, services.direct);
+        geologyJobs ??= geologyReader(frame, services.direct);
         for (const job of soilJobs(token.signal, deferred))
           jobs.push(
             job.then((next) => () => {

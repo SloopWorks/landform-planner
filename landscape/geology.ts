@@ -4,7 +4,7 @@ import { PbfReader } from "pbf";
 import clipping from "polygon-clipping";
 import { webMercatorUnit } from "./cover-raster.ts";
 import { workSlice } from "./cover-work.ts";
-import { siteDeadline, siteRetryGate } from "./site-request.ts";
+import { siteAccess, siteDeadline, siteRetryGate } from "./site-request.ts";
 import { area, bounds, center, contains } from "./model.ts";
 import {
   label,
@@ -358,9 +358,9 @@ function credits(records: GeologicRecord[]): Source[] {
   return sources;
 }
 
-export function geologyReader(frame: Frame) {
+export function geologyReader(frame: Frame, direct = siteAccess()) {
   // The center and all tiles go to Macrostrat, including on a later Retry.
-  const gate = siteRetryGate();
+  const gate = siteRetryGate(direct.macrostrat);
   let map: Awaited<ReturnType<typeof overlay>> | undefined;
   let point: Geology["point"];
   let pointReady = false,

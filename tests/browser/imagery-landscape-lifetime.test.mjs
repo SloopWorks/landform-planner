@@ -192,3 +192,52 @@ for (const width of [1280, 375]) {
     assert.equal(await page.locator(refresh).isDisabled(), true);
   });
 }
+
+for (const change of [false, true]) {
+  test("applying the " + (change ? "adjusted" : "same") + " outline keeps refusals on the original survey", async t => {
+    const { page } = await openImagery(t, browser, { sideMeters: 180, waitForRefinement: false });
+    const blocked = [];
+    const allowed = [];
+    await page.route(/\/api\/(soils\/fema|geology\/point|atlas\/life\/landfire|remote\/planet|groundwater\/wells)\b/, route => {
+      blocked.push(new URL(route.request().url()).pathname);
+      return route.fulfill({ status: 403 });
+    });
+    await page.route("**/api/soils/ssurgo?*", route => {
+      allowed.push(route.request().url());
+      return route.fulfill({ status: 503 });
+    });
+    async function load() {
+      await page.click("#open-atlas");
+      await page.locator("#ls-save:enabled").waitFor();
+      await page.click('[data-atlas="lens:plant"]');
+      await page.selectOption('[data-atlas="id"]', "landfire");
+      await page.click('[data-atlas="load:landfire"]');
+      assert.match(await page.locator(".pa [role=alert]").first().innerText(), /declined access/);
+      await page.click('[data-do="mode:land"]');
+      await page.click('[data-do="mode:groundwater"]');
+      await page.locator("#ls-save:enabled").waitFor();
+    }
+    await load();
+    assert.deepEqual([...new Set(blocked)].sort(), [
+      "/api/atlas/life/landfire", "/api/geology/point", "/api/groundwater/wells", "/api/remote/planet", "/api/soils/fema",
+    ]);
+    assert.equal(allowed.length, 1);
+    blocked.length = 0;
+    await page.click("#atlas-property-menu > summary");
+    await page.click("#custom-button");
+    if (change) {
+      await page.click("#adjust-area");
+      const corner = page.locator('#map [data-vertex-index="0"]');
+      const position = await corner.getAttribute("transform");
+      await corner.press("ArrowRight");
+      assert.notEqual(await corner.getAttribute("transform"), position);
+      await page.click("#finish-area");
+    }
+    await page.click("#load-terrain");
+    await page.locator("#site-setup").waitFor({ state: "hidden" });
+    await load();
+    assert.deepEqual(blocked, [], "a new outline must not reopen refused services");
+    assert.equal(allowed.length, 2, "another provider can still recalculate the outline");
+    assert.ok(await page.locator(photo).count());
+  });
+}

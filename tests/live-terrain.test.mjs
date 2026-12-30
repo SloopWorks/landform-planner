@@ -450,6 +450,38 @@ function photoResponse(url) {
 }
 const detailRequest = { bounds:[0,0,200,200], pixels:128, elevation:true, imagery:true, display:true };
 
+test("only current display imagery reports a failed zoom, without retrying or removing the original", async t => {
+  const {loadLiveTerrain} = await import("../live-terrain.mjs");
+  const notices = [], crops = [];
+  let fail = false, cancel;
+  t.mock.method(globalThis,"fetch",async raw => {
+    const url = new URL(raw,"https://test.invalid");
+    if (!fail) return url.pathname === "/api/us/elevation" ? surveyResponse(url) : photoResponse(url);
+    crops.push(url.pathname);
+    cancel?.abort();
+    return new Response(null,{status:503});
+  });
+  const {loadImagery,imageryContext,site:{dataset}} = await loadLiveTerrain(study);
+  await loadImagery();
+  const original = dataset.aerial;
+  t.after(() => URL.revokeObjectURL(original));
+  imageryContext.onLimit = error => notices.push(error.status);
+  const photo = {...detailRequest,elevation:false};
+  fail = true;
+  await requestPropertyDetail(dataset,{...detailRequest,imagery:false});
+  await requestPropertyDetail(dataset,{...photo,display:false});
+  cancel = new AbortController();
+  await assert.rejects(requestPropertyDetail(dataset,photo,cancel.signal), {name:"AbortError"});
+  assert.deepEqual(notices,[]);
+  cancel = undefined;
+  const frame = await requestPropertyDetail(dataset,photo);
+  assert.deepEqual(notices,[503]);
+  assert.deepEqual(crops,["/api/us/elevation","/api/us/imagery","/api/us/imagery","/api/us/imagery"]);
+  assert.equal(frame.image,undefined);
+  assert.equal(dataset.aerial,original);
+  assert.ok(!dataset.aerialClipped);
+});
+
 test("a cancelled or dimension-changing aerial decode cannot publish an overview", async t => {
   const { loadLiveTerrain } = await import("../live-terrain.mjs");
   t.mock.method(globalThis, "fetch", async raw => {

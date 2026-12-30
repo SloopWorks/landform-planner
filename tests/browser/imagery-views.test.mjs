@@ -32,6 +32,27 @@ test("a failed fine tile retains coarse coverage and the good neighbor",async t=
   assert.ok(colors[100].every((v,i)=>Math.abs(v-right[i])<=3));
 });
 
+test("a failed Original zoom explains the outage and keeps the USGS overview without retry", async t => {
+  const {page,requests} = await openImagery(t,browser,{intercept:async url => {
+    if (url.pathname === "/api/us/imagery" && url.searchParams.has("sourceIds"))
+      return new Response(null,{status:503});
+  }});
+  await page.click("#atlas-info-tab");
+  await page.click("#imagery-original");
+  await page.click("#imagery-center");
+  const original = await mapPixels(page);
+  const before = requests.length;
+  await page.locator("#zoom-in").evaluate(button => {
+    for (let i = 0; i < 7; i++) button.click();
+  });
+  await page.waitForFunction(() => /zoom detail was unavailable/i.test(document.querySelector("#imagery-notice").textContent));
+  assert.match(await page.textContent("#satellite-probe"), /Overview pixel.*Tile date 2025-06-18/);
+  assert.equal(await page.locator("#map [data-aerial-detail]").count(),0);
+  assert.deepEqual(await mapPixels(page),original);
+  assert.deepEqual(requests.slice(before).map(url => [url.pathname,url.searchParams.get("mask"),url.searchParams.get("sourceIds")]),
+    [["/api/us/imagery","1","100"]]);
+});
+
 async function review(page,id){
   await page.click("#atlas-info-tab");
   const disclosure=page.locator("#imagery-review-lookup");

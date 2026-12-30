@@ -1110,26 +1110,30 @@ export async function requestPropertyDetail(dataset, request, signal) {
     ? projectDetailFrame(frame, bounds, request.pixels, elevationSpacing, overviewElevationSpacing) : null;
   const photoFrame = request.imagery && readImagery && !dataset.aerialClipped
     ? projectDetailFrame(frame, bounds, request.pixels, imagerySpacing, overviewImagerySpacing) : null;
-  async function read(start) {
+  async function read(kind, start) {
     try {
       current.throwIfAborted();
       return await start(responseSignal(current, 29_000));
     } catch (error) {
       if (current.aborted) return null;
       denyStudy(context, error);
-      if (!context.denied && (error?.code === "raster-limit" || error?.retryAt)) context.onLimit?.(error);
+      // A failed display crop can leave a valid overview in view. Keep a
+      // confirmed change to the original records ahead of this warning.
+      const displayPhoto = kind === "imagery" && request.display && !dataset.aerialClipped;
+      if (!context.denied && (displayPhoto || error?.code === "raster-limit" || error?.retryAt))
+        context.onLimit?.(error);
       return null;
     }
   }
   let provenance;
   const [elevation, image] = await Promise.all([
-    demFrame && read(async active => {
+    demFrame && read("elevation", async active => {
       const data = await readElevation(demFrame, active);
       active.throwIfAborted();
       if (data?.source?.effectiveSpacing * feetPerMeter >= overviewElevationSpacing * .99) return null;
       return registeredDetailElevation(data, demFrame);
     }),
-    photoFrame && read(async active => {
+    photoFrame && read("imagery", async active => {
       // A separately authorized project or analysis read retains its own
       // per-operation allowance and observes the same supplier deadlines.
       const budget = request.display ? context.zoom :

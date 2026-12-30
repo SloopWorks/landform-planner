@@ -91,7 +91,7 @@ async function serve(request, env, ctx) {
     const expected = request.headers.get("X-Landform-Profile");
     if (session && expected !== null && session.id !== expected)
       return reply({ message: "The signed-in profile changed." }, 401);
-    const response = await serveProvider(request, env, url);
+    const response = await serveProvider(request, env, url, local);
     // Require fresh access on every request, including public tile hits.
     const headers = new Headers(response.headers);
     headers.set("Cache-Control", "private, no-store");
@@ -102,8 +102,8 @@ async function serve(request, env, ctx) {
   return env.ASSETS.fetch(request);
 }
 
-/** @param {Request} request @param {Env} env @param {URL} url @returns {Promise<Response>} */
-async function serveProvider(request, env, url) {
+/** @param {Request} request @param {Env} env @param {URL} url @param {boolean} local @returns {Promise<Response>} */
+async function serveProvider(request, env, url, local) {
   const path = url.pathname;
   if (path === "/api/search" && request.method === "POST") return searchLocation(request, env);
   if (/^\/api\/(groundwater|atlas|geology|cover|soils|us|global|reference|regional|remote|imagery)\//.test(path)) {
@@ -112,8 +112,14 @@ async function serveProvider(request, env, url) {
     // Resolve the registration here and defer all provider work until after quota.
     const atlas = path.startsWith("/api/atlas/") ? registeredAtlas.prepare(request) : undefined;
     if (atlas instanceof Response && atlas.status === 410) return atlas;
-    const retired = aerialRetirement(url) ?? sentinelRetirement(path) ?? referenceRetirement(path);
+    const retired = aerialRetirement(url, local) ?? sentinelRetirement(path) ?? referenceRetirement(path);
     if (retired) return retired;
+    // Only the opt-in loopback preview can request native HLS. A retired
+    // registration already returned 410 above and cannot offer a visual fallback.
+    if (!local && /^\/api\/atlas\/crops\/hls-native(?:\/|$)/.test(path)) {
+      if (atlas instanceof Response) return atlas;
+      return new Response(null, { status: 422, headers: { "X-Landform-HLS-Reference": "visual" } });
+    }
     const ip = request.headers.get("CF-Connecting-IP") || "local";
     if (env.RASTER_RATE && !(await env.RASTER_RATE.limit({ key: ip })).success) {
       return json("Terrain requests are temporarily limited. Try again in a minute.", 429, { "Retry-After": "60" });

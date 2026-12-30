@@ -1,4 +1,4 @@
-import { imagerySource } from "../../shared/sources/imagery.ts";
+import { hostedAerial, imagerySource } from "../../shared/sources/imagery.ts";
 import { coversImageryFrame } from "../../shared/evidence/imagery-grid.ts";
 import {
   parseImageryRequest,
@@ -24,7 +24,7 @@ function registeredBinding(id: string) {
 
 // The original US overview and legacy pins share the preview delivery's
 // permission and fixed destination. Malformed pins still fail grid validation.
-export function aerialRetirement(url: URL) {
+export function aerialRetirement(url: URL, local: boolean) {
   if (url.pathname === "/api/us/imagery") {
     const pins = url.searchParams.get("sourceIds");
     const ids = pins === null ? undefined : parseRasterSourceIds(pins);
@@ -33,7 +33,7 @@ export function aerialRetirement(url: URL) {
     return registration instanceof Response ? registration : undefined;
   }
   const id = aerialId(url.pathname);
-  return id && !registeredBinding(id) ? reject(410) : undefined;
+  return id && (!registeredBinding(id) || (!local && !hostedAerial(id))) ? reject(410) : undefined;
 }
 
 function verified(catalog: ImageryCatalog, pins: ImageryPin[], analysis: boolean) {

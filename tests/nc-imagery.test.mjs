@@ -1,10 +1,27 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker from "../worker/index.mjs";
+import { registerHooks } from "node:module";
 import { fusionPhoto } from "../landscape/fusion-image.ts";
 import { imagerySources } from "../landscape/imagery-regions.ts";
 import { ncAnalysisWindow, readNcAnalysis } from "../landscape/nc-imagery.ts";
 import { epochTags, ncProvider } from "./fixtures/nc-imagery.mjs";
+
+// Exercise expiry between authenticated reads under a simulated NC approval.
+// The real hosted release is checked independently in imagery-retirement.
+const registry = new URL("../shared/sources/imagery.ts", import.meta.url).href;
+const approval = `
+  export * from "${registry}";
+  export const hostedAerial = id => id === "nc-rgbn";
+`;
+const hook = registerHooks({
+  resolve(specifier, context, next) {
+    const result = next(specifier, context);
+    if (context.parentURL?.endsWith("/worker/providers/imagery.ts") && result.url === registry)
+      return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(approval) };
+    return result;
+  },
+});
+const { default: worker } = await import("../worker/index.mjs").finally(() => hook.deregister());
 
 const signal = () => new AbortController().signal;
 const rect = (x, y, w, h) => [
@@ -65,6 +82,8 @@ test("no NC disclosure during display, AI preparation, eligibility checks or aft
     delete globalThis.LandformDetail;
   });
   assert.equal(imagerySources(site).analysis.id, "nc-rgbn");
+  assert.equal(ncAnalysisWindow(context), undefined);
+  globalThis.location = new URL("http://127.0.0.1:8789");
   assert.deepEqual(ncAnalysisWindow(context), {
     left: 12,
     top: 10,
@@ -73,6 +92,7 @@ test("no NC disclosure during display, AI preparation, eligibility checks or aft
     columns: 31,
     rows: 31,
   });
+  globalThis.location = new URL("https://planner.test");
   const photo = await fusionPhoto(site, undefined, signal());
   assert.match(photo.source, /Sentinel-2 · detail/);
   assert.equal(photo.bands, undefined);

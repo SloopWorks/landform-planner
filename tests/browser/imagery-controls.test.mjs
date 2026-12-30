@@ -54,6 +54,17 @@ test("phone credits wrap clear of the map controls and the explorer names recipi
   assert.deepEqual(attempted, ["https://tiles.openfreemap.org/styles/liberty"]);
 });
 
+test("the hosted lookup menu keeps NAIP and Sentinel choices without offering unapproved regional relays", async t => {
+  const { page, requests } = await openImagery(t, browser, { hosted: true, width: 375 });
+  await page.click("#atlas-info-tab");
+  await page.click("#imagery-review-lookup > summary");
+  const ids = await page.locator("#imagery-provider option").evaluateAll(options => options.map(o => o.value));
+  assert.deepEqual(ids.filter(Boolean).sort(), ["fpac-naip", "sentinel-2", "usgs-naip"]);
+  assert.ok(requests.some(url => url.pathname === "/api/imagery/usgs-naip/catalog"));
+  assert.ok(!requests.some(url => url.pathname.startsWith("/api/imagery/nc-")));
+  await checkLayout(page);
+});
+
 for (const width of [1280, 375]) {
   test("imagery controls keep local choices, inspection and lookup review separate at " + width, async t => {
     const { page, log } = await openImagery(t, browser, { width });

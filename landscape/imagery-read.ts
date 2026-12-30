@@ -1,3 +1,4 @@
+import { hostedAerial } from "../shared/sources/imagery.ts";
 import { rasterRequest } from "../global-terrain.mjs";
 import {
   imagePins,
@@ -14,6 +15,14 @@ import type { ImageryBudget } from "./imagery-types.ts";
 
 export const catalogByteLimit = 256 * 1024;
 export const imageByteLimit = 5 * 1024 * 1024;
+
+// Only offer regional previews on the local preview host. The Worker
+// separately requires LOCAL_TERRAIN and rechecks each request.
+export function availableAerial(id: string) {
+  const page = globalThis.location;
+  return hostedAerial(id) || !page ||
+    (page.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(page.hostname));
+}
 
 function focusedSignal(parent: AbortSignal, ms: number) {
   parent.throwIfAborted();

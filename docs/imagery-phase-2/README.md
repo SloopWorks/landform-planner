@@ -1,5 +1,7 @@
 # Choosing imagery for a property
 
+**Hosted availability.** Invited users can inspect USGS and USDA NAIP and Sentinel-2 imagery where eligible. Live regional aerial lookups and native HLS comparisons require the [local preview](../project-service.md#imagery-routes-and-access). Hosted HLS results are visual references for evaluation with non-sensitive areas.
+
 **Start with [Imagery choices](controls.md).** For a ditch or fence, check **Finest detail** and probe both sides of the feature. To check conditions at a particular time, choose the acquisition or season before comparing. A photograph that looks sharper can be unsuitable for measuring change.
 
 In **Property atlas**, choose **Fields → Source → NASA HLS vegetation indices** to compare greenness where both dates have valid observations or **Water → Source → NASA OPERA DSWx-S1** to inspect radar previews. Read the disclosure above **Load Greenness** or **Load Radar water**. Once the layer loads, open **Source & access** to review the details before refreshing.

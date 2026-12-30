@@ -7,7 +7,7 @@ import { coversImageryFrame, intersectsImagery, type Footprint } from "../shared
 import { imageryDeliveries, imagerySource } from "../shared/sources/imagery.ts";
 import { minimumRequestSpacingM, validImageryFrame, type ImageryFrame } from "../shared/providers/imagery-contract.ts";
 import { maxObservations } from "./imagery-choice.ts";
-import { catalogByteLimit, imageByteLimit, readCatalog, readPinnedImage, type AerialCatalog } from "./imagery-read.ts";
+import { availableAerial, catalogByteLimit, imageByteLimit, readCatalog, readPinnedImage, type AerialCatalog } from "./imagery-read.ts";
 import { clipAerial, decodeAerial, naipTiming, outsideFootprints } from "./imagery-raster.ts";
 import { imageGrid, mapPlane, planeLimit, retainedBytes, sampling } from "./imagery-window.ts";
 import type {
@@ -57,7 +57,7 @@ function sameSamples(a: ImageryObservation, b: ImageryObservation) {
 
 function sourceFrame(id: string, frame: ImageryFrame) {
   const d = imagerySource(id);
-  if (!d || d.operation !== "display") return;
+  if (!d || d.operation !== "display" || !availableAerial(id)) return;
   const grid = imageGrid(frame, workingWidth, minimumRequestSpacingM(d));
   return validImageryFrame(d, grid) ? grid : undefined;
 }

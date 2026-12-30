@@ -6,7 +6,6 @@ import { makeArea, makeFrame } from "../../live-terrain.mjs";
 import { imageryService } from "./imagery-service.mjs";
 import { ncProvider } from "./nc-imagery.mjs";
 
-const origin="https://aerial.test";
 const locations={nc:[36.1,-80.3],ct:[41.6,-72.7],dc:[38.9,-77.03],vt:[44.26,-72.58],on:[42.99,-81.25],nb:[46.1,-64.77],ib:[39.57,2.65]};
 
 // RGB samples from the actual registered SVG image, independent of the
@@ -27,7 +26,8 @@ export async function mapPixels(page,selector='#map [data-layer="aerial"] image:
   });
 }
 
-export async function openImagery(t,browser,{width=1280,height=820,region="nc",sideMeters,hasTouch=false,intercept,waitForRefinement=true,...settings}={}){
+export async function openImagery(t,browser,{width=1280,height=820,region="nc",hosted=false,sideMeters,hasTouch=false,intercept,waitForRefinement=true,...settings}={}){
+  const origin=hosted?"https://aerial.test":"http://127.0.0.1";
   const [lat,lon]=locations[region];
   const page=await browser.newPage({viewport:{width,height},hasTouch,offline:true,serviceWorkers:"block"});
   const drawing=await browser.newPage({offline:true,serviceWorkers:"block"});

@@ -61,6 +61,10 @@ test("general release history reflects the installed web build without an accoun
   assert.equal(feed.build, feedbackBuild);
   assert.equal(feed.releases[0].build, feedbackBuild);
   assert.ok(feed.releases[0].notes);
+  const builds = feed.releases.map(entry => entry.build);
+  assert.ok(builds.includes(2026122902));
+  assert.ok(builds[0] > 2026122902);
+  assert.deepEqual(builds, [...new Set(builds)].sort((a, b) => b - a));
 });
 test("only invited web sessions get a grant and a rotation clears the old grant", async () => {
   const { call, env, calls, revoke } = site();

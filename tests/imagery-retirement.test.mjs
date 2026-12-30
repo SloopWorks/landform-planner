@@ -2,10 +2,18 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import active from "../worker/index.mjs";
+import { imageryDeliveries } from "../shared/sources/imagery.ts";
+import { hlsVisualFallback } from "../shared/evidence/hls-grid.ts";
 
 // Simulate the next Worker release while retaining the normal module graph
 // for controls. Only the isolated Worker imports see the changed registries.
 const registry = new URL("../shared/sources/imagery.ts", import.meta.url).href;
+const atlas = new URL("../shared/sources/atlas.ts", import.meta.url).href;
+const withoutHls = `
+  import { sourceFor as lookup } from "${atlas}";
+  export * from "${atlas}";
+  export const sourceFor = id => id === "hls" ? undefined : lookup(id);
+`;
 const root = new URL("../worker/", import.meta.url).href;
 const fixture = `
   import { defineImagery, imageryDeliveries } from "${registry}";
@@ -18,6 +26,7 @@ const hook = registerHooks({
   resolve(specifier, context, next) {
     const result = next(specifier, context);
     if (!context.parentURL?.endsWith("?retired")) return result;
+    if (result.url === atlas) return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(withoutHls) };
     if (result.url === registry) return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(fixture) };
     if (result.url.startsWith(root) && /\.(mjs|ts)$/.test(result.url)) result.url += "?retired";
     return result;
@@ -41,8 +50,9 @@ const aerial = id => [
   "imagery/" + id + "/catalog?v=1&" + frame,
   "imagery/" + id + "/image?v=1&" + frame + "&pins=1." + "a".repeat(64),
 ];
+const regional = ["nc-2024", "nc-rgbn", "nc-2020"].flatMap(aerial);
 const groups = {
-  "removed, disabled and unbound regional deliveries": ["nc-2024", "nc-rgbn", "nc-2020"].flatMap(aerial),
+  "removed, disabled and unbound regional deliveries": regional,
   "unbound USGS overview and pins": [overview, overview + "&sourceIds=42", ...aerial("usgs-naip")],
   "disabled FPAC pins": [overview + "&sourceIds=" + (2 ** 31 + 42), ...aerial("fpac-naip")],
   "retired Earth Search": [catalog, catalog + "&start=2024-06-27&end=2024-06-27"],
@@ -86,7 +96,17 @@ for (const [name, routes] of Object.entries(groups)) {
       }
       assert.equal(limit.mock.callCount(), 0);
     }
-    for (const path of routes) assert.equal((await active.fetch(request(path), env)).status, 429, path);
+    for (const path of routes) {
+      if (routes === regional) {
+        // Only an opted-in local preview can exercise a live regional registration.
+        const local = new Request("http://127.0.0.1/api/" + path);
+        const preview = { ...env, LOCAL_TERRAIN: "1" };
+        assert.equal((await retired.fetch(local, preview)).status, 410, path);
+        assert.equal((await active.fetch(local, preview)).status, 429, path);
+      } else {
+        assert.equal((await active.fetch(request(path), env)).status, 429, path);
+      }
+    }
     assert.equal(limit.mock.callCount(), routes.length);
     assert.equal(upstream.mock.callCount(), 0);
   });
@@ -114,4 +134,52 @@ test("the provider handlers reject stale pins without relying on the outer limit
     assert.equal((await usgsImagery({ ...grid, sourceIds }, { fetch })).status, 410);
   }
   assert.equal(fetch.mock.callCount(), 0);
+});
+
+const scene = "HLS.S30.T17SNV.2024060T154021.v2.0";
+const crop = endpoint => "atlas/crops/" + endpoint + "?bbox=-80,36,-79.99,36.01";
+const native = crop("hls-native/" + scene);
+
+const held = imageryDeliveries.filter(d => d.enabled && !["usgs-naip", "fpac-naip"].includes(d.id));
+for (const [label, paths, status] of [
+  ["regional previews", held.flatMap(d => aerial(d.id)), 410],
+  ["native HLS", [native], 422],
+]) {
+  test("hosted " + label + " stop after session checks and before quota or provider work", async t => {
+    const upstream = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
+    const limit = t.mock.fn(async () => ({ success: true }));
+    const env = hosted(limit);
+    if (status === 410) assert.equal(held.length, 36);
+    for (const path of paths) {
+      assert.equal((await active.fetch(request(path, { Cookie: "" }), env)).status, 401);
+      assert.equal((await active.fetch(request(path, { Origin: "https://outside.invalid" }), env)).status, 403);
+      assert.equal((await active.fetch(request(path, { "X-Landform-Profile": "other" }), env)).status, 401);
+      for (const config of [env, { ...env, LOCAL_TERRAIN: "1" }]) {
+        const response = await active.fetch(request(path), config);
+        assert.equal(response.status, status, path);
+        assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+        assert.equal(hlsVisualFallback(response), path === native);
+      }
+    }
+    assert.equal(limit.mock.callCount(), 0);
+    assert.equal(upstream.mock.callCount(), 0);
+  });
+}
+
+test("a hosted HLS retirement blocks visual fallback while active legacy views still require quota", async t => {
+  const upstream = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
+  const limit = t.mock.fn(async () => ({ success: false }));
+  const env = hosted(limit);
+  const legacy = [crop("scenes/2024"), crop("hls/" + scene)];
+  for (const path of [native, ...legacy]) {
+    const response = await retired.fetch(request(path), env);
+    assert.equal(response.status, 410, path);
+    assert.equal(hlsVisualFallback(response), false);
+  }
+  assert.equal(limit.mock.callCount(), 0);
+  for (const path of legacy) {
+    assert.equal((await active.fetch(request(path), env)).status, 429, path);
+  }
+  assert.equal(limit.mock.callCount(), 2);
+  assert.equal(upstream.mock.callCount(), 0);
 });

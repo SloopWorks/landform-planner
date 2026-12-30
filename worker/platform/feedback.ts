@@ -13,6 +13,14 @@ const origin = "https://landform-planner-explorer.patjackson52.workers.dev";
 const releases = [
   ...feedbackHistory,
   {
+    id: "2026123001",
+    version: "2026.12.30",
+    build: 2026123001,
+    date: "2026-12-30",
+    notes:
+      "**Imagery and terrain**\n- Zoom in to see finer aerial detail in Map and 3D.\n- For live studies, open Layers → Imagery choices to compare dates, inspect gaps and check the source at a point.\n- See where neighboring elevation surveys agree and where a field check is needed.",
+  },
+  {
     id: "2026122902",
     version: "2026.12.29.2",
     build: 2026122902,

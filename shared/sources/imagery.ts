@@ -375,3 +375,9 @@ const registry = defineImagery([
 ]);
 export const imageryDeliveries = registry.list;
 export const imagerySource = registry.get;
+
+// The hosted beta uses the existing USGS and USDA recipients. A regional
+// binding alone does not authorize a new service to receive property bounds.
+export function hostedAerial(id: string): boolean {
+  return id === "usgs-naip" || id === "fpac-naip";
+}

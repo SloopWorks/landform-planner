@@ -1,6 +1,6 @@
 import { coversImageryFrame } from "../shared/evidence/imagery-grid.ts";
 import { imagePins, validImageryFrame } from "../shared/providers/imagery-contract.ts";
-import { readCatalog, readPinnedImage } from "./imagery-read.ts";
+import { availableAerial, readCatalog, readPinnedImage } from "./imagery-read.ts";
 import { imagerySources, maxSide, windowArea } from "./imagery-regions.ts";
 import { decodeRgbn } from "./imagery-tiff.ts";
 import type { ImageryContext } from "./imagery-types.ts";
@@ -33,7 +33,7 @@ function ncWindow(context: ImageryContext, focus?: XY) {
   if (
     context.denied ||
     context.signal.aborted ||
-    globalThis.location?.protocol === "file:" ||
+    !availableAerial("nc-rgbn") ||
     site.dataset !== dataset ||
     dataset.crs !== "EPSG:" + frame.epsg ||
     dataset.referenceFrame?.length !== 4 ||

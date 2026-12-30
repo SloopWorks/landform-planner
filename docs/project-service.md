@@ -50,6 +50,12 @@ For these routes remove a recipient from [the Worker allowlist](../worker/provid
 
 ### Imagery routes and access
 
+**Hosted beta · build 2026123001.** The [aerial allowlist](../shared/sources/imagery.ts) permits USGS and USDA FPAC previews through the existing NAIP services. Authorized Sentinel-2 searches can use a date range. The Worker refuses the 36 regional aerial deliveries, including NC four-band analysis, with 410 before quota or provider work. The browser omits them from the menu. The bundled NC OneMap example needs no live relay.
+
+An active HLS registration returns 422 with `X-Landform-HLS-Reference: visual` for a hosted native request before any upstream read. This permits the separately authorized visual reference for evaluation with non-sensitive areas. A retired registration returns 410 and stops both paths. The opt-in HTTP loopback preview can exercise the registered regional and native HLS paths. Keep `LOCAL_TERRAIN` off in production.
+
+Before widening the hosted allowlist, review the [recipient, terms and costs](imagery-phase-2/sources.md#recheck-before-release), record the privacy decision and check both browser and Worker controls. Keep the hosted restrictions in any rollback. Run `node --test tests/imagery-retirement.test.mjs tests/nc-imagery.test.mjs tests/browser/imagery-controls.test.mjs` after a build.
+
 For each hosted imagery read, the Worker checks the request origin, invitation and session before charging the raster limiter or contacting a provider. Current raster, reference map and Atlas clients send `X-Landform-Profile` for the account that opened the tab. A mismatched cookie returns 401 before any upstream call. The header can only narrow a valid session. Older clients without it still need authenticated access. No provider receives that header. Project membership is checked separately. A saved image, source ID or prior catalog response grants no live access. The [browser review](imagery-phase-2/controls.md) names the recipient and the area disclosed. Treat projected bounds, dates, scene IDs and byte ranges as potentially identifying. Keep them out of logs and shared caches.
 
 | Purpose | Routing and limits |

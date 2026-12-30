@@ -1,5 +1,7 @@
 # Inspect imagery in a live study
 
+**Hosted beta.** The lookup menu offers USGS and USDA NAIP and Sentinel-2 where eligible. Regional aerial lookups, NC four-band analysis and native HLS comparisons below require the local preview. The bundled NC OneMap example remains available. [Check delivery limits](../project-service.md#imagery-routes-and-access).
+
 Open **Layers → Imagery choices**. The planner opens **Info → Terrain & data quality** and focuses **Imagery priority**. Turn on **Aerial imagery** in Layers to see the result. Opening the controls leaves hidden layers off. Without a live imagery session, use the original study information in Info.
 
 ## Choose a view

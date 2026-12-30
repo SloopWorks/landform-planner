@@ -2,7 +2,9 @@
 
 Reviewed 29 December 2026 using publisher documentation and synthetic fixtures. [Phase 2 plan](plan.md) · [Delivery decisions](sources.md) · [Worker tests](../../tests/imagery-hls-worker.test.mjs)
 
-## When a 30 m comparison is possible
+**Hosted beta.** [Hosted controls](../project-service.md#imagery-routes-and-access) limit HLS to visual references for evaluation with non-sensitive areas. The Worker checks access, registration, scene ID and bounds. For a valid active request it returns 422 with `X-Landform-HLS-Reference: visual` before any provider read. This response establishes neither coverage nor processing compatibility. The separate visual request still needs authorization and quota. Invalid input or a retired service prevents fallback.
+
+## When a 30 m comparison is possible in the local preview
 
 A crop resized to a geographic rectangle may repeat a single source observation. The native path instead requests whole cells from a specific Sentinel-2 HLS S30 v2.0 granule. The browser must verify the received GeoTIFF and masks and keep native pixel identities. The Worker headers describe the catalog and requested grid. They cannot establish the observed contents of a GeoTIFF, field accuracy, or the absence of a shift within a photograph.
 
@@ -31,7 +33,7 @@ The legacy route `/api/atlas/crops/hls/{id}` requires separate authorization. It
 
 ## Band declarations
 
-Each requested asset inherits the item’s identity. A declared timestamp must match the corresponding UTC instant, including fractional seconds. Without an item interval, a declared start or end must match the observation instant. Check the same platform, MSI instrument, S30 v2.0 product and DOI when supplied. Processing level and processor version are separate from the product version. Conflicting declarations across inputs stop the lookup. This path cannot verify a separate coordinate epoch. An explicit `proj:epoch` also stops the lookup. The native route runs these checks before requesting a crop or returning a 422 visual fallback response.
+Each requested asset inherits the item’s identity. A declared timestamp must match the corresponding UTC instant, including fractional seconds. Without an item interval, a declared start or end must match the observation instant. Check the same platform, MSI instrument, S30 v2.0 product and DOI when supplied. Processing level and processor version are separate from the product version. Conflicting declarations across inputs stop the lookup. This path cannot verify a separate coordinate epoch. An explicit `proj:epoch` also stops the lookup. The local native reader runs these checks before requesting a crop or returning a 422 visual fallback response.
 
 The Worker checks [STAC 1.1 bands and common fields](https://github.com/radiantearth/stac-spec/blob/v1.1.0/commons/common-metadata.md#bands), [Raster](https://github.com/stac-extensions/raster#fields) and [EO](https://github.com/stac-extensions/eo#spectral-bands) alongside legacy `raster:bands` and `eo:bands`. Optional declarations can be absent on older items. Each supplied value must agree across item properties, the requested asset and its single band, including prefixed and unprefixed keys. This deliberately rejects conflicting defaults even where STAC allows overriding them. The [legacy item EO summary](https://github.com/stac-extensions/eo/blob/v1.1.0/README.md#eobands) is matched by asset name. An ambiguous summary or contradictory declaration stops the request with 502 before the crop, even if grid fields are missing.
 
@@ -43,7 +45,7 @@ Each native attempt adds at most one metadata GET of 65,536 bytes to the existin
 
 | Result | Behavior |
 | --- | --- |
-| Missing grid fields or unsupported native window with full geographic coverage | 422 with `X-Landform-HLS-Reference: visual`. No raster requested. Permit a single same-scene visual request on the existing geographic path. |
+| Valid hosted request, or local native lookup with full geographic coverage and missing grid fields or an unsupported window | 422 with `X-Landform-HLS-Reference: visual`. No raster requested. Permit a single same-scene visual request on the existing geographic path. |
 | Older planner Worker without the route | 404 permits the same legacy reference. An upstream 404 becomes 502. |
 | Invalid input, incomplete geographic coverage, contradictory metadata, incompatible bands, upstream failure or invalid TIFF | No fallback. An upstream denial becomes 403. Retirement and throttling retain 410 or 429. A retry hint rules out fallback. |
 | Access lost or study canceled | Stop pending work. A later read needs fresh authorization. |

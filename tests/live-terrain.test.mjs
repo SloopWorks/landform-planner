@@ -83,7 +83,7 @@ function imageryHeader(width, height) {
 test("live viewport loads are independently bounded and pinned, and old cached overviews degrade safely", async t => {
   const requested = [];
   let oldCache = false;
-  let wrongElevation = false;
+  let wrongElevation = false, wrongUnits = false;
   let dated = true;
   let changedDay = false;
   let surveySpacing = 1;
@@ -108,6 +108,7 @@ test("live viewport loads are independently bounded and pinned, and old cached o
         width, height, ProjectedCSTypeGeoKey: 32617, ModelTiepoint: [0, 0, 0, west, north, 0], ModelPixelScale: [step, step, 0]
       }), { headers: {
         "Content-Type": "image/tiff", "X-Terrain-Quality": "bare-earth",
+        "X-Terrain-Units": pin && wrongUnits ? "ft" : "m",
         "X-Terrain-Native-Meters": surveySpacing, "X-Terrain-Vertical-Datum": "NAVD88",
         ...(!oldCache && { "X-Raster-Source-Ids": pin && wrongElevation ? "99" : "41" })
       } });
@@ -150,6 +151,10 @@ test("live viewport loads are independently bounded and pinned, and old cached o
   result.close();
   assert.equal(disposed, 2);
 
+  wrongUnits = true;
+  const mismatch = await requestPropertyDetail(dataset, { bounds, pixels: 512, elevation: true });
+  assert.equal(mismatch.elevation, undefined, "a mismatched zoom response cannot replace approved ground");
+  wrongUnits = false;
   wrongElevation = true;
   const independent = await requestPropertyDetail(dataset, { bounds, pixels: 1024, elevation: true, imagery: true });
   assert.equal(independent.elevation, undefined);

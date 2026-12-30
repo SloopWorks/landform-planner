@@ -70,8 +70,10 @@ async function observeGL(page) {
     const frames = new WeakSet();
     const bufferData = gl.bufferData;
     gl.bufferData = function (...args) {
-      if (this.canvas.id === "terrain-3d" && args[0] === this.ELEMENT_ARRAY_BUFFER && args[2] === this.STATIC_DRAW)
+      if (this.canvas.id === "terrain-3d" && args[0] === this.ELEMENT_ARRAY_BUFFER && args[2] === this.STATIC_DRAW) {
         terrain.meshes++;
+        terrain.indexBytes = args[1].BYTES_PER_ELEMENT;
+      }
       return bufferData.apply(this, args);
     };
     gl.texImage2D = function (...args) {
@@ -87,6 +89,7 @@ async function observeGL(page) {
     gl.drawElements = function (...args) {
       if (this.canvas.id === "terrain-3d") {
         terrain.elements = args[1];
+        terrain.drawBytes = args[2] === this.UNSIGNED_INT ? 4 : args[2] === this.UNSIGNED_SHORT ? 2 : 0;
         terrain.draws++;
       }
       return drawElements.apply(this, args);
@@ -226,7 +229,11 @@ test("the default property's aerial and mesh sharpen inside the 3D camera window
   await getFrame(canvas, "terrain-overview.png");
   assert.equal(gate.requests.length, 0, "overview does not request any high-resolution tiles");
 
-  await zoomIn(page, 11);
+  // Request one window. Spaced clicks can install an intermediate mesh
+  // before the final camera's debounce, even while every photo is held.
+  await page.locator("#zoom-in").evaluate(button => {
+    for (let i = 0; i < 11; i++) button.click();
+  });
   await page.waitForFunction(() => {
     const data = document.querySelector("#terrain-3d").dataset;
     // A view can report its new zoom while an earlier refinement is still displayed.
@@ -239,7 +246,10 @@ test("the default property's aerial and mesh sharpen inside the 3D camera window
   assert.equal(zoomed.width, 0, "overview imagery stays visible while details load");
   assert.equal(zoomed.elevation, "native", "the zoomed mesh samples the bundled LiDAR grid");
   assert.ok(zoomed.meshSpacing < overview.meshSpacing / 2, "zoom meaningfully reduces terrain sample spacing");
-  assert.ok(zoomed.vertices > 0 && zoomed.vertices < 65536);
+  assert.ok(zoomed.vertices > 0 && zoomed.vertices < 160000);
+  assert.equal(zoomGL.indexBytes, zoomed.vertices > 65535 ? 4 : 2);
+  assert.equal(zoomGL.drawBytes, zoomGL.indexBytes);
+  assert.ok(zoomed.vertices * 40 + zoomGL.elements * zoomGL.indexBytes < 11 * 1024 ** 2);
   assert.equal(zoomGL.elements, zoomed.triangles * 3);
   assert.ok(zoomGL.meshes > overviewGL.meshes, "zoom installed the new terrain window");
   assert.ok(zoomGL.draws > overviewGL.draws);
@@ -256,6 +266,7 @@ test("the default property's aerial and mesh sharpen inside the 3D camera window
   const final = await getFrame(canvas, "terrain-zoom-detailed-aerial.png");
   assert.ok(gate.requests.length > 0);
   assertRegistered(refined, gate.requests, refinedGL.imageFrame);
+  assert.deepEqual(refined.bounds, zoomed.bounds, "the same ground window spans both photo states");
   assert.equal(refinedGL.meshes, zoomGL.meshes, "a sharper photo on the same window leaves mesh buffers alone");
   const overviewWidth = Math.max(...overviewGL.uploads.map(([width]) => width));
   const zoomedWidth = refined.imageBounds[2] - refined.imageBounds[0];

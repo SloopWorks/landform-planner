@@ -11,7 +11,7 @@ interface Surface {
 }
 interface PickMesh extends Surface {
   vertices: Float32Array;
-  triangles: Uint16Array;
+  triangles: Uint16Array | Uint32Array;
 }
 type Mask = (x: number, y: number) => boolean;
 
@@ -321,7 +321,7 @@ export function pick(
   let closest = Infinity;
   const centerX = (mesh.bounds[0] + mesh.bounds[2]) / 2;
   const centerY = (mesh.bounds[1] + mesh.bounds[3]) / 2;
-  function test(v: Float32Array, step: number, indices?: Uint16Array) {
+  function test(v: Float32Array, step: number, indices?: PickMesh["triangles"]) {
     const projected = new Float32Array((v.length / step) * 3);
     for (let i = 0, p = 0; i < v.length; i += step, p += 3) {
       const a = v[i],
@@ -358,7 +358,7 @@ export function pick(
         (wa * projected[a * 3 + 2] + wb * projected[b * 3 + 2] + wc * projected[d * 3 + 2]) / sum;
       if (depth >= closest || depth < -1 || depth > 1) continue;
       closest = depth;
-      if (indices && v[a * step + 8]) {
+      if (indices && v[a * step + 8] > 0) {
         hit = null;
         continue;
       } // cut face blocks the surface behind it

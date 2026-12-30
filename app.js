@@ -125,10 +125,10 @@
     printReturn: null
   };
 
-  let displayedDataset = state.site.dataset;
+  let displayedSite = state.site;
   let pendingTerrain, pendingImagery, imageryTask;
   const imageryStatus = new WeakMap();
-  graphics.mountMap(map, displayedDataset);
+  graphics.mountMap(map, displayedSite.dataset);
   graphics.mapLayers(map, layers);
   graphics.keylineIllustration(byId("keyline-map"));
 
@@ -210,7 +210,20 @@
   let currentStudy = state.site;
   const legend = workspace.querySelector(".atlas-legend");
   let animatedFlow = false, flowSource;
-  let legendContributors;
+  let legendContributors, lastTerrainKey;
+  function terrainKey(dataset, flat) {
+    if (!dataset) return "";
+    const grid = "Working grid " + U.format(dataset.spacing,"ft",3);
+    if (flat && !layers.slope && !mapLayersFor("map").hillshade) return grid + ".";
+    const size = terrain.reliefSize(dataset);
+    const status = canvas.dataset.lodGroundStatus;
+    const pitch = flat ? Math.max(size.dx, size.dy) : Number(canvas.dataset.lodMeshSpacing);
+    const note = flat ? "" : status === "loading" ? " Loading terrain detail." :
+      status === "unavailable" ? " Detail unavailable here." :
+      status === "refined" ? " Finer heights are for display only." : "";
+    return grid + " · " +
+      (flat ? "Shading " : "Visible mesh target ") + (pitch > 0 ? U.format(pitch,"ft",3) : "unknown") + "." + note;
+  }
   const imageContributors = () => (state.view === "terrain" ? canvas : map).imageContributors;
   function displayedImagery() {
     return imagery()?.displayLabels(imageContributors()) ?? imageView();
@@ -243,6 +256,7 @@
         : visualOnlyAerial(dataset) ? {label:"Original · Visual reference only",credit:dataset.aerialCredit} : undefined,
       satellite:dataset?.aerialType === "Satellite imagery" ? dataset.aerialDate : undefined,
       aerialStatus:flat ? undefined : canvas.dataset.aerialStatus,
+      terrainKey: !print && !slice ? terrainKey(dataset,flat) : undefined,
       range:flat ? undefined : terrainView?.reliefRange()?.map(n => U.format(n, "ft", 1)),
       slopeBands:terrain.slopeBands, interval:U.format(state.interval, "ft", 2),
       gaps:!dataset || Boolean(map.querySelector('[data-layer="noData"]')),
@@ -695,14 +709,16 @@
         ["Terrain source", (source.name || "Published elevation model") + (print && source.credit ? " · " + source.credit : "")],
         ...(source.surveys?.length ? [["Survey projects at field center",source.surveys.join(" · ")]] : []),
         ["Source type", source.class === "bare-earth" ? "Bare-earth terrain" : source.class === "surface" ? "Surface model" : "Reconnaissance terrain"],
-        ["Native terrain spacing", source.nativeSpacing ? "About " + source.nativeSpacing + " m" : "Unknown"],
+        ["Native terrain spacing", source.name?.includes("GLO-30 / GLO-90") ? "Mixed 30 / 90 m" : source.nativeSpacing ? "About " + source.nativeSpacing + " m" : "Unknown"],
         ["Delivered grid spacing", U.format(dataset.spacing,"ft",2)],
         ["Projected CRS", dataset.crs],
         ["Vertical datum", source.verticalDatum || "Source datum unconfirmed"],
         ["Vertical accuracy", source.accuracy || "Site-specific accuracy unknown"],
-        ["Usable grid cells", dataset.dataPercent.toFixed(1) + "%"]
+        ["Usable grid cells", window.LandformLandscape.overviewCoverage(dataset.dataPercent,100)]
       ];
       if (source.seamNote) rows.push(["Survey comparison",source.seamNote]);
+      if (!print) rows.push(["Search limits", "Search may be incomplete. US project comparisons cover at most four adjacent rasters in one group. Other surveys may exist."]);
+
       if (!print && !visualOnlyAerial(dataset) && dataset.aerialAlternative) {
         const other = dataset.aerialAlternative;
         rows.push(["Newer aerial tile", other.date + " at " + other.spacing + " m. Local flight day unknown. The original overview uses the finer tile."]);
@@ -711,7 +727,7 @@
       if (!print && (dataset.dataPercent < 100 || source.seamNote)) rows.push(["Field check", "Walk both ends of crossings after rain. A gap or road surface can hide a culvert."]);
       if (source.fallbackNote) rows.push(["Survey availability",source.fallbackNote]);
       if (source.credit && !print) rows.push(["Elevation credit", source.credit]);
-      if (source.date) rows.push(["Elevation acquisition", source.date]);
+      if (source.date) rows.push([source.name === "swissALTI3D" ? "Tile editions" : "Elevation source dates", source.date]);
       if (visualOnlyAerial(dataset)) {
         const reason = dataset.aerialClipped ? "coverage changed" : "the coverage mask is unavailable";
         rows.push(["Original imagery", print ? "Omitted because " + reason + "." :
@@ -733,7 +749,7 @@
       ["Grid spacing", U.format(dataset.spacing,"ft",2)],
       ["Projected CRS", dataset.crs || "Not supplied"],
       ["Vertical datum", dataset.verticalDatum || "Not supplied"],
-      ["Usable grid cells", dataset.dataPercent.toFixed(1) + "%"],
+      ["Usable grid cells", window.LandformLandscape.overviewCoverage(dataset.dataPercent,100)],
       ["Vertical accuracy", "Site-specific accuracy unknown"]
     ];
     const rows = [
@@ -744,6 +760,8 @@
       ["Vertical accuracy", "Site-specific accuracy unknown"]
     ];
     if (!print) rows.push(
+      ["Source grid", "3.125 US survey ft · EPSG:6543 · NAVD88 (GEOID12B)"],
+      ["Search limits", "Packaged DEM from six tiles. No search for newer surveys. The exact flight day is unknown."],
       ["Source LiDAR test", "0.47 ft at 95% in unvegetated areas (project-wide)"],
       ["Aerial imagery", "NC OneMap · 2026 · 0.5 ft native samples · exposure day unverified"],
       ["Field check", "The photo is newer than the survey. Verify road crossings and outlets after rain."]
@@ -782,6 +800,11 @@
     }
     const dataset = state.site.dataset;
     const overviewOnly = dataset?.planningAllowed === false;
+    const displayedDataset = displayedSite.dataset;
+    // Different private projects can share the packaged survey or the
+    // simulation. Retire the previous frame and its pickers even in Map.
+    const projectChanged = displayedSite !== state.site && (displayedSite.privateProject || state.site.privateProject);
+    displayedSite = state.site;
     if (dataset !== displayedDataset) {
       // A reference can be printed over a packaged study with no live aerial task.
       if (byId("sheet-map").querySelector("[data-field-surface]")) clearPrintImages();
@@ -790,11 +813,10 @@
       imageryPoint = null;
       if (displayedDataset?.live && displayedDataset.aerial?.startsWith("blob:") &&
           displayedDataset.aerial !== dataset?.aerial) URL.revokeObjectURL(displayedDataset.aerial);
-      displayedDataset = dataset;
       graphics.mountMap(map, dataset);
       state.previousAtlasMarkKey = null;
-      terrainView?.reset();
     }
+    if (dataset !== displayedDataset || projectChanged) terrainView?.reset(true);
     fieldWorkspace?.setSite(state.site, fieldDraft);
     landscape?.setSite(state.site);
     if (imageryTask?.dataset === dataset && imageryTask) {
@@ -876,7 +898,9 @@
   function paintImagery(dataset) {
     const preview = imageView();
     aerialDetail?.refresh?.(dataset);
-    terrainView?.refreshImagery?.();
+    // An ordinary photo choice keeps the mesh. A closed or refused study
+    // must also release any previously installed display-only elevations.
+    terrainView?.refreshImagery?.(!imageryTask || !!imageryTask.context.denied);
     graphics.addAerial(map, dataset, preview ? preview.url : dataset.aerial, preview?.frame);
     if (state.view === "map") byId("zoom-in").disabled = state.zoom >= mapFrame().maxZoom;
     refreshLayerControls();
@@ -1168,6 +1192,12 @@
     if (dataset?.proposedGrade) label = "Proposed grade" + (aerial || studyCredit ? " · Aerial imagery" : "");
     if (aerial && !preview && studyCredit === undefined && visualOnlyAerial(dataset)) label += " · Visual reference only";
     if (pendingImagery && pendingImagery.dataset === dataset) label += " · Imagery loading";
+    if (in3D && dataset) {
+      const ground = canvas.dataset.lodGroundStatus;
+      if (ground === "refined") label += " · Terrain preview only";
+      else if (ground === "loading") label += " · Loading terrain detail";
+      else if (ground === "unavailable") label += " · Study grid, detail unavailable";
+    }
     if (mode.textContent !== label) mode.textContent = label;
     const credit = studyCredit ?? preview?.credit ?? dataset?.aerialCredit ?? terrain.aerialCredit;
     const attribution = byId("map-credit");
@@ -1182,7 +1212,9 @@
     // 3D also reports camera motion. Redraw an open legend only when the
     // installed detail actually changes, including when it disappears.
     const contributors = aerial ? imageContributors() : undefined;
-    if (legendContributors !== contributors) {
+    const terrainSignature = in3D ? canvas.dataset.lodMeshSpacing + "/" + canvas.dataset.lodGroundStatus : "";
+    if (legendContributors !== contributors || lastTerrainKey !== terrainSignature) {
+      lastTerrainKey = terrainSignature;
       legendContributors = contributors;
       drawLegend();
     }
@@ -2380,7 +2412,7 @@
   landscape = window.LandformLandscape?.mount({
     demo, localKey, expireSession: () => expiredSession({ status: 401 }),
     invalidateAtlasOutputs: clearRenderedOutputs,
-    root: byId("landscape-tools"), units: U, ground: terrain.ground, core: window.LandformFieldCore,
+    root: byId("landscape-tools"), units: U, ground: terrain.ground, simulatedGap: terrain.inGap, core: window.LandformFieldCore,
     transform: window.LandformIO.transform, bundled: imported, redraw: updateMap, mapCenter: activeMapCenter,
     savedBase: () => ({ terrainSurface: surfaceFor("terrain", true),
       aerial: surfaceFor("map", true) === "aerial", hillshade: surfaceFor("map", true) === "relief" }),

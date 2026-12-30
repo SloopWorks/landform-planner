@@ -4,7 +4,7 @@ import type { Ring, Soil } from "./types.ts";
 import { escape } from "./markup.ts";
 import type { ViewState } from "./view.ts";
 
-// Match the west–east profile's 256 intervals and fixed 44 / 6 pixel gutters.
+// Match the west–east bounds and 44 / 6 pixel gutters. The soil strip has its own display resolution.
 const columns = 256;
 const earth = ["#c69055", "#baa47a", "#aa6741", "#9a552b", "#805646"];
 const gap = "url(#ls-strata-gap)";

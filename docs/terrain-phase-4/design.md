@@ -1,0 +1,51 @@
+# Which height can I use here?
+
+**Phase 4 · Browser interaction design** · [Work item](../work.md#inspect-lidar-terrain-and-profiles--phase-4) · [Landscape](../../DESIGN.md#landscape-workflow) · [Terrain](../terrain-model.md) · [Evidence](../decisions/003-live-evidence.md) · [Comparison](../decisions/005-geographic-comparison.md) · [Grade](../grade.md)
+
+## Brief
+
+A grower sees a narrow depression on the shaded map. Does it cross the field, disappear into a survey gap or exist only in the proposed grade? Keep the same location in view while the grower checks its shape, reads the height and decides where to walk.
+
+The [Landscape section](../../landscape/profile.ts) samples 257 positions across the outline bounds regardless of grid width. A narrow feature or gap can fall between them. The [probe](../../landscape/view.ts) already separates elevation, slope and canopy. Info already contains survey and imagery rows. Extend these surfaces. Keep the separate Plan **Line profile** and its selected-line scrubber intact. No new navigation, design library, Atlas ID, field workflow, remote lookup, storage or comparison permission.
+
+## Design prompt
+
+> Design a browser terrain inspection journey for a grower. Map hillshade and a rotatable 3D surface share a Landscape probe and a linked west–east section. A coarse grid covers a field. Two adjacent finer surveys might qualify, one seam might fail, and a narrow ditch crosses a coverage gap. Show how to tell a loaded grid value from interpolation, a surface model, a laser return, canopy height, derived slope and a proposed grade. Explain the source, acquisition precision, units, reference, spacing and uncertainty at the point. Describe why the survey was chosen and how limited the search was. Keep imagery, display refinement and the measurement grid independent. Preserve gaps, camera, saved results, existing controls and privacy. Use fictional examples without locations.
+>
+> Keep a single scrolling inspector beside the map on desktop and below it on 360–375 CSS px phones. Reuse Layers, Map, 3D, Landscape’s Inspect selector, metric rows, Trace checkbox and section canvas, Legend & sources, and Info’s Terrain & data quality definition list. Use native disclosure and keyboard controls, short inline status and a text equivalent for each graphic. Use paper, ink, muted secondary text, blue action, green selection and amber caution roles. Keep serif display headings, 14–16 px body, 4 px increments, 8–12 px group gaps and existing panel shapes. Preserve hierarchy over light and dark backgrounds with opaque controls and light text on dark surfaces where supported. Require WCAG AA contrast, visible focus, 48 × 48 CSS px minimum interaction targets for new actions, and meaning beyond color. Update in place with no automatic motion. Preserve user-controlled pan, zoom and orbit and reduced-motion preferences.
+>
+> Return a standalone markdown spec with overview, **states (empty/loading/error/populated)**, interactions, copy, edge cases, acceptance criteria; optionally one self-contained HTML mockup, no external assets.
+
+## Local proposal and interaction specification
+
+The coordinator supplied the proposed interaction locally. No external design submission or mockup. This browser uses its own CSS and canvas components.
+
+1. **Find the feature.** Use Layers and Map hillshade or the 3D surface controls. Retain supported cell centers as detail resolves. Break shading and mesh faces at missing support. Keep the same camera, relief, selection and layer choices. Show working spacing and displayed terrain spacing separately in existing status or legend rows. For example, “Working grid 1 m · Display mesh 4 m”. Use “Mixed detail” or “Display spacing unknown” when a single pitch would mislead. Identify temporary refinement as “Display only”. Keep imagery pitch and contour interval in their own rows. Respect hidden layers. Never imply that zoom improves survey accuracy.
+2. **Read a height.** In Landscape, choose **Inspect → Study center** or tap covered ground in Map or 3D. Under the existing values show a short explanation such as “Bare earth · Interpolated between grid points”. Use “Grid center” only at an actual loaded center on both axes. Identify edge sampling if clamped. Label surface models, simulated terrain and unknown models honestly. Call slope derived and canopy a height above ground. An applied grade shows “Proposed grade” with the original height at the same point. Undo restores the previous working surface. Keep a missing original or proposal missing.
+3. **Read the evidence.** Pair the point with its supported source and year, range or exact acquisition day. Use “Acquisition unknown” when necessary. Put longer details in the existing panel’s compact rows or disclosure. Include horizontal and vertical reference, original units, native spacing, working pitch, effective support where known and local uncertainty. On the packaged study a suitable line is “NC Emergency Management LiDAR DEM · 2016–17”. Its native pitch is 3.125 US survey feet. Keep “Accuracy here unknown” separate from a project-wide test. Respect Display units for readings and label source units explicitly. If only the mosaic is known, identify that scope and say “Tile at this point unknown”. Never borrow dates or precision from photography.
+4. **Follow the section.** Keep **Trace** and the existing 112 px plot. Sample every loaded column center across the visible section extent at the probe’s unchanged northing. Between rows, use only supported interpolation. Retain the outline bounds and 44 px left and 6 px right gutters for plot, pointer and soil strip. Break the line and fill at every unsupported span and outline exit, including a concavity narrower than one interval. Keep isolated valid values discoverable. Describe gaps in text even when narrower than a screen pixel. Keep return dots and available canopy distinct from elevation. Explain vertical exaggeration and the return strip in the selected units.
+5. **Move along it.** Use the inline hint “Tap the section or use the arrow keys to move the probe.” Provide a focusable, named section position control with slider semantics using the existing section or native range pattern. Left and Right step west and east one column, Home and End reach the first and last in-outline stations. Skip outside-outline positions during keyboard movement, retain in-outline missing stations. A pointer outside the outline keeps the existing notice and selection. Expose position, elevation with units or gap, and proposal state as readable text. Preserve focus and scroll through panel rebuilds. Consume section keys only while focused. Leave existing 3D and Plan keyboard actions available.
+6. **Check the choice.** Point to **Info → Terrain & data quality**. Reuse Survey comparison and Survey availability to name the chosen coverage, meaningful alternatives, observed exclusion reason and any search limits. For example, “Kept the covering grid. The fine tiles disagree at the join.” If lookup stopped early, say “Search incomplete” with the known cause. An unavailable search proves nothing about other surveys. Distinguish coarse fallback from a missing height. Never fill a fine survey hole with an undisclosed coarse height. Opening the explanation sends no request.
+
+## States and recovery
+
+| State | Existing surface and action |
+| --- | --- |
+| Empty | A missing point reads “No elevation here”. Keep the cursor without a height dot. For an empty transect show “No elevation along this section” in text and on the plot. Choose another location with Inspect or the map. |
+| Loading | During refinement show “Loading terrain detail” and keep the permitted same-study grid usable. Announce completion once. On a new study discard stale evidence, section and pending results before showing replacements. |
+| Error or partial | “Detail unavailable here” may accompany a valid labeled overview. Show gaps where no support exists. On WebGL failure retain Map and section. On denial, retirement or account change clear affected results and credits, ignore late replies and use existing access recovery. |
+| Populated | Map, 3D and section agree at the probe. Offer source and limits in place. Reopen an older or offline study with its retained evidence and explicit unknowns. No automatic search. |
+
+## Acceptance and review
+
+- Inspect the packaged study and separate synthetic ridge, ditch, isolated point, concave boundary and single-column hole. Check exact centers, between-row positions, edges and no-data with pointer, touch and keyboard. Verify an accepted pair, a rejected seam, incomplete search and mixed display. Preserve valid zero heights.
+- Match footprint, relief and camera before and after maximum zoom. Verify unit changes, grade and undo. Zoom must leave heights, profiles, grades, marks, routing, exports, registration and original survey unchanged. Temporary display detail stays out of saved studies, projects, field placement and headset data.
+- Inspect desktop and 360–375 px portrait, 200% zoom, light and dark map backgrounds, wrapped source names and visible focus. Keep one scrolling column without covering the map or credits. Check 4.5:1 text contrast and 3:1 graphical and focus contrast. Verify the spoken reading after repeated keyboard moves and cancellation.
+
+**Verdict · ACCEPT for implementation** of the coordinator’s proposal with these clarifications incorporated.
+
+1. The existing section and soil strip share horizontal bounds. Preserve the coordinate mapping while removing fixed terrain sample counts. Keep Plan’s separate line selection unchanged.
+2. A column center alone cannot establish a grid-center reading. Use both axes and distinguish source, measurement and display support.
+3. The canvas was pointer-only and its panel is rebuilt on selection. Provide keyboard movement, readable gap and height values and restored focus using existing controls.
+
+**New primitives needed · None.** **Build notes** · Keep the same sampler and provenance at the point and on the section. Preserve the original survey through grade edits. Leave unresolved evidence unknown. This verdict covers the supplied design only. Rendered accessibility, implementation review and verification remain separate.

@@ -68,6 +68,8 @@ Open **Info → Terrain & data quality** for survey tiles and aerial sources. In
 
 ## Landscape analysis
 
+To check a narrow feature, turn on **Hillshade**, zoom in and open **Landscape**. Put the probe on the feature, expand **Elevation source & limits** and step along the west–east section with the arrow keys. A missing reading leaves a break. Check the [working grid, survey and display limits](docs/terrain-model.md#read-a-section) before taking measurements to the field.
+
 Choose **Explore 3D landscape** for the bundled LiDAR study. With live terrain access, use **Landscape → Find address** to open another study with terrain, canopy, buildings, soil, drainage and optional on-device image analysis. [Landscape guide, source coverage and interpretation](docs/landscape.md)
 
 [Open Water on the example study](https://landform-planner-explorer.patjackson52.workers.dev/#water) or choose **Landscape → Water → Follow water in 3D** in a local build. Tap a channel on the tabletop, scrub the ground profile, compare contributing catchments and step along the route in **First person**. The [water guide](docs/landscape.md#follow-a-route) explains the colors, missing data and how to open a storm minute in **Field design → Drainage → Flow tabletop & VR**. Motion shows modeled direction. The storm timeline controls simulation time independently.

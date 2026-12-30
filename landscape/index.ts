@@ -81,6 +81,7 @@ interface Bridge {
   root: HTMLElement;
   units: Units;
   ground: Ground;
+  simulatedGap?: (x: number, y: number) => boolean;
   core: FieldCore;
   transform: (s: Site) => Transform | null;
   bundled?: Dataset;
@@ -504,6 +505,7 @@ export function mount(api: Bridge) {
       : message || pieces.join(" · ") || "No mapped layers returned. Check sources.";
     return {
       demo,
+      bundledSurvey: !!api.bundled && surveyDataset(site.dataset) === api.bundled,
       site,
       plan,
       data,
@@ -513,7 +515,8 @@ export function mount(api: Bridge) {
       checks,
       water,
       probe,
-      ground,
+      ground:
+        site.dataset || !api.simulatedGap ? ground : (x, y) => (api.simulatedGap!(x, y) ? NaN : ground(x, y)),
       u,
       transform,
       rain,
@@ -607,7 +610,7 @@ export function mount(api: Bridge) {
     const windowCanvas = input<HTMLCanvasElement>("#ls-pixels");
     if (windowCanvas && data.online) inspectPixels(windowCanvas, data.online, probe);
     const slice = input<HTMLCanvasElement>("#ls-section");
-    if (slice) section(slice, v);
+    if (slice) section(slice, v, pickSection);
   }
   // The field sheet has a separate SVG and key. Read the same permitted
   // completed layers for both, without modifying the interactive comparison.
@@ -742,7 +745,10 @@ export function mount(api: Bridge) {
     if (editor && mode === "cover") editor.open = true;
     root.parentElement!.scrollTop = 0;
   }
-  function pick(x: number, y: number) {
+  function pickSection(x: number, y: number) {
+    pick(x, y, true);
+  }
+  function pick(x: number, y: number, fromSection = false) {
     if (!active() || !inRing([x, y], site.boundary)) {
       notice("Choose a point inside the study area.");
       return;
@@ -757,6 +763,7 @@ export function mount(api: Bridge) {
     message = "";
     if (maps.trace || maps.mode === "atlas") surface = undefined;
     refresh();
+    if (fromSection) return;
     if (maps.mode === "online")
       input<HTMLElement>('.ls-check button[aria-pressed="true"]')?.parentElement?.scrollIntoView({
         block: "nearest",
@@ -883,7 +890,7 @@ export function mount(api: Bridge) {
     if (target.id === "ls-section") {
       const rect = target.getBoundingClientRect(),
         b = bounds(site.boundary);
-      return pick(b.left + b.width * ((event.clientX - rect.left - 44) / (rect.width - 50)), probe[1]);
+      return pickSection(b.left + b.width * ((event.clientX - rect.left - 44) / (rect.width - 50)), probe[1]);
     }
     const button = target.closest("button");
     if (!button?.dataset.do) return;
@@ -1214,7 +1221,7 @@ export function mount(api: Bridge) {
   new MutationObserver(refreshTab).observe(root, { attributes: true, attributeFilter: ["hidden"] });
   new ResizeObserver(() => {
     const s = input<HTMLCanvasElement>("#ls-section");
-    if (s && active() && water && checks) section(s, state());
+    if (s && active() && water && checks) section(s, state(), pickSection);
     const subGraph = input<HTMLCanvasElement>("#ss-section");
     if (subGraph && active() && water && checks) drawSection(subGraph, state());
   }).observe(root);

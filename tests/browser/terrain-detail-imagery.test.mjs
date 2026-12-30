@@ -265,8 +265,10 @@ test("3D requests elevation once at its own size and never passes it to an image
     window.canvas = document.querySelector("canvas");
     dataset.detailSource = { elevationSpacing: 1 };
     selected.imagerySpacing = .25;
+    const held = new Promise(resolve => { window.releasePhotos = resolve; });
     selected.request = async (bounds, pixels) => {
       reads.push(["image", pixels]);
+      await held;
       return crop(bounds, pixels, "blue", "dated detail");
     };
     const request = LandformDetail.request;
@@ -285,6 +287,9 @@ test("3D requests elevation once at its own size and never passes it to an image
     view.preset("above");
     view.zoom(8);
   });
+  await page.waitForFunction(() => canvas.dataset.lodGroundStatus === "refined");
+  assert.equal(await page.evaluate(() => canvas.dataset.lodStatus), "loading", "ground does not wait for photographs");
+  await page.evaluate(() => releasePhotos());
   await page.waitForFunction(() => canvas.dataset.lodStatus === "ready");
   const state = await page.evaluate(async () => {
     const before = [canvas.dataset.lodElevation, canvas.dataset.lodSourceSpacing, canvas.dataset.lodMeshSpacing];
@@ -299,6 +304,46 @@ test("3D requests elevation once at its own size and never passes it to an image
   assert.equal(state.before[0], "source");
   assert.deepEqual(state.reads.filter(([kind]) => kind === "ground"), [["ground", 512, false]]);
   assert.equal(state.reads.filter(([kind, size]) => kind === "image" && size <= 1024).length, 4);
+});
+
+test("a photo-only retry retires a cached ground preview and reports the study mesh", async t => {
+  const page = await fixture(t);
+  await page.evaluate(() => {
+    window.canvas = document.querySelector("canvas");
+    dataset.detailSource = { elevationSpacing: 1, imagerySpacing: .25, overviewImagerySpacing: 64 };
+    window.selected = undefined;
+    let reads = 0;
+    LandformDetail.request = async (_, { bounds, elevation }) => {
+      if (elevation) {
+        if (++reads > 1) return null;
+        return { bounds, elevation: { rows: 32, columns: 32, values: new Float32Array(1024).fill(101) } };
+      }
+      if (reads === 1) return null;
+      await new Promise(resolve => { window.releasePhoto = resolve; });
+      return crop(bounds, 64, "blue", "retry");
+    };
+    window.view = LandformTerrain3D.create(canvas);
+    view.render({
+      dataset, boundary: [[0, 0], [2048, 0], [2048, 2048], [0, 2048]],
+      layers: { aerial: true, contours: false },
+    });
+    window.openDetail = () => { view.preset("above"); view.zoom(8); };
+    openDetail();
+  });
+  await page.waitForFunction(() => canvas.dataset.lodStatus === "partial" && canvas.dataset.lodElevation === "source");
+  await page.evaluate(() => view.reset());
+  await page.waitForFunction(() => canvas.dataset.lodElevation === "overview");
+  await page.evaluate(() => openDetail());
+  await page.waitForFunction(() => window.releasePhoto && canvas.dataset.lodElevation === "source");
+  const status = () => page.evaluate(() => {
+    const { lodGroundStatus, lodElevation, previewOnly } = canvas.dataset;
+    return [lodGroundStatus, lodElevation, Boolean(previewOnly)];
+  });
+  assert.deepEqual(await status(), ["refined", "source", true]);
+  await page.evaluate(() => releasePhoto());
+  await page.waitForFunction(() => canvas.dataset.lodStatus === "partial" && canvas.dataset.lodElevation === "native");
+  assert.deepEqual(await status(), ["unavailable", "native", false]);
+  await page.evaluate(() => view.destroy());
 });
 
 test("a slower fine crop survives a coarser first reply and rejects a shifted window", async t => {

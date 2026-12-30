@@ -134,7 +134,7 @@ export function slopeLegend(bands: SlopeBand[], flat: boolean): LegendSection {
           ")",
       })),
     ],
-    note: "Rise per 100 horizontal units. Gaps in terrain have no slope value.",
+    note: "Rise per 100 horizontal units. Gaps in terrain have no slope value. Untinted areas can also lack neighboring heights.",
   };
 }
 
@@ -172,6 +172,7 @@ export function baseLegend(surface: string, range?: string[]): LegendSection[] {
 }
 
 interface MapSpec {
+  terrainKey?: string;
   flat: boolean;
   aerialStatus?: string;
   satellite?: string;
@@ -197,6 +198,8 @@ export function mapLegend(s: MapSpec): LegendSection[] {
   const { layers, flat, lines } = s;
   const aerial = s.surface === "aerial";
   const result: LegendSection[] = [];
+  if (s.terrainKey && s.surface !== "none")
+    result.push({ id: "terrain-grid", title: "Terrain sampling", note: s.terrainKey });
   if (layers.slope) result.push(slopeLegend(s.slopeBands, flat));
   if (s.flow) {
     const storm = s.flow === "storm",

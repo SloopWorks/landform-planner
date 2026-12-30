@@ -112,6 +112,10 @@ Use [the layer guide](docs/layer-legends.md) and the shared presentation model i
 
 Read [Feedback and updates](docs/feedback.md) and the [browser work policy](docs/prompts/wi-policy.md). The SWIP export owns the dialog, input validation and service adapter. Refresh it from a reviewed upstream commit with the component exporter and check the lock. Keep generated files intact. The host owns the current invitation, origin, privacy disclosure and release history. Guests preview locally. Live feedback requires review of each submission, including any manually chosen PNG. Report contents are private and untrusted. Shipyard may dispatch only bounded reproduction tasks through the project opt-in. Keep all other changes behind human review. Check both browser sizes, account changes and the production-disabled fallback with synthetic local transports.
 
+## Inspect terrain
+
+Keep the loaded grid independent of display windows. Preserve missing support in decimated contours, slope colors, the Landscape probe and the section. Temporary ground blocks 3D capture. Retire it on access loss and study replacement even while hidden. After building, run `node --test tests/terrain-{candidates,inspection,model}.test.mjs tests/browser/terrain-{inspection,progress}.test.mjs`, `npm run test:terrain-detail` and the [matched display and synthetic checks](docs/terrain-phase-4/README.md). Keep screenshots and raw measurements outside the checkout.
+
 ## Verify water views
 
 Preserve the difference between filled study routing, field interventions and simulated transfers at one storm minute. Keep the contributing-cell index local. Never infer a flow across missing terrain, assign discharge from channel width or advance the storm clock with visual playback. Field AR and Quest consume the ordered, clipped reaches from the study. Changes to inspection or draping require `node --test tests/flow-*.test.mjs tests/water-table.test.mjs tests/browser/{water-flow,water-table,flow-scenario,drainage-flow}.test.mjs` after a build, plus the Field AR and native checks above. Keep private videos and property-specific derivatives outside this checkout.

@@ -356,6 +356,8 @@ window.LandformFieldTools = (() => {
     const temporary = () => canvas.dataset.previewOnly === "true";
     const restriction = () => hasSatelliteReference()
       ? "Hide Sentinel-2 imagery · 2021 in Layers. Use Field map for a credited print."
+      : canvas.dataset.lodElevation === "source"
+      ? "Zoom out to the study grid before saving a 3D view."
       : "Choose Hillshade or an eligible Original overview in Info and hide restricted layers in Atlas before saving a 3D view.";
     let captureGeneration = 0;
     function captureFrameSource() {

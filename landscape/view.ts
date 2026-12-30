@@ -7,6 +7,8 @@ import { strata } from "./strata.ts";
 import { online, runoffChecks } from "./vision-view.ts";
 import { escape, btn, fmt, rows, select, swatch, toggle, pct, link } from "./markup.ts";
 import { earthView } from "./earth-view.ts";
+import { sectionCanopy } from "./profile.ts";
+import { terrainReading } from "./terrain-reading.ts";
 import { terrainProbe } from "./terrain-model.ts";
 import {
   area,
@@ -37,6 +39,7 @@ export interface Units {
 }
 export interface ViewState {
   demo?: boolean;
+  bundledSurvey?: boolean;
   site: Site;
   plan: Plan;
   ground: Ground;
@@ -111,14 +114,12 @@ function probeStats(v: ViewState) {
     [x, y] = p,
     d = site.dataset;
   const z = ground(x, y, d),
-    h = groundValue(canopy(e, v.maps), x, y),
-    step = Math.max(d?.spacing ?? 3, 10);
-  const dz = (a: number, b: number) => (ground(x + a, y + b, d) - ground(x - a, y - b, d)) / (step * 2);
-  const gx = dz(step, 0),
-    gy = dz(0, step),
-    t = e.terrain && terrainProbe(e.terrain, x, y),
-    slope = t ? (t.slopePct ?? NaN) : 100 * Math.hypot(gx, gy),
-    aspect = t ? t.aspectDeg : ((Math.atan2(-gx, gy) * 180) / Math.PI + 360) % 360;
+    h = groundValue(canopy(e, v.maps), x, y);
+  // Only the analysis grid certifies a complete neighborhood. A pair of
+  // distant endpoints can straddle a void while the model is loading.
+  const t = Number.isFinite(z) && e.terrain ? terrainProbe(e.terrain, x, y) : undefined,
+    slope = t?.slopePct ?? NaN,
+    aspect = t?.aspectDeg;
   const cover = groundValue(e.cover.classes, x, y) || 0;
   const b = e.cover.buildings.find((b) => contains(p, b.rings)),
     water = e.cover.water?.some((r) => contains(p, r)),
@@ -149,6 +150,7 @@ function probeStats(v: ViewState) {
       : u.format(x, "ft") + " E · " + u.format(y, "ft") + " S";
   const header = `<div class="ls-location"><h3>${escape(name)}</h3><p>${place}</p></div>
  <div class="ls-stats">${metric(z, "Elevation")}<div><strong>${Number.isFinite(slope) ? fmt(slope) + "%" : "—"}</strong>Slope</div>${metric(h ?? NaN, "Canopy")}</div>
+ ${terrainReading(v, z)}
  <p>${patch ? "Your outline" : photo ? "2026 photo interpretation" : b || water || lot ? "Mapped feature" : cover ? "WorldCover · 2021" : "No cover classification"}${slope > 0.01 && aspect != null ? " · Falls toward " + (Math.round(aspect) % 360) + "° grid" : ""}</p>`;
   const readings: [string, string][] = [
     ["WorldCover · 2021", coverNames[cover] || "Unknown"],
@@ -425,9 +427,10 @@ export function markup(v: ViewState, shares: { code: number; pct: number }[]) {
  ${earthView(v)}
  ${l.mode === "soil" ? survey + stats.flood : ""}
  ${l.mode === "water" ? stats.flood + hydrology(v) : ""}
- <div class="ls-row"><h3>West–east section</h3>${toggle("trace", "Trace", l.trace)}</div><canvas id="ls-section" role="img" aria-label="Terrain profile through the probe"></canvas>
+ <div class="ls-row"><h3>West–east section</h3>${toggle("trace", "Trace", l.trace)}</div><canvas id="ls-section" role="slider" data-control="section" tabindex="0" aria-label="West–east section position" aria-describedby="ls-support ls-height"></canvas>
+ <p id="ls-support"></p><p>Tap the section or use the arrow keys to move the probe.</p>
  ${l.mode === "soil" || l.mode === "geology" ? strata(v) : ""}
- <p>Ground profile with vertical exaggeration. ${e.points ? "Dots show returns within a 50 ft strip." : "Green shows available canopy heights."}</p>
+ <p>Elevation with vertical exaggeration. ${e.points ? "Dots show returns within a " + v.u.format(50, "ft", 1) + " strip." : sectionCanopy(v) ? "Green shows available canopy heights." : ""}</p>
  ${stats.surface}
  ${e.inference && l.mode !== "ai" ? btn("review", "Review image prediction here") : ""}
  ${l.mode !== "soil" ? `<details data-section="soil"><summary>Soil profile &amp; flood mapping</summary>${survey + stats.flood}</details>` : ""}

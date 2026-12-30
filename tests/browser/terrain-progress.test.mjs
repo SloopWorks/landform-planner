@@ -29,7 +29,7 @@ function sendRange(route, buffer) {
     headers: { "Content-Range": "bytes " + start + "-" + last + "/" + buffer.byteLength } });
 }
 
-async function setup(t, width, satellite) {
+async function setup(t, width, satellite, fine = false) {
   let originX, originY;
   const page = await browser.newPage({ viewport: { width, height: 820 }, offline: true, serviceWorkers: "block" });
   const errors = [];
@@ -54,7 +54,11 @@ async function setup(t, width, satellite) {
     // The test controls the optional response while the software renderer
     // initializes. Keep real navigation and study cancellation signals.
     const deadline = AbortSignal.timeout.bind(AbortSignal);
-    AbortSignal.timeout = ms => ms === 10000 || ms === 35000 ? new AbortController().signal : deadline(ms);
+    // The first catalog lookup is intentionally held until the test releases
+    // it. Count the normal 12 s deadline again for subsequent user searches.
+    AbortSignal.timeout = ms => ms === 10000 || ms === 35000 ||
+      (ms === 12000 && international && !window.releaseImagery)
+      ? new AbortController().signal : deadline(ms);
     const request = window.fetch;
     window.fetch = async (input, init) => {
       const url = new URL(input, location.href);
@@ -108,7 +112,8 @@ async function setup(t, width, satellite) {
           ModelPixelScale: [step, step, 0],
         });
         return route.fulfill({ body: Buffer.from(body), contentType: "image/tiff",
-          headers: { "X-Terrain-Quality": "bare-earth", "X-Terrain-Native-Meters": "2" } });
+          headers: { "X-Terrain-Quality": "bare-earth", "X-Terrain-Native-Meters": fine ? "1" : "2",
+            ...(fine && { "X-Terrain-Units": "m", "X-Terrain-Vertical-Datum": "NAVD88", "X-Raster-Source-Ids": "51" }) } });
       }
       if (satellite && (file === "api/remote/earth" || file.startsWith("api/global/sentinel/")))
         return satellite.route(route, file, originX, originY);
@@ -436,4 +441,52 @@ test("regional aerial retirement on a previously displayed NC pin removes previe
   const detail = requests.slice(before);
   assert.ok(detail.length > 0 && detail.length <= 2, "Only the initial concurrent detail reads may start");
   assert.ok(detail.every(u => u.pathname === imagePath && u.searchParams.get("pins") === pin));
+});
+
+for (const status of [403, 410]) test("installed elevation retires after " + status + " even behind Map", async t => {
+  const page = await setup(t, 1180, null, true);
+  const canvas = page.locator("#terrain-3d");
+  await page.click("#view-terrain");
+  await page.locator("#zoom-in").evaluate(b => { for (let i = 0; i < 13; i++) b.click(); });
+  await page.waitForFunction(() => document.querySelector("#terrain-3d").dataset.lodElevation === "source");
+  await page.click("#view-map");
+  await page.evaluate(code => window.releaseImagery(code), status);
+  await page.waitForFunction(() => document.querySelector("#terrain-context").textContent.includes("Imagery access is unavailable."));
+  assert.notEqual(await canvas.getAttribute("data-lod-elevation"), "source");
+  await page.click("#view-terrain");
+  await page.waitForFunction(() => document.querySelector("#terrain-3d").dataset.lodStatus === "local");
+  assert.equal(await canvas.getAttribute("data-lod-elevation"), "native");
+});
+
+test("temporary ground alone stops recording and clears on hidden study replacement", async t => {
+  const page = await setup(t, 1180, null, true);
+  const canvas = page.locator("#terrain-3d");
+  await page.click("#view-terrain");
+  await page.selectOption("#terrain-surface", "none");
+  await page.click(".ft-camera summary");
+  await page.click("#ft-record");
+  assert.equal(await page.textContent("#ft-record"), "Finish video");
+  await page.locator("#zoom-in").evaluate(b => { for (let i = 0; i < 13; i++) b.click(); });
+  await page.waitForFunction(() => document.querySelector("#terrain-3d").dataset.lodElevation === "source");
+  assert.equal(await page.isDisabled("#ft-snapshot"), true);
+  assert.equal(await page.isDisabled("#ft-record"), true);
+  assert.equal(await page.textContent("#ft-record"), "Record video");
+  assert.equal(await page.locator("#ft-replay").evaluate(b => b.hidden), true);
+  assert.match(await page.textContent("#map-mode-label"), /Terrain preview/);
+  assert.match(await page.textContent(".ft-camera-status"), /Zoom out/);
+  await page.click("#view-map");
+  await page.click("#atlas-property-menu summary");
+  await page.click("#sample-button");
+  await page.evaluate(() => window.releaseImagery(200));
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await canvas.getAttribute("data-lod-elevation"), null);
+  assert.equal(await canvas.evaluate(c => {
+    const gl = c.getContext("webgl");
+    const pixels = new Uint8Array(4 * c.width * c.height);
+    gl.readPixels(0, 0, c.width, c.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    return pixels.some(Boolean);
+  }), false);
+  await page.click("#view-terrain");
+  await page.waitForFunction(() => document.querySelector("#terrain-3d").dataset.lodElevation === "overview");
+  assert.equal(await page.isDisabled("#ft-snapshot"), false);
 });

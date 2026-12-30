@@ -12,7 +12,7 @@ See [terrain derivatives and GIS export](terrain-model.md), [regional geology](g
 
 ## Inspect one place across layers
 
-Click on the map or 3D ground, or use **Inspect** to move the probe. Click the west–east section to move along it. **Trace** displays the section on the terrain. Surface height, ground elevation, grade, and soil refer to different quantities. At 1× exaggeration the heights share a physical scale. Exaggeration changes the terrain relief and leaves building and canopy heights at their modeled size.
+Click on the map or 3D ground, or use **Inspect** to move the probe. Tap the west–east section or focus it and step between columns with Left and Right. Home and End go to the first and last included stations. Read the missing count and **Elevation source & limits** before following a feature across a gap. The [terrain guide](terrain-model.md#read-a-section) explains grid centers, interpolation and display detail. **Trace** displays the section on the terrain. Surface height, ground elevation, grade, and soil refer to different quantities. At 1× exaggeration the heights share a physical scale. Exaggeration changes the terrain relief and leaves building and canopy heights at their modeled size.
 
 | View | Use | Limits |
 | --- | --- | --- |

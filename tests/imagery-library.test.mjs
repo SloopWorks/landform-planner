@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { canRefine, guardProjectImage, projectImage } from "../landscape/project-imagery.ts";
-import { zoomRead } from "../landscape/imagery-zoom.ts";
+import { cachedEdgeGrid, cachedEdgeSpacing, finestSpacing, zoomRead } from "../landscape/imagery-zoom.ts";
 import worker from "../worker/index.mjs";
 import { StudyImages } from "../landscape/imagery-discovery.ts";
 import { fieldMask, planeLimit, retainedBytes } from "../landscape/imagery-window.ts";
@@ -617,6 +617,260 @@ test("a repeated NC lookup preserves agreed days and vetoes a moving exposure se
   }
 });
 
+function shiftedNaip(id, features) {
+  if (id !== "usgs-naip") return;
+  for (const {geometry,attributes} of features) for (const point of geometry.rings[0]) {
+    if (point[0] === primaryFrame.west + 256 || (attributes.OBJECTID === 100 && point[0] === primaryFrame.west))
+      point[0] = primaryFrame.west + 257.35;
+  }
+}
+
+test("a clipped comparison center cannot remove the delivered fallback beside the fine tile", async t => {
+  images(t);
+  const {library,signal,choice} = study(t,{fail:{202:503},onQuery:shiftedNaip});
+  await library.load("usgs-naip",signal);
+  const pref = {priority:"detail"};
+  const crop = await zoomRead(library,choice(pref),pref,signal,.3)(
+    [253,248,261,256].map(m=>m/.3048),26,signal);
+  assert.match(crop.sample(257.46/.3048,252/.3048),/usgs-naip:100.*Fallback/);
+  assert.equal(crop.image.image.data.filter((a,i)=>i%4===3 && !a).length,0);
+  crop.close();
+});
+
+for (const aligned of [false,true]) test("a clipped original decodes its authorized PNG again only for lost centers, aligned " + aligned, async t => {
+  const {context,library,signal,hits,choice} = study(t,{fail:{201:503,202:503},onQuery(id,features) {
+    if (!aligned) return shiftedNaip(id,features);
+    for (const {geometry,attributes} of features) if (attributes.OBJECTID === 100)
+      for (const point of geometry.rings[0]) if (point[0] === primaryFrame.west) point[0] += 256;
+  }});
+  Object.assign(context.dataset,{aerial:"blob:original",aerialDate:"2025-06-18"});
+  Object.assign(context,{overviewService:"usgs-naip",overviewPins:[100],overviewNative:1,overviewAlpha:true});
+  const before = globalThis.Image;
+  t.after(()=>{ globalThis.Image=before; });
+  let decodes = 0;
+  globalThis.Image = class {
+    naturalWidth=512;
+    naturalHeight=512;
+    async decode(){ decodes++; }
+  };
+  images(t,{drawImage(){},getImageData:()=>({data:new Uint8ClampedArray(512*512*4).fill(255)})});
+  await library.addOriginal(signal);
+  await library.load("usgs-naip",signal);
+  const count = hits.length;
+  const crop = await zoomRead(library,choice(),{priority:"detail"},signal,.3)(
+    [253,248,261,256].map(m=>m/.3048),26,signal);
+  assert.match(crop.sample((aligned ? 255.15 : 257.15)/.3048,252/.3048),/No eligible/);
+  assert.match(crop.sample(257.46/.3048,252/.3048),/usgs-naip:100/);
+  assert.equal(hits.length,count);
+  assert.equal(decodes,aligned ? 1 : 2);
+  assert.equal(cachedEdgeSpacing(library,{priority:"detail"}),aligned ? Infinity : 1);
+  assert.deepEqual(cachedEdgeGrid(library,{priority:"detail"}),aligned ? undefined : {columns:512,rows:512,spacing:1});
+  crop.close();
+});
+
+test("an oblique Ontario seam checks both cell centers and preserves all eligible pixels", async t => {
+  images(t);
+  const {default:proj4} = await import("proj4");
+  const [x,y] = proj4("EPSG:4326","EPSG:32617",[-81.25,42.99]).map(Math.round);
+  const frame = {...primaryFrame,west:x-51.2,south:y-51.2,east:x+51.2,north:y+51.2};
+  const seam = row => 257.35+.15*(row-256);
+  const {library,signal,choice,hits} = study(t,{frame,onQuery(id,features) {
+    if (!id.startsWith("on-swoop-")) return;
+    for (const {geometry} of features) for (const point of geometry.rings[0])
+      if (point[0] === (id.endsWith("2015") ? frame.west : x))
+        point[0] = frame.west + .2*seam((frame.north-point[1])/.2);
+  }});
+  await library.load("on-swoop-2015",signal);
+  await library.load("on-swoop-2025",signal);
+  const count = hits.length;
+  const crop = await zoomRead(library,choice(),{priority:"detail"},signal,.16)(
+    [245,245,269,269].map(v=>v*.2/.3048),30,signal);
+  assert.equal(crop.image.width,30);
+  const colors = crop.image.image.data;
+  let missing = 0, extra = 0, expected = 0;
+  for (let row=0;row<30;row++) for (let col=0;col<30;col++) {
+    const u = 245+(col+.5)*.8, v = 245+(row+.5)*.8;
+    const eligible = u >= seam(v) && Math.floor(u)+.5 >= seam(Math.floor(v)+.5);
+    const used = colors[(row*30+col)*4] === 92;
+    if (eligible) expected++;
+    if (eligible && !used) missing++;
+    if (used && !eligible) extra++;
+  }
+  // Three of 432 eastern crop centers use a source cell west of the seam.
+  assert.deepEqual({expected,missing,extra},{expected:429,missing:0,extra:0});
+  assert.equal(hits.length,count);
+  crop.close();
+});
+
+test("unmapped NC centers keep their date precision when a crop misses the last exposure", async t => {
+  images(t);
+  const {library,signal,choice} = study(t,{onQuery(id,features) {
+    if (id === "seams") features.splice(1);
+  }});
+  await library.load("usgs-naip",signal);
+  await library.load("nc-2024",signal);
+  const pref = {priority:"recent"};
+  const read = zoomRead(library,choice(pref),pref,signal,600/3937);
+  for (const left of [252,256]) {
+    const crop = await read([left,248,left+16,264].map(m=>m/.3048),100,signal);
+    assert.match(crop.sample(264/.3048,252/.3048),/usgs-naip:100/);
+    crop.close();
+  }
+});
+
+function enlargedNc(t) {
+  const frame = {...primaryFrame,east:primaryFrame.west+78.1,north:primaryFrame.south+78.1};
+  const step = 78.1/512;
+  const seam = {column:257.35};
+  const setup = study(t,{frame,onQuery(id,features) {
+    if (id !== "seams") return;
+    if (seam.withdrawn) features.length = 0;
+    for (const {geometry} of features) for (const point of geometry.rings[0]) {
+      if (point[0] === (frame.west+frame.east)/2) point[0] = frame.west+seam.column*step;
+      else if (point[0] === frame.east && seam.end) point[0] = frame.west+seam.end*step;
+    }
+  }});
+  return {...setup,seam,step};
+}
+
+test("a delivered flight day survives a displaced preview center until its source is disputed", async t => {
+  images(t);
+  const {library,signal,choice,hits,seam,step} = enlargedNc(t);
+  const pref = {priority:"detail",date:"2026-03-02"};
+  const feet = v => v*step/.3048;
+  for (seam.column of [257.35,257.6,257.35]) {
+    await library.load("nc-2024",signal);
+    const count = hits.length;
+    const read = zoomRead(library,choice(pref),pref,signal,600/3937);
+    for (const shift of [0,.22]) {
+      const crop = await read([253+shift,248,261+shift,256].map(feet),8,signal);
+      assert.match(crop.sample(feet(256.5+shift),feet(252)),/No eligible/);
+      assert.match(crop.sample(feet(257.5+shift),feet(252)),library.evidenceChanges ? /No eligible/ : /2026-03-02/);
+      assert.match(crop.sample(feet(258.5+shift),feet(252)),/2026-03-02/);
+      crop.close();
+    }
+    assert.equal(hits.length,count);
+  }
+});
+
+test("a clipped flight fits only when the retained budget includes its lost source centers", async t => {
+  const {library,signal,context} = enlargedNc(t);
+  await library.load("nc-2024",signal);
+  const bytes = retainedBytes(library.items);
+  const preview = 5*library.grid.columns*library.grid.rows;
+  assert.equal(bytes,preview + 512*8);
+  assert.equal(library.remainingBytes,planeLimit-bytes);
+  library.clear();
+  assert.equal(library.remainingBytes,planeLimit);
+  for (const short of [0,1]) {
+    const tight = new StudyImages(context);
+    tight.analysisBytes = planeLimit-bytes+short;
+    await tight.load("nc-2024",signal);
+    assert.equal(tight.items.length,1-short);
+    assert.equal(tight.pins.size,1-short);
+    assert.equal(tight.remainingBytes,short ? bytes-1 : 0);
+    if (short) assert.match(tight.reports.join(" "),/limit/);
+  }
+});
+
+test("a full cache still confirms uncontested days after the flight seam moves", async t => {
+  const {library,signal,choice,seam} = enlargedNc(t);
+  seam.column = 256;
+  await library.load("nc-2024",signal);
+  library.analysisBytes = library.remainingBytes;
+  seam.column = 257.35;
+  await library.load("nc-2024",signal);
+  assert.equal(library.remainingBytes,0);
+  assert.match(library.reports.join(" "),/limit/);
+  assert.match(imageryProbe(library.items,choice(),100),/2026-02-28/);
+  assert.match(imageryProbe(library.items,choice(),320),/Exposure day unknown/);
+  assert.match(imageryProbe(library.items,choice(),400),/2026-03-02/);
+});
+
+test("withdrawal releases the saved centers used only to verify a disputed day", async t => {
+  const {library,signal,seam} = enlargedNc(t);
+  await library.load("nc-2024",signal);
+  assert.ok(Number.isFinite(cachedEdgeSpacing(library,{priority:"detail"})));
+  seam.withdrawn = true;
+  await library.load("nc-2024",signal);
+  assert.equal(cachedEdgeSpacing(library,{priority:"detail"}),Infinity);
+  assert.equal(retainedBytes(library.items),4*library.grid.columns*library.grid.rows);
+});
+
+test("a native flight with zero comparison centers reappears at delivered pitch without another lookup", async t => {
+  images(t);
+  const {library,signal,choice,hits,seam,step} = enlargedNc(t);
+  seam.end = 257.65;
+  await library.load("nc-2024",signal);
+  const pref = {priority:"detail",date:"2026-03-02"};
+  const initial = choice(pref), count = hits.length;
+  assert.equal(initial.covered,0);
+  const [item] = library.items;
+  assert.equal(finestSpacing(library,pref,[]),item.delivered);
+  assert.equal(cachedEdgeSpacing(library,pref),item.delivered);
+  assert.equal(cachedEdgeSpacing(library,{priority:"detail",date:"2000-01-01"}),Infinity);
+  assert.deepEqual(cachedEdgeGrid(library,pref),{columns:512,rows:512,spacing:item.delivered});
+  const feet = v => v*step/.3048;
+  const crop = await zoomRead(library,initial,pref,signal)([253,248,261,256].map(feet),8,signal);
+  assert.match(crop.sample(feet(257.5),feet(252)),/2026-03-02/);
+  assert.match(crop.sample(feet(258.5),feet(252)),/No eligible/);
+  assert.equal(hits.length,count);
+  crop.close();
+});
+
+test("a cached aerial window keeps the requested grid and never rereads competing imagery", async t => {
+  images(t);
+  const frame = {...primaryFrame,lat:36,lon:-80.4,
+    toGeographic:(x,y)=>[-80.4+(x-primaryFrame.west)/1e5,36+(y-primaryFrame.north)/1e5]};
+  const {library,signal,choice,hits,context} = study(t,{frame,internationalFrame:frame,fail:{202:503},
+    onQuery(id,features) {
+      shiftedNaip(id,features);
+      for (const {attributes,geometry} of features) if (attributes.OBJECTID === 201)
+        for (const point of geometry.rings[0]) if (point[0]>frame.west) point[0] = frame.west+255;
+    }});
+  await library.load("usgs-naip",signal);
+  await library.load("sentinel-2",signal,{start:"2026-06-01",end:"2026-06-01"});
+  const satellite = library.items.find(i=>i.product==="satellite");
+  assert.ok(satellite?.support,library.reports.join(" "));
+  const count = hits.length, requests = context.zoom.requests;
+  const pref = {priority:"detail"}, read = zoomRead(library,choice(pref),pref,signal,.3);
+  const bounds = [253,248,261,253].map(m=>m/.3048);
+  const support = satellite.support;
+  const cloudy = {...support,classes:undefined,uniform:9};
+  const reduced = {...support,nativeColor:{...support.color,bits:new Uint8Array(1024)}};
+  for (const mask of [support,undefined,null,{...support,changed:true},cloudy,reduced]) {
+    satellite.support = mask;
+    const crop = await read(bounds,26,signal,{columns:8,rows:5});
+    assert.equal(hits.length,count);
+    assert.equal(context.zoom.requests,requests);
+    assert.deepEqual([crop.image.width,crop.image.height],[8,5]);
+    assert.match(crop.sample(253.5/.3048,250/.3048),/usgs-naip:201/);
+    assert.match(crop.sample(257.5/.3048,250/.3048),/usgs-naip:100/);
+    assert.match(crop.sample(256.5/.3048,250/.3048),
+      mask===support ? /Sentinel-2/ : mask===cloudy ? /No clear sample.*Cloud/ : /No eligible/);
+    assert.equal(crop.image.image.data[(2*8+3)*4+3],mask===support ? 255 : 0);
+    crop.close();
+  }
+  // An aligned two-row crop can round down to one when a display limit
+  // differs from its native column count by one pixel.
+  const thin = await read([253,248,261,250].map(m=>m/.3048),7,signal,{columns:8,rows:2});
+  assert.deepEqual([thin.image.width,thin.image.height],[8,2]);
+  thin.close();
+  for (const dimensions of [{columns:1,rows:2},{columns:3,rows:1.5},{columns:641,rows:3},{columns:2,rows:1025}])
+    await assert.rejects(read(bounds,26,signal,dimensions),/Invalid imagery window/);
+  const worker = globalThis.Worker;
+  let starts = 0;
+  globalThis.Worker = class { constructor() { starts++; throw Error("No worker script allowed."); } };
+  t.after(()=>{ globalThis.Worker=worker; });
+  satellite.support = support;
+  library.scenes.get(satellite.id).epsg = 32618;
+  const cross = await read([220,215,292,287].map(m=>m/.3048),72,signal,{columns:72,rows:72});
+  assert.equal(starts,0);
+  assert.match(cross.sample(256.5/.3048,250/.3048),/No eligible/);
+  cross.close();
+  assert.equal(hits.length,count);
+});
+
 test("an enlarged NAIP tile keeps its delivered sample centers in a later mixed window", async t => {
   images(t);
   const {library,signal,choice,context,hits} = study(t,{fail:{201:503}});
@@ -660,7 +914,6 @@ test("a withdrawn flight can no longer schedule a zoom or lend its former cells 
     for (const p of features[0].geometry.rings[0])
       if (p[0]===primaryFrame.west+256) p[0]=primaryFrame.west;
   }});
-  const {finestSpacing}=await import("../landscape/imagery-zoom.ts");
   const west={priority:"detail",date:"2026-02-28"},east={priority:"detail",date:"2026-03-02"};
   await library.load("nc-2024",signal);
   const initial=choice(west);

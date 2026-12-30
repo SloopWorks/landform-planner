@@ -17,6 +17,23 @@ function pngResponse(width, height) {
   return new Response(bytes, { headers: { "Content-Type": "image/png" } });
 }
 
+test("only an enabled annual reference can request a WorldCover map", () => {
+  const source = referenceLayers.find(s => s.id === "satellite");
+  const d = { crs:"EPSG:3857", extent:[0,0,2000,2000], width:2000, height:2000 };
+  assert.equal(source.enabled, true);
+  assert.match(referenceImageUrl(source.id, d), /^\/api\/reference\/satellite\?/);
+  assert.match(source.label, /2021.*median/);
+  assert.match(source.credit, /modified Copernicus Sentinel data \(2021\)/);
+  assert.match(source.credit, /10\.71570\/79k4-x482/);
+  assert.match(source.credit, /creativecommons\.org\/licenses\/by\/4\.0\//);
+  try {
+    source.enabled = false;
+    assert.equal(referenceImageUrl(source.id, d), null);
+  } finally {
+    source.enabled = true;
+  }
+});
+
 test("reference crops preserve the native frame, units, and raster aspect ratio", () => {
   assert.equal(referenceImageUrl("roads", null), null);
   assert.equal(referenceImageUrl("roads", { crs: "unknown" }), null);

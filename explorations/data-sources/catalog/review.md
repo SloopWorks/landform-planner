@@ -2,7 +2,9 @@
 
 ## Imagery and delivery review · December 29, 2026
 
-The [area assessment](imagery-jurisdictions.csv) records a finding and next check for each of the 56 directories. The [delivery decisions](imagery-deliveries.csv) cover 77 routes. The 262 source and rights pairs preserve all 220 WI-637 keys. Some routes share source photography. Status, cost, coverage and license apply only to the named release and route. See [how to read the evidence](../../../docs/imagery-phase-2/sources.md).
+The [area assessment](imagery-jurisdictions.csv) records a finding and next check for each of the 56 directories. The [delivery decisions](imagery-deliveries.csv) cover 78 routes. The 263 source and rights pairs preserve all 220 WI-637 keys. Some routes share source photography. Status, cost, coverage and license apply only to the named release and route. See [how to read the evidence](../../../docs/imagery-phase-2/sources.md).
+
+The [WorldCover 2021 RGBNIR median](https://doi.org/10.71570/79k4-x482) is a separate derived product from the WorldCover class map. Match the [Terrascope WMS layer](https://docs.terrascope.be/Developers/WebServices/OGC/WMTSv2.html) to `worldcover-reference`. The `Print` exception is limited to a credited finished map. Review the [file and delivery conditions](../../../docs/imagery-phase-2/sources.md#worldcover-reference-map) before reuse.
 
 This update used publisher documentation and public catalog metadata. The application checks used isolated transports, synthetic data and the published example. They do not prove live coverage, current availability or field accuracy. The dated reviews below refer to their original revisions.
 

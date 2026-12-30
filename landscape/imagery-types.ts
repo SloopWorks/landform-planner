@@ -37,6 +37,9 @@ export type ImageryObservation = {
   end?: string;
   season?: string;
   days?: ExposureDays;
+  /** Opaque delivered cells whose comparison copy lost color or day.
+   * Sorted comparison indices, then RGB and one-based source day per cell. */
+  clippedCenters?: { index: Uint32Array; rgbDay: Uint8Array; labels?: string[] };
   native: number | null;
   delivered: number;
   resolvedM?: number;
@@ -169,9 +172,11 @@ export type ImageryView = {
   credit: string;
   imagerySpacing: number | null; // feet
   overviewImagerySpacing: number | null; // feet
+  cachedEdgeGrid?: { columns: number; rows: number; spacing: number }; // full delivered grid, spacing in feet
   request?: (
     bounds: number[],
     pixels: number,
     signal: AbortSignal,
+    cached?: { columns: number; rows: number }, // exact local crop only, no provider reads
   ) => Promise<ViewCrop>;
 };

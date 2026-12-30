@@ -8,7 +8,7 @@ import type {
   ImageContributor, ImageryChoice, ImageryContext, ImageryPreference, ImageryView,
 } from "./imagery-types.ts";
 import { fieldMask, sampling } from "./imagery-window.ts";
-import { contributor, finestSpacing, stopImageryReads, zoomRead } from "./imagery-zoom.ts";
+import { cachedEdgeGrid, contributor, finestSpacing, stopImageryReads, zoomRead } from "./imagery-zoom.ts";
 import type { Dataset } from "./model.ts";
 import { ncAnalysisWindow, readNcAnalysis, type NcAnalysis } from "./nc-imagery.ts";
 
@@ -386,7 +386,8 @@ export class ImagerySession {
     if(!this.original && !overview){
       this.view=neutral(p.priority==="analysis"?"Analysis · no matching evidence":"No matching image");
       try {
-        const finest=finestSpacing(library,p,selected);
+        const edge=cachedEdgeGrid(library,p);
+        const finest=finestSpacing(library,p,selected,edge?.spacing ?? Infinity);
         if(this.analysisVisible) this.view=localAnalysis(this.analysisVisible);
         else if(selected.length || Number.isFinite(finest)) {
           const {columns,rows}=this.grid;
@@ -398,6 +399,7 @@ export class ImagerySession {
               label:"Zoom to check for detail"+day, zoomLabel:"Flight detail"+day, credit:"",
             }),
             imagerySpacing:Number.isFinite(finest)?finest/.3048:null,
+            cachedEdgeGrid:edge && {...edge,spacing:edge.spacing/.3048},
             // An enlarged comparison grid does not make a coarser
             // observation native. Keep refinements available for it.
             overviewImagerySpacing:Math.max(sampling(this.grid), ...selected.map(i => i.delivered))/.3048,

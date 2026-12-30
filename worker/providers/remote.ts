@@ -1,4 +1,8 @@
-import { z } from "zod";
+import { type Claim, sameClaim, sentinelClaim } from "../../shared/providers/sentinel-claim.ts";
+import { sentinelRecheck } from "../../shared/providers/sentinel-recheck.ts";
+import {
+  sentinelInstant, sentinelPrefix, validSentinelDay as sentinelDay,
+} from "../../shared/providers/sentinel-scene.ts";
 import { atlasRouteId, managedSource, sourceFor, type Definition } from "../../shared/sources/atlas.ts";
 import { UpstreamStatus } from "./atlas-response.ts";
 
@@ -81,17 +85,13 @@ const recipients = new Set([
 ]);
 // One permission covers Earth Search and both rasters from prior search results.
 export function sentinelRetirement(path: string) {
-  if (!recipients.has("earth") && (path === "/api/remote/earth" || path.startsWith("/api/global/sentinel/")))
+  if (!recipients.has("earth") && (path === "/api/remote/earth" || path.startsWith(sentinelPrefix)))
     return reject(410);
   return undefined;
 }
 
-const day = z.iso.date();
-export function sentinelDay(value: string) {
-  return day.safeParse(value).success && value >= "2015-06-23" && value <= new Date().toISOString().slice(0, 10);
-}
+export { sentinelDay };
 
-const instantUTC = z.iso.datetime({ offset: true }).refine((d) => d.endsWith("Z") || d.endsWith("+00:00"));
 const MiB = 1024 * 1024;
 const decimal = /^-?\d{1,3}(?:\.\d{1,6})?$/;
 const whole = /^-?\d{1,3}$/;
@@ -108,6 +108,7 @@ type Source = {
   timeout: number;
   bytes: number;
   items?: number;
+  since?: number;
 };
 
 function target(kind: string, q: URLSearchParams): Source | undefined {
@@ -124,7 +125,8 @@ function target(kind: string, q: URLSearchParams): Source | undefined {
     const bbox = [w, s, e, n].join(",");
     if (kind === "earth") {
       if (w < -180 || e > 180 || s < -56 || n > 84) return;
-      let datetime = new Date(Date.now() - 370 * 86400000).toISOString().slice(0, 19) + "Z/..";
+      const since = Math.floor(Date.now() / 1000) * 1000 - 370 * 86400000;
+      let datetime = new Date(since).toISOString().slice(0, 19) + "Z/..";
       if (period) {
         const start = q.get("start")!,
           end = q.get("end")!;
@@ -149,6 +151,7 @@ function target(kind: string, q: URLSearchParams): Source | undefined {
         timeout: 10000,
         bytes: 2 * MiB,
         items: 12,
+        since: period ? undefined : since,
       };
     }
     if (w < 5 || s < 45 || e > 11.5 || n > 48.5 || w > 10.53 || e < 5.94 || s > 47.82 || n < 45.8) return;
@@ -362,16 +365,38 @@ export async function handleRemote(
       if (kind === "earth") {
         const start = url.searchParams.get("start"),
           end = url.searchParams.get("end");
+        const conflicts = new Set<string>();
+        const claims = new Map<string, Claim>();
+        let invalid = false;
         for (const scene of data.features) {
           // Older unfiltered responses can omit the collection. A reviewed
           // historical search must prove both collection and UTC day.
-          if (scene?.collection !== "sentinel-2-l2a" && (start || scene?.collection !== undefined))
-            return reject(502);
-          if (!start || !end) continue;
-          const time = instantUTC.safeParse(scene?.properties?.datetime);
-          if (!time.success) return reject(502);
-          const day = time.data.slice(0, 10);
-          if (day < start || day > end) return reject(502);
+          if (scene?.collection !== "sentinel-2-l2a" && (start || scene?.collection !== undefined)) {
+            invalid = true;
+            continue;
+          }
+          if (start && end) {
+            // Compare UTC days even when a publisher gives an offset.
+            const day = sentinelInstant(scene?.properties?.datetime)?.slice(0, 10);
+            if (!day || day < start || day > end) invalid = true;
+          }
+          // A sibling can invalidate the page. Even on a rejected page,
+          // a verified contradiction can disqualify a held observation.
+          const pin = sentinelClaim(scene, !!start);
+          if (!pin) continue;
+          const previous = claims.get(pin.id);
+          if (pin.conflict || (previous && !sameClaim(previous, pin))) conflicts.add(pin.id);
+          else claims.set(pin.id, pin);
+        }
+        if (invalid) {
+          if (conflicts.size) headers.set("X-Sentinel-Conflicts", [...conflicts].sort().join(","));
+          // Only relay coherent in-period claims. A later duplicate may
+          // have disputed an earlier row even if that row passed alone.
+          const recheck = sentinelRecheck([...claims.values()].filter(({ id, scene }) =>
+            !conflicts.has(id) && (start && end ? scene.date >= start && scene.date <= end :
+              source.since !== undefined && Date.parse(scene.instant) >= source.since)));
+          if (recheck) headers.set("X-Sentinel-Recheck", recheck);
+          return new Response(null, { status: 502, headers });
         }
         // A short page can still be incomplete. Never follow or forward
         // pagination links, which can include the study bounds or a token.

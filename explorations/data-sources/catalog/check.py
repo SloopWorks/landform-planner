@@ -35,7 +35,7 @@ CHOICES = {
     "offline": {"No", "Original"},
     "derived": {"No", "Screen", "View", "Original"},
     "sharing": {"No", "Original"},
-    "exports": {"No", "Original"},
+    "exports": {"No", "Original", "Print"},
     "redistribution": {"No"},
     "training": {"No"},
     "keep": DECISIONS,
@@ -106,7 +106,8 @@ def check_imagery(products, regions, deliveries):
         if original != (key in {"usgs-overview", "fpac-overview", "s2-overview"}):
             raise ValueError(f"Unexpected saved image path {key}")
         copy = "Original" if original else "No"
-        if any(record[k] != copy for k in ("offline", "exports", "storage", "sharing")):
+        export = "Print" if key == "worldcover-reference" and live == "Display" else copy
+        if record["exports"] != export or any(record[k] != copy for k in ("offline", "storage", "sharing")):
             raise ValueError(f"Unreviewed imagery destination for {key}")
         expected = {"Original": "Original", "Analysis": "Screen", "Display": "View"}.get(live, "No")
         if (record["derived"] != expected or record["browser_cache"] != ("No" if live == "Off" else "Memory")

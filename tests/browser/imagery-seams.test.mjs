@@ -241,3 +241,62 @@ for (const width of [1280,375]) test("fixed zoom keeps the exact-day preview out
   assert.deepEqual(selected.east,terrain.east);
   assert.equal(requests.length,before);
 });
+
+test("Map and 3D recover a native tile between enlarged preview centers without another read", async t => {
+  // The 152 by 150 m frame holds 506 by 500 genuine samples. The first
+  // source center east of the midpoint falls between preview centers.
+  const {page, requests} = await openImagery(t, browser, {sideMeters:29, onQuery(id, features) {
+    if (id !== "usgs-naip") return;
+    const tile = features.find(f => f.attributes.OBJECTID === 201);
+    if (!tile) return;
+    const ring = tile.geometry.rings[0], mid = ring[2][0], west = ring[0][0];
+    assert.equal(mid - west, 76);
+    const center = mid + 76 / 506;
+    for (const p of ring) p[0] = center + (p[0] === west ? -.02 : .02);
+  }});
+  await page.click("#atlas-info-tab");
+  const before = requests.length;
+  await page.selectOption("#satellite-date","item:usgs-naip:201");
+  assert.deepEqual(await middlePixels(page), [640,0,0,0,0,0,0,0,0]);
+  assert.match(await page.innerText("#satellite-status"), /No matching preview centers/);
+  const pitch = 152 / 506 / .3048;
+  for (const id of ["map","terrain-3d"]) {
+    if (id !== "map") {
+      await page.click("#view-terrain");
+      await page.locator('#terrain-3d[data-aerial-status="ready"]').waitFor();
+      await page.click(".ft-camera summary");
+      await page.selectOption("#ft-camera-scene","above");
+      await page.click(".ft-camera summary");
+    }
+    await page.locator("#zoom-in").evaluate(btn => { for (let i = 0; i < 8; i++) btn.click(); });
+    const surface = page.locator("#" + id);
+    await page.waitForFunction(key => !!document.getElementById(key).dataset.imagePitch, id);
+    const actual = await surface.getAttribute("data-image-pitch");
+    assert.ok(Math.abs(+actual - pitch) < 1e-6, id + " pitch " + actual + " vs " + pitch
+      + " · " + await page.innerText("#map-credit") + " · " + requests.slice(before).map(u => u.pathname));
+    assert.match(await page.innerText("#map-credit"), /NAIP/);
+    if (id === "map") {
+      const detail = surface.locator("[data-aerial-detail]");
+      const colors = await detail.evaluate(async el => {
+        const image = new Image();
+        image.src = el.getAttribute("href");
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = image.width;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(image, 0, Math.floor(image.height / 2), image.width, 1, 0, 0, image.width, 1);
+        const row = ctx.getImageData(0, 0, image.width, 1).data;
+        return Array.from({length:image.width}, (_, i) => [...row.slice(4*i,4*i+4)]).filter(p => p[3]);
+      });
+      assert.deepEqual(colors, [[10,141,83,255]]);
+    } else {
+      const [x,y,e,s] = JSON.parse(await surface.getAttribute("data-lod-image-bounds"));
+      const dx = (e - x) / +await surface.getAttribute("data-lod-image-width");
+      const dy = (s - y) / +await surface.getAttribute("data-lod-image-height");
+      assert.ok(Math.abs(dx - pitch) < 1e-6 && Math.abs(dy - .3 / .3048) < 1e-6);
+      assert.ok([x/dx,y/dy].every(n => Math.abs(n - Math.round(n)) < 1e-6));
+    }
+    await page.click("#fit-map");
+  }
+  assert.equal(requests.length, before);
+});

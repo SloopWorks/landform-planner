@@ -10,7 +10,7 @@ import videoSizes from "./tour-sizes.json" with { type: "json" };
 import { tourVideo } from "./tour.mjs";
 import { searchLocation } from "./geocode.mjs";
 import { parseRasterSourceIds, usgsElevation, usgsImagery } from "./usgs.mjs";
-import { handleFieldData } from "./field-data.mjs";
+import { handleFieldData, referenceRetirement } from "./field-data.mjs";
 import { handleGlobalMedia } from "./global-media.mjs";
 
 import {handleGroundWells} from "./groundwater-wells.ts";
@@ -112,7 +112,7 @@ async function serveProvider(request, env, url) {
     // Resolve the registration here and defer all provider work until after quota.
     const atlas = path.startsWith("/api/atlas/") ? registeredAtlas.prepare(request) : undefined;
     if (atlas instanceof Response && atlas.status === 410) return atlas;
-    const retired = aerialRetirement(url) ?? sentinelRetirement(path);
+    const retired = aerialRetirement(url) ?? sentinelRetirement(path) ?? referenceRetirement(path);
     if (retired) return retired;
     const ip = request.headers.get("CF-Connecting-IP") || "local";
     if (env.RASTER_RATE && !(await env.RASTER_RATE.limit({ key: ip })).success) {

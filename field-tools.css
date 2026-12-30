@@ -259,6 +259,9 @@
   z-index: 4;
   font-size: 0.8rem;
 }
+.ft-camera[open] {
+  z-index: 5;
+}
 .ft-camera > summary {
   padding: 5px 7px;
   border: 1px solid #bbcbbf;

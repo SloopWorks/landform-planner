@@ -1,5 +1,7 @@
 # WI-637 · Geographic comparison and field checks
 
+> **Historical WI-637 plan.** This checklist describes the earlier revision. See [Phase 2 imagery](imagery-phase-2/README.md) for current checks.
+
 Work on `feature/wi-637-geographic-evidence` from `38c822d` with Node 24, Chromium and JDK 17. Follow the [accepted design](geography-design.md), [comparison decision](decisions/005-geographic-comparison.md), [service rules](data-foundation.md) and [project checks](../AGENTS.md). Before implementation, review the plan independently and run the following in a clean shell.
 
 ```sh

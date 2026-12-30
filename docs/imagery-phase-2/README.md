@@ -1,6 +1,8 @@
 # Choosing imagery for a property
 
-**Start with [Imagery choices](controls.md).** For a ditch or fence, check **Finest detail** and probe both sides of the feature. To check conditions at a particular time, choose the acquisition or season before comparing. For a vegetation change, use **Property atlas → Fields → Greenness** and check the common observations. A photograph that looks sharper can be unsuitable for measuring change.
+**Start with [Imagery choices](controls.md).** For a ditch or fence, check **Finest detail** and probe both sides of the feature. To check conditions at a particular time, choose the acquisition or season before comparing. A photograph that looks sharper can be unsuitable for measuring change.
+
+In **Property atlas**, choose **Fields → Source → NASA HLS vegetation indices** to compare greenness where both dates have valid observations or **Water → Source → NASA OPERA DSWx-S1** to inspect radar previews. Read the disclosure above **Load Greenness** or **Load Radar water**. Once the layer loads, open **Source & access** to review the details before refreshing.
 
 The planner can identify the winning sample among the eligible observations it actually checked. A provider can have another flight, a missing footprint, or a clearer scene outside the search period or budget. Read **Why this image?** for the search limits, alternatives, gaps, sampling and credit. Check stable landmarks in the field before relying on the apparent position of a feature.
 
@@ -9,7 +11,7 @@ The planner can identify the winning sample among the eligible observations it a
 | Question | Where to look | Controlled result or limit |
 | --- | --- | --- |
 | Can a coarse covering image hide better pieces? | [Selection](selection.md), [aerial reader](pixels.md) and [optical experiment](optical-benchmark.md) | Two adjacent images with 0.25 m sampling replace the 1 m overview where supported. If one tile fails, the other stays sharp. The original fills the missing side only when eligible. |
-| How far can I zoom? | [Map and 3D](rendering.md) and [contour display](contour-performance.md) | A window can use four adjacent reads of up to 1,024 pixels on a side. The combined image can reach 2,048 square. Finer camera zoom cannot add source information. |
+| How far can I zoom? | [Map and 3D](rendering.md) and [contour display](contour-performance.md) | Up to four adjacent display crops of at most 1,024 × 1,024 pixels form a window up to 2,048 × 2,048 pixels. Each crop can trigger several requests against the zoom budget. Finer camera zoom cannot add source information. |
 | What day is this image from? | [Aerial evidence](aerial-photography.md), [satellite evidence](sentinel.md) and [timeline](timeline.md) | A flight interval, a tile record and an exposure day have different meanings. Selecting one date keeps gaps. The fifth-scene test changed from 16 to 64 clear samples out of 64. Its first day still has 16. |
 | How do I compare a smaller area? | [Divider, opacity, probes and clipped area](timeline.md) | Both sides share the same map and camera. Read the contributors, masks and valid area inside the selected outline. RGB differences are visual. |
 | Which measurements are supported? | [Image registration](registration.md), [NC four-band window](nc-analysis.md), [native HLS delivery](hls-service.md) and [indices](indices.md) | Relative NC greenness is uncalibrated. Registered HLS supports NDVI, NDMI and MNDWI with quality checks. A paired NDVI estimate requires compatible grids, dates and enough distinct common samples. A resized reference is visual only. |

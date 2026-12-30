@@ -30,6 +30,8 @@ The [Worker](../../worker/providers/imagery.ts) requests a projected nearest-nei
 
 Find the delivered source cell under each new center. For an enlarged preview, the source cell’s own center identifies a retained copy of its color, alpha and day. A second nearest-neighbor lookup on the preview alone can move a mask edge. A regional read fits both axes of the comparison grid, even after reserving space for multiple scenes. An original PNG larger than the grid can lose a full column in the preview. When that PNG is needed for fallback, decode the authorized local blob again for the crop and release it. This uses temporary memory without another provider call. Recheck the study, URL and dimensions before use.
 
+Clipping a comparison center can erase the only preview copy of a valid delivered pixel. For each lost center the browser retains a four-byte index and four bytes of color and day, charged against the same 24 MiB limit. If the photographer's coverage changes, it rechecks these exceptions too. A flight correction that cannot fit leaves the affected edge dates unknown and reports the limitation. A clipped original PNG can instead be decoded again from its authorized local blob.
+
 The [library tests](../../tests/imagery-library.test.mjs) track a one-column hole and a color ramp through 256 and 800 pixel originals, a 512 pixel tile, a 640 pixel comparison and a cropped 26 pixel window.
 
 ## Footprints and flight days

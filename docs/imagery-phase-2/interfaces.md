@@ -30,6 +30,17 @@ The public registry in `shared/sources/imagery.ts` gives each delivery an ID, a 
 - A masked US read and a nonempty NAIP intersection catalog can include `X-Imagery-Records`. This optional header has one `id.digest` entry per selected pin, comma-separated in response order. The first route uses the public IDs in `X-Raster-Source-Ids`, including the FPAC high bit. The catalog uses local IDs in `items` order. Each digest covers the registered product, service and raw record fields shared by the two queries. It carries no study geometry. These values bind the two reads and cannot authorize a request. The separate catalog `revision` still covers the projected footprint. Neither header nor raw record enters a saved project. The v1 catalog JSON and unmasked clients are unchanged.
 - Stop all related work on terminal denial, expiry, removal or cancellation. A provider refusal does not imply a signed-out account. Ordinary missing imagery can leave permitted same-study coverage in place. No blind retries, public caches or durable content stores. Disclose recipients and study budgets as specified in the interaction design.
 
+## Satellite catalog
+
+The Earth Search route validates each reviewed instant on the UTC day after converting its offset. The [shared reader](../../shared/providers/sentinel-claim.ts) checks scene identity against the TCI and SCL paths, collection, time, grid and band declarations. A conflicting scene cannot enter a date selection even when the day filter would ordinarily skip its ID.
+
+When a catalog page fails the Worker's collection or time check, the reply remains HTTP 502 without a body. Only the Earth Search route can supply these two optional headers.
+
+- `X-Sentinel-Conflicts` holds up to 12 comma-separated canonical IDs for internally inconsistent claims. A verified contradiction withdraws that observation.
+- `X-Sentinel-Recheck` carries [versioned comparison records](../../shared/providers/sentinel-recheck.ts) for up to 12 individually coherent entries within the requested period. Its 8,192-byte limit includes each ID, UTC instant, path spelling for zone and month, byte fills and numeric asset grids. A changed time, source object, registration or fill can disprove a previously loaded observation or another page's candidate.
+
+The headers contain no request footprint, external URLs or free text. The browser validates both, never adds a candidate from a rejected page and can cancel an affected staged save. Older clients ignore the headers. A generic failure from an older Worker cannot prove a change.
+
 ## Browser lifetime
 
 Keep the original and optional discovery and viewing budgets on the live, nonserialized study. Load eligible observations as temporary registered planes. Hold no more than 24 MiB for retained observations, including quality masks. Track each plane’s real support even on a coarser working grid. The selector compares eligible planes on that common footprint and returns compact contributor indices for probes and display. Use the same rules when re-reading a visible crop. A hole in a dated view must reveal only a neutral background or permitted terrain. The old project refinement request bypasses the display pass. Clear the active view, cached imagery, comparison, probes, URLs and follow-on reads when the owner changes or access ends.

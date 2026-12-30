@@ -1,5 +1,5 @@
 import { checkRegionalReserve, loadGlobalImagery, mapSatellitePlane, satelliteReport, stopFallback } from "../global-terrain.mjs";
-import { sampleAxis, validAerialSample } from "./imagery-sampling.ts";
+import { clippedCenters, sampleAxis, validAerialSample } from "./imagery-sampling.ts";
 import { projectedCenters } from "./imagery-projection.ts";
 import { sameBytes, sameSupport, supportBytes } from "./imagery-support.ts";
 import { shareImageryCooldowns } from "../shared/evidence/imagery-cooldown.ts";
@@ -30,6 +30,21 @@ const workingWidth = 640;
 
 function exposureKey(records: AerialRead["exposures"]) {
   return records.map(record => JSON.stringify(record)).sort().join("\n");
+}
+
+function aerialPreview(
+  original: ImageryObservation, read: AerialRead, grid: ImageryFrame, previous?: ImageryObservation,
+) {
+  const plane = mapPlane(original,read.frame.columns,read.frame.rows,grid);
+  if (plane.days && previous?.days) {
+    // A confirmation can remove a source day. It cannot undo an earlier
+    // disagreement at a comparison center served by that source.
+    for (let i=0; i<plane.days.index.length; i++)
+      if (!previous.days.index[i]) plane.days.index[i] = 0;
+  }
+  const verified = clipAerial(plane,read,grid);
+  verified.clippedCenters = clippedCenters(original,read.frame,verified,grid);
+  return verified;
 }
 
 // A STAC ID identifies the acquisition. It is not a version of the
@@ -84,7 +99,7 @@ export class StudyImages {
   // contradict it even before any separate TIFF has been retained.
   private readonly originalPins = new Map<number, string | undefined>();
   private originalSupport?: {
-    url: string; columns: number; rows: number; gaps?: Uint8Array; footprints?: Footprint[];
+    url: string; columns: number; rows: number; gaps?: Uint8Array; footprints?: Footprint[]; lostCenters?: boolean;
   };
   analysisBytes = 0;
   get remainingBytes() {
@@ -125,6 +140,12 @@ export class StudyImages {
     if (!mask || mask.url !== this.context.dataset.aerial || !(u >= 0 && u < 1 && v >= 0 && v < 1)) return false;
     const i = Math.floor(v * mask.rows) * mask.columns + Math.floor(u * mask.columns);
     return !mask.gaps || !(mask.gaps[i >> 3] & (1 << (i & 7)));
+  }
+
+  get clippedOriginal() {
+    const mask = this.originalSupport;
+    return mask?.lostCenters && mask.url === this.context.dataset.aerial
+      ? {columns:mask.columns, rows:mask.rows} : undefined;
   }
 
   private correct(message: string) {
@@ -252,6 +273,15 @@ export class StudyImages {
       });
       this.applyOriginalGaps(item.rgba, this.grid.columns, this.grid.rows);
       outsideFootprints(this.grid, footprints, (first, end) => item.rgba.fill(0, first * 4, end * 4));
+      if (columns <= this.grid.columns && rows <= this.grid.rows &&
+          (columns < this.grid.columns || rows < this.grid.rows)) {
+        const x = sampleAxis(this.grid.columns,columns), y = sampleAxis(this.grid.rows,rows);
+        original.lostCenters = y.some((row,j) => x.some((col,i) => {
+          const cell = j * columns + i;
+          return !item.rgba[(row*this.grid.columns+col)*4+3] &&
+            !(original.gaps && original.gaps[cell >> 3] & (1 << (cell & 7)));
+        }));
+      }
     }
     this.originalMasked = true;
     this.markOriginalClipped();
@@ -299,7 +329,9 @@ export class StudyImages {
         (first, end) => plane.rgba.fill(0, first * 4, end * 4));
       return plane;
     };
-    if (columns <= this.grid.columns && rows <= this.grid.rows)
+    // Clipping can erase even the nearest comparison copy of an opaque
+    // source center. The unchanged local PNG still has its original color.
+    if (!this.clippedOriginal && columns <= this.grid.columns && rows <= this.grid.rows)
       return clip(mapPlane(item, this.grid.columns, this.grid.rows, grid, this.grid, {source}));
     // Decode only the local, already authorized blob. No second full-resolution
     // plane lives beyond this crop or consumes a slot in a later lookup.
@@ -450,9 +482,25 @@ export class StudyImages {
     const next = current.exposures;
     const key = exposureKey(next);
     if (maps.some(map => exposureKey(map) === key)) return false;
+    const source = () => mapPlane(prior,this.grid.columns,this.grid.rows,pin.frame,this.grid,{source:pin.frame});
     if (next.length && maps.reduce((sum, map) => sum + map.length, next.length) <= 64) {
       try {
-        prior.days = clipAerial(prior, current, this.grid, true).days;
+        if (pin.frame.columns === this.grid.columns && pin.frame.rows === this.grid.rows) {
+          prior.days = clipAerial(prior, current, this.grid, true).days;
+        } else {
+          // The two centers can be on opposite sides of a revised seam.
+          // Confirm both, including the source day hidden by the old preview.
+          const original = clipAerial(source(),current,pin.frame,true);
+          const updated = aerialPreview(original,current,this.grid,prior);
+          if (retainedBytes([updated]) > this.remainingBytes + retainedBytes([prior])) {
+            // The footprint did not change. Its original colors still fit,
+            // even if new day-only exceptions cannot be kept.
+            updated.clippedCenters = clippedCenters({...original,days:undefined},pin.frame,updated,this.grid);
+            this.reports.push("Retained image limit reached. Some flight days at clipped edges are unavailable.");
+          }
+          prior.days = updated.days;
+          prior.clippedCenters = updated.clippedCenters;
+        }
         (pin.confirmations ??= []).push(next);
         return true;
       } catch {
@@ -464,6 +512,7 @@ export class StudyImages {
     pin.exposures = [];
     pin.confirmations = undefined;
     prior.days = undefined;
+    if (prior.clippedCenters) prior.clippedCenters = clippedCenters(source(),pin.frame,prior,this.grid);
     return true;
   }
 
@@ -509,7 +558,7 @@ export class StudyImages {
         recheck: (id: string) => {
           const prior = this.scenes.has(id) ? this.items.find(o => o.id === id) : undefined;
           if (!prior) return;
-          const samples = prior.support === null ? this.satelliteSamples(prior) : undefined;
+          const samples = this.satelliteSamples(prior);
           return {support:prior.support, samples, scene:this.scenes.get(id), withdraw:(why: string) => {
             checkAccess();
             this.withdraw(prior, why);
@@ -643,8 +692,12 @@ export class StudyImages {
         checkAccess();
         decoded.elapsedMs = performance.now()-started;
         decoded.bytes = data.byteLength;
-        const plane = mapPlane(decoded,read.frame.columns,read.frame.rows,this.grid);
-        const verified = clipAerial(plane,read,this.grid);
+        const verified = aerialPreview(decoded,read,this.grid);
+        const replaced = prior && recover.has(read) ? retainedBytes([prior]) : 0;
+        if (retainedBytes([verified]) > this.remainingBytes + replaced) {
+          this.reports.push(memory);
+          continue;
+        }
         if (prior && recover.has(read)) {
           const index = this.items.indexOf(prior);
           if (index < 0) continue;

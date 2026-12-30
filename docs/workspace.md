@@ -86,7 +86,7 @@ An invited account can request live imagery in a newly loaded study. The package
 
 Turn on **Aerial imagery** in Layers. Open [**Imagery choices**](imagery-phase-2/controls.md) to inspect the loaded images. Select **Finest detail** or **Most recent clear view** for a visual check. Choosing a priority keeps the acquisition filter. For another service, open **Review lookup**, check the recipient, area and possible zoom requests, then use the named **Search** button. The rectangle can identify the property. Opening the review sends nothing. **Cancel** stops pending work. For a side-by-side view, use [**Property atlas → Fields → Study imagery**](property-atlas.md#compare-two-dates).
 
-**3D → Camera** disables **Save image** and **Record video** while a temporary imagery preview or an Atlas layer excluded from exports is visible. Showing one stops the recording and discards the unfinished clip. Choose **Original overview**, hide any restricted layers in Atlas and wait for the scene to redraw before capturing a view. **Edit → Capture** uses your device camera separately.
+**3D → Camera** disables **Save image** and **Record video** while a temporary imagery preview, the 2021 Sentinel-2 reference or an Atlas layer excluded from exports is visible. Showing one stops the recording and discards the unfinished clip. Choose **Original overview**, turn off the 2021 reference in **Layers**, hide restricted Atlas layers and wait for the scene to redraw before capturing a view. **Edit → Capture** uses your device camera separately.
 
 ## Save a study
 

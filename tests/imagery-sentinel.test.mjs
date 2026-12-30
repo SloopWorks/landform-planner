@@ -359,12 +359,12 @@ test("a rechecked scene withdraws a confirmed empty classification, empty colour
   }
 });
 
-for (const sparse of ["mask", "colour"]) {
-  test("a coarser recheck can miss unchanged native " + sparse + " coverage", async t => {
+for (const sparse of ["mask", "colour", "both"]) {
+  test("a coarser recheck can miss unchanged native coverage · " + sparse, async t => {
     const area = {...frame, east:120, north:120};
     const logs = install(t, [feature(1)], (_, mask) => tiff(mask, mask
-      ? i => sparse === "mask" && i !== 1 ? 9 : 4
-      : i => sparse === "colour" && Math.floor(i / 3) !== 2 ? 0 : 100, 12));
+      ? i => sparse === "colour" || i === 1 || (sparse === "both" && i === 35) ? 4 : 9
+      : i => sparse !== "mask" && Math.floor(i / 3) !== 2 ? 0 : 100, 12));
     const initial = await loadGlobalImagery({ frame:area, pixels:12 });
     assert.ok(initial.coverage > 0);
     const withdraw = t.mock.fn();

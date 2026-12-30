@@ -22,8 +22,8 @@ export type SatelliteSupport = {
   uniform: number;
   classes?: Uint8Array;
   gaps?: Uint8Array;
-  // Only a reduced colour level can need a veto from a finer, native read.
-  nativeGaps?: Extent & { bits: Uint8Array };
+  // Native TCI observations underneath a reduced colour plane.
+  nativeColor?: Extent & { bits: Uint8Array };
   border?: Uint8Array;
   changed?: boolean;
 };
@@ -56,13 +56,13 @@ export function nativeSupport(mask: Raster, flags: Uint8Array, photo: Raster, rg
   // codes, never a reference to a TIFF directory or a decompressed tile.
   if (flags.some(v => normalize(v) !== support.uniform))
     support.classes = Uint8Array.from(flags, normalize);
-  // One 20 m mask cell covers four 10 m colour cells. Reserve their
-  // bits now so later zoom reads cannot exceed the study's plane budget.
+  // Four 10 m cells fit under a 20 m mask cell. Two bits per cell
+  // distinguish unobserved, missing and valid, at a fixed cost per study.
   if (reduced) {
     const { west, north, dx, dy, columns, rows } = support.mask;
-    support.nativeGaps = {
+    support.nativeColor = {
       west, north, dx: dx / 2, dy: dy / 2, columns: columns * 2, rows: rows * 2,
-      bits: new Uint8Array(Math.ceil(columns * rows / 2)),
+      bits: new Uint8Array(columns * rows),
     };
   }
   if (keepBorder) support.border = new Uint8Array(6 * (support.color.columns + support.color.rows));
@@ -93,14 +93,14 @@ export function sameBytes(a?: Uint8Array | Uint8ClampedArray, b?: Uint8Array | U
 export function sameSupport(a?: SatelliteSupport | null, b?: SatelliteSupport | null) {
   if (a?.changed || b?.changed) return false;
   if (a === b) return true;
-  return !!a && !!b && a.uniform === b.uniform && !!a.nativeGaps === !!b.nativeGaps &&
+  return !!a && !!b && a.uniform === b.uniform && !!a.nativeColor === !!b.nativeColor &&
     JSON.stringify([a.mask,a.color]) === JSON.stringify([b.mask,b.color]) &&
     sameBytes(a.classes,b.classes) && sameBytes(a.gaps,b.gaps) && sameBytes(a.border,b.border);
 }
 
 export function supportBytes(support?: SatelliteSupport | null) {
   return (support?.classes?.byteLength ?? 0) + (support?.gaps?.byteLength ?? 0) +
-    (support?.nativeGaps?.bits.byteLength ?? 0) + (support?.border?.byteLength ?? 0);
+    (support?.nativeColor?.bits.byteLength ?? 0) + (support?.border?.byteLength ?? 0);
 }
 
 export function cell(grid: Extent, east: number, north: number) {
@@ -114,14 +114,30 @@ export function nativeClass(support: SatelliteSupport, x: number, y: number) {
   return i < 0 ? 255 : support.classes?.[i] ?? support.uniform;
 }
 
+// The first native read establishes validity even if a 20 m overview
+// beneath it looks different. A second native read must agree.
+export function nativeColorConflict(grid: NonNullable<SatelliteSupport["nativeColor"]>,
+  x: number, y: number, valid: boolean) {
+  const i = cell(grid, x, y);
+  if (i < 0) return false;
+  const shift = 2 * (i & 3);
+  const seen = (grid.bits[i >> 2] >> shift) & 3;
+  const state = valid ? 2 : 1;
+  if (seen) return seen !== state;
+  grid.bits[i >> 2] |= state << shift;
+  return false;
+}
+
 // A later overview or cached fallback cannot fill a known native hole.
 // The original overview remains an observation at its own sampling.
 export function knownNativeGap(support: SatelliteSupport, x: number, y: number) {
-  const grid = support.nativeGaps;
-  const bits = grid?.bits ?? support.gaps;
-  if (!bits) return false;
-  const i = cell(grid ?? support.color, x, y);
-  return i >= 0 && !!(bits[i >> 3] & (1 << (i & 7)));
+  const grid = support.nativeColor;
+  if (grid) {
+    const i = cell(grid, x, y);
+    return i >= 0 && !!(grid.bits[i >> 2] & (1 << (2 * (i & 3))));
+  }
+  const i = cell(support.color, x, y);
+  return i >= 0 && !hasColor(support, i);
 }
 
 export function hasColor(support: SatelliteSupport, i: number) {

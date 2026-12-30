@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import test from "node:test";
 import { providerError } from "../shared/evidence/transport.ts";
-import { regionalSources } from "../field-data.mjs";
+import { referenceLayers, regionalSources } from "../field-data.mjs";
 import { loadRegionalTerrain } from "../regional-terrain.mjs";
+import { loadLiveProperty, makeArea, makeFrame } from "../live-terrain.mjs";
 import { handleFieldData } from "../worker/field-data.mjs";
 import worker from "../worker/index.mjs";
 
@@ -15,11 +17,11 @@ function request(headers = {}, layer = "satellite") {
   });
 }
 
-function hosted(t) {
+function hosted(t, success = true) {
   return {
     LANDFORM_INVITES: JSON.stringify([{ subject: "42", emails: [] }]),
     DB: { prepare: () => ({ bind: () => ({ first: async () => ({ id: profile, github_id: "42" }) }) }) },
-    RASTER_RATE: { limit: t.mock.fn(async () => ({ success: true })) },
+    RASTER_RATE: { limit: t.mock.fn(async () => ({ success })) },
   };
 }
 
@@ -38,6 +40,88 @@ test("Sentinel-2 reference checks origin, invitation and profile before quota or
     assert.equal(providerError(response).sessionExpired, status === 401);
   }
   assert.equal(env.RASTER_RATE.limit.mock.callCount(), 0);
+  assert.equal(upstream.mock.callCount(), 0);
+});
+
+async function assertWorldCoverRetired(t, app, handler) {
+  const env = hosted(t, false);
+  const expired = { ...env, DB: { prepare: () => ({ bind: () => ({ first: async () => null }) }) } };
+  const upstream = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
+  assert.equal((await app.fetch(request({ Cookie: "" }), env)).status, 401);
+  assert.equal((await app.fetch(request(), expired)).status, 401);
+  assert.equal((await app.fetch(request({ Origin: "https://outside.invalid" }), env)).status, 403);
+  assert.equal((await app.fetch(request({ "X-Landform-Profile": "other" }), env)).status, 401);
+  for (const response of [
+    await app.fetch(request(), env),
+    await app.fetch(request(), { ...env, RASTER_RATE: undefined }),
+    await handler(request(), upstream),
+  ]) {
+    assert.equal(response.status, 410);
+    assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+    assert.equal(response.headers.has("Retry-After"), false);
+    assert.equal(providerError(response).reason, "retired");
+  }
+  assert.equal(env.RASTER_RATE.limit.mock.callCount(), 0);
+  assert.equal((await app.fetch(request({}, "roads"), env)).status, 429);
+  const earth = new Request(origin + "/api/remote/earth?bbox=2,47,2.01,47.01", { headers: request().headers });
+  assert.equal((await app.fetch(earth, env)).status, 429);
+  assert.equal(env.RASTER_RATE.limit.mock.callCount(), 2);
+  assert.equal(upstream.mock.callCount(), 0);
+}
+
+for (const [name, change] of [
+  ["removed", null],
+  ["disabled", { enabled: false }],
+  ["absent permission", { enabled: undefined }],
+  ["missing WMS layer", { wms: undefined }],
+  ["unknown protocol", { protocol: "other" }],
+  ["changed host", { link: "https://other.invalid/wms" }],
+  ["changed endpoint", { link: "https://titiler.terrascope.be/other" }],
+  ["changed layer", { wms: "other" }],
+  ["changed edition", { time: "2022-01-01" }],
+]) {
+  test("WorldCover " + name + " stops after authorization and before quota or provider access", async t => {
+    const index = referenceLayers.findIndex(source => source.id === "satellite");
+    assert.notEqual(index, -1);
+    const original = referenceLayers[index];
+    t.after(() => referenceLayers.splice(index, change ? 1 : 0, original));
+    if (change) referenceLayers[index] = { ...original, ...change };
+    else referenceLayers.splice(index, 1);
+    await assertWorldCoverRetired(t, worker, handleFieldData);
+  });
+}
+
+test("ambiguous WorldCover registrations cannot select the first entry", async t => {
+  referenceLayers.push({ ...referenceLayers.find(source => source.id === "satellite"), enabled: false });
+  t.after(() => referenceLayers.pop());
+  await assertWorldCoverRetired(t, worker, handleFieldData);
+});
+
+test("removing only the WorldCover Worker binding retires the reserved route", async t => {
+  // Simulate an unbound Worker while leaving the shared source registered.
+  const field = new URL("../worker/field-data.mjs", import.meta.url).href;
+  const hook = registerHooks({
+    resolve(specifier, context, next) {
+      const result = next(specifier, context);
+      if (context.parentURL?.endsWith("?unbound") && result.url === field) result.url += "?unbound";
+      return result;
+    },
+    load(url, context, next) {
+      const result = next(url, context);
+      if (url === field + "?unbound") result.source += '\nreferenceBindings.delete("satellite");';
+      return result;
+    },
+  });
+  const app = await import("../worker/index.mjs?unbound").finally(() => hook.deregister());
+  const { handleFieldData } = await import("../worker/field-data.mjs?unbound");
+  await assertWorldCoverRetired(t, app.default, handleFieldData);
+});
+
+test("an enabled WorldCover registration still respects quota", async t => {
+  const env = hosted(t, false);
+  const upstream = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
+  assert.equal((await worker.fetch(request(), env)).status, 429);
+  assert.equal(env.RASTER_RATE.limit.mock.callCount(), 1);
   assert.equal(upstream.mock.callCount(), 0);
 });
 
@@ -137,6 +221,70 @@ test("an ArcGIS terrain refusal cannot send the area to the next regional source
         assert.deepEqual(paths, ["/api/regional/" + source.id]);
       }
     }
+  }
+});
+
+function regionalTransport(t, provider) {
+  const env = hosted(t);
+  const paths = [];
+  const upstream = t.mock.fn(provider);
+  const account = request().headers;
+  t.mock.method(globalThis, "fetch", async (raw, init) => {
+    const target = new URL(raw, origin);
+    if (target.origin !== origin) return upstream(target);
+    paths.push(target.pathname);
+    const headers = new Headers(init.headers);
+    for (const [key, value] of account) headers.set(key, value);
+    return worker.fetch(new Request(target, { ...init, headers }), env);
+  });
+  return { paths, upstream };
+}
+
+const regionalFrame = makeFrame(makeArea({ lat: 47, lon: 2 }), 10);
+const france = regionalSources.find(source => source.id === "fr");
+const canada = regionalSources.find(source => source.id === "ca");
+
+async function assertRegionalStop(t, source, load) {
+  let status;
+  const { paths, upstream } = regionalTransport(t, () => new Response(null, { status }));
+  for (status of [401, 403, 410, 429]) {
+    paths.length = 0;
+    const before = upstream.mock.callCount();
+    await assert.rejects(load(), {
+      status: status === 401 ? 403 : status,
+      reason: status === 410 ? "retired" : status === 429 ? "throttled" : "denied",
+      sessionExpired: false,
+    });
+    assert.deepEqual(paths, ["/api/regional/" + source.id]);
+    assert.equal(upstream.mock.callCount(), before + 1);
+  }
+}
+
+for (const source of regionalSources.filter(s => s.protocol === "bil" || s.protocol.startsWith("wcs"))) {
+  test(source.id + " terrain refusal stops before the next regional source", t => {
+    const candidates = [source, source === france ? canada : france];
+    return assertRegionalStop(t, source, () => loadRegionalTerrain(regionalFrame, undefined, undefined, candidates));
+  });
+}
+
+for (const [source, study] of [[canada, { lat: 47.2, lon: -81.25 }], [france, { lat: 47, lon: 2 }]]) {
+  test(source.id + " terrain refusal prevents global elevation and imagery discovery", t =>
+    assertRegionalStop(t, source, () => loadLiveProperty(study)));
+}
+
+test("a WCS outage or malformed raster still permits a usable BIL fallback", async t => {
+  let response;
+  const { paths } = regionalTransport(t, url => {
+    if (url.searchParams.get("SERVICE") === "WCS") return response;
+    const size = Number(url.searchParams.get("WIDTH")) * Number(url.searchParams.get("HEIGHT"));
+    return new Response(new Float32Array(size).fill(32));
+  });
+  for (response of [new Response(null, { status: 503 }), Response.json({ error: { code: 403 } })]) {
+    paths.length = 0;
+    const result = await loadRegionalTerrain(regionalFrame, undefined, undefined, [canada, france]);
+    assert.deepEqual(paths, ["/api/regional/ca", "/api/regional/fr"]);
+    assert.equal(result.source.id, "fr");
+    assert.equal(result.elevations[0], 32);
   }
 });
 

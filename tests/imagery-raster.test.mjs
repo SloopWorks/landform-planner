@@ -5,6 +5,7 @@ import proj4 from "proj4";
 import { imagerySource } from "../shared/sources/imagery.ts";
 import { decodeRgbn } from "../landscape/imagery-tiff.ts";
 import { fieldMask, mapPlane } from "../landscape/imagery-window.ts";
+import { clippedCenters, cropAxes } from "../landscape/imagery-sampling.ts";
 import { clipAerial, decodeAerial } from "../landscape/imagery-raster.ts";
 import { chooseImagery, observationMatches } from "../landscape/imagery-choice.ts";
 import { zoomRead } from "../landscape/imagery-zoom.ts";
@@ -307,6 +308,50 @@ test("a cached pixel with unknown flight cannot acquire a day in a smaller windo
     assert.equal(observationMatches(result, 1, { priority: "detail", date: "2025-03-01" }), false);
     assert.equal(observationMatches(result, 1, { priority: "recent", season: ["2025-01", "2025-12"] }), false);
   }
+});
+
+test("a same-year exposure outside a fresh crop still distinguishes unknown days from an annual image", async () => {
+  const missed = {date:"2025-03-01",rings:[box(8,0,12,4)]};
+  const result = await read(fixture(),{...nc,exposures:[missed]});
+  assert.deepEqual(result.days,{labels:[],index:new Uint8Array(32)});
+  const period = {priority:"recent",season:["2025-01","2025-12"]};
+  assert.equal(observationMatches(result,0,period),false);
+  const annual = await read(fixture(),nc);
+  assert.equal(annual.days,undefined);
+  assert.equal(observationMatches(annual,0,period),true);
+});
+
+test("projected crop centers on source edges take the east and south cell without moving nearby centers", () => {
+  const parent = {...frame,west:480000-51.2,east:480000+51.2,south:4760000-51.2,north:4760000+51.2,
+    columns:512,rows:512};
+  for (const offset of [0,-1e-7,1e-7]) {
+    const grid = {...parent,west:parent.west+49+offset,east:parent.west+53.8+offset,
+      north:parent.north-49-offset,south:parent.north-53.8-offset,columns:30,rows:30};
+    const {x,y} = cropAxes(parent,grid);
+    const expected = Array.from({length:30},(_,i)=>Math.floor(245+(i+.5)*.8+offset/.2));
+    assert.deepEqual([...x],expected);
+    assert.deepEqual([...y],expected);
+  }
+});
+
+test("a cached crop restores a flight absent from the whole preview without shifting other day codes", async () => {
+  const request = {...nc, item:{...nc.item,rings:[box(1.35,0,8,4)]}, exposures:[
+    {date:"2025-03-01",rings:[box(1.35,0,1.65,4)]},
+    {date:"2025-03-03",rings:[box(2,0,8,4)]},
+  ]};
+  const source = await read(fixture({pixel:(x,y)=>x===1 && y===2 ? [0,0,0] : [x,y+7,200]}),request);
+  const grid = {...frame,columns:10,rows:5};
+  const preview = clipAerial(mapPlane(source,8,4,grid),request,grid);
+  assert.deepEqual(preview.days.labels,["2025-03-03"]);
+  preview.clippedCenters = clippedCenters(source,frame,preview,grid);
+  assert.equal(preview.clippedCenters.index.length,3,"the black source sample must not be retained");
+  const crop = {...frame,west:frame.west+1,east:frame.west+5,columns:40,rows:24};
+  const direct = clipAerial(mapPlane(source,8,4,crop,frame),request,crop,true);
+  const cached = clipAerial(mapPlane(preview,10,5,crop,grid,{source:frame}),request,crop,true);
+  assert.deepEqual(cached.days.labels,["2025-03-01","2025-03-03"]);
+  assert.deepEqual(cached.days,direct.days);
+  assert.deepEqual(cached.rgba,direct.rgba);
+  assert.equal(cached.clippedCenters,undefined);
 });
 
 test("regional release intervals remain intervals and Indiana uses the selected year", async () => {

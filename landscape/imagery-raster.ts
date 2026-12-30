@@ -29,7 +29,10 @@ function validated(read: AerialRead) {
     delivery,
     read.frame,
   );
-  return { source, frame, item, exposures };
+  // A crop may miss every polygon in a known flight map. An unknown
+  // day there must not become a release interval for ranking or filtering.
+  const hasExposures = read.exposures.some(e => +e.date.slice(0, 4) === item.year);
+  return { source, frame, item, exposures, hasExposures };
 }
 
 // Merge crossings before pairing to retain disjoint parts, holes and islands
@@ -98,7 +101,7 @@ export function outsideFootprints(
 
 function maskRows(
   grid: ImageryFrame,
-  { item, exposures }: Pick<AerialRead, "item" | "exposures">,
+  { item, exposures, hasExposures }: ReturnType<typeof validated>,
   rgba: Uint8ClampedArray,
   previous?: ExposureDays,
 ) {
@@ -113,7 +116,7 @@ function maskRows(
       ring.some(([x]) => x > west) && ring.some(([x]) => x < east) &&
       ring.some(([, y]) => y > south) && ring.some(([, y]) => y < north)))
     .map((e) => ({ rings: e.rings, code: labels.indexOf(e.date) + 1 }));
-  const index = labels.length ? new Uint8Array(columns * rows) : undefined;
+  const index = hasExposures || previous ? new Uint8Array(columns * rows) : undefined;
   const seen = new Uint8Array(256);
   // Record changes at span edges. Even 64 overlapping exposures take one
   // pass across the row. All counts, codes and their products fit in 32 bits.

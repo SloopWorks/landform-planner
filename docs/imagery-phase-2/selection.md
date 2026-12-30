@@ -46,7 +46,7 @@ With Node 24 and the [isolated environment](../../AGENTS.md), run the correctnes
 ```sh
 ./node_modules/.bin/tsc -p tsconfig.json
 node --test tests/imagery-choice.test.mjs tests/imagery-phase2.test.mjs tests/imagery-inspect.test.mjs tests/imagery-acquisition.test.mjs tests/imagery-refresh.test.mjs
-node --test tests/browser/imagery-revision.test.mjs
+npm run build && node --test tests/browser/imagery-revision.test.mjs
 node --test --test-name-pattern="a million sample centers" tests/imagery-choice.test.mjs
 ```
 

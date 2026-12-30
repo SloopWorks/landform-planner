@@ -34,10 +34,17 @@ export function sampleAxis(size: number, count: number, offset = 0, span = size)
 // original samples are looked up on different grids.
 export function cropAxes(parent: ImageryFrame, grid: ImageryFrame) {
   const { west, east, south, north, columns, rows } = parent;
-  const dx = east - west, dy = north - south;
+  // Subtracting large projected coordinates can put a center on the
+  // preceding side of an exact edge. Allow one rounding unit of the
+  // original coordinates, expressed in source cells.
+  function axis(size: number, count: number, start: number, end: number, a: number, b: number) {
+    const extent = end - start;
+    const tolerance = Number.EPSILON * Math.max(Math.abs(start), Math.abs(end)) * size / Math.abs(extent);
+    return sampleAxis(size, count, (a - start) / extent * size + tolerance, (b - a) / extent * size);
+  }
   return {
-    x: sampleAxis(columns, grid.columns, (grid.west - west) / dx * columns, (grid.east - grid.west) / dx * columns),
-    y: sampleAxis(rows, grid.rows, (north - grid.north) / dy * rows, (grid.north - grid.south) / dy * rows),
+    x: axis(columns, grid.columns, west, east, grid.west, grid.east),
+    y: axis(rows, grid.rows, north, south, grid.north, grid.south),
   };
 }
 
@@ -57,6 +64,38 @@ export function sampleRgba(rgba: Uint8ClampedArray, width: number, x: Uint32Arra
     }
   }
   return data;
+}
+
+// Each delivered center has a nearest copy on the enlarged comparison
+// plane. A footprint or flight boundary can erase that copy. Keep just
+// those exceptions, never a second plane or an oversized backing buffer.
+export function clippedCenters(
+  original: ImageryObservation, frame: ImageryFrame, preview: ImageryObservation, grid: ImageryFrame,
+): ImageryObservation["clippedCenters"] {
+  if (frame.columns === grid.columns && frame.rows === grid.rows) return;
+  const x = sampleAxis(grid.columns, frame.columns), y = sampleAxis(grid.rows, frame.rows);
+  function scan(save?: (i: number, cell: number, copy: number) => void) {
+    let count = 0, cell = 0;
+    for (const row of y) for (const col of x) {
+      const copy = row * grid.columns + col;
+      if (original.rgba[cell*4+3] === 255 &&
+          (!preview.rgba[copy*4+3] || original.days?.index[cell] && !preview.days?.index[copy])) {
+        save?.(count,cell,copy);
+        count++;
+      }
+      cell++;
+    }
+    return count;
+  }
+  const count = scan();
+  if (!count) return;
+  const index = new Uint32Array(count), rgbDay = new Uint8Array(count*4);
+  scan((i,cell,copy) => {
+    index[i] = copy;
+    for (let c=0; c<3; c++) rgbDay[i*4+c] = original.rgba[cell*4+c];
+    rgbDay[i*4+3] = original.days?.index[cell] ?? 0;
+  });
+  return {index, rgbDay, labels:original.days?.labels};
 }
 
 // For registered, identical bounds or a contained crop of the parent. Keep the source
@@ -88,15 +127,17 @@ export function mapPlane(
     throw Error("Image plane size mismatch.");
   const delivered = Math.max(item.delivered, sampling(grid));
   if (!blank && !parent && width === columns && height === rows) return { ...item, delivered };
+  const { clippedCenters, ...metadata } = item;
+  const lost = source && clippedCenters;
   const count = columns * rows;
   const classes = item.classes && new Uint8Array(count);
   const days = item.days && {
-    labels: item.days.labels,
+    labels: lost?.labels ?? item.days.labels,
     index: new Uint8Array(count),
   };
   // Native satellite remapping writes every pixel and class itself. Retain
   // the ordinary sampling path for observations with a separate day index.
-  if (blank && !days) return { ...item, delivered, rgba: new Uint8ClampedArray(count * 4), classes, days };
+  if (blank && !days) return { ...metadata, delivered, rgba: new Uint8ClampedArray(count * 4), classes, days };
   // If a delivered tile was enlarged for comparison, first locate the
   // actual delivered pixel at the target centre. Its own centre identifies
   // a retained copy. Sampling the two display grids in succession can move
@@ -113,14 +154,32 @@ export function mapPlane(
     locate(y, height, source.rows);
   }
   const rgba = sampleRgba(item.rgba, width, x, y);
-  if (!classes && !days) return { ...item, delivered, rgba, classes, days };
+  if (!classes && !days && !lost) return { ...metadata, delivered, rgba, classes, days };
+  // Clipping compacts the list of dates. A day missing from every
+  // comparison center can still belong to one of the original samples.
+  const remap = lost && days && item.days &&
+    Uint8Array.from([0, ...item.days.labels.map(day => days.labels.indexOf(day) + 1)]);
+  let start = 0;
   for (let row = 0; row < rows; row++) {
+    const offset = y[row] * width;
+    // Several output rows may use the same delivered row.
+    if (lost) while (start < lost.index.length && lost.index[start] < offset) start++;
+    let k = start;
     for (let col = 0; col < columns; col++) {
       const j = row * columns + col,
-        i = y[row] * width + x[col];
+        i = offset + x[col];
       if (classes) classes[j] = item.classes![i];
-      if (days) days.index[j] = item.days!.index[i];
+      if (days) {
+        const code = item.days!.index[i];
+        days.index[j] = remap ? remap[code] : code;
+      }
+      if (!lost) continue;
+      while (k < lost.index.length && lost.index[k] < i) k++;
+      if (lost.index[k] !== i) continue;
+      for (let c=0; c<3; c++) rgba[j*4+c] = lost.rgbDay[k*4+c];
+      rgba[j*4+3] = 255;
+      if (days) days.index[j] = lost.rgbDay[k*4+3];
     }
   }
-  return { ...item, delivered, rgba, classes, days };
+  return { ...metadata, delivered, rgba, classes, days };
 }

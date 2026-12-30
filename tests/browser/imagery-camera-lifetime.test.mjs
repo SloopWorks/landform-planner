@@ -224,3 +224,15 @@ test("a pending or failed account check cannot expose the prior live photo or re
   assert.equal(await page.locator('#sheet-map [data-layer="aerial"] image').count(), 0);
   assert.doesNotMatch(await page.textContent("#sheet-quality"), /National Agriculture Imagery Program/);
 });
+
+test("a completed 3D cutaway releases the camera only after returning to the original image", async t => {
+  const {page} = await openImagery(t,browser);
+  await page.click("#atlas-landscape-tab");
+  await page.click('[data-do="mode:subsurface"]');
+  await page.click("#view-terrain");
+  const slice = '#terrain-3d[data-subsurface="surface"][data-aerial-status="ready"]';
+  await page.locator(slice + "[data-preview-only]").waitFor();
+  // Keep the slice active while changing the image in the study.
+  await page.locator("#imagery-original").evaluate(button => button.click());
+  await page.locator(slice + ":not([data-preview-only])").waitFor();
+});

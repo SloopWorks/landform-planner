@@ -8,8 +8,30 @@ import { wmsMapUrl, referenceLayers, regionalSources } from "../field-data.mjs";
 /**
  * @typedef {NonNullable<ReturnType<typeof queryFrame>>} Frame
  * @typedef {{id: string, link: string, protocol?: string, epsg?: number, coverage?: string,
- *   layers?: string, renderingRule?: string, wms?: string}} MapSource
+ *   layers?: string, renderingRule?: string, wms?: string, time?: string, enabled?: boolean}} MapSource
  */
+
+// The 2021 reference mosaic has its own permission, independent of Earth Search.
+// Keep its route reserved even when the shared layer or Worker binding is removed.
+const referenceBindings = new Map([
+  ["satellite", {
+    link: "https://titiler.terrascope.be/wms",
+    wms: "esa-worldcover-s2rgbnir-10m-2021-v2_tcc",
+    time: "2021-01-01",
+  }],
+]);
+
+/** @param {string} path */
+export function referenceRetirement(path) {
+  if (path !== "/api/reference/satellite") return;
+  const binding = referenceBindings.get("satellite");
+  /** @type {MapSource[]} */
+  const layers = referenceLayers.filter(source => source.id === "satellite");
+  const [source] = layers;
+  if (binding && layers.length === 1 && source.enabled === true && source.protocol === undefined &&
+      source.link === binding.link && source.wms === binding.wms && source.time === binding.time) return;
+  return new Response(null, { status: 410, headers: { "Cache-Control": "private, no-store" } });
+}
 
 /** @param {URLSearchParams} params */
 function queryFrame(params) {
@@ -169,6 +191,8 @@ export async function handleFieldData(request, fetcher = globalThis.fetch) {
   const url = new URL(request.url);
   const path = /^\/api\/(reference|regional)\/([a-z0-9-]+)$/.exec(url.pathname);
   if (request.method !== "GET") return fail(405, "Use GET for map layers.");
+  const retired = referenceRetirement(url.pathname);
+  if (retired) return retired;
   const reference = path?.[1] === "reference";
   const sources = reference ? referenceLayers : regionalSources;
   /** @type {MapSource | null | undefined} */
@@ -193,8 +217,7 @@ export async function handleFieldData(request, fetcher = globalThis.fetch) {
     const arcgis = reference ? !source.wms : source.protocol === "arcgis";
     const errorLimit = 512 * 1024;
     if (arcgis) await checkAerialStatus(response, signal, errorLimit, "access");
-    if (response.status === 429 || response.status === 503 || ((reference || arcgis) && [401, 403, 410].includes(response.status)))
-      return new UpstreamStatus(response).reply();
+    if ([401, 403, 410, 429, 503].includes(response.status)) return new UpstreamStatus(response).reply();
     if (!response.ok) {
       await response.body?.cancel();
       return fail(response.status === 404 ? 404 : 502, "Raster provider unavailable.");

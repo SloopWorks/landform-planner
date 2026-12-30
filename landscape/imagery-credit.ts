@@ -1,13 +1,11 @@
 import type { Dataset } from "./model.ts";
+import { validSentinelDay } from "../shared/providers/sentinel-scene.ts";
+export { validSentinelDay };
 
 function day(date: unknown): date is string {
   if (typeof date !== "string" || !/^20\d\d-\d\d-\d\d$/.test(date)) return false;
   const ms = Date.parse(date);
   return ms <= Date.now() && new Date(ms).toISOString().slice(0, 10) === date;
-}
-
-export function validSentinelDay(date: unknown): date is string {
-  return day(date) && date >= "2015-06-23";
 }
 
 export function sentinelCredit(dates: string[]) {

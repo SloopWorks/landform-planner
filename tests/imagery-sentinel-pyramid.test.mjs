@@ -7,8 +7,8 @@ import { feature, frame, install, tiff } from "./fixtures/sentinel-scenes.mjs";
 
 // A real two-level TIFF. Its 1,200² true-colour base has one missing
 // native cell. The 600² overview covers the whole square, as does SCL.
-function pyramid() {
-  const base = Buffer.from(tiff(false, i => i < 3 ? 0 : 96, 1200));
+function pyramid(gap = true) {
+  const base = Buffer.from(tiff(false, i => gap && i < 3 ? 0 : 96, 1200));
   const small = Buffer.from(tiff(false, 120, 600, {
     ModelPixelScale: [20, 20, 0], ModelTiepoint: [0, 0, 0, 0, 12000, 0],
   }));
@@ -83,7 +83,7 @@ for (const first of ["overview", "native"]) {
     assert.equal(retainedBytes(observations), memory);
     assert.equal(memory, 5 * columns * rows + image.inspection.supportBytes);
     if (first === "overview") {
-      assert.equal(image.inspection.supportBytes, 1200 * 1200 / 8);
+      assert.equal(image.inspection.supportBytes, 1200 * 1200 / 4);
       const d = { live:true, width:12000 / .3048, height:12000 / .3048,
         aerial:image.url, aerialType:"Satellite imagery", imageryCoverage:1,
         imageryContributions:[{ date:"2024-06-01", percent:100 }],
@@ -98,7 +98,7 @@ test("a reduced colour plane without room for its native veto retains only its o
   let outage = false;
   install(t, [feature(1)], (_, mask) => mask ? scl : outage ? new Response(null, { status:503 }) : rgb);
   const planeBytes = 5 * 768 * 768;
-  const image = await loadGlobalImagery({ frame:survey, planeBytes:planeBytes + 1200 * 1200 / 8 - 1 });
+  const image = await loadGlobalImagery({ frame:survey, planeBytes:planeBytes + 1200 * 1200 / 4 - 1 });
   const { observations, columns, rows } = image.inspection;
   assert.equal(observations[0].support, null);
   assert.deepEqual(observations[0].colorStep, [20,20]);
@@ -113,3 +113,31 @@ test("a reduced colour plane without room for its native veto retains only its o
   outage = true;
   assert.equal((await loadGlobalImagery(options)).coverage, 0);
 });
+
+for (const restore of [true, false]) {
+  test("a native gap " + (restore ? "restored" : "introduced") + " after a verified zoom retires the scene", async t => {
+    const complete = pyramid(false);
+    let data = restore ? rgb : complete;
+    const logs = install(t, [feature(1)], (_, mask) => mask ? scl : data ?? new Response(null, { status:503 }));
+    const image = await loadGlobalImagery({ frame:survey });
+    const { columns, rows, observations } = image.inspection;
+    const memory = retainedBytes(observations);
+    const onConflict = t.mock.fn(() => { observations.length = 0; });
+    const fine = () => loadGlobalImagery({
+      frame:corner, pixels:10, nativeZoom:true, textureOnly:true, scenes:image.scenes, onConflict,
+      overview:{ grid:{ ...survey, columns, rows }, observations },
+    });
+    const before = restore ? .99 : 1;
+    assert.equal((await fine()).coverage, before);
+    assert.equal((await fine()).coverage, before);
+    assert.equal(retainedBytes(observations), memory);
+    const paints = logs.displays.length;
+    data = restore ? complete : rgb;
+    await assert.rejects(fine(), { name:"AbortError" });
+    assert.equal(onConflict.mock.callCount(), 1);
+    assert.equal(onConflict.mock.calls[0].arguments[0], feature(1).id);
+    data = undefined;
+    await assert.rejects(fine());
+    assert.equal(logs.displays.length, paints, "an outage cannot restore disputed pixels");
+  });
+}

@@ -31,7 +31,7 @@ async function study(t, { shade = false, original = true, onQuery } = {}) {
       return {
         map: remote("map"), print: remote("sheet-map"),
         credit: [...document.querySelectorAll(".ft-map-key, #map-legend, #sheet-legend")]
-          .some(node => /ESA WorldCover|Sentinel-2 imagery/.test(node.textContent)),
+          .some(node => /ESA WorldCover|Sentinel-2 imagery|U.S. county lines/.test(node.textContent)),
         selected: !!document.querySelector(".ft-reference input:checked"),
       };
     };
@@ -166,9 +166,38 @@ test("history clears displayed and pending references synchronously and retains 
   assert.deepEqual(await inspect(page), clean);
 });
 
+async function delaySnapshot(page) {
+  await page.click(".ft-camera summary");
+  await page.evaluate(() => {
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (callback, ...args) {
+      HTMLCanvasElement.prototype.toBlob = encode;
+      encode.call(this, blob => { window.finishImage = () => callback(blob); }, ...args);
+    };
+  });
+  await page.click("#ft-snapshot");
+  await page.waitForFunction(() => !!window.finishImage);
+}
+
+async function rejectLateCaptures(page) {
+  const emitted = await page.evaluate(() => {
+    const create = URL.createObjectURL;
+    const types = [];
+    URL.createObjectURL = blob => { types.push(blob.type); return create(blob); };
+    window.finishImage();
+    window.finishVideo?.();
+    URL.createObjectURL = create;
+    return types;
+  });
+  assert.deepEqual(emitted, []);
+  assert.equal(await page.locator("#ft-replay:not([hidden]), .ft-playback a[href]").count(), 0);
+}
+
 test("a reference 401 clears Map, print, credits and the terrain frame before an interrupted reload", async t => {
   const { page } = await study(t);
-  await mount(page);
+  // Keep this capture eligible until the refusal. WorldCover is view and print only.
+  await page.check(input("counties"));
+  await page.waitForFunction(() => window.referenceState().map);
   const send = Promise.withResolvers();
   t.after(() => send.resolve());
   await page.route(source("roads"), async route => {
@@ -181,16 +210,7 @@ test("a reference 401 clears Map, print, credits and the terrain frame before an
   await page.click("#view-terrain");
   await page.locator('#terrain-3d[data-aerial-status="ready"]:not([data-preview-only])').waitFor();
   assert.ok(await redTerrain(page), "reference pixels reached the 3D surface");
-  await page.click(".ft-camera summary");
-  await page.evaluate(() => {
-    const encode = HTMLCanvasElement.prototype.toBlob;
-    HTMLCanvasElement.prototype.toBlob = function (callback, ...args) {
-      HTMLCanvasElement.prototype.toBlob = encode;
-      encode.call(this, blob => { window.finishImage = () => callback(blob); }, ...args);
-    };
-  });
-  await page.click("#ft-snapshot");
-  await page.waitForFunction(() => !!window.finishImage);
+  await delaySnapshot(page);
   await blockReload(page);
   const seen = page.waitForResponse(source("roads"));
   send.resolve();
@@ -199,16 +219,76 @@ test("a reference 401 clears Map, print, credits and the terrain frame before an
   assert.deepEqual(await page.evaluate(() => window.outgoing), clean);
   assert.deepEqual(await inspect(page), clean);
   assert.equal(await redTerrain(page), false);
-  const emitted = await page.evaluate(() => {
-    const create = URL.createObjectURL;
-    const types = [];
-    URL.createObjectURL = blob => { types.push(blob.type); return create(blob); };
-    window.finishImage();
-    URL.createObjectURL = create;
-    return types;
-  });
-  assert.deepEqual(emitted, []);
+  await rejectLateCaptures(page);
   assert.equal(await page.locator(".ft-reference button").count(), 0);
+});
+
+test("WorldCover entering the 3D frame cancels a pending PNG and video until a clean frame is drawn", async t => {
+  const { page, raster } = await study(t);
+  const send = Promise.withResolvers();
+  t.after(() => send.resolve());
+  await page.route(satellite, async route => {
+    await send.promise;
+    return route.fulfill(raster);
+  });
+  await Promise.all([page.waitForRequest(satellite), page.check(input("satellite"))]);
+  await page.click(".ft-done");
+  await page.click("#view-terrain");
+  await page.locator('#terrain-3d[data-aerial-status="ready"]:not([data-preview-only])').waitFor();
+  await delaySnapshot(page);
+  await page.evaluate(() => {
+    const start = MediaRecorder.prototype.start;
+    MediaRecorder.prototype.start = function (...args) {
+      MediaRecorder.prototype.start = start;
+      window.recording = this;
+      this.addEventListener("dataavailable", event => {
+        if (event.data.size) this.hasFrames = true;
+      });
+      this.addEventListener("stop", event => {
+        event.stopImmediatePropagation();
+        window.finishVideo = () => this.dispatchEvent(new Event("stop"));
+      }, {capture: true, once: true});
+      return start.apply(this, args);
+    };
+  });
+  await page.click("#ft-record");
+  await page.waitForFunction(() => window.recording?.hasFrames);
+  send.resolve();
+  await page.waitForFunction(() => window.referenceState().map);
+  assert.ok(await redTerrain(page));
+  assert.ok(await page.isDisabled("#ft-snapshot"));
+  assert.ok(await page.isDisabled("#ft-record"));
+  assert.match(await page.textContent(".ft-camera-status"), /Sentinel-2 imagery.*2021.*Field map/);
+  await page.waitForFunction(() => !!window.finishVideo);
+  assert.equal(await page.evaluate(() => window.recording.stream.getTracks()[0].readyState), "ended");
+  const desktop = page.viewportSize();
+  await page.setViewportSize({width: 375, height: 812});
+  await frame(page);
+  assert.ok(await page.locator(".ft-camera-status").evaluate(status => {
+    const menu = status.closest(".ft-camera-menu");
+    menu.scrollTop = menu.scrollHeight;
+    const {left, bottom} = status.getBoundingClientRect();
+    return document.elementFromPoint(left + 4, bottom - 6) === status;
+  }), "Legend & sources must not cover the camera guidance on a phone");
+  await page.setViewportSize(desktop);
+  await page.selectOption("#terrain-surface", "relief");
+  assert.ok(await redTerrain(page));
+  assert.ok(await page.isDisabled("#ft-snapshot"));
+  assert.ok(await page.isDisabled("#ft-record"));
+  await page.click("#layers-button");
+  await page.click(".ft-open");
+  const blocked = await page.locator(input("satellite")).evaluate(async box => {
+    box.click();
+    await Promise.resolve();
+    return [...document.querySelectorAll("#ft-snapshot, #ft-record")].map(button => button.disabled);
+  });
+  assert.deepEqual(blocked, [true, true], "the previous frame still contains reference pixels");
+  await page.locator("#terrain-3d:not([data-preview-only])").waitFor();
+  assert.equal(await redTerrain(page), false);
+  assert.ok(await page.isEnabled("#ft-snapshot"));
+  assert.ok(await page.isEnabled("#ft-record"));
+  assert.equal(await page.textContent(".ft-camera-status"), "");
+  await rejectLateCaptures(page);
 });
 
 test("terminal reference failures stop that layer and ordinary failures remain retryable", async t => {
@@ -312,6 +392,23 @@ test("a changed account clears a reference and rejects a late decode before relo
   await frame(page);
   assert.equal(await page.evaluate(() => window.lateImage.width), 0);
   assert.deepEqual(await inspect(page), clean);
+});
+
+test("the annual reference names the recipient before selection and credits a finished map print", async t => {
+  const { page, bound } = await study(t);
+  const inputHint = page.locator("#ft-satellite-hint");
+  assert.match(await inputHint.innerText(), /bounds to Terrascope/i);
+  assert.deepEqual(bound, []);
+  await mount(page);
+  await page.click(".ft-done");
+  await page.click("#print-button");
+  assert.equal((await inspect(page)).print, true);
+  for (const phrase of ["2021 annual median", "modified Copernicus Sentinel data (2021)",
+      "Clipped and reprojected", "doi.org/10.71570/79k4-x482", "creativecommons.org/licenses/by/4.0/"])
+    assert.ok((await page.locator("#sheet-legend").textContent()).includes(phrase), phrase);
+  await page.click("#back-from-print");
+  await closeReferenceLegend(page);
+  assert.deepEqual(bound, ["river"]);
 });
 
 test("denial on reselect clears a previously printed reference and stops repeat attempts", async t => {
@@ -433,9 +530,17 @@ test("a dated NC flight excludes the 2021 reference from both sides, the sheet a
   await page.click("#view-terrain");
   await page.locator('#terrain-3d[data-aerial-status="ready"][data-preview-only]').waitFor();
   assert.equal(await redTerrain(page), false);
+  await page.selectOption("#terrain-surface", "relief");
+  await page.locator("#terrain-3d:not([data-preview-only])").waitFor();
+  assert.equal(await redTerrain(page), false, "the selected reference is paused");
+  assert.ok(await page.isEnabled("#ft-snapshot"));
+  assert.ok(await page.isEnabled("#ft-record"));
+  await page.selectOption("#terrain-surface", "aerial");
   await page.click("#imagery-original");
-  await page.locator('#terrain-3d[data-aerial-status="ready"]:not([data-preview-only])').waitFor();
+  await page.locator('#terrain-3d[data-aerial-status="ready"][data-preview-only]').waitFor();
   assert.equal(await redTerrain(page), true);
+  assert.ok(await page.isDisabled("#ft-snapshot"));
+  assert.ok(await page.isDisabled("#ft-record"));
   await page.click("#view-map");
   assert.equal((await inspect(page)).map, true);
   assert.match(await page.textContent(".ft-map-key"), satelliteLabel);
@@ -461,7 +566,7 @@ test("the 2021 reference cannot fill a swipe at zero opacity over the original",
   await page.locator('#terrain-3d[data-preview-only]').waitFor();
   assert.equal(await redTerrain(page), false);
   await key("original").click();
-  await page.locator('#terrain-3d[data-aerial-status="ready"]:not([data-preview-only])').waitFor();
+  await page.locator('#terrain-3d[data-aerial-status="ready"][data-preview-only]').waitFor();
   assert.equal(await redTerrain(page), true);
   assert.deepEqual(bound, ["river"]);
 });

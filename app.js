@@ -294,7 +294,8 @@
     const overlays = cachedSceneLines.routes;
     const surface = surfaceFor("terrain");
     const sceneLayers = { ...layers, aerial: surface === "aerial", hillshade: surface === "relief" };
-    const restrictedOverlay = landscape?.restrictedAtlasOverlay() || (sceneLayers.aerial && visualOnlyAerial(state.site.dataset));
+    const restrictedOverlay = fieldWorkspace?.field.hasSatelliteReference() || landscape?.restrictedAtlasOverlay() ||
+      (sceneLayers.aerial && visualOnlyAerial(state.site.dataset));
     terrainView.render({ restrictedOverlay, dataset: state.site.dataset, boundary: state.site.boundary, layers: sceneLayers, overlays, flow,
       exaggeration: Number(byId("exaggeration").value), interval: state.interval, selection: state.selectedId,
       focus: landscape?.focus() ?? fieldWorkspace?.getInspectionPoint() ?? visibleProfilePoint(),
@@ -720,8 +721,9 @@
           " · Tile date " + dataset.aerialDate + " · local day unknown" : " · " + dataset.aerialDate) : "") +
         (dataset.aerialNativeSpacing ? " · " + dataset.aerialNativeSpacing + " m at source" : "")]);
       if (!visualOnlyAerial(dataset) && dataset.aerial && dataset.imageryContributions?.length) {
-        const shares = dataset.imageryContributions.map(({date, percent}) => date + " · " + percent.toFixed(1) + "%");
-        rows.push(["Clear overview coverage", window.LandformLandscape.overviewCoverage(dataset.imageryCoverage)],
+        const { overviewCoverage } = window.LandformLandscape;
+        const shares = dataset.imageryContributions.map(({date, percent}) => date + " · " + overviewCoverage(percent, 100));
+        rows.push(["Clear overview coverage", overviewCoverage(dataset.imageryCoverage)],
           ["Overview pixels by acquisition", shares.join(" / ")]);
       }
       return rows;

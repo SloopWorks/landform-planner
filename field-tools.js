@@ -261,7 +261,7 @@ window.LandformFieldTools = (() => {
     return { panels, selectWorkflow };
   }
 
-  function mountCamera(camera, root) {
+  function mountCamera(camera, root, hasSatelliteReference) {
     const menu = document.querySelector(".ft-camera");
     if (!menu) return {};
     const canvas = document.getElementById("terrain-3d");
@@ -354,7 +354,9 @@ window.LandformFieldTools = (() => {
     // The renderer keeps this restriction until the last temporary image
     // has actually left the framebuffer, including during a scene change.
     const temporary = () => canvas.dataset.previewOnly === "true";
-    const restriction = "Choose Relief or an eligible Original overview in Info and hide restricted layers in Atlas before saving a 3D view.";
+    const restriction = () => hasSatelliteReference()
+      ? "Hide Sentinel-2 imagery · 2021 in Layers. Use Field map for a credited print."
+      : "Choose Hillshade or an eligible Original overview in Info and hide restricted layers in Atlas before saving a 3D view.";
     let captureGeneration = 0;
     function captureFrameSource() {
       const frame = document.createElement("canvas");
@@ -483,7 +485,7 @@ window.LandformFieldTools = (() => {
     function clearCaptures() {
       cancelCapture();
       clearPlayback();
-      status.textContent = temporary() ? restriction : idleStatus;
+      status.textContent = temporary() ? restriction() : idleStatus;
     }
     record.onclick = () => {
       if (recorder) {
@@ -536,7 +538,7 @@ window.LandformFieldTools = (() => {
           if (!current()) return;
           releaseRecorder();
           if (temporary()) {
-            status.textContent = restriction;
+            status.textContent = restriction();
             return;
           }
           const blob = new Blob(chunks, { type: active.mimeType || chunks[0]?.type });
@@ -584,12 +586,8 @@ window.LandformFieldTools = (() => {
       const blocked = temporary();
       snapshot.disabled = blocked;
       record.disabled = blocked || !canRecord;
-      if (blocked) {
-        cancelCapture();
-        status.textContent = restriction;
-      } else if (status.textContent === restriction) {
-        status.textContent = idleStatus;
-      }
+      if (blocked) cancelCapture();
+      status.textContent = blocked ? restriction() : idleStatus;
     }).observe(canvas, { attributes: true, attributeFilter: ["data-preview-only"] });
     new MutationObserver(() => {
       if (canvas.hidden) endScene();
@@ -618,7 +616,7 @@ window.LandformFieldTools = (() => {
     const unitSelect = unitLabel.querySelector("select");
     unitSelect.value = U.isMetric() ? "metric" : "imperial";
     unitSelect.onchange = () => U.setMetric(unitSelect.value === "metric");
-    const cameraControls = mountCamera(camera, root);
+    const cameraControls = mountCamera(camera, root, hasSatelliteReference);
     const layers = document.querySelector("#layers-panel");
     const legend = document.createElement("div");
     legend.className = "ft-map-key";
@@ -654,7 +652,9 @@ window.LandformFieldTools = (() => {
       frame,
       rangeInitialized = false,
       activeDataset;
+    const satelliteUse = "Selecting this map sends study bounds to Terrascope. For viewing and credited map prints only.";
     let referenceOptions = [],
+      composedSources = [],
       satellitePause = "",
       referenceUrl,
       referenceDenied,
@@ -857,27 +857,26 @@ window.LandformFieldTools = (() => {
       return Array.from(choices.values())
         .filter(item => item.image && !(satellitePause && item.option.id === "satellite"));
     }
-    function loadedSources() {
-      return visibleReferences().map(item => item.option);
+    function hasSatelliteReference() {
+      return composedSources.some(source => source.id === "satellite");
     }
     function getLegend() {
       const sections = raster && composite ? reliefLegend(state, U) : [];
-      const sources = loadedSources();
-      if (sources.length)
-        sections.push({ id:"field-references", title:"Reference maps", note:sources.map(item => item.label).join(" · ") });
+      if (composedSources.length)
+        sections.push({ id:"field-references", title:"Reference maps",
+          note:composedSources.map(item => item.id === "satellite" ? item.label + " · " + item.credit : item.label).join(" · ") });
       return sections;
     }
     function describe() {
       listActiveOverlays();
       // Keep the existing linked attribution alongside the active legend.
-      const sources = loadedSources();
-      legend.hidden = !sources.length;
+      legend.hidden = !composedSources.length;
       legend.replaceChildren();
-      for (const source of sources) {
+      for (const source of composedSources) {
         const credit = document.createElement("small");
         const link = document.createElement("a");
         link.textContent = source.label;
-        link.href = source.link;
+        link.href = source.about ?? source.link;
         link.target = "_blank";
         link.rel = "noreferrer";
         credit.append(link, " · ", source.credit);
@@ -911,6 +910,9 @@ window.LandformFieldTools = (() => {
         }
         composite = canvas;
       }
+      // A checkbox can change before the next paint. Keep capture permission
+      // and print attribution tied to the pixels in the current composite.
+      composedSources = loaded.map(item => item.option);
       updateSceneSurface();
       describe();
     }
@@ -922,7 +924,7 @@ window.LandformFieldTools = (() => {
       if (satellitePause === reason) return false;
       satellitePause = reason;
       const hint = el("#ft-satellite-hint");
-      if (hint) hint.textContent = reason;
+      if (hint) hint.textContent = [reason, satelliteUse].filter(Boolean).join(" ");
       if (site && displayed.has("satellite")) {
         if (frame) cancelAnimationFrame(frame);
         frame = 0;
@@ -1091,7 +1093,7 @@ window.LandformFieldTools = (() => {
         if (option.id === "satellite" && !checkbox.disabled) {
           const hint = document.createElement("small");
           hint.id = "ft-satellite-hint";
-          hint.textContent = satellitePause;
+          hint.textContent = [satellitePause, satelliteUse].filter(Boolean).join(" ");
           checkbox.setAttribute("aria-describedby", hint.id);
           row.append(" ", hint);
         }
@@ -1158,6 +1160,7 @@ window.LandformFieldTools = (() => {
       if (datasetChanged) {
         activeDataset = next.dataset;
         sample = composite = sceneSurface = engineering = png = null;
+        composedSources = [];
         // A grade rebuilds relief without changing the reference map frame.
         if (!sameSurvey) {
           generation++;
@@ -1183,7 +1186,7 @@ window.LandformFieldTools = (() => {
     if (referenceLayers) setReferences(referenceLayers, referenceImageUrl);
     return {
       ...shell, setSite, hideOverlays, setReferences, setImageryPreview, setEngineeringRaster, applyMap, getLegend,
-      getSurface: () => sceneSurface, clearCaptures: cameraControls.clearCaptures,
+      getSurface: () => sceneSurface, hasSatelliteReference, clearCaptures: cameraControls.clearCaptures,
       clearReferences: () => setReferences(referenceOptions, referenceUrl, referenceDenied)
     };
   }

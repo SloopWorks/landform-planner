@@ -1088,7 +1088,7 @@ window.LandformTerrain3D = (() => {
 
     function diagnostics(view, rect) {
       syncImageCredits();
-      const recordBounds = uploadedDetail && settings.layers.aerial ? activeRecord?.bounds : null;
+      const recordBounds = uploadedDetail && settings.layers.aerial ? activeRecord?.photoBounds ?? activeRecord?.bounds : null;
       const vals = {
         lodStatus: detailStatus,
         lodBounds: detailBounds ? JSON.stringify(detailBounds) : "",
@@ -1119,6 +1119,13 @@ window.LandformTerrain3D = (() => {
     function drawingSize(rect) {
       const scale = Math.min(window.devicePixelRatio || 1, 2);
       return { scale, width: Math.round(rect.width * scale), height: Math.round(rect.height * scale) };
+    }
+
+    // Keep the previous frame protected until the replacement is drawn,
+    // including a cutaway that skips the normal foreground pass.
+    function updateCapturePermission() {
+      if (settings.restrictedOverlay || (settings.layers.aerial && photoView)) canvas.dataset.previewOnly = "true";
+      else delete canvas.dataset.previewOnly;
     }
 
     function draw() {
@@ -1161,7 +1168,7 @@ window.LandformTerrain3D = (() => {
       gl.uniform1i(mu.uDetail,2);
       gl.uniform1i(mu.uUseDetail,Boolean(settings.layers.aerial && uploadedDetail));
       if (uploadedDetail) {
-        const b=activeRecord.bounds;
+        const b=activeRecord.photoBounds ?? activeRecord.bounds;
         const w=meshDataset.width,h=meshDataset.height;
         gl.uniform4f(mu.uDetailFrame,b[0]/w,b[1]/h,(b[2]-b[0])/w,(b[3]-b[1])/h);
         gl.uniform4fv(mu.uDetailReplaced, activeRecord.replaced ?? [0, 0, 0, 0]);
@@ -1217,6 +1224,7 @@ window.LandformTerrain3D = (() => {
         canvas.dataset.flowSegments = "0";
         canvas.dataset.xray = "false";
         sectionLabels(matrix,ex,rect,sub);
+        updateCapturePermission();
         // Reuse the atlas animation handle so camera changes, pause, hidden
         // views and context loss cancel outstanding wall frames immediately.
         const canAnimate = () => !stopped && !raf && visible && !document.hidden &&
@@ -1296,10 +1304,7 @@ window.LandformTerrain3D = (() => {
         gl.depthMask(true);
       }
       drawForeground();
-      // Keep the previous frame protected through asynchronous texture changes.
-      // Only a completed draw can make the camera exportable again.
-      if (settings.restrictedOverlay || (settings.layers.aerial && photoView)) canvas.dataset.previewOnly = "true";
-      else delete canvas.dataset.previewOnly;
+      updateCapturePermission();
       updatePins(matrix, ex, rect);
       if (visible && !document.hidden && !canvas.hidden) wells?.labels(matrix, ex, rect);
       else wells?.hide();
@@ -1567,28 +1572,31 @@ window.LandformTerrain3D = (() => {
       schedule();
     }
 
-    async function readWindow(bounds, pixels, elevation, imagery, signal, onProgress) {
+    async function readWindow(bounds, pixels, elevation, imagery, signal, onProgress, cached) {
       // The ground stays on its original single-window budget. In particular,
       // an imagery split must never trigger additional elevation reads.
       const dataset = meshDataset;
       const read = async options => window.LandformDetail.request(dataset, {bounds: bounds.slice(), ...options}, signal);
-      const matches = record => Array.isArray(record?.bounds) && record.bounds.length === 4 &&
-        bounds.every((value, i) => Number.isFinite(value) && value === record.bounds[i]);
-      const validImage = entry => matches(entry) && entry.image?.width > 0 && entry.image.height > 0 &&
+      const photoBounds = cached?.bounds ?? bounds;
+      const matches = (record, expected) => Array.isArray(record?.bounds) && record.bounds.length === 4 &&
+        expected.every((value, i) => Number.isFinite(value) && value === record.bounds[i]);
+      const validImage = entry => matches(entry, photoBounds) && entry.image?.width > 0 && entry.image.height > 0 &&
         entry.image.width <= photoPixels && entry.image.height <= photoPixels;
       const progress = entry => {
-        if (validImage(entry)) onProgress({bounds, image: entry.image, degraded: true,
+        if (validImage(entry)) onProgress({bounds, photoBounds, image: entry.image, degraded: true,
           replaced: entry.replaced, credits: entry.credits, contributors: entry.contributors, sample: entry.sample});
       };
       const [ground, picture] = await Promise.all([
         elevation ? read({pixels, elevation: true, imagery: false}).catch(() => null) : null,
-        imagery ? read({pixels: photoPixels, elevation: false, imagery: true, display: true, onProgress: progress}).catch(() => null) : null
+        imagery ? read({bounds:photoBounds.slice(), pixels:photoPixels, elevation:false, imagery:true, display:true, cached,
+          onProgress:progress}).catch(() => null) : null
       ]);
       const usable = validImage(picture);
       if (!usable) picture?.close?.();
       return {
         bounds,
-        elevation: matches(ground) ? ground.elevation : null,
+        photoBounds,
+        elevation: matches(ground, bounds) ? ground.elevation : null,
         image: usable ? picture.image : null,
         degraded: picture?.degraded,
         replaced: usable ? picture.replaced : undefined,
@@ -1637,12 +1645,14 @@ window.LandformTerrain3D = (() => {
         (imageWidth && imageHeight
           ? Math.max(meshDataset?.width / imageWidth, meshDataset?.height / imageHeight)
           : overview.span / 1024);
-      const imagery = Boolean(
-        settings.layers.aerial && (!photoView || (photoView.url && photoView.request)) &&
-        photoInfo?.imagerySpacing > 0 && Math.max(photoInfo.imagerySpacing, span / photoPixels) < photoSpacing * 0.99
-      );
+      const enabled = settings.layers.aerial && (!photoView || (photoView.url && photoView.request)) &&
+        photoInfo?.imagerySpacing > 0;
+      const refine = enabled && Math.max(photoInfo.imagerySpacing, span / photoPixels) < photoSpacing * 0.99;
+      const cached = enabled && !refine
+        ? window.LandformDetail?.cachedWindow?.(meshDataset, photoView, bounds, photoPixels) : null;
+      const imagery = Boolean(refine || cached);
       const remote = (elevation || imagery) && typeof window.LandformDetail?.request === "function";
-      const windowKey = bounds.join(",") + ":" + pixels;
+      const windowKey = bounds.join(",") + ":" + pixels + (cached ? ":local" : "");
       const key = windowKey + ":" + elevation + ":" + imagery;
       if (key === requestedKey) return;
       cancelRequest();
@@ -1673,7 +1683,7 @@ window.LandformTerrain3D = (() => {
         try {
           record = await readWindow(bounds, pixels, elevation, imagery, request.signal, partial => {
             if (current() && !request.signal.aborted) applyWindow(bounds, partial, "loading");
-          });
+          }, cached);
           if (request.signal.aborted || !current()) {
             record?.close?.();
             return;

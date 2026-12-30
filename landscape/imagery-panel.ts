@@ -1,6 +1,7 @@
 import { hasImageryFilter } from "./imagery-choice.ts";
 import { describeObservation, exposureOptions, flight, imageryAcknowledgements, imageryReferences, metres, tileDate } from "./imagery-inspect.ts";
 import { sampling } from "./imagery-window.ts";
+import { coveragePercent as percent } from "./markup.ts";
 import type { ImagerySession } from "./imagery-session.ts";
 import type { ImageryBudget, ImageryPreference } from "./imagery-types.ts";
 
@@ -23,14 +24,6 @@ function remaining(budget: ImageryBudget) {
   if (!available(budget)) return "no further reads";
   const mib = Math.floor(100 * budget.remaining / 2 ** 20) / 100;
   return budget.requests + (budget.requests === 1 ? " read" : " reads") + " and " + (mib || "<0.01") + " MiB left";
-}
-
-function percent(count: number, total: number) {
-  if (!total) return "unknown";
-  const value = Number((100 * count / total).toFixed(1));
-  if (count && value === 0) return "<0.1%";
-  if (count < total && value === 100) return ">99.9%";
-  return value + "%";
 }
 
 export function appendImageryAttribution(container: HTMLElement, credit: string) {

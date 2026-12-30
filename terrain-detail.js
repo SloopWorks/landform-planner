@@ -29,7 +29,8 @@ window.LandformDetail = (() => {
       const view = selected(dataset);
       if (view ? !view.url || !view.request : !dataset.aerial) return base;
       const source = view ?? dataset.detailSource;
-      if (!(source?.imagerySpacing > 0 && source.imagerySpacing < source.overviewImagerySpacing * .99)) return base;
+      if (!(source?.imagerySpacing > 0 && (view?.cachedEdgeGrid ||
+          source.imagerySpacing < source.overviewImagerySpacing * .99))) return base;
       spacing = source.imagerySpacing;
     }
     // Bound magnification even for tiny viewports and untrusted saved zooms.
@@ -182,9 +183,38 @@ window.LandformDetail = (() => {
 
   // One display texture can span several provider windows. Split axes only
   // when necessary, on shared edges, and never stretch the last tile to fit.
-  async function displayPhoto(dataset, {bounds, pixels, onProgress}, view, parent) {
+  // At the same sampling pitch a camera shift can miss a thin footprint
+  // forever. Snap this local crop to the delivered sample edges on each
+  // axis. Terrain, provider windows and measurement grids stay unchanged.
+  function cachedWindow(dataset, view, bounds, pixels) {
+    const grid = view?.cachedEdgeGrid;
+    if (!grid || !(grid.spacing > 0)) return;
+    const [left, top, right, bottom] = bounds;
+    if (Math.max(right - left, bottom - top) > grid.spacing * pixels + 1e-8) return;
+    function axis(lo, hi, width, count) {
+      const start = Math.max(0, Math.floor(lo * count / width + 1e-8));
+      const end = Math.min(count, Math.ceil(hi * count / width - 1e-8));
+      return [start * width / count, end === count ? width : end * width / count, end - start];
+    }
+    const [x, east, columns] = axis(left, right, dataset.width, grid.columns);
+    const [y, south, rows] = axis(top, bottom, dataset.height, grid.rows);
+    if (Math.min(columns, rows) < 2 || Math.max(columns, rows) > readLimit) return;
+    return {bounds:[x, y, east, south], columns, rows};
+  }
+
+  async function displayPhoto(dataset, {bounds, pixels, onProgress, cached}, view, parent) {
     const spacing = (view ?? dataset.detailSource).imagerySpacing;
     if (!(spacing > 0) || (view && (!view.url || !view.request))) return {bounds};
+    if (cached) {
+      if (!view?.cachedEdgeGrid) return {bounds};
+      const {columns, rows} = cached;
+      const crop = await view.request(bounds.slice(), Math.max(columns, rows), parent, {columns, rows});
+      if (parent.aborted || selected(dataset) !== view || crop?.image?.width !== columns || crop.image.height !== rows) {
+        crop?.close?.();
+        return {bounds};
+      }
+      return {...crop, replaced:Array(4).fill(crop.replace === true)};
+    }
     const [left, top, right, bottom] = bounds;
     const width = right - left, height = bottom - top;
     const pitch = Math.max(spacing, width / pixels, height / pixels);
@@ -381,7 +411,7 @@ window.LandformDetail = (() => {
       paused = {dataset, camera: camera(lastZoom)};
       clear();
     }
-    async function install(dataset, bounds, pixels, controller) {
+    async function install(dataset, bounds, pixels, controller, cached) {
       let frame, revision = 0;
       const source = selection ?? dataset.detailSource;
       const current = () => !controller.signal.aborted && owner === dataset && selected(dataset) === selection;
@@ -424,7 +454,7 @@ window.LandformDetail = (() => {
       }
       try {
         if (!current()) return;
-        frame = await request(dataset, {bounds, pixels, imagery:true, elevation:false, display:true,
+        frame = await request(dataset, {bounds, pixels, cached, imagery:true, elevation:false, display:true,
           onProgress: crop => { void show(crop, true).catch(() => {}); }}, controller.signal);
         await show(frame);
       } catch {
@@ -466,16 +496,18 @@ window.LandformDetail = (() => {
       ];
       const span = Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1]);
       const pixels = Math.min(displayLimit, Math.ceil(span / Math.max(source.imagerySpacing, pitch)));
-      if (bounds[2] <= bounds[0] || bounds[3] <= bounds[1] || pixels < 1 ||
-          span / pixels >= source.overviewImagerySpacing * 0.94) { clear(); return; }
-      const windowKey = bounds.join(",") + "/" + pixels;
+      if (bounds[2] <= bounds[0] || bounds[3] <= bounds[1] || pixels < 1) { clear(); return; }
+      const refine = span / pixels < source.overviewImagerySpacing * 0.94;
+      const cached = refine ? null : cachedWindow(dataset, choice, bounds, pixels);
+      if (!refine && !cached) { clear(); return; }
+      const windowKey = cached ? "local/" + cached.bounds.join(",") : bounds.join(",") + "/" + pixels;
       if (owner === dataset && key === windowKey && (!installed || installed.isConnected)) return;
       cancel();
       owner = dataset;
       selection = choice;
       key = windowKey;
       const controller = active = new AbortController();
-      timer = setTimeout(() => install(dataset, bounds, pixels, controller), 140);
+      timer = setTimeout(() => install(dataset, cached?.bounds ?? bounds, pixels, controller, cached), 140);
     }
     window.addEventListener("pagehide", clear);
     function sample(x, y) {
@@ -487,5 +519,5 @@ window.LandformDetail = (() => {
     }
     return {update, clear, refresh, sample, maxZoom};
   }
-  return {request, mapLayer, zoomLimit};
+  return {request, mapLayer, zoomLimit, cachedWindow};
 })();

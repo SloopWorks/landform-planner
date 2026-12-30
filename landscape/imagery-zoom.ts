@@ -6,6 +6,7 @@ import { workSlice } from "./cover-work.ts";
 import { detailChoice, matchesWindow, observationDay, observationMatches } from "./imagery-choice.ts";
 import type { StudyImages } from "./imagery-discovery.ts";
 import { observationProbe } from "./imagery-inspect.ts";
+import { centers } from "./imagery-projection.ts";
 import { clipAerialWindow, decodeAerial } from "./imagery-raster.ts";
 import { readPinnedImage } from "./imagery-read.ts";
 import type { ImageContributor, ImageryChoice, ImageryContext, ImageryObservation, ImageryPreference, ViewCrop } from "./imagery-types.ts";
@@ -105,10 +106,34 @@ function intersectsWindow(library: StudyImages, item: ImageryObservation, prefer
       other.date === e.date && intersectsImagery(grid, other.rings, pin.item.rings))));
 }
 
-export function finestSpacing(library: StudyImages, preference: ImageryPreference, selected: ImageryObservation[]) {
+function edgeGrid(library: StudyImages, item: ImageryObservation) {
+  const grid = item.overview ? library.clippedOriginal : item.clippedCenters && library.pins.get(item.id)?.frame;
+  return grid && {columns:grid.columns,rows:grid.rows,spacing:Math.max(item.native ?? 0, item.delivered)};
+}
+
+// A valid source center may have lost its only comparison copy. Reading it
+// locally can change the mask at the same pitch without adding any detail.
+export function cachedEdgeGrid(library: StudyImages, preference: ImageryPreference) {
+  let finest: ReturnType<typeof edgeGrid>;
+  for (const item of library.items) {
+    const grid = edgeGrid(library,item);
+    if (grid && (!finest || grid.spacing < finest.spacing) &&
+        intersectsWindow(library,item,preference,library.grid)) finest = grid;
+  }
+  return finest;
+}
+
+export function cachedEdgeSpacing(library: StudyImages, preference: ImageryPreference) {
+  return cachedEdgeGrid(library,preference)?.spacing ?? Infinity;
+}
+
+export function finestSpacing(
+  library: StudyImages, preference: ImageryPreference, selected: ImageryObservation[],
+  cached = cachedEdgeSpacing(library, preference),
+) {
   const pins = library.items.filter(item => library.pins.has(item.id)
     && item.native && item.native < .99*item.delivered && intersectsWindow(library,item,preference,library.grid));
-  return Math.min(...[...selected, ...pins].map(i => i.native ?? Infinity));
+  return Math.min(cached, ...[...selected, ...pins].map(i => i.native ?? Infinity));
 }
 
 async function windowInputs(library: StudyImages, choice: ImageryChoice, preference: ImageryPreference,
@@ -171,10 +196,24 @@ async function windowInputs(library: StudyImages, choice: ImageryChoice, prefere
 }
 
 async function cachedWindow(library: StudyImages, item: ImageryObservation, grid: ImageryFrame,
-  pause: ReturnType<typeof workSlice>, signal: AbortSignal) {
+  pause: ReturnType<typeof workSlice>, signal: AbortSignal, localOnly: boolean) {
   const base = library.grid;
   const scene = library.scenes.get(item.id);
-  if (scene) return mapSatellitePlane(item, scene, base, {...library.context.frame,...grid}, signal);
+  if (localOnly && item.product === "satellite") {
+    // A clipped aerial center cannot make an unverified or reduced
+    // satellite overview sufficient evidence for a new sample.
+    const support = item.support;
+    if (!scene?.grid || !support || support.changed || support.nativeColor || item.colorGrid ||
+        (base.east-base.west)/base.columns > support.color.dx ||
+        (base.north-base.south)/base.rows > support.color.dy) return;
+  }
+  if (scene) {
+    const frame = {...library.context.frame,...grid};
+    // Local-only crops must not even fetch a projection worker script.
+    const positions = localOnly && scene.epsg !== grid.epsg && grid.columns*grid.rows > 4096
+      ? await centers({...grid,target:scene.epsg},frame.toGeographic,signal) : undefined;
+    return mapSatellitePlane(item,scene,base,frame,signal,positions);
+  }
   const pin = library.pins.get(item.id);
   const prior = item.overview
     ? await library.originalWindow(item,grid,signal).catch(() => { signal.throwIfAborted(); })
@@ -185,22 +224,24 @@ async function cachedWindow(library: StudyImages, item: ImageryObservation, grid
 
 export function zoomRead(library: StudyImages, choice: ImageryChoice, preference: ImageryPreference,
   owner: AbortSignal, displaySpacing = Infinity) {
-  return async (bounds:number[],pixels:number,parent:AbortSignal):Promise<ViewCrop> => {
+  return async (bounds:number[],pixels:number,parent:AbortSignal,
+    cached?: Pick<ImageryFrame,"columns" | "rows">):Promise<ViewCrop> => {
     const {context} = library;
     const signal = AbortSignal.any([owner,parent,context.signal,...(context.reads ? [context.reads.signal] : [])]);
     signal.throwIfAborted();
     if (context.denied) throw context.zoom.stopped ?? Error("Access ended.");
-    const grid = cropFrame(context.frame,bounds,pixels,0.05);
+    const localOnly = cached !== undefined;
+    const grid = cropFrame(localOnly ? library.grid : context.frame,bounds,pixels,0.05,cached);
     if (!grid) throw Error("Invalid imagery window.");
     const pause = workSlice(signal);
     const {inputs, masked} = await windowInputs(library,choice,preference,grid,bounds,pause);
     // All parts of a split display share one pitch. An adjacent flight can
     // set it even where this part contains only coarser imagery. Evaluate
     // masks here so the renderer never has to move their edges by resizing.
-    const pitch = Math.min(masked, inputs.length ? displaySpacing : Infinity,
-      ...inputs.filter(i => i.target).map(i => i.item.native!));
+    const pitch = localOnly ? sampling(grid) : Math.min(masked, inputs.length ? displaySpacing : Infinity,
+      ...inputs.map(i => i.target ? i.item.native! : edgeGrid(library,i.item)?.spacing ?? Infinity));
     if (!Number.isFinite(pitch)) return {bounds};
-    const window = imageGrid(grid,pixels,pitch);
+    const window = localOnly ? grid : imageGrid(grid,pixels,pitch);
     const {columns,rows} = window;
     if (Math.min(columns,rows)<2) return {bounds};
     const step = sampling(window);
@@ -216,7 +257,7 @@ export function zoomRead(library: StudyImages, choice: ImageryChoice, preference
       let unavailable = false;
       // A native-pitch scene may still have to be checked on a finer
       // aerial grid whose centers do not coincide with the scene grid.
-      if ((target || library.scenes.has(item.id)) && step < item.delivered*.99) {
+      if (!localOnly && (target || library.scenes.has(item.id)) && step < item.delivered*.99) {
         try {
           if (!context.zoom.stopped) plane = await refine(library,index,window,pixels,signal,pause);
         } catch(error) {
@@ -230,7 +271,7 @@ export function zoomRead(library: StudyImages, choice: ImageryChoice, preference
       }
       // A fresh plane's NoData is authoritative. On outage, recheck each
       // cached center against the actual footprint and exposure seam.
-      const source = plane ?? await cachedWindow(library,item,window,pause,signal);
+      const source = plane ?? await cachedWindow(library,item,window,pause,signal,localOnly);
       await pause();
       if (!source) {
         failed = true;
@@ -276,7 +317,7 @@ export function zoomRead(library: StudyImages, choice: ImageryChoice, preference
         contributors[key].fallback = true;
       }
     }
-    if (failed) context.onLimit?.(context.zoom.stopped ?? Error("Detail unavailable here."));
+    if (failed && !localOnly) context.onLimit?.(context.zoom.stopped ?? Error("Detail unavailable here."));
     const degraded = failed || used.some((present,key) => present && coarser[key]);
     const visible = contributors.filter((_,key) => used[key]);
     return cropResult(bounds,window,rgba,provenance,labels,degraded,visible);

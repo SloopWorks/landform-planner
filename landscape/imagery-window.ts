@@ -8,8 +8,9 @@ export function retainedBytes(planes: readonly ImageryObservation[]) {
   const seen = new Set<ArrayBufferLike>();
   let bytes = 0;
   for (const item of planes) {
-    for (const view of [item.rgba, item.classes, item.days?.index, item.support?.classes, item.support?.gaps,
-      item.support?.nativeGaps?.bits, item.support?.border]) {
+    for (const view of [item.rgba, item.classes, item.days?.index, item.clippedCenters?.index,
+      item.clippedCenters?.rgbDay, item.support?.classes, item.support?.gaps,
+      item.support?.nativeColor?.bits, item.support?.border]) {
       if (!view || seen.has(view.buffer)) continue;
       seen.add(view.buffer);
       bytes += view.buffer.byteLength;
@@ -43,6 +44,7 @@ export function cropFrame(
   bounds: number[],
   pixels: number,
   native: number,
+  cached?: Pick<ImageryFrame, "columns" | "rows">,
 ) {
   if (
     bounds.length !== 4 ||
@@ -63,17 +65,23 @@ export function cropFrame(
     bottom > frame.north - frame.south + 1e-6
   )
     return;
-  const grid = imageGrid(
-    {
-      ...frame,
-      west: frame.west + left,
-      east: Math.min(frame.east, frame.west + right),
-      north: frame.north - top,
-      south: Math.max(frame.south, frame.north - bottom),
-    },
-    pixels,
-    native,
-  );
+  const window = {
+    ...frame,
+    west: frame.west + left,
+    east: Math.min(frame.east, frame.west + right),
+    north: frame.north - top,
+    south: Math.max(frame.south, frame.north - bottom),
+  };
+  if (cached !== undefined) {
+    // The viewport was snapped to the delivered cell edges on both
+    // axes. Recomputing either count from a shared pitch can shift them.
+    if (!cached || !(window.west < window.east && window.south < window.north) ||
+        !Number.isInteger(cached.columns) || !Number.isInteger(cached.rows) ||
+        cached.columns < 2 || cached.columns > Math.min(frame.columns,1024) ||
+        cached.rows < 2 || cached.rows > Math.min(frame.rows,1024)) return;
+    return {...window,columns:cached.columns,rows:cached.rows};
+  }
+  const grid = imageGrid(window,pixels,native);
   return Math.min(grid.rows, grid.columns) >= 2 ? grid : undefined;
 }
 

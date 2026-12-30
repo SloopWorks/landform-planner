@@ -224,6 +224,26 @@ test("visual swipes use the original study grid, with independent support, credi
   assert.deepEqual(imagePair(a), []);
 });
 
+test("imagery coverage keeps single centers and single gaps distinct from empty and full areas", (t) => {
+  const { session, site, atlas, view } = study(t);
+  Object.assign(session.grid, { columns: 100, rows: 100 });
+  const all = Array(10_000).fill(1);
+  session.items.splice(0, session.items.length,
+    image("one", "2023-01-01", all.map((_, i) => Number(i === 0))),
+    image("almost", "2024-01-01", all.with(-1, 0)),
+    image("full", "2025-01-01", all));
+  const review = startAtlasImagery(atlas, site);
+  Object.assign(review, { pin: 0, index: 1 });
+  const sparse = imageDetails(view, review);
+  assert.match(sparse, /Left<\/dt><dd>1 of 10,000 · &lt;0\.1%/);
+  assert.match(sparse, /Right<\/dt><dd>9,999 of 10,000 · &gt;99\.9%/);
+  assert.match(sparse, /Both<\/dt><dd>1 of 10,000 · &lt;0\.1%/);
+  Object.assign(review, { pin: 1, index: 2 });
+  const dense = imageDetails(view, review);
+  assert.match(dense, /Both<\/dt><dd>9,999 of 10,000 · &gt;99\.9%/);
+  assert.match(dense, /Right<\/dt><dd>10,000 of 10,000 · 100%/);
+});
+
 test("a painted edge strip keeps its acquisition, probe, credit and sampling without adding centers", (t) => {
   const { session, site, atlas: a, view } = study(t);
   site.boundary = [[0, 0], [340, 0], [340, 200], [0, 200]];
@@ -269,6 +289,7 @@ test("a painted edge strip keeps its acquisition, probe, credit and sampling wit
   Object.assign(review, { opacity: 100, pin: -1, index: onlyB });
   assert.equal(atlasImageryCredit(a), "Publisher B");
   assert.deepEqual(imageSupport(a), { total: 6, valid: [0], common: 0 });
+  assert.match(imageDetails(view, review), /Image<\/dt><dd>0 of 6 · 0%/);
   assert.match(imageAt(review, imagePair(a)[0], [250, 50]), /No eligible/);
 });
 

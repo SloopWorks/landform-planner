@@ -1,7 +1,7 @@
 import { imageAt, imagePair, imagePasses, imageSupport, type ImageryReview } from "./atlas-imagery.ts";
 import { areaSelection, comparisonArea } from "./atlas-imagery-area.ts";
 import { describeObservation, imageryReferences } from "./imagery-inspect.ts";
-import { escape as e, fmt, pct, rows } from "./markup.ts";
+import { coveragePercent, escape as e, fmt, rows } from "./markup.ts";
 import { area } from "./model.ts";
 import type { ViewState } from "./view.ts";
 
@@ -53,7 +53,9 @@ const archives = `<details data-section="pa-archives"><summary>Unregistered arch
 export function imageDetails(v: ViewState, review: ImageryReview) {
   const panes = imagePair(v.atlas);
   const { total, valid, common } = imageSupport(v.atlas)!;
-  const count = (n: number) => total ? fmt(n, 0) + " of " + fmt(total, 0) + " · " + pct(n, total) : "No sample centers";
+  const count = (n: number) => total
+    ? fmt(n, 0) + " of " + fmt(total, 0) + " · " + coveragePercent(n, total)
+    : "No sample centers";
   const support: [string, string][] = [];
   const probes: string[] = [],
     sources: string[] = [];

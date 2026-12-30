@@ -16,6 +16,8 @@ Open **Layers → Imagery choices**. The planner opens **Info → Terrain & data
 
 **Reference maps** are available under **Layers → Terrain rendering & reference maps**. Select a map, such as **Sentinel-2 imagery · 2021**, to request it for the current terrain. Changing studies, returning through browser history or losing access clears live reference maps and cancels pending requests. Select a map again after account verification. Local hillshade and rendering settings remain available. A provider refusal, retirement or rate limit stops requests for that map in the current study. Other available maps remain usable. Ordinary loading failures offer **Retry**.
 
+The 2021 reference is an annual composite. Selecting it sends the study bounds through the service to Terrascope. You can view it and print a credited field map. Turn it off before saving a 3D image or recording video. Showing it during a recording discards the unfinished clip.
+
 ## Review a lookup
 
 The property explorer names the initial imagery recipients before loading. Additional aerial and Sentinel-2 services appear in **Review lookup**. Check the recipient, area, purpose, period, remaining allowance and potential zoom reads. Aerial previews and Sentinel searches use the original survey frame, including padding, even if you shrink the outline. The NC four-band request uses the projected rectangle around the current outline. A Sentinel-2 search accepts up to 370 inclusive UTC days. Use the named **Search** button to send the request. Opening the disclosure, choosing a recipient or cancelling before Search sends nothing.
@@ -24,7 +26,7 @@ If a North Carolina photograph loads while the flight service is unavailable, us
 
 **Cancel** stops a pending search. Changing the outline closes the review and checks NC four-band eligibility again. Changing a date, panning or opening the disclosure does not renew the study budgets. Search and acquisition share 32 reads and 40 MiB. Zoom has a separate 32 reads and 64 MiB. The first image and any automatic follow-up reads share 35 seconds. Each new reviewed display lookup has its own 35 seconds within the remaining study budget. The [NC four-band window](nc-analysis.md) shares 15 seconds across up to two search reads totaling at most 5.25 MiB and has no zoom requests.
 
-In **Property atlas**, open **Fields → NASA HLS vegetation indices** or **Water → NASA OPERA DSWx-S1**. Read **Source & access** before loading or refreshing. HLS sends the study bounds to Microsoft Planetary Computer for evaluation with a non-sensitive area. OPERA sends bounds to NASA CMR for dates and NASA GIBS for previews. Both live results stay in the current study. A requested radar date can return the nearest preview. See [delivery decisions](sources.md#satellites-and-archives).
+In **Property atlas**, choose **Fields → Source → NASA HLS vegetation indices** or **Water → Source → NASA OPERA DSWx-S1**. Read the disclosure above **Load Greenness** or **Load Radar water**. After loading, open **Source & access** to review it before refreshing. HLS sends the study bounds to Microsoft Planetary Computer for evaluation with a non-sensitive area. OPERA sends bounds to NASA CMR for dates and NASA GIBS for previews. Both live results stay in the current study. A requested radar date can return the nearest preview. See [delivery decisions](sources.md#satellites-and-archives).
 
 ## Browser checks
 

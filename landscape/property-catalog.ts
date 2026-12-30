@@ -5,7 +5,7 @@ import type { ARLayer } from "../shared/ar-contract.ts";
 import type { ViewState } from "./view.ts";
 import { metresPerFoot, propertyFrame } from "./property-frame.ts";
 import { groundValue, contains } from "./model.ts";
-import { escape, rows } from "./markup.ts";
+import { coveragePercent, escape, rows } from "./markup.ts";
 
 type Evidence =
   "Observed" | "Mapped" | "Derived" | "Modeled" | "Proposed" | "Reference" | "Inferred" | "Simulated";
@@ -33,12 +33,10 @@ const kind: Record<string, Evidence> = {
   cloud: "Observed",
 };
 
-export function overviewCoverage(value?: string | number | null) {
+export function overviewCoverage(value?: string | number | null, scale: 1 | 100 = 1) {
   if (typeof value !== "number") return value ?? "Unknown";
-  if (!Number.isFinite(value) || value < 0 || value > 1) return "Unknown";
-  if (value > 0.999 && value < 1) return ">99.9%";
-  if (value > 0 && value < 0.001) return "<0.1%";
-  return (value * 100).toFixed(1) + "%";
+  if (!Number.isFinite(value) || value < 0 || value > scale) return "Unknown";
+  return coveragePercent(value, scale, true);
 }
 
 // A read-only projection of the current study. No downloads or storage.
@@ -70,7 +68,7 @@ export function propertyCatalog(v: ViewState, aerial: boolean, layers: Surface[]
     if (d?.imageryCoverage != null || d?.imageryContributions?.length)
       image.credits.push("Overview coverage · " + overviewCoverage(d.imageryCoverage));
     for (const input of d?.imageryContributions ?? [])
-      image.credits.push(input.date + " · " + input.percent.toFixed(1) + "% of overview pixels");
+      image.credits.push(input.date + " · " + overviewCoverage(input.percent, 100) + " of overview pixels");
   }
   for (const s of layers) {
     const a = v.atlas.layers[s.id];

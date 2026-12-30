@@ -441,3 +441,20 @@ test("a grid label cannot override failed independent checks in the preview, pro
     assert.deepEqual(select([base, fine]).ids, Array(4).fill(fine.id));
   }
 });
+
+for (const preference of [detail, recent])
+  test(preference.priority + " only skips uniformly weaker reads after every zoom center is covered", async () => {
+    const { detailChoice } = await import("../landscape/imagery-choice.ts");
+    const crop = detailChoice(Uint8Array.of(1, 1, 1, 0), preference);
+    const fine = { native: .3, delivered: .31 };
+    const old = plane("old", "1111", { native: .3, delivered: .8, date: "2021-04-01" });
+    assert.ok(crop.canImprove(old, .31));
+    crop.add(plane("first", "1101", fine), () => {});
+    assert.ok(crop.canImprove(old, .31), "a hole is still eligible for fallback");
+    crop.add(plane("second", "0010", fine), () => {});
+    assert.equal(crop.canImprove(old, .31), false);
+    assert.ok(crop.canImprove({ ...old, date:day }, .31), "coverage can decide an equal-date tie");
+    assert.ok(crop.canImprove({ ...old, date:null, days:{ labels:[], index:new Uint8Array(4) } }, .31),
+      "an unrepresented flight day can still enter the crop");
+    assert.equal(crop.canImprove(old, .3), preference === detail, "apply the selected priority at the actual pitch");
+  });

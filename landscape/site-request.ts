@@ -1,4 +1,12 @@
-import { providerHeaders } from "../shared/evidence/transport.ts";
+import { providerHeaders, refusalPriority } from "../shared/evidence/transport.ts";
+
+// Retry is shared by several layers. A refusal stops the affected provider
+// until the study changes. Accept finite retry hints across bundle boundaries.
+export function siteRetryAt(error: unknown): number | undefined {
+  if (refusalPriority(error)) return Infinity;
+  const value = (error as { retryAt?: unknown } | null)?.retryAt;
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
 
 // A retry, a new study and a groundwater refresh each have their own
 // cancellation signal. Only an active read may end the planner session.

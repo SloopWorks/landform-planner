@@ -298,3 +298,36 @@ for (const pair of [[410, 401], [401, 403]]) {
     assert.equal(calls.length, 2);
   });
 }
+
+for (const status of [401, 403, 410, 429, 503])
+  test("a single-source retry at body cancellation honors the received status " + status, async t => {
+    const advance = clock(t);
+    const access = {};
+    let expired = false, expiredAtCancel;
+    const request = (state = access) => rasterRequest("/api/remote/hihydro", undefined,
+      { access:state, remaining:1024, requests:1, onSessionExpired:() => { expired = true; } }, 1024);
+    let calls = 0, retry;
+    t.mock.method(globalThis, "fetch", async () => {
+      if (++calls > 1) return new Response(null, { status:404 });
+      const body = new ReadableStream({ cancel() {
+        expiredAtCancel = expired;
+        retry = request().catch(e => e);
+      } });
+      return new Response(body, { status, headers:{ "Retry-After":"60" } });
+    });
+    await assert.rejects(request(), { status });
+    const error = await retry;
+    assert.equal(expiredAtCancel, status === 401);
+    assert.equal(calls, 1);
+    if (status === 429 || status === 503) {
+      assert.equal(error.retryAt, retryAt);
+      advance(60_000);
+      assert.equal(await request(), null);
+    } else {
+      assert.equal(error.status, status);
+      advance(60_000);
+      await assert.rejects(request(), { status });
+      assert.equal(calls, 1);
+    }
+    assert.equal(await request({}), null, "a new study can read independently");
+  });

@@ -13,7 +13,7 @@ const feet = (m) => m / 0.3048;
 const bounds = [248, 248, 256, 256].map(feet);
 const collection = "usgs-naip:2023-06-12";
 
-function aerialStudy(t, { older = false, newerOverlap = false, intercept } = {}) {
+function aerialStudy(t, { older = false, newerOverlap = false, overlap, intercept } = {}) {
   const width = feet(512);
   const dataset = { width, height: width, live: true };
   const site = { dataset, boundary: [[0, 0], [width, 0], [width, width], [0, width]] };
@@ -35,6 +35,12 @@ function aerialStudy(t, { older = false, newerOverlap = false, intercept } = {})
         if (newerOverlap && attributes.OBJECTID === 202) {
           attributes.resolution_value = 0.6;
           attributes.acquisition_date = Date.UTC(2025, 5, 12);
+        }
+        if (overlap && attributes.OBJECTID === 202) {
+          const strip = (a,b) => geometry.rings[0].map(([x,y]) =>
+            [frame.west + (x === frame.west + 256 ? a : b), y]);
+          geometry.rings = overlap === "split" ? [strip(251,253), strip(255.7,300)] : [strip(251,300)];
+          continue;
         }
         for (const point of geometry.rings[0]) {
           if (point[0] !== frame.west + 256) continue;
@@ -152,6 +158,19 @@ test("an equal-pitch neighbor with support elsewhere supplies the last zoom colu
   }
   assert.equal(zoom.requests, 28);
 });
+
+for (const overlap of ["continuous", "split"]) for (const priority of ["detail", "recent"])
+  test(priority + " checks the last center of an overlapping " + overlap + " footprint", async t => {
+    const { crop, reads } = await neighbors(t, { overlap });
+    // Both tiles have preview samples here, but 201 wins every preview tie.
+    // Only 202 covers the final column on the finer grid.
+    const result = await crop({ priority, collection });
+    assert.match(result.sample(feet(255.846), feet(252)), /usgs-naip:202.*0\.3077 m delivered/);
+    assert.deepEqual([...result.image.data.slice(-8)], [...colors[201], 255, ...colors[202], 255]);
+    assert.deepEqual(reads(), [201, 202]);
+    assert.equal(result.degraded, false);
+    result.close();
+  });
 
 test("a fully represented older equal-pitch edition stays cached", async (t) => {
   const { crop, reads } = await neighbors(t, { older: true });

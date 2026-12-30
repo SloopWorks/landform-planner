@@ -1,7 +1,6 @@
 import { boundedRasterWindow, openCrop, pixelIndex } from "../global-terrain.mjs";
-import { ProviderError } from "../shared/evidence/transport.ts";
 import { workSlice } from "./cover-work.ts";
-import { expireSiteSession } from "./site-request.ts";
+import { expireSiteSession, siteRetryAt } from "./site-request.ts";
 import type { Frame, Grid, XY } from "./types.ts";
 
 const soilURL = "/api/remote/hihydro";
@@ -121,6 +120,13 @@ function validValue(layer: Layer, value: number) {
   return value >= 0 && value < 150;
 }
 
+// Keep each provider's stop across attempts, even if Retry interrupts
+// the current read before it can commit a partially decoded layer.
+export interface CoverAccess {
+  refusal?: Error;
+  retryAt?: number;
+}
+
 interface PartialRaster {
   frame: Frame;
   layer: Layer;
@@ -137,8 +143,10 @@ export async function readCoverRaster(
   frame: Frame,
   signal: AbortSignal,
   previous?: PartialRaster,
+  access: CoverAccess = {},
 ): Promise<{ grid: Grid; coverage: number; retry?: PartialRaster }> {
   signal.throwIfAborted();
+  if (access.refusal) throw access.refusal;
   if (previous && (previous.frame !== frame || previous.layer !== layer)) throw Error("Cover study changed.");
   // Write retries into a new grid. Existing views and derived coverage still
   // reference the previous array until the entire attempt is committed.
@@ -147,7 +155,14 @@ export async function readCoverRaster(
     : outputGrid(frame, layer);
   const completed = new Set(previous?.completed);
   const { positions, tiles } = await groupByTile(layer, frame, grid, signal);
-  const budget: { remaining: number; requests: number; stopped?: Error; onSessionExpired: () => void } = {
+  const budget: {
+    remaining: number;
+    requests: number;
+    stopped?: Error;
+    access: CoverAccess;
+    onSessionExpired: () => void;
+  } = {
+    access,
     remaining: 12 * 1024 * 1024,
     requests: layers[layer].requests,
     onSessionExpired: () => expireSiteSession(signal),
@@ -155,7 +170,7 @@ export async function readCoverRaster(
   let good = previous?.good ?? 0;
   for (const [path, indices] of tiles) {
     if (completed.has(path)) continue;
-    if (budget.requests <= 0 || budget.stopped || signal.aborted) break;
+    if (budget.requests <= 0 || budget.stopped || access.refusal || signal.aborted) break;
     try {
       const match = await openCrop(path, positions, indices, budget, signal);
       if (!match) {
@@ -196,7 +211,8 @@ export async function readCoverRaster(
   if (signal.aborted && signal.reason?.name !== "TimeoutError") signal.throwIfAborted();
   if (!good && !previous && !completed.size && budget.stopped) throw budget.stopped;
   if (!good && layer === "soil") throw new Error("No valid soil samples.");
-  const retryAt = budget.stopped instanceof ProviderError ? budget.stopped.retryAt : undefined;
-  const retry = completed.size < tiles.size ? { frame, layer, grid, completed, good, retryAt } : undefined;
+  const retryAt = siteRetryAt(budget.stopped);
+  const retry =
+    !access.refusal && completed.size < tiles.size ? { frame, layer, grid, completed, good, retryAt } : undefined;
   return { grid, coverage: good / grid.values.length, retry };
 }

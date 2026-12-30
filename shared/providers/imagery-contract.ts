@@ -244,3 +244,25 @@ export function readImageryLimits(header: string | null, catalog: ImageryCatalog
   }
   return { tiles, missing };
 }
+
+// A capped list can omit a previously saved pin. Only a separately verified
+// contradiction can withdraw it. Older Workers supply no such evidence.
+export function readImageryConflicts(header: string | null, catalog: ImageryCatalog) {
+  if (header === null) return;
+  const fail = () => { throw Error("Unexpected imagery conflicts."); };
+  if (catalog.delivery !== "in-current" || !header || header.length > 549 ||
+      (catalog.limited && catalog.items.length !== 12)) fail();
+  const tokens = header.split(",");
+  // At least one eligible item was omitted if this catalog hit the cap.
+  if (tokens.length + catalog.items.length + Number(catalog.limited) > 50) fail();
+  const conflicts = new Set<number>();
+  let previous = 0;
+  for (const token of tokens) {
+    const id = Number(token);
+    if (!/^[1-9]\d{0,9}$/.test(token) || id > 2147483647 || id <= previous ||
+        catalog.items.some(item => item.id === id)) fail();
+    conflicts.add(id);
+    previous = id;
+  }
+  return conflicts;
+}

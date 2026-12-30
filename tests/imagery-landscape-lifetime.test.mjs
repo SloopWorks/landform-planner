@@ -68,6 +68,95 @@ test("a provider refusal or retirement leaves the rest of the session active", a
   }
 });
 
+test("the first SoilGrids retirement stops the queued means and survives a retry during the batch", async t => {
+  const reader = soilReader(frame);
+  const job = new AbortController();
+  const pending = Promise.withResolvers();
+  const hydroStarted = Promise.withResolvers();
+  let means = 0, hydro = 0;
+  t.mock.method(globalThis, "fetch", async path => {
+    if (path.startsWith("/api/remote/soilgrids?")) {
+      means++;
+      if (means === 1) return new Response(null, { status: 410 });
+      if (means <= 3) await pending.promise;
+    }
+    if (path === "/api/remote/hihydro") {
+      hydro++;
+      hydroStarted.resolve();
+    }
+    return new Response(null, { status: 503 });
+  });
+  const initial = Promise.allSettled(reader(job.signal));
+  await hydroStarted.promise;
+  await new Promise(setImmediate);
+  const beforeRetry = means;
+  job.abort();
+  const retry = reader(new AbortController().signal);
+  pending.resolve();
+  await initial;
+  await Promise.all(retry);
+  assert.equal(beforeRetry, 3);
+  assert.equal(means, 3);
+  assert.equal(hydro, 2, "a different provider can still recover");
+});
+
+// Outside the US a retry reaches the regional providers without waiting for a local survey.
+const regional = {
+  ...frame,
+  toGeo: (x, y) => [10 + x / 300000, 51 - y / 300000],
+  toLocal: (lon, lat) => [(lon - 10) * 300000, (51 - lat) * 300000],
+};
+for (const status of [410, 429]) {
+  for (const provider of ["ssurgo", "fema", "hihydro", "river", "soilgrids"]) {
+    test("retry at " + status + " headers cannot restart " + provider, async t => {
+      const reader = soilReader(["ssurgo", "fema"].includes(provider) ? frame : regional);
+      const refused = Promise.withResolvers();
+      let starts = 0;
+      t.mock.method(globalThis, "fetch", async path => {
+        if (path.split(/[/?]/)[3] !== provider) return new Response(null, { status: 404 });
+        starts++;
+        return new Response(new ReadableStream({ cancel: () => refused.resolve() }), { status });
+      });
+      const first = new AbortController();
+      const pending = Promise.allSettled(reader(first.signal));
+      await refused.promise;
+      first.abort();
+      await Promise.all(reader(new AbortController().signal));
+      await pending;
+      assert.equal(starts, provider === "soilgrids" ? 3 : 1);
+    });
+  }
+}
+
+for (const status of [403, 410, 429, 503]) {
+  test("soil and flood services respect " + status + " across explicit study retries", async t => {
+    const reader = soilReader(frame);
+    let now = Date.now();
+    t.mock.method(Date, "now", () => now);
+    const calls = [];
+    t.mock.method(globalThis, "fetch", async path => {
+      calls.push(path.split(/[/?]/)[3]);
+      return new Response(null, { status, headers: { "Retry-After": "90" } });
+    });
+    const delays = [];
+    const attempt = (read = reader) => Promise.all(read(new AbortController().signal, until => delays.push(until)));
+    await attempt();
+    const initial = ["fema", "hihydro", "river", "soilgrids", "soilgrids", "soilgrids", "ssurgo"];
+    assert.deepEqual(calls.splice(0).sort(), initial);
+    const terminal = status === 403 || status === 410;
+    const until = terminal ? Infinity : now + 90_000;
+    now += 89_999;
+    await attempt();
+    assert.deepEqual(calls, []);
+    assert.deepEqual(delays, Array(5).fill(until));
+    now++;
+    await attempt();
+    assert.deepEqual(calls.splice(0).sort(), terminal ? [] : initial);
+    await attempt(soilReader({ ...frame }));
+    assert.deepEqual(calls.sort(), initial, "a new study can try all five services");
+  });
+}
+
 for (const endpoint of endpoints) {
   test("a current 401 from " + endpoint + " ends the study even alongside provider refusals", async t => {
     const job = new AbortController();

@@ -73,7 +73,7 @@ export async function handleImagery(request: Request, fetcher = globalThis.fetch
     const result = await loadImageryCatalog(delivery, binding, frame, transport, selected);
     signal.throwIfAborted();
     if (!result) return reject(409);
-    const { catalog, identities, limits } = result;
+    const { catalog, identities, limits, conflicts } = result;
     if (!pins)
       return new Response(encodeCatalog(catalog), {
         headers: {
@@ -81,6 +81,7 @@ export async function handleImagery(request: Request, fetcher = globalThis.fetch
           "Content-Type": "application/json",
           ...(identities && { "X-Imagery-Records": identities }),
           ...(limits && { "X-Imagery-Limits": limits }),
+          ...(conflicts && { "X-Imagery-Conflicts": conflicts }),
         },
       });
     if (!selected || !verified(catalog, selected, analysis)) return reject(409);

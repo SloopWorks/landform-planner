@@ -87,7 +87,7 @@ export async function rasterRequest(path, signal, budget, limit, headers, reserv
   if (budget?.stopped) throw budget.stopped;
   const cooldowns = budget?.cooldowns;
   const supplier = cooldowns && imagerySupplier(path);
-  const retryAt = supplier && cooldowns.get(supplier);
+  const retryAt = cooldowns ? supplier && cooldowns.get(supplier) : access?.retryAt;
   // A sibling's throttle costs no start and does not stop this budget.
   if (retryAt && retryAt > Date.now())
     throw new ProviderError("throttled", "Requests are temporarily limited. Try again later.", retryAt);
@@ -126,8 +126,12 @@ export async function rasterRequest(path, signal, budget, limit, headers, reserv
   const error = !response.ok || !response.body || (headers && response.status !== 206) ? providerError(response) : undefined;
   // Overlapping reads can return a later deadline even after the first
   // exhausted this budget. Only the originating budget stops permanently.
-  if (supplier && error?.retryAt != null)
-    cooldowns.set(supplier, Math.max(error.retryAt, cooldowns.get(supplier) ?? 0));
+  if (error?.retryAt != null) {
+    if (supplier) cooldowns.set(supplier, Math.max(error.retryAt, cooldowns.get(supplier) ?? 0));
+    // Landscape gives each provider its own access state. Persist the
+    // deadline before cancelling a body can start another Retry.
+    else if (!cooldowns && access) access.retryAt = Math.max(error.retryAt, access.retryAt ?? 0);
+  }
   if (signal?.aborted || ((access?.refusal || budget?.stopped) && !refusalPriority(response))) {
     cancel();
     signal?.throwIfAborted();
@@ -136,28 +140,31 @@ export async function rasterRequest(path, signal, budget, limit, headers, reserv
   const size = Number(response.headers.get("Content-Length"));
   // A refusal or expired session takes precedence over any error-body length.
   if (error) {
-    cancel();
-    // Landscape treats missing tiles as gaps. Surface an active session
-    // expiry at headers, before GeoTIFF can wrap or retry this failure.
-    if (error.sessionExpired) budget?.onSessionExpired?.();
-    if (response.status === 404 && !stopFallback(error)) {
-      // Only a complete, repeated query for pinned aerial records can
-      // prove absence. A normal missing crop or older Worker cannot.
-      if (path.startsWith("/api/us/imagery?") && response.headers.get("X-Imagery-Pins") === "empty-v1")
-        throw Object.assign(error, {status:404, naipPinsEmpty:true});
-      return null;
-    }
-    // A rejected catalog can disprove a held scene. Its bounded comparison
-    // records never supply imagery, downloads or a search candidate.
-    if (response.status === 502 && path.startsWith("/api/remote/earth?")) {
-      error.sentinelRecheck = readSentinelRecheck(response.headers.get("X-Sentinel-Recheck"));
-      const ids = response.headers.get("X-Sentinel-Conflicts");
-      if (ids && ids.length <= maxScenes * 32) {
-        const list = ids.split(",");
-        if (list.length <= maxScenes && list.every(id => identity(id))) error.sentinelConflicts = list;
+    try {
+      if (error.sessionExpired) budget?.onSessionExpired?.();
+      if (response.status === 404 && !stopFallback(error)) {
+        // Only a complete, repeated query for pinned aerial records can
+        // prove absence. A normal missing crop or older Worker cannot.
+        if (path.startsWith("/api/us/imagery?") && response.headers.get("X-Imagery-Pins") === "empty-v1")
+          throw Object.assign(error, {status:404, naipPinsEmpty:true});
+        return null;
       }
+      // A rejected catalog can disprove a held scene. Its bounded comparison
+      // records never supply imagery, downloads or a search candidate.
+      if (response.status === 502 && path.startsWith("/api/remote/earth?")) {
+        error.sentinelRecheck = readSentinelRecheck(response.headers.get("X-Sentinel-Recheck"));
+        const ids = response.headers.get("X-Sentinel-Conflicts");
+        if (ids && ids.length <= maxScenes * 32) {
+          const list = ids.split(",");
+          if (list.length <= maxScenes && list.every(id => identity(id))) error.sentinelConflicts = list;
+        }
+      }
+      fail(Object.assign(error, { status: response.status }));
+    } finally {
+      // Store the stop first. Cancelling a response body may immediately
+      // start a retry, before GeoTIFF has settled the original read.
+      cancel();
     }
-    fail(Object.assign(error, { status: response.status }));
   }
   if (!Number.isSafeInteger(size) || size < 0 || size > limit || size > budget?.remaining) {
     cancel();

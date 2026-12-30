@@ -341,6 +341,23 @@ export function detailChoice(inside: Uint8Array, preference: Preference) {
   const entries: Candidate[] = [];
   const rules = preference.priority === "recent" ? newest : finest;
   return {
+    // Only skip a competing read if every destination center already has
+    // strictly stronger evidence. Flight days can change inside a preview
+    // cell. Coverage and ID ties have to be resolved on the new grid.
+    canImprove(item: Observation, delivered: number) {
+      if (item.days || !best[0]) return true;
+      const next = candidate({ ...item, delivered }, -1, item.date);
+      const checked = new Uint8Array(entries.length + 1);
+      for (const code of best) {
+        if (!code) return true;
+        if (checked[code]) continue;
+        const current = entries[code - 1];
+        const key = difference(current, next, rules);
+        if (key === "coverage" || key === "id" || current[key] > next[key]) return true;
+        checked[code] = 1;
+      }
+      return false;
+    },
     add(item: Observation, accept: (index: number) => void) {
       if (ids.has(item.id) || ids.size >= 32) throw Error("Unexpected imagery window input.");
       ids.add(item.id);

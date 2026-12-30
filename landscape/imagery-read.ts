@@ -3,6 +3,7 @@ import {
   imagePins,
   imageryPath,
   readImageryCatalog,
+  readImageryConflicts,
   readImageryLimits,
   type ImageryCatalog,
   type ImageryFrame,
@@ -26,6 +27,7 @@ function unexpected(response: Response) {
 export type AerialCatalog = ImageryCatalog & {
   records?: ReadonlyMap<number, string>;
   limits?: ReturnType<typeof readImageryLimits>;
+  conflicts?: ReadonlySet<number>;
 };
 
 export async function readCatalog(
@@ -56,7 +58,8 @@ export async function readCatalog(
     ? readNaipRecords(response.headers.get("X-Imagery-Records"), catalog.items.map(i => i.id))
     : undefined;
   const limits = readImageryLimits(response.headers.get("X-Imagery-Limits"), catalog);
-  return { ...catalog, ...(records && { records }), ...(limits && { limits }) };
+  const conflicts = readImageryConflicts(response.headers.get("X-Imagery-Conflicts"), catalog);
+  return { ...catalog, ...(records && { records }), ...(limits && { limits }), ...(conflicts && { conflicts }) };
 }
 
 // Reauthorize every crop. A provider-supplied URL or cached object ID by

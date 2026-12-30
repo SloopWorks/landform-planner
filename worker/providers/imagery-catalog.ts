@@ -267,8 +267,7 @@ function describe(source: ImageryDelivery, binding: Service, row: Attributes) {
     const ratio = lowPS / native;
     const nominal = ratio >= 0.99 && ratio <= 1.01;
     const projected = ratio >= 1.24 && ratio <= 1.36;
-    if (!nominal && !projected) throw Error("Unexpected pixel support.");
-    return { id, native, date: null, year };
+    return { id, native, date: null, year, conflict: !nominal && !projected };
   }
   const native = source.native;
   if (!native || !source.start || !source.end) throw Error("No fixed release.");
@@ -395,14 +394,36 @@ export async function loadImageryCatalog(
   frame: ImageryFrame,
   transport: Transport,
   pins?: ImageryPin[],
-): Promise<{ catalog: ImageryCatalog; identities?: string; limits?: string } | undefined> {
+): Promise<{ catalog: ImageryCatalog; identities?: string; limits?: string; conflicts?: string } | undefined> {
   const records = await query(binding, frame, transport, pins);
   if (pins && records.length !== pins.length) return;
-  const rows = records.map(({ attributes, geometry }) => {
-    const { group, ...values } = describe(source, binding, attributes);
-    return { attributes, group, item: { ...values, rings: geometry.rings } };
+  const all = records.map(({ attributes, geometry }) => {
+    const { group, conflict, ...values } = describe(source, binding, attributes);
+    return { attributes, group, conflict, item: { ...values, rings: geometry.rings } };
   });
-  if (new Set(rows.map(({ item }) => item.id)).size !== rows.length) throw Error("Duplicate item.");
+  if (new Set(all.map(({ item }) => item.id)).size !== all.length) throw Error("Duplicate item.");
+
+  const batchSize = 12;
+  const validate = async (batch: typeof all, limited: boolean) => {
+    const items = await Promise.all(
+      batch.map(async ({ item, attributes }) => ({
+        ...item,
+        revision: await revision(source, binding, attributes, item, frame.epsg),
+      })),
+    );
+    return readImageryCatalog(
+      { version: 1, delivery: source.id, frame, items, exposures: [], limited },
+      source.id,
+      frame,
+    );
+  };
+  // A contradictory primary can withdraw a prior observation. Require the
+  // same identity, release and footprint checks even for excluded records.
+  const rejected = all.filter((row) => row.conflict);
+  for (let i = 0; i < rejected.length; i += batchSize)
+    await validate(rejected.slice(i, i + batchSize), false);
+  const conflicts = rejected.map((row) => row.item.id).sort((a, b) => a - b).join(",");
+  const rows = all.filter((row) => !row.conflict);
   rows.sort(
     (a, b) =>
       a.item.native - b.item.native ||
@@ -410,23 +431,13 @@ export async function loadImageryCatalog(
       (b.item.date ?? "").localeCompare(a.item.date ?? "") ||
       a.item.id - b.item.id,
   );
-  const selected = rows.slice(0, 12);
-  const items = await Promise.all(
-    selected.map(async ({ item, attributes }) => ({
-      ...item,
-      revision: await revision(source, binding, attributes, item, frame.epsg),
-    })),
-  );
-  const catalog = readImageryCatalog(
-    { version: 1, delivery: source.id, frame, items, exposures: [], limited: items.length < rows.length },
-    source.id,
-    frame,
-  );
+  const selected = rows.slice(0, batchSize);
+  const catalog = await validate(selected, selected.length < rows.length);
   if (pins && source.operation === "analysis" && new Set(rows.map((row) => row.group)).size !== 1) return;
   if (!pins && source.region === "nc" && source.operation === "display")
     return addExposures(catalog, transport);
   const identities = !pins && source.product === "usda-naip" && selected.length
     ? await naipRecords(source, binding, selected)
     : undefined;
-  return { catalog, identities };
+  return { catalog, identities, conflicts };
 }

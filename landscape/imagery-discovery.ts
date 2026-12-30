@@ -608,11 +608,17 @@ export class StudyImages {
       this.checkOriginal(catalog);
       // Read the entire returned set before admitting a replacement. A
       // truncated response cannot establish that an omitted tile was removed.
+      if (catalog.conflicts?.size) {
+        const count = catalog.conflicts.size;
+        this.reports.push(d.label + " · Skipped " + count + (count === 1 ? " tile" : " tiles") +
+          " because the reported pixel sizes disagree.");
+      }
       const revisions = new Map(catalog.items.map(i => [i.id, i.revision]));
       for (const [key, pin] of this.pins) {
         if (pin.delivery !== id) continue;
         const revision = revisions.get(pin.item.id);
-        if (revision === pin.item.revision || (!revision && (catalog.limits?.tiles ?? catalog.limited))) continue;
+        const omitted = !revision && (catalog.limits?.tiles ?? catalog.limited);
+        if (revision === pin.item.revision || (omitted && !catalog.conflicts?.has(pin.item.id))) continue;
         const prior = this.items.find(o => o.id === key);
         if (prior) this.withdraw(prior,"The catalog changed. Earlier coverage and dates were withdrawn.");
       }

@@ -3,7 +3,7 @@ import { intersectsImagery } from "../shared/evidence/imagery-grid.ts";
 import { imagerySource } from "../shared/sources/imagery.ts";
 import { validImageryFrame, type ImageryFrame } from "../shared/providers/imagery-contract.ts";
 import { workSlice } from "./cover-work.ts";
-import { detailChoice, matchesWindow, observationDay, observationMatches } from "./imagery-choice.ts";
+import { detailChoice, matchesWindow, observationDay } from "./imagery-choice.ts";
 import type { StudyImages } from "./imagery-discovery.ts";
 import { observationProbe } from "./imagery-inspect.ts";
 import { centers } from "./imagery-projection.ts";
@@ -149,25 +149,6 @@ async function windowInputs(library: StudyImages, choice: ImageryChoice, prefere
   for(let y=yStart; y<yEnd; y++) {
     for(let x=xStart;x<xEnd;x++) shown.add(choice.source[y*base.columns+x]);
   }
-  // Compare only competing aerial pins. A tile can be well represented
-  // elsewhere yet cross this crop entirely between overview centers.
-  function represented(item: ImageryObservation) {
-    const rejected = new Uint8Array(256);
-    for (let y = yStart; y < yEnd; y++) {
-      for (let x = xStart; x < xEnd; x++) {
-        const i = y * base.columns + x;
-        if (item.rgba[4 * i + 3] !== 255) continue;
-        const code = item.days?.index[i] ?? 0;
-        if (rejected[code]) continue;
-        if (observationMatches(item, i, preference)) return true;
-        rejected[code] = 1;
-      }
-    }
-    return false;
-  }
-  const winners = [...shown].map(i => items[i]);
-  const coarse = Math.max(...winners.map(item => item?.native ?? Infinity));
-  const datedWinner = winners.some(item => item?.days);
   const inputs = [];
   let masked = Infinity;
   for (const [index,item] of items.entries()) {
@@ -179,20 +160,16 @@ async function windowInputs(library: StudyImages, choice: ImageryChoice, prefere
       if (pin && shown.has(index)) masked = Math.min(masked, item.native ?? item.delivered);
       continue;
     }
-    // A flight day can enter between preview centers, or the winning
-    // exposure can have a gap there. Recheck both sides of a sampling tie.
-    // If neither side has a flight map, uniform older editions stay cached.
-    const flightTie = !preference.date && (item.days || datedWinner) &&
-      (item.native === coarse || preference.priority === "recent");
-    // Native SCL or colour can change between clear overview centers.
-    const target = item.native && item.native < .99*item.delivered && (
-      library.scenes.has(item.id) ||
-      pin && (shown.has(index) || item.native < coarse || flightTie || !represented(item))
-    );
+    const target = item.native && item.native < .99*item.delivered && (pin || library.scenes.has(item.id));
     inputs.push({index,item,target:!!target});
   }
+  // A preview winner is a scheduling hint only. The actual finer cells
+  // decide whether another tile can help, even for disjoint footprints.
   inputs.sort((a,b) => Number(b.target) - Number(a.target)
-    || (a.item.native ?? Infinity) - (b.item.native ?? Infinity) || a.item.id.localeCompare(b.item.id));
+    || Number(shown.has(b.index)) - Number(shown.has(a.index))
+    || (a.item.native ?? Infinity) - (b.item.native ?? Infinity)
+    || (b.item.recordDate ?? "").localeCompare(a.item.recordDate ?? "")
+    || a.item.id.localeCompare(b.item.id));
   return {inputs,masked};
 }
 
@@ -258,7 +235,9 @@ export function zoomRead(library: StudyImages, choice: ImageryChoice, preference
       let unavailable = false;
       // A native-pitch scene may still have to be checked on a finer
       // aerial grid whose centers do not coincide with the scene grid.
-      if (!localOnly && (target || library.scenes.has(item.id)) && step < item.delivered*.99) {
+      if (!localOnly && step < item.delivered*.99 &&
+          (library.scenes.has(item.id) ||
+            target && select.canImprove(item, sampling(imageGrid(window,pixels,item.native!))))) {
         try {
           if (!context.zoom.stopped) plane = await refine(library,index,window,pixels,signal,pause);
         } catch(error) {

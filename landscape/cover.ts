@@ -1,7 +1,6 @@
-import { readCoverRaster } from "./cover-raster.ts";
+import { readCoverRaster, type CoverAccess } from "./cover-raster.ts";
 import { readVectors } from "./cover-vectors.ts";
-import { siteDeadline } from "./site-request.ts";
-import { ProviderError } from "../shared/evidence/transport.ts";
+import { siteDeadline, siteRetryAt } from "./site-request.ts";
 import type { Cover, Frame, Source } from "./types.ts";
 
 const worldCover: Source = {
@@ -32,14 +31,15 @@ function canopyModel(): Source {
 export function coverReader(frame: Frame) {
   type Raster = Awaited<ReturnType<typeof readCoverRaster>>;
   type Result<T> = PromiseSettledResult<T>;
+  const worldAccess: CoverAccess = {},
+    canopyAccess: CoverAccess = {},
+    mapAccess: CoverAccess = {};
   let classes: Result<Raster> | undefined, canopy: Result<Raster> | undefined;
   let features: Result<Awaited<ReturnType<typeof readVectors>>> | undefined;
-  function retryTime(state: Result<{ retry?: { retryAt?: number } }> | undefined) {
-    return state?.status === "fulfilled"
-      ? state.value.retry?.retryAt
-      : state?.reason instanceof ProviderError
-        ? state.reason.retryAt
-        : undefined;
+  function retryTime(access: CoverAccess, state: Result<{ retry?: { retryAt?: number } }> | undefined) {
+    if (access.refusal) return Infinity;
+    const until = state?.status === "fulfilled" ? state.value.retry?.retryAt : siteRetryAt(state?.reason);
+    return Math.max(until ?? 0, access.retryAt ?? 0);
   }
   function compose(): Cover {
     const out: Cover = { buildings: [], roads: [], sources: [], notes: [] };
@@ -48,8 +48,6 @@ export function coverReader(frame: Frame) {
       ["canopy", canopy, canopyModel()],
     ] as const) {
       if (!layer) continue;
-      if (layer.status === "fulfilled" && layer.value.retry)
-        out.notes.push(source.label + " is incomplete. Retry to load missing tiles.");
       if (layer.status === "rejected" || !layer.value.coverage) {
         out.notes.push(source.label + " is unavailable for this extent.");
         continue;
@@ -77,15 +75,24 @@ export function coverReader(frame: Frame) {
       out.sources.push(...sources);
     } else if (features)
       out.notes.push(
-        "Detailed buildings, roads and water are unavailable for this selection. Try a smaller outline.",
+        "Detailed buildings, roads and water are unavailable for this selection." +
+          (mapAccess.refusal ? "" : " Try a smaller outline."),
       );
-    for (const [name, state] of [
-      ["WorldCover", classes],
-      ["CHMv2", canopy],
-      ["OpenFreeMap", features],
+    // A newer attempt can stop a source while an earlier partial layer is
+    // still displayed. Report recovery advice from the current access state.
+    for (const [name, state, access] of [
+      [worldCover.label, classes, worldAccess],
+      ["CHMv2", canopy, canopyAccess],
+      ["OpenFreeMap", features, mapAccess],
     ] as const) {
-      const after = retryTime(state);
-      if (after && after > Date.now())
+      const after = retryTime(access, state);
+      if (after === Infinity) {
+        out.notes.push(name + " is incomplete. Requests to this source have stopped for this study.");
+        continue;
+      }
+      if (state?.status === "fulfilled" && state.value.retry)
+        out.notes.push(name + " is incomplete. Retry to load missing tiles.");
+      if (after > Date.now())
         out.notes.push(
           name + " requests are limited. Retry after " + new Date(after).toLocaleTimeString() + ".",
         );
@@ -98,17 +105,18 @@ export function coverReader(frame: Frame) {
     const jobs: Promise<Cover>[] = [];
     function start<T extends Raster | Awaited<ReturnType<typeof readVectors>>>(
       state: Result<T> | undefined,
-      read: (previous?: T["retry"]) => Promise<T>,
+      access: CoverAccess,
+      read: (previous: T["retry"], access: CoverAccess) => Promise<T>,
       update: (result: Result<T>) => void,
     ) {
-      if (state?.status === "fulfilled" && !state.value.retry) return;
-      const until = retryTime(state);
-      if (until && until > Date.now()) {
+      const until = retryTime(access, state);
+      if (until > Date.now()) {
         deferred?.(until);
         return;
       }
+      if (state?.status === "fulfilled" && !state.value.retry) return;
       jobs.push(
-        read(state?.status === "fulfilled" ? state.value.retry : undefined).then(
+        read(state?.status === "fulfilled" ? state.value.retry : undefined, access).then(
           (value) => {
             signal.throwIfAborted();
             update({ status: "fulfilled", value });
@@ -125,17 +133,20 @@ export function coverReader(frame: Frame) {
     }
     start(
       classes,
-      (prior) => readCoverRaster("worldcover", frame, timeout, prior),
+      worldAccess,
+      (prior, access) => readCoverRaster("worldcover", frame, timeout, prior, access),
       (result) => (classes = result),
     );
     start(
       canopy,
-      (prior) => readCoverRaster("canopy", frame, timeout, prior),
+      canopyAccess,
+      (prior, access) => readCoverRaster("canopy", frame, timeout, prior, access),
       (result) => (canopy = result),
     );
     start(
       features,
-      (prior) => readVectors(frame, timeout, prior),
+      mapAccess,
+      (prior, access) => readVectors(frame, timeout, prior, access),
       (result) => (features = result),
     );
     return jobs;

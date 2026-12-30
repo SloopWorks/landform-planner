@@ -9,6 +9,7 @@ import {
   imageryPath,
   parseImageryRequest,
   readImageryCatalog,
+  readImageryConflicts,
   imagePins,
 } from "../shared/providers/imagery-contract.ts";
 
@@ -233,4 +234,22 @@ test("GeoNB narrows each verified acquisition to the correct province, year and 
   }
   for(const id of ["nb-2024","nb-2022","nb-2020","nb-saintjohn-2025"])
     assert.equal(imagerySource(id),undefined);
+});
+
+test("withdrawals are bounded, ordered, and disjoint from Indiana catalog items", () => {
+  const partial = { ...result, delivery:"in-current", limited:true,
+    items:Array.from({length:12}, (_,i) => ({...pin, id:100+i})) };
+  const full = { ...partial, limited:false, items:[] };
+  assert.equal(readImageryConflicts(null, result), undefined);
+  assert.equal(readImageryConflicts(null, partial), undefined);
+  assert.deepEqual([...readImageryConflicts("2,10,2147483647", partial)], [2,10,2147483647]);
+  const ids = n => Array.from({length:n}, (_,i) => i+1).join(",");
+  assert.equal(readImageryConflicts(ids(50), full).size, 50);
+  assert.equal(readImageryConflicts(ids(37), partial).size, 37);
+  for (const [value, catalog] of [["2", result], [ids(51), full], [ids(38), partial],
+    ["2", {...partial, items:[]}], ["100", partial]]) {
+    assert.throws(() => readImageryConflicts(value, catalog), /conflict/i);
+  }
+  for (const value of ["", "2,2", "10,2", "0", "-1", "01", "1.1", "1, 2", "1,", "1e1", "2147483648", "7".repeat(550)])
+    assert.throws(() => readImageryConflicts(value, full), /conflict/i);
 });

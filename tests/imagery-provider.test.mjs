@@ -455,11 +455,78 @@ test("Indiana checks primary LowPS against the declared size at discovery and be
     assert.equal((await load(image)).status, 200);
     for (const conflict of [1, native / 2, native * 2, native * 1.12, native * 1.4]) {
       row.LowPS = conflict;
-      for (const url of [discovery, image])
-        assert.equal((await load(url)).status, 502, Pixel_Size + " at LowPS " + conflict);
+      const response = await load(discovery);
+      assert.equal(response.status, 200, Pixel_Size + " at LowPS " + conflict);
+      assert.equal(response.headers.get("X-Imagery-Conflicts"), "7");
+      const data = await response.json();
+      assert.deepEqual(data.items, []);
+      assert.equal(data.limited, false);
+      const stale = await load(image);
+      assert.equal(stale.status, 409);
+      assert.equal(stale.headers.get("X-Imagery-Conflicts"), null);
     }
   }
   assert.equal(exports, 2);
+});
+
+test("Indiana drops conflicts before ranking and reports only their IDs even at the tile cap", async (t) => {
+  const box = around([-86, 40]);
+  const url = path("in-current", box);
+  const good = Array.from({ length: 13 }, (_, i) => feature({ ...indiana, OBJECTID: 100 + i }, box));
+  const conflicts = [20, 3].map((OBJECTID) => feature({ ...indiana, OBJECTID, LowPS: 1 }, box));
+  let rows = good.slice(0, 1);
+  t.mock.method(globalThis, "fetch", async () => catalog(rows, box));
+  const original = await load(url);
+  assert.equal(original.headers.get("X-Imagery-Conflicts"), null);
+  const neighbor = (await original.json()).items[0];
+  for (const count of [1, 12, 13]) {
+    rows = [...conflicts, ...good.slice(0, count)];
+    const response = await load(url);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("X-Imagery-Conflicts"), "3,20");
+    assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+    const data = await response.json();
+    assert.deepEqual(data.items[0], neighbor);
+    assert.deepEqual(
+      data.items.map((item) => item.id),
+      good.slice(0, Math.min(count, 12)).map((f) => f.attributes.OBJECTID),
+    );
+    assert.equal(data.limited, count > 12);
+    assert.doesNotMatch(JSON.stringify(data), /Private name|Synthetic county|LowPS|conflict/i);
+  }
+  rows = Array.from({ length: 50 }, (_, i) => feature({ ...indiana, OBJECTID: 50 - i, LowPS: 1 }, box));
+  const full = await load(url);
+  assert.equal(full.headers.get("X-Imagery-Conflicts"), Array.from({ length: 50 }, (_, i) => i + 1).join(","));
+  assert.deepEqual((await full.json()).items, []);
+  rows.at(-1).attributes.Image_Year = 2025;
+  const malformed = await load(url);
+  assert.equal(malformed.status, 502);
+  assert.equal(malformed.headers.get("X-Imagery-Conflicts"), null);
+});
+
+test("Indiana rejects malformed and duplicate primaries even when spacing conflicts", async (t) => {
+  const box = around([-86, 40]);
+  const conflict = { ...indiana, LowPS: 1 };
+  const neighbor = feature({ ...indiana, OBJECTID: 8 }, box);
+  let rows;
+  t.mock.method(globalThis, "fetch", async () => catalog(rows, box));
+  for (const invalid of [
+    feature({ ...conflict, OBJECTID: 8 }, box),
+    feature({ ...conflict, OBJECTID: 0 }, box),
+    feature({ ...conflict, Category: 2 }, box),
+    feature({ ...conflict, Image_Year: 2025 }, box),
+    feature({ ...conflict, LowPS: 0 }, box),
+    feature({ ...conflict, LowPS: null }, box),
+    feature({ ...conflict, LowPS: "1" }, box),
+    feature(conflict, { ...box, west: box.east + 1, east: box.east + 512 }),
+    { attributes: conflict, geometry: { rings: [] } },
+  ]) {
+    rows = [neighbor, invalid];
+    const response = await load(path("in-current", box));
+    assert.equal(response.status, 502);
+    assert.equal(response.headers.get("X-Imagery-Conflicts"), null);
+    assert.equal(await response.text(), "");
+  }
 });
 
 test("the remaining fixed profiles lock primary products and expose only supported time precision", async (t) => {

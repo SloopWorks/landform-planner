@@ -1596,7 +1596,11 @@ window.LandformTerrain3D = (() => {
       if (record?.elevation) canvas.dataset.previewOnly = "true";
       else if (!bounds || status === "local") groundStatus = "study";
       else if (groundStatus === "loading" && status !== "loading") groundStatus = "unavailable";
-      uploadPhoto(settings.layers.aerial ? record : null);
+      // A progressive mosaic keeps painting into the same canvas. A late
+      // grid must keep the first upload with its frozen credits and probe
+      // until the final photo record supplies all three together.
+      const samePreview = status === "loading" && record?.image && uploadedDetail?.record.image === record.image;
+      if (!samePreview) uploadPhoto(settings.layers.aerial ? record : null);
       if (newGrid) installMesh();
       schedule();
     }

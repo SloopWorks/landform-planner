@@ -306,6 +306,57 @@ test("3D requests elevation once at its own size and never passes it to an image
   assert.equal(state.reads.filter(([kind, size]) => kind === "image" && size <= 1024).length, 4);
 });
 
+test("late elevation keeps the first photo upload paired with its credits and probe until completion", async t => {
+  const page = await fixture(t);
+  await page.evaluate(() => {
+    window.canvas = document.querySelector("canvas");
+    dataset.detailSource = { elevationSpacing: 1 };
+    selected.imagerySpacing = .25;
+    window.photos = Promise.withResolvers();
+    window.ground = Promise.withResolvers();
+    window.uploads = [];
+    const texture = WebGLRenderingContext.prototype.texImage2D;
+    WebGLRenderingContext.prototype.texImage2D = function (...args) {
+      const image = args.at(-1);
+      if (image instanceof HTMLCanvasElement && image.width > 1024)
+        uploads.push([...image.getContext("2d").getImageData(image.width * .75, image.height * .25, 1, 1).data]);
+      return texture.apply(this, args);
+    };
+    const request = LandformDetail.request;
+    LandformDetail.request = async (dataset, options, signal) => {
+      if (!options.elevation) return request(dataset, options, signal);
+      await ground.promise;
+      return { bounds: options.bounds, elevation: { rows: 32, columns: 32, values: new Float32Array(1024).fill(101) } };
+    };
+    let next = 0;
+    selected.request = async (bounds, pixels) => {
+      const id = next++;
+      if (id >= 2) await photos.promise;
+      if (id === 1) window.ne = [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2];
+      const tile = crop(bounds, pixels, id === 1 ? "blue" : "red", "tile " + id);
+      return { ...tile, credits: ["credit " + id] };
+    };
+    window.view = LandformTerrain3D.create(canvas);
+    view.render({
+      dataset, boundary: [[0, 0], [2048, 0], [2048, 2048], [0, 2048]],
+      layers: { aerial: true, contours: false },
+    });
+    view.preset("above");
+    view.zoom(8);
+  });
+  await page.waitForFunction(() => closedCrops === 2 && canvas.imageCredits?.length === 1);
+  const photo = () => page.evaluate(() => [uploads.at(-1), view.sampleImagery(...ne), canvas.imageCredits]);
+  const initial = [[0, 0, 0, 0], "", ["credit 0"]];
+  assert.deepEqual(await photo(), initial);
+  await page.evaluate(() => ground.resolve());
+  await page.waitForFunction(() => canvas.dataset.lodGroundStatus === "refined");
+  assert.deepEqual(await photo(), initial);
+  await page.evaluate(() => photos.resolve());
+  await page.waitForFunction(() => canvas.dataset.lodStatus === "ready");
+  assert.deepEqual(await photo(), [[0, 0, 255, 255], "tile 1", ["credit 0", "credit 1", "credit 2", "credit 3"]]);
+  await page.evaluate(() => view.destroy());
+});
+
 test("a photo-only retry retires a cached ground preview and reports the study mesh", async t => {
   const page = await fixture(t);
   await page.evaluate(() => {

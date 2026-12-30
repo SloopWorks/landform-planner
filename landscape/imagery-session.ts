@@ -113,6 +113,19 @@ export class ImagerySession {
   get grid(){return this.library.grid;}
   get reports(){return this.library.reports;}
   get mappedDays(){return this.library.mappedDays;}
+  // The map can show additional flights outside the study. Count days
+  // against the same outline mask as the preview's coverage percentages.
+  previewFlightDays(index: number) {
+    const { days } = this.items[index];
+    const { source } = this.choice;
+    const dates = new Set<string>();
+    if (days) {
+      for (let i = 0; i < source.length; i++)
+        if (this.inside[i] && source[i] === index)
+          dates.add(days.labels[days.index[i] - 1] ?? "Unknown day");
+    }
+    return [...dates].sort();
+  }
   get analysisVisible(){
     const p=this.preference;
     return !this.original && this.analysis && p.priority==="analysis" && !hasImageryFilter(p) ? this.analysis : undefined;

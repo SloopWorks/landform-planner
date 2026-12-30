@@ -279,14 +279,15 @@ function vegetationSummary(verified: number, clear: number, references: number) 
 
 async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer> {
   const plan = layout(frame, 30),
-    now = new Date().getUTCFullYear();
+    now = new Date().getUTCFullYear(),
+    pageSize = 250;
   const catalogs = await batch(
     [now - 1, now],
     async (year) => {
       const scenes: Scene[] = await (await request("scenes/" + year, plan.bbox, signal)).json();
       if (
         !Array.isArray(scenes) ||
-        scenes.length > 250 ||
+        scenes.length > pageSize ||
         scenes.some(
           (s) =>
             !s ||
@@ -368,16 +369,10 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
     };
   }
 
-  // Reserve a visit for every returned month. Use spare capacity on the
-  // largest observed gaps, without combining observations from different days.
+  // Each round gives unfinished months one turn. The first pass and ties
+  // keep calendar order. Failed reads spend a turn just like cloudy scenes.
   const candidates = [...months.values()].sort(([a], [b]) => a.date.localeCompare(b.date));
-  const first = await batch(
-    candidates.map(([scene]) => scene),
-    read,
-    signal,
-    "maps",
-  );
-  const winners = new Map(first.items.map((row) => [row.item.date.slice(0, 7), row]));
+  const winners = new Map<string, Awaited<ReturnType<typeof read>>>();
   const current = (s: Scene) => winners.get(s.date.slice(0, 7));
   const coverage = (s: Scene) => {
     const row = current(s);
@@ -385,32 +380,40 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
     return row.native ? row.count : 0;
   };
   const limit = 24;
-  const alternates = candidates
-    .flatMap(([, s]) => (s && !current(s)?.complete ? [s] : []))
-    .sort((a, b) => coverage(a) - coverage(b))
-    .slice(0, limit - candidates.length);
-  const second = await batch(alternates, read, signal, "maps");
-  for (const row of second.items) {
-    const key = row.item.date.slice(0, 7);
-    const old = winners.get(key);
-    // Preserve the initial cloud and scene-ID order on equal support.
-    if (
-      !old ||
-      (row.native === old.native
-        ? row.count > old.count || (row.count === old.count && row.secondary > old.secondary)
-        : row.native && (row.count > 0 || row.secondary > 0))
-    )
-      winners.set(key, row);
+  let attempts = 0,
+    failed = 0;
+  for (let round = 0; attempts < limit; round++) {
+    const next = candidates
+      .map((month) => month[round])
+      .filter((s) => s && !current(s)?.complete)
+      .sort((a, b) => coverage(a) - coverage(b))
+      .slice(0, limit - attempts);
+    if (!next.length) break;
+    const result = await batch(next, read, signal, "maps");
+    attempts += next.length;
+    failed += result.failed;
+    for (const row of result.items) {
+      const key = row.item.date.slice(0, 7);
+      const old = winners.get(key);
+      // Preserve the initial cloud and scene-ID order on equal support.
+      if (
+        !old ||
+        (row.native === old.native
+          ? row.count > old.count || (row.count === old.count && row.secondary > old.secondary)
+          : row.native && (row.count > 0 || row.secondary > 0))
+      )
+        winners.set(key, row);
+    }
   }
   const items = [...winners.values()].sort((a, b) => a.item.date.localeCompare(b.item.date));
   if (!items.length && candidates.length)
     throw Error("No usable HLS image. Check scene identity, bands and grid registration.");
-  const failed = first.failed + second.failed;
   const dates = items.map((x) => x.item.date);
   const verified = items.filter((x) => x.native);
   const clear = verified.filter((x) => x.count > 0).length;
   const references = items.length - verified.length;
-  const attempts = candidates.length + alternates.length;
+  const alternatives = attempts - candidates.length;
+  const untried = candidates.reduce((n, month) => n + month.length, 0) - attempts;
   return {
     id: "hls",
     scope: "study",
@@ -425,8 +428,12 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
     empty: !items.some((x) => x.count > 0 || x.ndmi !== null || x.mndwi !== null),
     summary: vegetationSummary(verified.length, clear, references),
     note:
-      "One scene per month. Prefer more clear NDVI centers, then more distinct NDMI and MNDWI readings. Cloud, shadow, snow, high aerosol and uncertain pixels stay blank. Water flags exclude NDVI greenness and NDMI vegetation moisture. MNDWI suggests possible water. It cannot establish flooding." +
+      `One catalog page per UTC year (${now - 1} and ${now}, up to ${pageSize} records each) may omit scenes.` +
       (attempts === limit ? " Scene limit reached." : "") +
+      (untried
+        ? ` ${untried} returned scene${untried === 1 ? "" : "s"} untried.`
+        : attempts ? " All returned scenes attempted." : "") +
+      " One scene shown per month, ranked by clear NDVI centers, then distinct NDMI and MNDWI readings. Cloud, shadow, snow, high aerosol and uncertain pixels stay blank. Water flags exclude NDVI greenness and NDMI vegetation moisture. MNDWI suggests possible water. It cannot establish flooding." +
       (verified.some(x => x.item.date < "2025-07-01")
         ? " Older S30 processing can miss data loss or leave artifacts near swath edges. Cross-check other dates."
         : "") +
@@ -437,7 +444,7 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
     metrics: [
       ["Resolution", spacing(plan, 30)],
       ["Dates with clear centers", verified.length ? String(clear) : "Unknown"],
-      ["Scenes checked", attempts + " of " + limit + " allowed · " + alternates.length + " alternatives"],
+      ["Scenes checked", `${attempts} of ${limit} allowed · ${alternatives} alternative${alternatives === 1 ? "" : "s"}`],
     ],
     frames: items.map((x) => x.item),
     series: [

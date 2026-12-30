@@ -54,17 +54,24 @@ class RateLimit extends Error {
 async function bounded(url: string, signal: AbortSignal, limit: number, init: RequestInit = {}) {
   signal.throwIfAborted();
   const r = await fetch(url, { ...init, signal, cache: "no-store", redirect: "manual" });
-  if (url.startsWith(evt + "?") || url.startsWith(weedView + "?")) await checkAerialStatus(r, signal, limit, "access");
-  if ([401, 403, 410].includes(r.status)) throw new UpstreamStatus(r);
+  const arcgis = url.startsWith(evt + "?") || url.startsWith(weedView + "?");
+  if (arcgis) await checkAerialStatus(r, signal, limit, "access");
+  const inspectError = arcgis || url === soils;
+  if ([401, 403, 410].includes(r.status) ||
+      (inspectError && !r.ok && (r.status === 429 || r.headers.has("Retry-After"))))
+    throw new UpstreamStatus(r);
   if (!r.ok || !r.body || Number(r.headers.get("content-length")) > limit) {
     void r.body?.cancel().catch(() => {});
     if (r.status === 429) throw new RateLimit(r.headers.get("Retry-After"));
     throw Error("Source unavailable.");
   }
-  return readBytes(r.body, limit);
+  return { bytes: await readBytes(r.body, limit), response: r, inspectError };
 }
 async function json(url: string, signal: AbortSignal, limit = 64000, init?: RequestInit): Promise<unknown> {
-  return JSON.parse(new TextDecoder().decode(await bounded(url, signal, limit, init)));
+  const { bytes, response, inspectError } = await bounded(url, signal, limit, init);
+  const data: unknown = JSON.parse(new TextDecoder().decode(bytes));
+  if (inspectError) checkAerialError(data, response);
+  return data;
 }
 
 // No individual occurrences, observer fields, media, dates or points enter this path.
@@ -266,7 +273,6 @@ async function ecological(box: Bounds, signal: AbortSignal): Promise<AtlasLayer>
       body: JSON.stringify({ query, format: "JSON+COLUMNNAME" }),
     }),
   );
-  checkAerialError(result);
   const table = Object.keys(result).length ? array(result.Table) : [];
   check(!Object.keys(result).length || table.length > 0);
   if (table.length) check(array(table[0]).join(",") === "ecoclassid,ecoclassname,ecositestatus,compname");
@@ -310,7 +316,6 @@ async function invasives(box: Bounds, signal: AbortSignal): Promise<AtlasLayer> 
     resultRecordCount: "8",
   });
   const data = row(await json(weedView + "?" + params, signal));
-  checkAerialError(data);
   const metrics: [string, string][] = array(data.features)
     .slice(0, 8)
     .map((item) => {
@@ -460,12 +465,12 @@ export async function handleAtlasLife(request: Request): Promise<Response> {
           f: "image",
           adjustAspectRatio: "false",
         });
-        const bytes = await bounded(evt + "?" + params, signal, 512000);
+        const { bytes, response } = await bounded(evt + "?" + params, signal, 512000);
         const tiff = bytes.length > 8 &&
           ((bytes[0] === 73 && bytes[1] === 73 && bytes[2] === 42 && bytes[3] === 0) ||
             (bytes[0] === 77 && bytes[1] === 77 && bytes[2] === 0 && bytes[3] === 42));
         if (!tiff) {
-          checkAerialError(JSON.parse(new TextDecoder().decode(bytes)));
+          checkAerialError(JSON.parse(new TextDecoder().decode(bytes)), response);
           return error(503);
         }
         headers.set("Content-Type", "image/tiff");

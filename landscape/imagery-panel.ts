@@ -133,14 +133,8 @@ function describeEvidence(session: ImagerySession) {
     if (!preview) return;
     if (choice.valid[i]) line("Preview samples inside the outline · " +
       percent(choice.valid[i], choice.total) + " eligible · " + percent(selected, choice.total) + " selected.");
-    if (selected && item.days) {
-      const dates = new Set<string>();
-      for (let index = 0; index < choice.source.length; ++index) {
-        if (choice.source[index] === i)
-          dates.add(item.days.labels[item.days.index[index] - 1] ?? "Unknown day");
-      }
-      line("Preview flight days · " + [...dates].sort().join(", "));
-    }
+    if (selected && item.days)
+      line("Preview flight days inside the outline · " + session.previewFlightDays(i).join(", "));
   });
   const notices = imageryAcknowledgements(items.map(item => item.id), context.overviewService);
   if (notices.length) line("Source credits", true);

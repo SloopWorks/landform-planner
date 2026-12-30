@@ -403,6 +403,86 @@ const noSwir = [1000, 3000, -9999, 4000, 0, 255];
 const january = [scene(now - 1), scene(now - 1, "002", 5)];
 const januaryOnly = (year) => (year === now - 1 ? january.toReversed() : []);
 
+test("HLS revisits missing and incomplete months in rounds until a clear third scene wins", async (t) => {
+  // January lacks SWIR. February starts cloudy and March fails twice.
+  // Once February matches January's NDVI count, January goes first on the tie.
+  const scenes = ["001", "002", "003", "004", "032", "033", "034", "062", "063", "064"]
+    .map((day) => scene(now - 1, day));
+  const samples = [noSwir, cloudy, clear, earlier, cloudy, noSwir, clear, null, null, clear];
+  let active = 0,
+    peak = 0;
+  const calls = fixture(t, {
+    catalog: (year) => year === now ? [] : scenes.toReversed(),
+    response: async (id, bbox) => {
+      peak = Math.max(peak, ++active);
+      await new Promise((resolve) => setImmediate(resolve));
+      active--;
+      const sample = samples[scenes.findIndex((s) => s.id === id)];
+      return sample ? native(id, bbox, { sample: () => sample }) : new Response(null, { status: 502 });
+    },
+  });
+  const layer = await load();
+  assert.equal(peak, 2);
+  assert.deepEqual(
+    calls.slice(2),
+    [0, 4, 7, 8, 5, 1, 9, 2, 6].map((i) => ["hls-native", scenes[i].id]),
+  );
+  assert.deepEqual(layer.frames.map((f) => f.date), [2, 6, 9].map((i) => scenes[i].date));
+  assert.deepEqual(layer.series.find((s) => s.unit === "%").values, [100, 100, 100]);
+  assert.match(Object.fromEntries(layer.metrics)["Scenes checked"], /9 of 24 allowed · 6 alternatives/);
+  assert.match(layer.note, /1 returned scene untried/);
+  assert.match(layer.note, /one scene shown per month/i);
+  assert.match(layer.note, /2 source requests failed/);
+  assert.doesNotMatch(layer.note, /scene limit reached/i);
+});
+
+test("A single month can use all 24 HLS attempts without trying the next clear date", async (t) => {
+  const scenes = Array.from({ length: 25 }, (_, i) => scene(now - 1, String(i + 1).padStart(3, "0")));
+  const calls = fixture(t, {
+    catalog: (year) => year === now ? [] : scenes,
+    response: (id, bbox) => native(id, bbox, { sample: () => id === scenes[24].id ? clear : cloudy }),
+  });
+  const layer = await load();
+  assert.deepEqual(calls.slice(2), scenes.slice(0, 24).map((s) => ["hls-native", s.id]));
+  assert.deepEqual(layer.frames.map((f) => f.date), [scenes[0].date]);
+  assert.equal(layer.empty, true);
+  assert.match(layer.note, /scene limit reached.*1 returned scene untried/i);
+});
+
+test("A full HLS page stops at 24 cloudy attempts and discloses untried scenes and possible omissions", async (t) => {
+  const scenes = Array.from({ length: 250 }, (_, i) => scene(now - 1, String(i + 1).padStart(3, "0")));
+  const calls = fixture(t, {
+    catalog: (year) => year === now ? [] : scenes.toReversed(),
+    response: (id, bbox) => native(id, bbox, { sample: () => cloudy }),
+  });
+  const layer = await load();
+  assert.equal(calls.length, 26);
+  assert.equal(new Set(calls.slice(2).map(([, id]) => id)).size, 24);
+  assert.equal(layer.frames.length, 9);
+  assert.equal(layer.empty, true);
+  for (const series of layer.series)
+    assert.ok(series.values.every((n) => n === (series.unit === "%" ? 0 : null)));
+  assert.match(Object.fromEntries(layer.metrics)["Scenes checked"], /24 of 24 allowed · 15 alternatives/);
+  assert.match(layer.note, /one catalog page per UTC year.*250 records.*may omit scenes/i);
+  assert.match(layer.note, /scene limit reached.*226 returned scenes untried/i);
+});
+
+test("A later HLS denial or throttle stops before the next scene", async (t) => {
+  const scenes = ["001", "002", "003", "004"].map((day) => scene(now - 1, day));
+  let status;
+  const calls = fixture(t, {
+    catalog: (year) => year === now ? [] : scenes,
+    response: (id, bbox) => id === scenes[2].id
+      ? new Response(null, { status })
+      : native(id, bbox, { sample: () => cloudy }),
+  });
+  for (status of [403, 429]) {
+    calls.length = 0;
+    await assert.rejects(load(), { reason: status === 403 ? "denied" : "throttled" });
+    assert.deepEqual(calls.slice(2), scenes.slice(0, 3).map((s) => ["hls-native", s.id]));
+  }
+});
+
 test("The last HLS attempt favors a cloudy month over a missing secondary band", async (t) => {
   t.mock.method(Date, "now", () => Date.UTC(now, 11, 31, 23));
   const february = scene(now - 1, "032");
@@ -505,6 +585,8 @@ test("A complete legacy HLS reference leaves room for a native observation", asy
   assert.doesNotMatch(legacy.frames[0].summary, /clear vegetation samples|%/);
   assert.equal(legacy.empty, false);
   assert.match(legacy.summary, /Visual only/);
+  assert.match(legacy.note, /one catalog page per UTC year.*250 records.*may omit scenes/i);
+  assert.match(legacy.note, /all returned scenes attempted/i);
   assert.equal(Object.fromEntries(legacy.metrics)["Dates with clear centers"], "Unknown");
   v.atlas.layers.hls = legacy;
   const panel = atlasPanel(v, []);

@@ -1,16 +1,18 @@
 # Which satellite differences can I measure?
 
-29 December 2026 · [Field instructions](../atlas-crops.md#comparing-vegetation) · [Native crop contract](hls-service.md) · [Comparison decision](../decisions/006-imagery-views.md)
+30 December 2026 · [Field instructions](../atlas-crops.md#comparing-vegetation) · [Native crop contract](hls-service.md) · [Comparison decision](../decisions/006-imagery-views.md)
 
 ## Choose an observation
 
 A shaded patch in a photograph could be water, a cloud shadow or a different surface. For a field check, inspect the same spot on two dates. Read the mask beside each observation, look for agreement with a stable feature and check the crop stage. A water index alone cannot establish inundation, persistence or depth. Compare the radar preview separately and visit the edge. A disagreement calls for another observation.
 
-The live HLS search reads up to 250 catalog entries from each of two UTC years, the current and previous year. It starts with the least reported tile cloud cover in each returned month, breaking ties by scene ID. The limit is 24 scene attempts, two at a time. After one attempt per month, spare capacity can check a second acquisition when any index has gaps or the first result is a resized reference. Missing images get priority, followed by the months with the fewest verified NDVI samples.
+The live HLS search reads one catalog page of up to 250 records for each of the current and previous UTC years. Even a short list can omit a clearer scene or a better seasonal match. **Scenes checked** counts attempts across both years, including failed reads. The note says how many distinct returned scenes remain untried or when all have been checked.
+
+The search tries one scene per returned month in calendar order, starting with the least reported tile cloud cover and breaking ties by scene ID. Up to 24 attempts can run two at a time. Each further round tries the next scene for each month with a failed read, a resized reference or gaps in any index. Months without a map go first, followed by the fewest verified NDVI centers, with ties in calendar order. A month drops out once all three indices have full support or it has no more candidates.
 
 Among comparable maps, the one with more usable NDVI samples at study centers inside the outline wins. On a tie, count usable NDMI and MNDWI readings, once per index per distinct native pixel. This lets a verified water reading beat a cloud gap even if neither supports NDVI. If the counts still tie, keep the initial cloud and scene ID order. A usable native measurement takes precedence over a resized reference. Each map and its index summaries use one acquisition. No scene supplies pixels for another scene's gaps.
 
-Each native request can cause one metadata read and one crop at the [same provider](hls-service.md#limits-and-recovery). Older routes or explicitly unsupported grids can trigger one separate reference request for the same scene. At most 50 browser starts per refresh include the two catalogs and any reference requests. Existing [study and service limits](../data-foundation.md) apply across refreshes. A refusal, retirement, throttle, cancellation or expired session stops the search. This bounded sample of the catalog can miss a clearer scene or a better seasonal match.
+Each native request can cause one metadata read and one crop at the [same provider](hls-service.md#limits-and-recovery). Older routes or explicitly unsupported grids can trigger one separate reference request for the same scene. At most 50 browser starts per refresh include the two catalogs and any reference requests. Existing [study and service limits](../data-foundation.md) apply across refreshes. A refusal, retirement, throttle, cancellation or expired session stops the search.
 
 ## What the indices mean
 
@@ -53,5 +55,7 @@ Only verified dates count toward **Dates with clear centers**. With no verified 
 Use Node 24 and the isolated [project environment](../../AGENTS.md). After a build, run `node --test tests/{imagery-hls*,atlas-crops,atlas-comparison,satellite-provider,legend-study}.test.mjs tests/browser/{atlas-annual,imagery-hls-verified}.test.mjs`. The [synthetic 46 m square](../../tests/imagery-hls.test.mjs) places all four study centers in a single native pixel, then moves the square so four native pixels contribute. Only the second placement reports the known +0.500 NDVI. In a second fixture six samples cover four native pixels. The mean is +0.250 after removing repeated samples.
 
 The [visual reference journey](../../tests/browser/imagery-hls-verified.test.mjs) compares a single resized pixel with a native grid carrying the same apparent greenness. It checks the date slider during a drag, the pinned date, the validity chart and table, and a refresh that leaves only the preview.
+
+The [monthly search tests](../../tests/imagery-hls.test.mjs) recover a clear third scene after two failed reads. A synthetic page with 250 cloudy scenes across nine months stops after 24 attempts, leaves 226 scenes untried and supplies no index measurements. A denial or throttle on a third attempt prevents a fourth.
 
 The [client and Worker round trip](../../tests/imagery-hls-roundtrip.test.mjs) runs both delivery years through the local Worker and a synthetic Planetary Computer transport. Two catalog reads, two item reads and two Deflate strips produce 1,110 paired sample centers in a 32 × 38 crop. A deliberate 15 m shift invalidates the result. The [browser journey](../../tests/browser/atlas-annual.test.mjs) uses synthetic bands on the published example, confirms both area selections and checks that live HLS stays out of print and downloads. No live provider response, real change, crop condition or independent ground accuracy was measured.

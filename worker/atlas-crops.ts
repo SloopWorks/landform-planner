@@ -74,10 +74,10 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
     }
     const bytes = await boundedBytes(response, limit);
     signal.throwIfAborted();
-    return bytes;
+    return { bytes, response };
   };
   const read = async (url: string, init?: RequestInit) =>
-    JSON.parse(new TextDecoder().decode(await load(url, init, 256000)));
+    JSON.parse(new TextDecoder().decode((await load(url, init, 256000)).bytes));
   try {
     let source: string;
     let identity: Record<string, string> = {};
@@ -153,9 +153,9 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
           resultRecordCount: "2",
           f: "json",
         });
-        const catalog = await load(nlcd + "/query?" + metadata, undefined, 16384);
+        const { bytes: catalog, response } = await load(nlcd + "/query?" + metadata, undefined, 16384);
         const data = JSON.parse(new TextDecoder().decode(catalog));
-        checkAerialError(data);
+        checkAerialError(data, response);
         identity = annualHeaders(data, year);
         const proof = readAnnualProof(new Headers(identity), year);
         if (proof)
@@ -237,7 +237,7 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
       return Response.json(candidates, { headers });
     } else if (kind === "hls-native") {
       if (!sceneDate(key)) return reject();
-      const item = await load(
+      const { bytes: item } = await load(
         pc + "/stac/v1/collections/hls2-s30/items/" + key, undefined, 65536, /^application\/(geo\+)?json(?:;|$)/i,
       );
       const proof = nativeHlsItem(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(item)), key, raw);
@@ -260,9 +260,11 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
         key +
         "&assets=B04&assets=B8A&assets=B11&assets=Fmask";
     } else return reject(404);
-    const bytes = await load(source, undefined, 600000, kind === "hls-native" ? /^image\/tiff(?:;|$)/i : undefined);
+    const { bytes, response } = await load(
+      source, undefined, 600000, kind === "hls-native" ? /^image\/tiff(?:;|$)/i : undefined,
+    );
     if (bytes[0] !== 73 || bytes[1] !== 73 || bytes[2] !== 42 || bytes[3] !== 0) {
-      if (arcgis) checkAerialError(JSON.parse(new TextDecoder().decode(bytes)));
+      if (arcgis) checkAerialError(JSON.parse(new TextDecoder().decode(bytes)), response);
       return reject(502);
     }
     return new Response(bytes, { headers: { ...headers, ...identity, "Content-Type": "image/tiff" } });

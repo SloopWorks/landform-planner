@@ -119,7 +119,7 @@ test("NC repeat lookup removes disputed days from Map and zoom while preserving 
   await date.selectOption("");
   assert.deepEqual(await samples(image), [photo, photo, photo]);
   assert.match(await probe.textContent(), /Exposure day unknown.*nc-2024:301/);
-  assert.match(await page.textContent("#imagery-evidence"), /Preview flight days · 2026-02-28, 2026-03-02, Unknown day/);
+  assert.match(await page.textContent("#imagery-evidence"), /Preview flight days inside the outline · 2026-02-28, 2026-03-02, Unknown day/);
   await pick(page, image, west);
   assert.match(await probe.textContent(), /2026-02-28.*nc-2024:301/);
   await pick(page, image, east);
@@ -134,7 +134,7 @@ test("NC repeat lookup removes disputed days from Map and zoom while preserving 
   const evidence = page.locator("#imagery-evidence");
   assert.match(await evidence.textContent(), /Preview selection · nc-2024:301/);
   const lines = await evidence.locator("p").allTextContents();
-  assert.ok(lines.includes("Preview flight days · " + february));
+  assert.ok(lines.includes("Preview flight days inside the outline · " + february));
   assert.ok(lines.includes("Preview samples inside the outline · " + remaining + "% eligible · " + remaining + "% selected."));
   await pick(page, image, disputed);
   assert.match(await probe.textContent(), /No eligible sample/);
@@ -219,4 +219,33 @@ test("rechecking NC after the first flight service outage verifies a previously 
   await page.selectOption("#satellite-date", february);
   assert.match(await page.textContent("#imagery-evidence"), /2026-02-28/);
   assert.deepEqual(await samples(page.locator(overview)), [photo, photo, gap]);
+});
+
+test("NC flight days only in padding stay out of the outline summary but remain credited on the map", async t => {
+  const { page } = await openImagery(t, browser, {
+    onQuery(delivery, features) {
+      if (delivery !== "seams") return;
+      // Only the last 1% of the full frame is in the March flight.
+      const ring = features[0].geometry.rings[0], left = ring[0][0], middle = ring[2][0];
+      for (const { geometry } of features)
+        for (const p of geometry.rings[0]) if (p[0] === middle) p[0] = left + 1.98 * (middle - left);
+    },
+  });
+  await page.click("#atlas-info-tab");
+  await page.click("#imagery-review-lookup > summary");
+  await page.selectOption("#imagery-provider", "nc-2024");
+  await page.click("#imagery-search");
+  await page.locator('#satellite-date option[value="group:nc-2024"]').waitFor({ state: "attached" });
+  await page.selectOption("#satellite-date", "group:nc-2024");
+  await page.click("#imagery-center");
+  assert.match(await page.textContent("#satellite-status"), /^100%/);
+  assert.match(await page.textContent("#satellite-probe"), /2026-02-28.*nc-2024:301/);
+  assert.match(await page.textContent("#map-mode-label"), /Multiple dates/);
+  assert.match(await page.textContent("#map-credit"), /NC OneMap/);
+  const dates = page.locator("#imagery-evidence p").filter({ hasText: "Preview flight days" });
+  assert.deepEqual(await dates.allTextContents(), ["Preview flight days inside the outline · " + february]);
+  await page.selectOption("#satellite-date", march);
+  assert.match(await page.textContent("#satellite-status"), /^0%/);
+  assert.match(await page.textContent("#satellite-probe"), /No eligible sample/);
+  assert.equal(await dates.count(), 0);
 });

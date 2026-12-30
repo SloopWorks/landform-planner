@@ -153,3 +153,23 @@ test("a changed Sentinel mask cannot supply pixels or classifications to the pre
   await refresh();
   assert.match(session.probe(5, 5), /Vegetation/);
 });
+
+test("changing the outline recomputes its winning flight days without clipping the map or its credit", async t => {
+  const session = await openPhoto(t);
+  const site = session.context.site;
+  const { width, height } = site.dataset;
+  const dates = ["2026-02-28", "2026-03-02"];
+  const index = session.items.findIndex(item => item.id === acquisition);
+  assert.deepEqual(session.previewFlightDays(index), dates);
+  for (const side of [0,1]) {
+    const left = side * width / 2;
+    const right = left + width / 2;
+    session.setSite({ ...site, boundary:[[left,0],[right,0],[right,height],[left,height]] });
+    assert.equal(session.choice.covered, session.choice.total);
+    assert.deepEqual(session.previewFlightDays(index), [dates[side]]);
+    assert.match(session.displayLabels().legend, /2026-02-28.*2026-03-02/);
+    assert.match(session.displayLabels().credit, /NC OneMap/);
+  }
+  session.setSite(site);
+  assert.deepEqual(session.previewFlightDays(index), dates);
+});

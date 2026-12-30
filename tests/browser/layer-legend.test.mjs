@@ -77,6 +77,20 @@ test("the open map key follows slope, units, 3D, print and Hide all", async (t) 
   assert.ok(await toggle.evaluate((el) => document.activeElement === el));
 });
 
+test("slope alone reports terrain sampling and Hide all clears it", async (t) => {
+  const { page, key, toggle, section } = await planner(t);
+  await toggle.click();
+  await page.click("#layers-button");
+  await page.click("#hide-all-layers");
+  assert.match(await key.innerText(), /No visible layers/);
+  await page.check("#layer-slope");
+  assert.ok(await section("slope").isVisible());
+  assert.match(await key.innerText(), /Working grid 3\.125 ft · Shading 3\.125 ft/);
+  await page.uncheck("#layer-slope");
+  assert.equal(await section("terrain-grid").count(), 0);
+  assert.match(await key.innerText(), /No visible layers/);
+});
+
 test("the terrain key follows aerial failure, recovery and fallback elevation", async (t) => {
   const { page, section, toggle } = await planner(t);
   await page.click("#view-terrain");

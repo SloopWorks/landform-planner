@@ -79,6 +79,8 @@ Times identify the start of each local wave to the nearest few minutes. Configur
 
 - At `3f94afc` a simulated first texture upload failure reproduced a retry of the changing canvas with stale metadata. The renderer now recognizes the pending photo from its active record even after upload failure. The same review found a 0.7 ft grid could label its last center as a grid edge. The label now uses the same center coordinates as the trace. Both tests failed before correction and all 23 section and photo cases passed after. The full Node run on that intermediate revision again timed out clicking Open Landscape. Run the offline browser alone as well as in the full suite.
 
+- At `989b3b4` the independent correctness and privacy source reviews returned SHIP and land stewardship returned PASS. Both the isolated and full offline round trips passed with unchanged deadlines. The latter run had 1,743 passes, two intentional live skips and zero failures. The correctness reviewer also flagged a missing terrain sampling key with only Slope visible. A browser test saw only the slope bands. The key now includes working and shading pitches for Slope alone and the same test confirms that hiding it restores the empty state. Final execution and independent confirmations are recorded separately.
+
 ## Timing evidence
 
 Node 24.13.0, Chromium 161.0.8219.4, ANGLE Vulkan SwiftShader. One complete matched run per layout and version. Time in ms from navigation to two animation frames after load, from the seven-step change to the installed mesh, then from there to the settled zoom limit. Frame columns use twelve alternated keyboard moves at maximum. Heap is a 25 ms sample of used JS memory in MiB. See [the measurement protocol](README.md#matched-comparisons).

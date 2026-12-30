@@ -198,7 +198,7 @@ export function mapLegend(s: MapSpec): LegendSection[] {
   const { layers, flat, lines } = s;
   const aerial = s.surface === "aerial";
   const result: LegendSection[] = [];
-  if (s.terrainKey && s.surface !== "none")
+  if (s.terrainKey && (s.surface !== "none" || layers.slope))
     result.push({ id: "terrain-grid", title: "Terrain sampling", note: s.terrainKey });
   if (layers.slope) result.push(slopeLegend(s.slopeBands, flat));
   if (s.flow) {

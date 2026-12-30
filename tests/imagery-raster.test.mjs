@@ -9,6 +9,7 @@ import { clippedCenters, cropAxes } from "../landscape/imagery-sampling.ts";
 import { clipAerial, decodeAerial } from "../landscape/imagery-raster.ts";
 import { chooseImagery, observationMatches } from "../landscape/imagery-choice.ts";
 import { zoomRead } from "../landscape/imagery-zoom.ts";
+import { epochTags } from "./fixtures/nc-imagery.mjs";
 import { syntheticOrtho } from "./fixtures/private-ortho.mjs";
 
 const frame = {
@@ -114,17 +115,8 @@ test("one pinned RGB plane has original channel bytes, actual maximum pitch and 
   assert.equal(observationMatches(result, 0, { priority: "analysis" }), false);
 });
 
-// The GeoTIFF writer has no alias for CoordinateEpochGeoKey.
-function epochTags(epoch) {
-  if (epoch == null) return {};
-  return {
-    GeoKeyDirectory: [1, 1, 1, 4, 1024, 0, 1, 1, 1025, 0, 1, 1, 3072, 0, 1, frame.epsg, 5120, 34736, 1, 0],
-    GeoDoubleParams: [epoch],
-  };
-}
-
 test("aerial coordinate epoch survives clipping without supplying a flight day or ground check", async () => {
-  const original = await read(fixture({ tags: epochTags(2018.25) }));
+  const original = await read(fixture({ tags: epochTags(frame.epsg, 2018.25) }));
   const grid = { ...frame, columns: 16 };
   const mapped = clipAerial(mapPlane(original, 8, 4, grid), naip, grid);
   assert.equal(mapped.epoch, 2018.25);
@@ -132,7 +124,7 @@ test("aerial coordinate epoch survives clipping without supplying a flight day o
   assert.equal(mapped.recordDate, item.date);
   assert.equal(mapped.registration, "grid");
   assert.equal(observationMatches(mapped, 0, { priority: "analysis" }), false);
-  await assert.rejects(read(fixture({ tags: epochTags(1800) })));
+  await assert.rejects(read(fixture({ tags: epochTags(frame.epsg, 1800) })));
 });
 
 for (const [label, initial, detail, accepted] of [
@@ -143,7 +135,7 @@ for (const [label, initial, detail, accepted] of [
   ["both unknown", null, null, true],
   ["original PNG and untagged detail", undefined, null, true],
 ]) test("zoom checks the reviewed aerial coordinate epoch · " + label, async (t) => {
-  const original = await read(fixture({ tags: epochTags(initial) }));
+  const original = await read(fixture({ tags: epochTags(frame.epsg, initial) }));
   if (initial === undefined) {
     original.overview = true;
     delete original.epoch;
@@ -157,7 +149,7 @@ for (const [label, initial, detail, accepted] of [
     context: { site, dataset, frame, signal, zoom: { requests: 1, remaining: 8192 } },
   };
   const fine = [210, 94, 13];
-  const bytes = fixture({ grid: { ...frame, columns: 16, rows: 12 }, tags: epochTags(detail), pixel: () => fine });
+  const bytes = fixture({ grid: { ...frame, columns: 16, rows: 12 }, tags: epochTags(frame.epsg, detail), pixel: () => fine });
   t.mock.method(globalThis, "fetch", async () => new Response(bytes, { headers: {
     "Content-Type": "image/tiff", "X-Imagery-Delivery": naip.delivery, "X-Imagery-Pins": item.id + "." + item.revision,
   } }));
@@ -564,11 +556,23 @@ test("RGBN keeps four genuine bytes per sample and masks explicit fill, includin
     pixel: (x) => colors[x % 4],
     tags: { ExtraSamples: [0], GDAL_NODATA: "99" },
   });
-  const result = await decodeRgbn(bytes.buffer, frame, new AbortController().signal);
-  assert.ok(result instanceof Uint8Array);
-  assert.equal(result.length, 32 * 4);
-  assert.deepEqual([...result.slice(0, 16)], [...colors[0], ...Array(8).fill(0), ...colors[3]]);
+  const { values, epoch } = await decodeRgbn(bytes.buffer, frame, new AbortController().signal);
+  assert.equal(epoch, null);
+  assert.ok(values instanceof Uint8Array);
+  assert.equal(values.length, 32 * 4);
+  assert.deepEqual([...values.slice(0, 16)], [...colors[0], ...Array(8).fill(0), ...colors[3]]);
   await assert.rejects(read(bytes));
+});
+
+test("RGBN rejects out-of-range and conflicting coordinate epochs", async () => {
+  const conflict = epochTags(frame.epsg, 2018.25);
+  conflict.GeoKeyDirectory[3]++;
+  conflict.GeoKeyDirectory.push(5120, 34736, 1, 1);
+  conflict.GeoDoubleParams.push(2020.5);
+  for (const tags of [epochTags(frame.epsg, 1800), conflict]) {
+    const bytes = fixture({ channels: 4, tags: { ExtraSamples: [], ...tags } });
+    await assert.rejects(decodeRgbn(bytes.buffer, frame, new AbortController().signal), /registration/);
+  }
 });
 
 test("RGBN requires four unsigned bands on the requested NC frame, with no alpha or palette", async () => {
@@ -585,8 +589,14 @@ test("RGBN requires four unsigned bands on the requested NC frame, with no alpha
     { ModelPixelScale: [1, 1.51, 0] },
   ])
     await assert.rejects(load(fixture({ channels: 4, tags: { ExtraSamples: [], ...tags } })));
-  const valid = fixture({ channels: 4, tags: { ExtraSamples: [] }, pixel: () => [40, 55, 120, 160] });
-  assert.deepEqual([...(await load(valid)).slice(0, 4)], [40, 55, 120, 160]);
+  const valid = fixture({
+    channels: 4,
+    tags: { ExtraSamples: [], ...epochTags(frame.epsg, 2018.25) },
+    pixel: () => [40, 55, 120, 160],
+  });
+  const { values, epoch } = await load(valid);
+  assert.equal(epoch, 2018.25);
+  assert.deepEqual([...values.slice(0, 4)], [40, 55, 120, 160]);
   await assert.rejects(decodeRgbn(valid.buffer, frame, AbortSignal.abort()), { name: "AbortError" });
 });
 

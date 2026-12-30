@@ -70,7 +70,7 @@ export class ImagerySession {
   private readonly lifetime=new AbortController();
   private selected=new AbortController();
   private pending?:AbortController;
-  private displayed?: { version:number; pins:number; analysis?:NcAnalysis };
+  private displayed?: { version:number; pins:number; original:boolean; analysis?:NcAnalysis };
   preparing:boolean;
   busy="";
   notice="";
@@ -248,7 +248,10 @@ export class ImagerySession {
         this.notice=this.library.evidenceChanges!==changes ? this.library.correction :
           added ? "Loaded "+added+(added===1?" observation.":" observations.") :
             (this.reports.at(-1) ?? "No new observations.");
-        if(added>0) this.original=false;
+        // Original overview can be selected while its first mask is
+        // decoding. Automatic discovery may fill the library in the
+        // background, but only a reviewed lookup can reopen the preview.
+        if (added > 0 && !automatic) this.original = false;
       }
     } catch(error) {
       if(!this.active || this.pending!==controller) return;
@@ -271,7 +274,7 @@ export class ImagerySession {
   private finishSearch() {
     const previous = this.displayed;
     if (previous?.version === this.version && previous.pins === this.library.pins.size &&
-        previous.analysis === this.analysisVisible) this.update("status");
+        previous.original === this.original && previous.analysis === this.analysisVisible) this.update("status");
     else this.paint("library");
   }
 
@@ -430,7 +433,9 @@ export class ImagerySession {
         this.notice="The selected image could not be displayed. Showing terrain.";
       }
     }
-    this.displayed = { version:this.version, pins:this.library.pins.size, analysis:this.analysisVisible };
+    this.displayed = {
+      version:this.version, pins:this.library.pins.size, original:this.original, analysis:this.analysisVisible,
+    };
     this.update(event);
   }
 }

@@ -4,7 +4,7 @@ import worker from "../worker/index.mjs";
 import { fusionPhoto } from "../landscape/fusion-image.ts";
 import { imagerySources } from "../landscape/imagery-regions.ts";
 import { ncAnalysisWindow, readNcAnalysis } from "../landscape/nc-imagery.ts";
-import { ncProvider } from "./fixtures/nc-imagery.mjs";
+import { epochTags, ncProvider } from "./fixtures/nc-imagery.mjs";
 
 const signal = () => new AbortController().signal;
 const rect = (x, y, w, h) => [
@@ -163,8 +163,9 @@ test("invited analysis rechecks two pins, preserves year precision, clips the ou
   assert.equal(crop.get("pixelType"), "U8");
   assert.doesNotMatch([...calls, ...reads].join(" "), /36\.16799|80\.36102/);
   assert.equal(result.year, 2025);
+  assert.equal(result.epoch, null);
   assert.match(result.source, /NC OneMap.*2025.*flight day unknown.*301, 302/);
-  assert.doesNotMatch(result.source, /02-28|20250228/);
+  assert.doesNotMatch(result.source, /02-28|20250228|epoch/i);
   assert.match(result.credit, /CGIA.*911/);
   assert.equal(result.covered, result.total);
   assert.ok(result.total < 31 * 31);
@@ -182,6 +183,18 @@ test("invited analysis rechecks two pins, preserves year precision, clips the ou
   c.denied = 410;
   assert.match(result.sample(13, 11), /unavailable/);
   assert.ok(result.paint().every((v) => !v));
+});
+
+test("temporary NC analysis keeps the coordinate epoch separate from the tile year and flight day", async (t) => {
+  const c = study();
+  const before = structuredClone(c.site);
+  transport(t, { tags: epochTags(c.frame.epsg, 2018.25) });
+  const result = await readNcAnalysis(c, signal());
+  assert.equal(result.epoch, 2018.25);
+  assert.equal(result.year, 2025);
+  assert.match(result.source, /coordinate epoch 2018\.25/);
+  assert.match(result.source, /NC OneMap · 2025 · flight day unknown/);
+  assert.deepEqual(c.site, before);
 });
 
 test("an expired session, provider refusal, retirement and throttling stop before an alternate read", async (t) => {

@@ -19,6 +19,7 @@ export type NcAnalysis = {
   source: string;
   credit: string;
   year: number;
+  epoch: number | null;
   covered: number;
   total: number;
   bytes: number;
@@ -74,6 +75,7 @@ function localView(
   pins: string,
   source: string,
   year: number,
+  epoch: number | null,
   credit: string,
   covered: number,
   total: number,
@@ -88,6 +90,7 @@ function localView(
     pins,
     source,
     year,
+    epoch,
     credit,
     covered,
     total,
@@ -177,7 +180,7 @@ export async function readNcAnalysis(
     const data = await readPinnedImage(analysis.id, grid, items, active, discovery);
     check();
     if (!data) return null;
-    const rgbn = await decodeRgbn(data, grid, active);
+    const { values: rgbn, epoch } = await decodeRgbn(data, grid, active);
     check();
     const mask = new Uint8Array(frame.rows * frame.columns);
     stamp(frame, mask, [boundary], 1);
@@ -191,8 +194,9 @@ export async function readNcAnalysis(
     }
     if (!covered) return null;
     const source =
-      "NC OneMap · " + year + " · flight day unknown · four-band · " + items.map((i) => i.id).join(", ");
-    return localView(context, frame, rgbn, pins, source, year, analysis.credit, covered, total);
+      `NC OneMap · ${year} · flight day unknown · four-band · ${items.map((i) => i.id).join(", ")}` +
+      (epoch === null ? "" : " · coordinate epoch " + epoch);
+    return localView(context, frame, rgbn, pins, source, year, epoch, analysis.credit, covered, total);
   } catch (error) {
     if (discovery.stopped) stopImageryReads(context, error);
     throw error;

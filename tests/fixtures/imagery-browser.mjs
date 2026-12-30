@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { writeArrayBuffer } from "geotiff";
-import { build } from "esbuild";
 import worker from "../../worker/index.mjs";
 import { makeArea, makeFrame } from "../../live-terrain.mjs";
 import { imageryService } from "./imagery-service.mjs";
@@ -9,7 +8,6 @@ import { ncProvider } from "./nc-imagery.mjs";
 
 const origin="https://aerial.test";
 const locations={nc:[36.1,-80.3],ct:[41.6,-72.7],dc:[38.9,-77.03],vt:[44.26,-72.58],on:[42.99,-81.25],nb:[46.1,-64.77],ib:[39.57,2.65]};
-let live;
 
 // RGB samples from the actual registered SVG image, independent of the
 // selector and probe. No paths, camera coordinates or test APIs in the app.
@@ -30,9 +28,6 @@ export async function mapPixels(page,selector='#map [data-layer="aerial"] image:
 }
 
 export async function openImagery(t,browser,{width=1280,height=820,region="nc",sideMeters,hasTouch=false,intercept,waitForRefinement=true,...settings}={}){
-  live??=build({entryPoints:[fileURLToPath(new URL("../../live-terrain.mjs", import.meta.url))],
-    format:"esm",bundle:true,platform:"browser",target:"es2022",write:false}).then(r=>r.outputFiles[0].contents);
-  const scripts=await live;
   const [lat,lon]=locations[region];
   const page=await browser.newPage({viewport:{width,height},hasTouch,offline:true,serviceWorkers:"block"});
   const drawing=await browser.newPage({offline:true,serviceWorkers:"block"});
@@ -107,7 +102,9 @@ export async function openImagery(t,browser,{width=1280,height=820,region="nc",s
       return route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body});
     }
     if(file.startsWith("api/"))return route.fulfill({status:404});
-    if(file==="live-terrain.mjs")return route.fulfill({body:Buffer.from(scripts),contentType:"text/javascript"});
+    if(file==="live-terrain.mjs" || file==="imagery-projection.js") {
+      return route.fulfill({path:fileURLToPath(new URL("../../dist/"+file, import.meta.url)),contentType:"text/javascript"});
+    }
     if(/^(?:assets\/(?:vendor-field\/)?)?[a-zA-Z0-9_.-]+$/.test(file))
       return route.fulfill({path:fileURLToPath(new URL("../../"+file,import.meta.url))});
     errors.push(url.pathname);

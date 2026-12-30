@@ -39,7 +39,9 @@ Cancelling before any new result, a temporary failure without contradictory evid
 
 An individual record selection applies to that version of the observation. If a publisher replaces a tile under the same identifier, the old choice stays marked **no longer verified**. The replacement is a separate choice. Changing priority cannot authorize it. A correction to a flight boundary on the same photograph changes its day evidence without silently choosing a different photograph.
 
-**Original overview** shows the unchanged starting image. When a conflict invalidates its support, that image is a visual reference. The planner withholds its local readings and project JPEG. A replacement stays in the temporary viewer. The browser records which Sentinel scene IDs contributed to that image, including same-day tiles. Correcting an unused alternative leaves the original eligible. Even a single contributed pixel makes a changed observation relevant to the original.
+**Original overview** shows the unchanged starting image. Choosing it while the first preview is decoding keeps it on screen through automatic discovery. A new manual lookup can reopen the preview.
+
+When a conflict invalidates the original's support, that image is a visual reference. A complete catalog that establishes a gap blocks the unmasked project JPEG even if preview decoding failed. This also invalidates a save staged before the gap was known. The planner withholds unsupported local readings. A replacement stays in the temporary viewer. The browser records which Sentinel scene IDs contributed to that image, including same-day tiles. Correcting an unused alternative leaves the original eligible. Even a single contributed pixel makes a changed observation relevant to the original.
 
 ## Reproduce the result
 

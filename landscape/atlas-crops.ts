@@ -47,11 +47,11 @@ const cover = legend([
   [95, "Herbaceous wetlands", "9bcbd3"],
 ]);
 const greenness = legend([
-  [-0.001, "Below zero", "645583"],
-  [0.2, "0 to 0.2", "e5c78a"],
-  [0.4, "0.2 to 0.4", "adcf70"],
-  [0.6, "0.4 to 0.6", "529951"],
-  [1, "Above 0.6", "185335"],
+  [-0.001, "≤-0.001", "645583"],
+  [0.2, ">-0.001 to ≤0.2", "e5c78a"],
+  [0.4, ">0.2 to ≤0.4", "adcf70"],
+  [0.6, ">0.4 to ≤0.6", "529951"],
+  [1, ">0.6 to ≤1", "185335"],
 ]);
 const water = legend([
   [0, "No detections", "dfdfc7"],

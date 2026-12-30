@@ -204,15 +204,10 @@ export async function decodeDisplay(
   return { rgba: new Uint8ClampedArray(values.buffer), epoch };
 }
 
-export async function decodeRgbn(
-  data: ArrayBuffer,
-  frame: ImageryFrame,
-  signal: AbortSignal,
-): Promise<Uint8Array> {
+export async function decodeRgbn(data: ArrayBuffer, frame: ImageryFrame, signal: AbortSignal) {
   signal.throwIfAborted();
   const source = imagerySource("nc-rgbn");
   if (source?.operation !== "analysis" || !source.native || !validImageryFrame(source, frame))
     throw invalid();
-  const { values } = await samples(data, frame, source.native, signal, true);
-  return values;
+  return samples(data, frame, source.native, signal, true);
 }

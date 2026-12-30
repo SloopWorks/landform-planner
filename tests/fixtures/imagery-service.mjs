@@ -186,7 +186,7 @@ export function imageryService(settings={}) {
     const [x,y,r,n]=p.get("bbox").split(",").map(Number);
     const dx=(r-x)/width,dy=(n-y)/height;
     const data=new Uint8Array(width*height*3);
-    for(let i=0;i<width*height;i++) data.set(colors[id],i*3);
+    Buffer.from(data.buffer).fill(Buffer.from(colors[id]));
     const tiff=writeArrayBuffer(data,{
       width,height,BitsPerSample:[8,8,8],SampleFormat:[1,1,1],SamplesPerPixel:3,PhotometricInterpretation:2,
       GTRasterTypeGeoKey:1,GTModelTypeGeoKey:1,ProjectedCSTypeGeoKey:epsg,

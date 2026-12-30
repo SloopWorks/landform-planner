@@ -264,8 +264,15 @@ export class StudyImages {
     }
     const item = this.items.find(o => o.overview);
     const original = this.originalSupport;
-    if (footprints.length !== this.originalPins.size || !item || !original || original.footprints ||
+    if (footprints.length !== this.originalPins.size || original?.footprints ||
         coversImageryFrame(this.grid, footprints)) return;
+    // A failed preview decode leaves no plane to clip. The catalog still
+    // rules out saving the unmasked original if a later decode succeeds.
+    if (!item || !original) {
+      this.dropOriginal();
+      this.correct("The tile footprint leaves gaps. The original is available for reference only.");
+      return;
+    }
     original.footprints = footprints;
     const { columns, rows } = original;
     // A new pin is bound only while there is room for another comparison

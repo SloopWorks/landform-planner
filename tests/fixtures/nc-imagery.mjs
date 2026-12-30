@@ -1,5 +1,14 @@
 import { writeArrayBuffer } from "geotiff";
 
+// The GeoTIFF writer has no alias for CoordinateEpochGeoKey.
+export function epochTags(epsg, epoch) {
+  if (epoch == null) return {};
+  return {
+    GeoKeyDirectory: [1, 1, 1, 4, 1024, 0, 1, 1, 1025, 0, 1, 1, 3072, 0, 1, epsg, 5120, 34736, 1, 0],
+    GeoDoubleParams: [epoch],
+  };
+}
+
 // Synthetic NC OneMap only. Both the discovery query and the pinned recheck
 // use precisely the same geometry unless a test intentionally changes a tile.
 export function ncProvider(options = {}) {

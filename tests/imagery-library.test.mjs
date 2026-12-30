@@ -111,11 +111,12 @@ test("pre-abort and late cancellation never populate observations",async t=>{
   assert.equal(library.pins.size,0);
 });
 
+const originalJpeg = "data:image/jpeg;base64,/9j/AAAA";
 function images(t, drawing = {}){
   const before={document:globalThis.document,ImageData:globalThis.ImageData};
   globalThis.ImageData=class{constructor(data){this.data=data}};
   globalThis.document = {createElement: () => {
-    const canvas = {toDataURL: () => "data:image/png,local"};
+    const canvas = {toDataURL: type => type === "image/jpeg" ? originalJpeg : "data:image/png,local"};
     canvas.getContext = () => ({...drawing, putImageData: image => {canvas.image = image;}});
     return canvas;
   }};
@@ -943,6 +944,45 @@ test("a withdrawn flight can no longer schedule a zoom or lend its former cells 
   }
 });
 
+for (const partial of [true, false]) test("NAIP save after a failed preview decode with a " +
+  (partial ? "half" : "full") + " footprint", async t => {
+  const {context} = study(t, {onQuery(id, features) {
+    if (id !== "usgs-naip") return;
+    features.splice(1); // Keep only the original ID 100, including its date and sampling.
+    if (partial) for (const point of features[0].geometry.rings[0])
+      if (point[0] === primaryFrame.east) point[0] -= 256;
+  }});
+  const {dataset} = context;
+  Object.assign(dataset, {aerial:"blob:fixture", aerialDate:"2025-06-18", aerialType:"Aerial imagery",
+    detailSource:{imagerySpacing:1, overviewImagerySpacing:6}});
+  Object.assign(context, {overviewService:"usgs-naip", overviewPins:[100], overviewNative:1, overviewSampling:1, overviewAlpha:true});
+  const before = globalThis.Image;
+  t.after(() => {globalThis.Image = before;});
+  let decodes = 0;
+  globalThis.Image = class {
+    width = 512; height = 512; naturalWidth = 512; naturalHeight = 512;
+    async decode() {
+      if (this.src === dataset.aerial && ++decodes === 1) throw Error("Preview decode failed");
+    }
+  };
+  images(t, {drawImage() {}, getImageData(_x,_y,w,h) {return {data:new Uint8ClampedArray(w*h*4).fill(255)};}});
+  const session = beginImagery(context, () => {});
+  t.after(() => session.dispose());
+  const check = guardProjectImage(dataset);
+  await session.ready();
+  assert.equal(decodes, 1);
+  assert.equal(session.choice.covered, partial ? session.choice.total / 2 : session.choice.total);
+  assert.equal((await projectImage(dataset)).image, partial ? undefined : originalJpeg);
+  assert.equal(canRefine(dataset), !partial);
+  if (partial) {
+    assert.throws(check, /changed/i);
+    assert.equal(dataset.aerialClipped, true);
+  } else {
+    assert.doesNotThrow(check);
+    assert.equal(dataset.aerialClipped, undefined);
+  }
+});
+
 test("a matched NAIP overview respects the reviewed footprint, padding and coarser neighbors", async t=>{
   const {context,hits,signal}=study(t,{onQuery(id,features){
     if(id!=="usgs-naip") return;
@@ -1473,3 +1513,28 @@ for (const { pair, expected } of refusals) {
     assert.equal(globalThis.fetch.mock.callCount() - start, 2);
   });
 }
+
+test("choosing the original while it decodes survives automatic discovery", async t => {
+  const gate = Promise.withResolvers();
+  const {context, hits} = partialOriginal(t, () => gate.promise);
+  Object.assign(context, { overviewService:"usgs-naip", overviewPins:[100], overviewNative:1, overviewSampling:1 });
+  const session = beginImagery(context, () => {});
+  t.after(() => session.dispose());
+  const ready = session.ready();
+  assert.equal(session.preparing,true);
+  session.restore();
+  assert.equal(session.original,true);
+  gate.resolve();
+  await ready;
+  assert.equal(session.preparing,false);
+  assert.equal(session.items.length,3);
+  assert.equal(session.original,true);
+  assert.equal(session.view,undefined);
+  assert.match(session.probe(1,1),/Overview pixel.*Fixture NAIP/);
+  const count = hits.length;
+  session.select({priority:"detail"});
+  assert.equal(session.original,false);
+  assert.ok(session.view.url);
+  assert.match(session.probe(1,1),/usgs-naip:201/);
+  assert.equal(hits.length,count);
+});

@@ -202,6 +202,32 @@ window.LandformDetail = (() => {
     return {bounds:[x, y, east, south], columns, rows};
   }
 
+  // A small window can lose all refinement when its shorter dimension
+  // rounds down to whole pixels. If that would happen, pad the photo to
+  // whole nominal samples inside the same study before choosing its edges.
+  // Only use this for a live selection that fits a single native read.
+  function photoWindow(dataset, view, bounds, pixels) {
+    const pitch = view?.imagerySpacing;
+    const threshold = view?.overviewImagerySpacing * .99;
+    if (!dataset.live || !(pitch > 0 && pitch < threshold)) return bounds;
+    const [left, top, right, bottom] = bounds;
+    const span = Math.max(right - left, bottom - top);
+    const count = Math.floor(span / pitch + 1e-8);
+    const limit = Math.min(pixels, readLimit);
+    if (span > limit * pitch) return bounds;
+    const delivered = size => size / Math.floor(size * count / span + 1e-8);
+    if (Math.max(delivered(right - left), delivered(bottom - top)) < threshold) return bounds;
+    function axis(lo, hi, extent) {
+      const start = Math.max(0, Math.floor(lo / pitch + 1e-8) * pitch);
+      const end = Math.ceil(hi / pitch - 1e-8) * pitch;
+      if (end <= extent) return [start, end];
+      return [Math.max(0, extent - Math.ceil((extent - lo) / pitch - 1e-8) * pitch), extent];
+    }
+    const [x, east] = axis(left, right, dataset.width);
+    const [y, south] = axis(top, bottom, dataset.height);
+    return Math.max(east - x, south - y) <= limit * pitch ? [x, y, east, south] : bounds;
+  }
+
   async function displayPhoto(dataset, {bounds, pixels, onProgress, cached}, view, parent) {
     const spacing = (view ?? dataset.detailSource).imagerySpacing;
     if (!(spacing > 0) || (view && (!view.url || !view.request))) return {bounds};
@@ -488,16 +514,19 @@ window.LandformDetail = (() => {
       // Coarse elevation cells must not impose a minimum photographic window.
       const spacing = dataset.live ? Math.min(dataset.spacing, source.imagerySpacing) : dataset.spacing;
       const unit = Math.max(spacing, Math.max(view.width, view.height) / mapDivisions);
-      const bounds = [
+      const padded = [
         Math.max(0, Math.floor(view.x / unit) * unit),
         Math.max(0, Math.floor(view.y / unit) * unit),
         Math.min(dataset.width, Math.ceil((view.x + view.width) / unit) * unit),
         Math.min(dataset.height, Math.ceil((view.y + view.height) / unit) * unit),
       ];
+      const bounds = pitch <= source.imagerySpacing ? photoWindow(dataset, choice, padded, displayLimit) : padded;
       const span = Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1]);
       const pixels = Math.min(displayLimit, Math.ceil(span / Math.max(source.imagerySpacing, pitch)));
       if (bounds[2] <= bounds[0] || bounds[3] <= bounds[1] || pixels < 1) { clear(); return; }
-      const refine = span / pixels < source.overviewImagerySpacing * 0.94;
+      // Match the 3D camera and the reviewed source. A tile can fit
+      // entirely between overview centers even at a similar pitch.
+      const refine = Math.max(source.imagerySpacing, span / pixels) < source.overviewImagerySpacing * 0.99;
       const cached = refine ? null : cachedWindow(dataset, choice, bounds, pixels);
       if (!refine && !cached) { clear(); return; }
       const windowKey = cached ? "local/" + cached.bounds.join(",") : bounds.join(",") + "/" + pixels;
@@ -519,5 +548,5 @@ window.LandformDetail = (() => {
     }
     return {update, clear, refresh, sample, maxZoom};
   }
-  return {request, mapLayer, zoomLimit, cachedWindow};
+  return {request, mapLayer, zoomLimit, cachedWindow, photoWindow};
 })();

@@ -7,7 +7,7 @@ import * as comparison from "../landscape/atlas-comparison.ts";
 import { signals } from "../landscape/atlas-signals.ts";
 import { atlasCaption, atlasPanel } from "../landscape/atlas-view.ts";
 import { atlasSections } from "../landscape/legend-study-atlas.ts";
-import { defaultsAtlas } from "../landscape/atlas.ts";
+import { classify, defaultsAtlas } from "../landscape/atlas.ts";
 import { hlsProof, hlsHeaders } from "../shared/evidence/hls-grid.ts";
 import { sceneDate } from "../shared/evidence/hls.ts";
 
@@ -645,4 +645,20 @@ test("An explicit visual response admits a legacy reference while a bare 422 doe
     calls.map(([k]) => k),
     ["scenes", "scenes", "hls-native", "hls"],
   );
+});
+
+test("HLS legend and grid agree at the negative NDVI break, before rounding", async t => {
+  fixture(t, {
+    response: (id, bbox) => native(id, bbox, { sample: () => [2001, 1999, 2000, 4000, 0, 255] }),
+  });
+  const layer = await load();
+  const {grid} = layer.frames[1];
+  const [low, next] = atlasSections(probeView(base, layer, [12, 12]).atlas)[1].items;
+  assert.equal(grid.values[0], -0.0005);
+  const key = value => classify(grid, value);
+  assert.equal(key(-0.001).color,low.color);
+  assert.equal(key(grid.values[0]).color,next.color);
+  assert.equal(key(0).color,next.color);
+  assert.equal(key(-0.001).label + " NDVI",low.label);
+  assert.equal(key(0).label + " NDVI",next.label);
 });

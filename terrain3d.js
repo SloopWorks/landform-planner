@@ -1577,7 +1577,8 @@ window.LandformTerrain3D = (() => {
       // an imagery split must never trigger additional elevation reads.
       const dataset = meshDataset;
       const read = async options => window.LandformDetail.request(dataset, {bounds: bounds.slice(), ...options}, signal);
-      const photoBounds = cached?.bounds ?? bounds;
+      const photoBounds = cached?.bounds ??
+        window.LandformDetail.photoWindow?.(dataset, photoView, bounds, photoPixels) ?? bounds;
       const matches = (record, expected) => Array.isArray(record?.bounds) && record.bounds.length === 4 &&
         expected.every((value, i) => Number.isFinite(value) && value === record.bounds[i]);
       const validImage = entry => matches(entry, photoBounds) && entry.image?.width > 0 && entry.image.height > 0 &&

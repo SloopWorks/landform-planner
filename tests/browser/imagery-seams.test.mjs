@@ -300,3 +300,86 @@ test("Map and 3D recover a native tile between enlarged preview centers without 
   }
   assert.equal(requests.length, before);
 });
+
+// Within this 198 m survey the 640-column preview centers at ±0.1547 m
+// straddle a narrow flight. Its own 30 cm samples must be reachable.
+test("Map and 3D resolve a flight between similar-pitch preview centers through maximum zoom", async t => {
+  const {page, requests} = await openImagery(t, browser, {sideMeters:76,
+    onQuery(delivery, features) {
+      if (delivery !== "usgs-naip") return;
+      const west = features.find(f => f.attributes.OBJECTID === 201);
+      if (!west) return;
+      const ring = west.geometry.rings[0], center = ring[2][0];
+      for (const pt of ring) pt[0] = center + (pt[0] === center ? .153 : -.153);
+    },
+  });
+  await page.click("#atlas-info-tab");
+  await page.selectOption("#satellite-date", "item:usgs-naip:201");
+  assert.match(await page.textContent("#satellite-status"), /No matching preview centers/);
+  assert.match(await page.textContent("#imagery-scope"), /0\.3094 m per sample/);
+  let previous = "";
+  for (const count of [4, 4, 8]) {
+    const before = requests.length;
+    await page.locator("#zoom-in").evaluate((button, n) => {
+      for (let i = 0; i < n; i++) button.click();
+    }, count);
+    await page.waitForFunction(last => {
+      const href = document.querySelector('#map [data-aerial-detail][aria-busy="false"]')?.getAttribute("href");
+      return href && href !== last;
+    }, previous);
+    assert.deepEqual(requests.slice(before).map(url => url.pathname), ["/api/imagery/usgs-naip/image"]);
+    const crop = await page.locator("#map [data-aerial-detail]").evaluate(async el => {
+      const image = new Image();
+      image.src = el.getAttribute("href");
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(image, 0, 0);
+      const row = ctx.getImageData(0, Math.floor(image.height / 2), image.width, 1).data;
+      const columns = [];
+      for (let i = 0; i < image.width; i++) if (row[4*i+3]) columns.push(i);
+      const first = columns[0];
+      const map = el.ownerSVGElement, m = map.getScreenCTM(), v = map.viewBox.baseVal;
+      const x = el.x.baseVal.value + (first + .5) * el.width.baseVal.value / image.width;
+      return {url:image.src, count:columns.length, pixel:[...row.slice(4*first, 4*first+4)],
+        x:m.a*x + m.e, y:m.d*(v.y + v.height*.4) + m.f, pitch:Number(map.dataset.imagePitch)*.3048};
+    });
+    previous = crop.url;
+    assert.ok(crop.count >= 1 && crop.count <= 2, "Only samples on the selected strip are opaque");
+    assert.deepEqual(crop.pixel, [...colors[201], 255]);
+    assert.ok(crop.pitch >= .3 - 1e-8 && crop.pitch < .309375 * .99, String(crop.pitch));
+    await page.mouse.click(crop.x, crop.y);
+    assert.match(await page.textContent("#satellite-probe"), /2023-06-12.*usgs-naip:201.*0\.3 m at source/);
+  }
+
+  await page.click("#fit-map");
+  await page.click("#view-terrain");
+  const terrain = page.locator('#terrain-3d[data-aerial-status="ready"]');
+  await terrain.waitFor();
+  const camera = page.locator(".ft-camera summary");
+  await camera.click();
+  await page.selectOption("#ft-camera-scene", "above");
+  await camera.click();
+  const start = requests.length;
+  await page.locator("#zoom-in").evaluate(button => {
+    for (let i = 0; i < 20; i++) button.click();
+  });
+  await page.locator('#terrain-3d[data-lod-status="ready"][data-lod-zoom="64"]').waitFor();
+  const strip = await terrain.evaluate(el => {
+    const gl = el.getContext("webgl");
+    const row = new Uint8Array(el.width * 4);
+    gl.readPixels(0, Math.floor(el.height / 2), el.width, 1, gl.RGBA, gl.UNSIGNED_BYTE, row);
+    let green = 0;
+    for (let i = 0; i < row.length; i += 4) {
+      const [r, g, b] = row.subarray(i, i + 3);
+      if (g - r > 70 && g - b > 35) green++;
+    }
+    return {pitch:Number(el.dataset.imagePitch) * .3048, green, width:el.width};
+  });
+  assert.deepEqual(requests.slice(start).map(r => r.pathname), ["/api/imagery/usgs-naip/image"]);
+  assert.ok(Math.abs(strip.pitch - .3) < 1e-8);
+  assert.ok(strip.green > 10 && strip.green < strip.width / 2, "A distinct green strip crosses the terrain");
+  assert.match(await page.textContent("#satellite-probe"), /2023-06-12.*usgs-naip:201/);
+});

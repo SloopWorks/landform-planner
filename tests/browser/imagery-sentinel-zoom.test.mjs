@@ -896,7 +896,8 @@ for (const unknown of [false, true]) {
     assert.match(await key.textContent(), unknown ? /unknown/i : /2026-03-02/);
     const contributors = page.locator("#imagery-zoom-evidence");
     assert.match(await contributors.textContent(), /Zoom window.*nc-2024:301/);
-    assert.match(await contributors.textContent(), unknown ? /unknown/i : /2026-03-02/);
+    const exposure = unknown ? /2026 tile year · Exposure day unknown/ : /2026-03-02/;
+    assert.match(await contributors.textContent(), exposure);
     assert.doesNotMatch(await page.textContent("#imagery-evidence"), /Preview flight days[^·]*· [^A-Za-z]*2026-03-02/);
     assert.equal((await page.textContent("#map-credit")).split("NC OneMap").length, 2);
     // The registered frame center differs from the outline-fit viewport.
@@ -904,7 +905,7 @@ for (const unknown of [false, true]) {
     await page.click(".atlas-legend > summary");
     const image = await page.locator('#map [data-layer="aerial"] image:not([data-aerial-detail])').boundingBox();
     await page.mouse.click(image.x + image.width / 2, image.y + image.height / 2);
-    assert.match(await page.textContent("#satellite-probe"), unknown ? /Exposure day unknown/ : /2026-03-02/);
+    assert.match(await page.textContent("#satellite-probe"), exposure);
     await page.click(".atlas-legend > summary");
     await page.selectOption("#satellite-date", "2026-02-28");
     assert.match(await badge.textContent(), /2026-02-28/);

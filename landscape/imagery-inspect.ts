@@ -185,12 +185,23 @@ export function imageryProbe(
   return observationProbe(item, index, !!choice.fallback[index]);
 }
 
+// A flight map can leave a center undated even when the tile has a known year.
+export function tileYear(item: ImageryObservation) {
+  if (!item.days || item.product !== "aerial") return;
+  const year = item.start?.match(/^(\d{4})-01-01$/)?.[1];
+  return year && item.end === year + "-12-31" ? year : undefined;
+}
+
+export function unknownExposure(year?: string) {
+  return (year ? year + " tile year · " : "") + "Exposure day unknown";
+}
+
 export function observationProbe(item: ImageryObservation, index: number, fallback: boolean) {
   const day = observationDay(item, index);
   const date = day
     ? day + (item.product === "satellite" ? " UTC" : "")
     : item.days
-      ? "Exposure day unknown"
+      ? unknownExposure(tileYear(item))
       : flight(item);
   const mask = item.classes
     ? classificationLabel(item.classes[index])

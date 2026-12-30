@@ -5,7 +5,7 @@ import { validImageryFrame, type ImageryFrame } from "../shared/providers/imager
 import { workSlice } from "./cover-work.ts";
 import { detailChoice, matchesWindow, observationDay } from "./imagery-choice.ts";
 import type { StudyImages } from "./imagery-discovery.ts";
-import { observationProbe } from "./imagery-inspect.ts";
+import { observationProbe, tileYear } from "./imagery-inspect.ts";
 import { centers } from "./imagery-projection.ts";
 import { clipAerialWindow, decodeAerial } from "./imagery-raster.ts";
 import { readPinnedImage } from "./imagery-read.ts";
@@ -25,7 +25,9 @@ export function stopImageryReads(context: ImageryContext, error: unknown) {
 
 export function contributor(item: ImageryObservation, i: number): ImageContributor {
   const { id, product, label, credit } = item;
-  return { id, product, label, credit, date: observationDay(item, i), delivered: item.delivered };
+  const date = observationDay(item, i);
+  const year = date ? undefined : tileYear(item);
+  return { id, product, label, credit, date, delivered: item.delivered, ...(year ? { tileYear: year } : {}) };
 }
 
 function cropResult(
@@ -165,11 +167,16 @@ async function windowInputs(library: StudyImages, choice: ImageryChoice, prefere
   }
   // A preview winner is a scheduling hint only. The actual finer cells
   // decide whether another tile can help, even for disjoint footprints.
-  inputs.sort((a,b) => Number(b.target) - Number(a.target)
-    || Number(shown.has(b.index)) - Number(shown.has(a.index))
-    || (a.item.native ?? Infinity) - (b.item.native ?? Infinity)
-    || (b.item.recordDate ?? "").localeCompare(a.item.recordDate ?? "")
-    || a.item.id.localeCompare(b.item.id));
+  inputs.sort((a,b) => {
+    const refine = Number(b.target) - Number(a.target);
+    const visible = Number(shown.has(b.index)) - Number(shown.has(a.index));
+    // A recent clear scene can already be at native pitch. Test its
+    // mask before spending reads on older, finer flights underneath.
+    return (preference.priority === "recent" ? visible || refine : refine || visible)
+      || (a.item.native ?? Infinity) - (b.item.native ?? Infinity)
+      || (b.item.recordDate ?? "").localeCompare(a.item.recordDate ?? "")
+      || a.item.id.localeCompare(b.item.id);
+  });
   return {inputs,masked};
 }
 
@@ -233,11 +240,13 @@ export function zoomRead(library: StudyImages, choice: ImageryChoice, preference
       await pause();
       let plane: ImageryObservation | undefined;
       let unavailable = false;
-      // A native-pitch scene may still have to be checked on a finer
-      // aerial grid whose centers do not coincide with the scene grid.
+      // Even a native Sentinel plane may need new mask samples on the
+      // aerial grid. Skip it only if its best possible support on that
+      // grid loses at every center, including outside the outline.
+      const satellite = library.scenes.has(item.id);
+      if (satellite && !select.canImprove(item,step)) continue;
       if (!localOnly && step < item.delivered*.99 &&
-          (library.scenes.has(item.id) ||
-            target && select.canImprove(item, sampling(imageGrid(window,pixels,item.native!))))) {
+          (satellite || target && select.canImprove(item, sampling(imageGrid(window,pixels,item.native!))))) {
         try {
           if (!context.zoom.stopped) plane = await refine(library,index,window,pixels,signal,pause);
         } catch(error) {

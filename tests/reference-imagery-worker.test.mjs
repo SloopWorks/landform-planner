@@ -175,6 +175,41 @@ for (const layer of ["us-contour-2", "us-contour-5", "counties", "places"]) {
   });
 }
 
+const retryDate = "Wed, 01 Jan 2031 00:00:00 GMT";
+for (const [layer, status, code, hint, expected, retry] of [
+  ["satellite", 502, null, "24", 502, "24"],
+  ["satellite", 504, null, retryDate, 502, retryDate],
+  ["satellite", 500, null, "12", 502, "12"],
+  ["satellite", 504, null, "supplier details", 502, null],
+  ["us-contour-2", 502, null, "1.5", 502, null],
+  ["us-contour-2", 504, null, "15", 502, "15"],
+  ["us-contour-2", 408, null, "20", 502, "20"],
+  ["us-contour-2", 404, null, "30", 404, null],
+  ["us-contour-5", 200, 429, "31", 429, "31"],
+  ["us-contour-5", 504, 429, "31", 429, "31"],
+  ["us-contour-5", 200, 503, "31", 503, "31"],
+  ["us-contour-5", 200, 502, "31", 502, "31"],
+  ["us-contour-5", 502, 498, "31", 403, null],
+  ["us-contour-5", 200, 410, "31", 410, null],
+]) {
+  const label = layer + " HTTP " + status + (code ? " with ArcGIS " + code : " with " + hint);
+  test(label + " forwards only eligible retry hints", async t => {
+    const env = hosted(t);
+    const body = code ? JSON.stringify({ error: { code, message: "supplier details" } }) : "supplier details";
+    const upstream = t.mock.method(globalThis, "fetch", async () => new Response(body, {
+      status, headers: { "Content-Type": "image/png", "Retry-After": hint, "X-Private": "supplier details" },
+    }));
+    const response = await worker.fetch(request({}, layer), env);
+    assert.equal(response.status, expected);
+    assert.equal(response.headers.get("Retry-After"), retry);
+    assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+    assert.equal(response.headers.get("X-Private"), null);
+    assert.doesNotMatch(await response.text(), /supplier details/);
+    assert.equal(upstream.mock.callCount(), 1);
+    assert.equal(env.RASTER_RATE.limit.mock.callCount(), 1);
+  });
+}
+
 test("ArcGIS reference errors stay bounded and HTML cannot become a raster", async t => {
   const env = hosted(t);
   const cancelled = t.mock.fn();

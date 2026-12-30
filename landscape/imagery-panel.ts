@@ -1,5 +1,7 @@
 import { hasImageryFilter } from "./imagery-choice.ts";
-import { describeObservation, exposureOptions, flight, imageryAcknowledgements, imageryReferences, metres, tileDate } from "./imagery-inspect.ts";
+import {
+  describeObservation, exposureOptions, flight, imageryAcknowledgements, imageryReferences, metres, tileDate, unknownExposure,
+} from "./imagery-inspect.ts";
 import { sampling } from "./imagery-window.ts";
 import { coveragePercent as percent } from "./markup.ts";
 import type { ImagerySession } from "./imagery-session.ts";
@@ -161,7 +163,7 @@ function describeZoom(items?: ImageContributor[]) {
     zoom.append(p);
   };
   for (const item of items.slice(0, 6)) {
-    const day = item.date ? item.date + (item.product === "satellite" ? " UTC" : "") : "Exposure day unknown";
+    const day = item.date ? item.date + (item.product === "satellite" ? " UTC" : "") : unknownExposure(item.tileYear);
     const delivery = item.delivered ? " · " + metres(item.delivered) + " delivered" : "";
     line(item.id + " · " + day + delivery + (item.fallback ? " · Fallback" : ""));
   }

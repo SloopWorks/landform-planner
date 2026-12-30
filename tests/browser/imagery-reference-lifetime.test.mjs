@@ -31,7 +31,7 @@ async function study(t, { shade = false, original = true, onQuery } = {}) {
       return {
         map: remote("map"), print: remote("sheet-map"),
         credit: [...document.querySelectorAll(".ft-map-key, #map-legend, #sheet-legend")]
-          .some(node => /ESA WorldCover|Sentinel-2 imagery|U.S. county lines/.test(node.textContent)),
+          .some(node => /ESA WorldCover|Sentinel-2 imagery|U.S. county lines|U.S. [25] ft contours/.test(node.textContent)),
         selected: !!document.querySelector(".ft-reference input:checked"),
       };
     };
@@ -362,6 +362,41 @@ test("a reference 503 with Retry-After holds Retry and reselection for that serv
   assert.deepEqual(bound, ["river", "river"]);
 });
 
+for (const [status, hint] of [[502, 8], [429, 12], [429, undefined]]) {
+  test("reference " + status + (hint ? " with" : " without") + " Retry-After holds the other contour interval across reset", async t => {
+    const { page, bound } = await study(t);
+    const now = Date.UTC(2026, 11, 1, 12);
+    const deadline = now + (hint ?? 60) * 1000;
+    await page.clock.setFixedTime(now);
+    await page.route(source("us-contour-5"), route => route.fulfill({
+      status, headers: hint ? { "Retry-After": String(hint) } : {}
+    }));
+    await page.click(input("us-contour-5"));
+    const original = page.locator('.ft-reference:has([data-reference="us-contour-5"])');
+    await original.locator(status === 429 ? "input:disabled" : "button").waitFor();
+    await page.click(".ft-reset");
+    assert.equal(await page.isDisabled(input("us-contour-5")), status === 429);
+    await page.check(input("us-contour-2"));
+    await mount(page);
+    assert.deepEqual(bound, ["river"], "only the unrelated satellite service can receive the study");
+    await page.uncheck(input("satellite"));
+    await page.waitForFunction(() => !window.referenceState().map);
+    const sibling = page.locator('.ft-reference:has([data-reference="us-contour-2"])');
+    assert.match(await sibling.innerText(), /Retry after/i);
+    const retry = sibling.getByRole("button", { name: /Retry/ });
+    await page.clock.setFixedTime(deadline - 1);
+    await retry.click();
+    await page.clock.setFixedTime(deadline);
+    await frame(page);
+    assert.deepEqual(bound, ["river"], "no early or automatic retry");
+    await Promise.all([page.waitForResponse(source("us-contour-2")), retry.click()]);
+    await page.waitForFunction(() => window.referenceState().map);
+    assert.match(await page.textContent(".ft-map-key"), /U\.S\. 2 ft contours/);
+    assert.deepEqual(bound, ["river", "river"]);
+    assert.equal(await page.isDisabled(input("us-contour-5")), status === 429);
+  });
+}
+
 test("late reference setup cannot replay saved checkboxes after the account goes away", async t => {
   const { page, bound } = await study(t);
   const late = Promise.withResolvers();
@@ -541,19 +576,19 @@ test("changing studies clears a reference sheet over the packaged example withou
   assert.deepEqual(bound, ["river"]);
 });
 
-test("ArcGIS reference refusals clear old prints and cannot be retried as outages", async t => {
-  const { page } = await study(t);
-  for (const [id, refusal] of [
-    ["us-contour-2", () => new Response(null, {status:498})],
-    ["us-contour-5", () => new Response(null, {status:499})],
-    ["places", () => Response.json({error:{code:403}})],
-  ]) {
-    await page.check(input(id));
+for (const [id, previous, refusal] of [
+  ["us-contour-2", "us-contour-5", () => new Response(null, {status:498})],
+  ["us-contour-5", "us-contour-2", () => new Response(null, {status:499})],
+  ["places", "places", () => Response.json({error:{code:403}})],
+]) {
+  test("ArcGIS reference refusals clear old prints and stop the service for " + id, async t => {
+    const { page } = await study(t);
+    await page.check(input(previous));
     await page.waitForFunction(() => window.referenceState().map);
     await preview(page);
     await page.click("#layers-button");
     await page.click(".ft-open");
-    await page.uncheck(input(id));
+    if (id === previous) await page.uncheck(input(id));
     // A terminal reply unchecks the control. Observe the checked state
     // before letting the provider undo it, even on a fast local response.
     const deliver = Promise.withResolvers();
@@ -570,11 +605,37 @@ test("ArcGIS reference refusals clear old prints and cannot be retried as outage
     assert.equal((await response).status(), 403, id);
     await page.locator(input(id) + ":disabled").waitFor();
     await frame(page);
+    assert.equal(await page.isDisabled(input(previous)), true);
     assert.deepEqual(await inspect(page), clean);
     await page.click(".ft-reset");
-    assert.equal(await page.isDisabled(input(id)),true);
-    assert.equal(upstream.mock.callCount(),1);
-  }
+    assert.equal(await page.isDisabled(input(id)), true);
+    assert.equal(await page.isDisabled(input(previous)), true);
+    assert.equal(upstream.mock.callCount(), 1);
+  });
+}
+
+test("a reference 410 aborts a pending contour sibling and leaves an unrelated map displayed", async t => {
+  const { page, raster } = await study(t);
+  await mount(page);
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  await page.route(source("us-contour-2"), async route => {
+    await release.promise;
+    return route.fulfill(raster);
+  });
+  const [pending] = await Promise.all([page.waitForRequest(source("us-contour-2")), page.check(input("us-contour-2"))]);
+  const failed = page.waitForEvent("requestfailed", { predicate: request => request === pending });
+  await page.route(source("us-contour-5"), route => route.fulfill({ status: 410 }));
+  await page.click(input("us-contour-5"));
+  await page.locator(input("us-contour-5") + ":disabled").waitFor();
+  release.resolve();
+  await failed;
+  await frame(page);
+  assert.equal(await page.isDisabled(input("us-contour-2")), true);
+  assert.equal(await page.isChecked(input("us-contour-2")), false);
+  assert.equal(await page.isChecked(input("satellite")), true);
+  assert.equal((await inspect(page)).map, true);
+  assert.doesNotMatch(await page.textContent(".ft-map-key"), /contours/);
 });
 
 async function selectFlight(page) {

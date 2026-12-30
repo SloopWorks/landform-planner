@@ -961,27 +961,46 @@ test("a spent zoom allowance cannot expand the last clear center beyond a Sentin
   assert.equal(logs.requests.length,starts);
 });
 
+async function mixedStudy(t, pixels, eastOnly, count, classes) {
+  const { primaryFrame, imageryService } = await import("./fixtures/imagery-service.mjs");
+  const { default: worker } = await import("../worker/index.mjs");
+  const { west, north } = primaryFrame;
+  const grid = {...primaryFrame,lat:36,lon:-80.4,
+    toGeographic:(x,y)=>[-80.4+(x-west)/1e5,36+(y-north)/1e5]};
+  const scenes = Array.from({length:count}, (_,i) => feature(i+1,0,"17/S/PA",grid.epsg));
+  let outage = false;
+  const logs = install(t,scenes,(_,mask) => !mask && outage ? new Response(null,{status:503}) :
+    tiff(mask, mask ? classes : 122,52,{
+      ProjectedCSTypeGeoKey:32617, ModelTiepoint:[0,0,0,west,north,0],
+    }));
+  const first = await loadGlobalImagery({frame:grid,pixels});
+  const context = {...studyImages(grid,first.inspection).context,domestic:true};
+  context.dataset.aerial = first.url;
+  const { ImagerySession } = await import("../landscape/imagery-session.ts");
+  const session = new ImagerySession(context, () => {});
+  await session.ready();
+  assert.ok(session.grid.columns > pixels);
+  t.after(() => session.dispose());
+  const remote = globalThis.fetch;
+  const {provider} = imageryService({
+    frame:primaryFrame,
+    onQuery(id, features) {
+      if (eastOnly && id === "usgs-naip")
+        features.splice(0, features.length, ...features.filter(f => f.attributes.OBJECTID === 202));
+    },
+  });
+  t.mock.method(globalThis, "fetch", (raw,init) => {
+    if (String(raw).startsWith("/api/global/sentinel/")) return remote(raw,init);
+    if (!String(raw).startsWith("/api/")) return provider(raw,init);
+    return worker.fetch(new Request("http://127.0.0.1"+raw,init),{LOCAL_TERRAIN:"1"},{});
+  });
+  return {session, context, logs, first, setOutage(value) { outage = value; }};
+}
+
 for (const [pixels, fail, eastOnly = false] of [[17,false],[17,true],[52,false],[17,false,true],[52,false,true]]) {
   test("an aerial display uses the actual Sentinel centers, overview " + pixels +
     ", colour unavailable " + fail + ", adjacent flight only " + eastOnly, async t => {
-    const { primaryFrame, imageryService } = await import("./fixtures/imagery-service.mjs");
-    const { default: worker } = await import("../worker/index.mjs");
-    const { west, north } = primaryFrame;
-    const grid = {...primaryFrame,lat:36,lon:-80.4,
-      toGeographic:(x,y)=>[-80.4+(x-west)/1e5,36+(y-north)/1e5]};
-    const scene = feature(1,0,"17/S/PA",grid.epsg);
-    let outage = false;
-    const logs = install(t,[scene],(_,mask) => !mask && outage ? new Response(null,{status:503}) :
-      tiff(mask, mask ? i => i % 26 === 1 ? 9 : 4 : 122,52,{
-        ProjectedCSTypeGeoKey:32617, ModelTiepoint:[0,0,0,west,north,0],
-      }));
-    const first = await loadGlobalImagery({frame:grid,pixels});
-    const context = {...studyImages(grid,first.inspection).context,domestic:true};
-    context.dataset.aerial = first.url;
-    const { ImagerySession } = await import("../landscape/imagery-session.ts");
-    const session = new ImagerySession(context, () => {});
-    await session.ready();
-    assert.ok(session.grid.columns > pixels);
+    const {session, context, logs, first, setOutage} = await mixedStudy(t,pixels,eastOnly,1,i => i % 26 === 1 ? 9 : 4);
     for (const preference of [{priority:"detail"},{priority:"recent",date:"2024-06-01"}]) {
       session.select(preference);
       assert.match(session.probe(19.6/.3048,25/.3048), /Vegetation/);
@@ -995,23 +1014,9 @@ for (const [pixels, fail, eastOnly = false] of [[17,false],[17,true],[52,false],
     assert.equal(session.view, undefined);
     assert.equal(context.dataset.aerial,first.url);
     session.select({priority:"detail"});
-    t.after(() => session.dispose());
-    const remote = globalThis.fetch;
-    const {provider} = imageryService({
-      frame:primaryFrame,
-      onQuery(id, features) {
-        if (eastOnly && id === "usgs-naip")
-          features.splice(0, features.length, ...features.filter(f => f.attributes.OBJECTID === 202));
-      },
-    });
-    t.mock.method(globalThis, "fetch", (raw,init) => {
-      if (String(raw).startsWith("/api/global/sentinel/")) return remote(raw,init);
-      if (!String(raw).startsWith("/api/")) return provider(raw,init);
-      return worker.fetch(new Request("http://127.0.0.1"+raw,init),{LOCAL_TERRAIN:"1"},{});
-    });
     await session.search("usgs-naip");
     assert.equal(session.items.length,eastOnly ? 2 : 4);
-    outage = fail;
+    setOutage(fail);
     session.select({priority:"recent"});
     for (const left of [3,16]) {
       // The east flight can set the display pitch for the entire screen,
@@ -1030,6 +1035,32 @@ for (const [pixels, fail, eastOnly = false] of [[17,false],[17,true],[52,false],
       }
       crop.close();
     }
+  });
+}
+
+for (const [pixels, eastOnly, priority] of [
+  [17,false,"detail"], [52,false,"detail"], [17,true,"detail"], [52,false,"recent"],
+]) {
+  test("pan budget with five clear Sentinel days, " + pixels + " px, east only " + eastOnly +
+    ", " + priority, async t => {
+    const {session, context, logs} = await mixedStudy(t, pixels, eastOnly, 5, 4);
+    await session.search("usgs-naip");
+    assert.equal(session.items.length,eastOnly ? 6 : 8);
+    session.select({priority});
+    const satellite = eastOnly || priority === "recent";
+    const starts = logs.requests.length;
+    const probes = [];
+    for (const left of [3,44,85,126]) {
+      const crop = await session.view.request([left,20,left+40,40].map(m => m/.3048),120,context.signal);
+      probes.push(crop.sample((left+10)/.3048,25/.3048));
+      crop.close();
+    }
+    // Every center in the western window either has the superior fine
+    // flight, or still needs the actual native mask of the newest scene.
+    for (const probe of probes)
+      assert.match(probe, satellite ? /2024-06-05.*Vegetation.*10 m delivered/ : /usgs-naip:201.*0\.3333 m delivered/);
+    assert.equal(logs.requests.length - starts,satellite ? 8 : 0);
+    assert.equal(context.zoom.requests,32 - (satellite ? 8 : 4));
   });
 }
 

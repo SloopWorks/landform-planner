@@ -217,8 +217,10 @@ export async function handleFieldData(request, fetcher = globalThis.fetch) {
     const arcgis = reference ? !source.wms : source.protocol === "arcgis";
     const errorLimit = 512 * 1024;
     if (arcgis) await checkAerialStatus(response, signal, errorLimit, "access");
-    if ([401, 403, 410, 429, 503].includes(response.status)) return new UpstreamStatus(response).reply();
     if (!response.ok) {
+      if ([401, 403, 410, 429, 503].includes(response.status) ||
+          (reference && response.status !== 404 && response.headers.has("Retry-After")))
+        return new UpstreamStatus(response).reply();
       await response.body?.cancel();
       return fail(response.status === 404 ? 404 : 502, "Raster provider unavailable.");
     }
@@ -251,8 +253,10 @@ export async function handleFieldData(request, fetcher = globalThis.fetch) {
       (body[0] === 77 && body[1] === 77 && !body[2] && [42, 43].includes(body[3]));
     const isPng = body[0] === 137 && body[1] === 80 && body[2] === 78 && body[3] === 71;
     // ArcGIS can put a refusal in a 200 response, even with a raster MIME.
-    if (arcgis && !isPng && !isTiff && body.length <= errorLimit)
-      checkAerialError(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body)));
+    if (arcgis && !isPng && !isTiff && body.length <= errorLimit) {
+      const data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+      checkAerialError(data, reference ? response : undefined);
+    }
     if (isPng) {
       if (body.length < 24 || body[12] !== 73 || body[13] !== 72 || body[14] !== 68 || body[15] !== 82)
         return fail(502, "Invalid PNG header.");

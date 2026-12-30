@@ -16,9 +16,13 @@ function arcgisFailure(data: unknown) {
   return failure(code);
 }
 
-export function checkAerialError(data: unknown) {
+// ArcGIS can supply the failure code in JSON and the retry hint in HTTP.
+export function checkAerialError(data: unknown, response?: Response) {
   const status = arcgisFailure(data);
-  if (status) throw new UpstreamStatus(new Response(null, { status }));
+  if (!status) return;
+  const error = new UpstreamStatus(response ?? new Response(null, { status }));
+  error.status = status;
+  throw error;
 }
 
 export async function checkAerialStatus(

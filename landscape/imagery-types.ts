@@ -150,6 +150,7 @@ export type ImageryContext = {
 // One entry per contributing observation and actual exposure day. A tile
 // record or edition date never substitutes for an unknown exposure.
 export type ImageContributor = Pick<ImageryObservation, "id" | "date" | "product" | "credit" | "label"> & {
+  tileYear?: string; // annual tile interval at an unknown exposure, for display only
   fallback?: boolean;
   delivered?: number; // metres per sample, omitted if the same pin contributed several spacings
 };

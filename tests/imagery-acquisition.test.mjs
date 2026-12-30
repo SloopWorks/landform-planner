@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { observationProbe } from "../landscape/imagery-inspect.ts";
 import { beginImagery, imageryView } from "../landscape/imagery-session.ts";
 import { mapLegend } from "../landscape/legend.ts";
 import worker from "../worker/index.mjs";
@@ -104,9 +105,26 @@ test("the exact photograph survives recovering and correcting its flight map", a
   await session.search("nc-2024");
   assert.match(session.probe(5, 5), /2026-02-28.*301/);
   await session.search("nc-2024");
-  assert.match(session.probe(5, 5), /Exposure day unknown.*301/);
+  assert.match(session.probe(5, 5), /2026 tile year · Exposure day unknown.*301/);
   assert.equal(session.preference.acquisition, acquisition);
   assert.equal(session.choice.covered, session.choice.total);
+  const contributors = session.view.contributors;
+  assert.equal(contributors.find(c => c.date === null)?.tileYear, "2026");
+  assert.ok(contributors.some(c => c.date === "2026-03-02" && c.tileYear === undefined));
+  for (const filter of [{ date: "2026-03-02" }, { season: ["2026-01", "2026-12"] }]) {
+    session.select({ priority: "detail", ...filter });
+    assert.equal(session.choice.covered, session.choice.total / 2);
+    assert.match(session.probe(5, 5), /No eligible sample/);
+  }
+});
+
+test("an unknown exposure cannot take a tile year from a multi-year edition", () => {
+  const probe = observationProbe({
+    id: acquisition, product: "aerial", date: null, start: "2024-01-01", end: "2027-12-31",
+    days: { labels: ["2026-02-28"], index: new Uint8Array(1) }, rgba: new Uint8ClampedArray(4).fill(255),
+  }, 0, false);
+  assert.match(probe, /Exposure day unknown/);
+  assert.doesNotMatch(probe, /tile year|2026-02-28/);
 });
 
 test("a changed Sentinel mask cannot supply pixels or classifications to the previous exact choice", async t => {

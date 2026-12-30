@@ -999,10 +999,32 @@ window.LandformFieldTools = (() => {
       }
     }
 
+    // Both contour intervals use one service. Never key a stop by the study URL.
+    const referenceService = option => option.link ?? option.id;
+    function stopReferences(options, message, response) {
+      for (const { id } of options) {
+        clearReference(id);
+        refused.set(id, message);
+        const input = el('.ft-reference input[data-reference="' + id + '"]');
+        input.checked = false;
+        input.disabled = true;
+        if (id === "satellite") {
+          el("#ft-satellite-hint")?.remove();
+          input.removeAttribute("aria-describedby");
+        }
+        input.closest(".ft-reference").querySelector('[role="status"]').textContent = message;
+      }
+      listActiveOverlays();
+      // A previous selection can still be in print or a recorded frame.
+      if (options.some(option => displayed.has(option.id))) {
+        if (frame) cancelAnimationFrame(frame);
+        paint();
+        referenceDenied?.(response);
+      }
+    }
     function loadReference(option, url, status, checkbox) {
       if (!checkbox.isConnected || !checkbox.checked || checkbox.disabled) return;
-      // Both contour intervals use one service. Never key a delay by the study URL.
-      const service = option.link ?? option.id;
+      const service = referenceService(option);
       if (referenceRetryAt.get(service) > Date.now()) return offerRetry();
       const controller = new AbortController();
       const entry = { option, controller, image: null };
@@ -1015,36 +1037,19 @@ window.LandformFieldTools = (() => {
           mode: "same-origin", redirect: "error", cache: "no-store", signal: controller.signal
         });
         if (key !== generation || choices.get(option.id) !== entry) return;
-        if (response.status === 401 && referenceDenied) return referenceDenied(response);
-        const message = {
-          403: "This provider declined access.",
-          410: "This reference map is no longer available.",
-          429: "Requests are temporarily limited. Try again in a later study."
-        }[response.status];
-        if (message) {
-          clearReference(option.id);
-          refused.set(option.id, message);
-          checkbox.checked = false;
-          checkbox.disabled = true;
-          if (option.id === "satellite") {
-            el("#ft-satellite-hint")?.remove();
-            checkbox.removeAttribute("aria-describedby");
-          }
-          status.textContent = message;
-          listActiveOverlays();
-          // A previous selection can still be in print or a recorded frame.
-          if (displayed.has(option.id)) {
-            if (frame) cancelAnimationFrame(frame);
-            paint();
-            referenceDenied?.(response);
-          }
-          return;
-        }
         if (!response.ok) {
-          const until = window.LandformLandscape.retryAfter(response.headers.get("Retry-After"));
-          if (until) referenceRetryAt.set(service, Math.max(until, referenceRetryAt.get(service) ?? 0));
+          const error = window.LandformLandscape.providerError(response);
+          if (error.retryAt) referenceRetryAt.set(service, Math.max(error.retryAt, referenceRetryAt.get(service) ?? 0));
           void response.body?.cancel().catch(() => {});
-          throw new Error("Unavailable for this area");
+          if (error.sessionExpired && referenceDenied) return referenceDenied(response);
+          if (response.status === 429)
+            return stopReferences([option], "Requests are temporarily limited. Try again in a later study.", response);
+          if (response.status === 403 || response.status === 410) {
+            const related = referenceOptions.filter(item => referenceService(item) === service);
+            const message = response.status === 403 ? "This provider declined access." : "This reference map is no longer available.";
+            return stopReferences(related, message, response);
+          }
+          throw error;
         }
         const image = option.decode ? await option.decode(response) : await createImageBitmap(await response.blob());
         if (key !== generation || choices.get(option.id) !== entry) {

@@ -27,10 +27,34 @@ function dimensions(box: number[], m: number) {
   return [Math.max(2, Math.ceil(x / step)), Math.max(2, Math.ceil(y / step))];
 }
 
+const cropPath = /^\/api\/atlas\/crops\/(hls-native|[a-z]+)(?:\/([\w.-]+))?$/;
+
+function cropWindow(kind: string, key: string | undefined, params: URLSearchParams) {
+  if (kind === "hls-native" && !sceneDate(key)) return;
+  const raw = params.get("bbox") ?? "";
+  if (params.size !== 1 || !/^-?\d{1,3}(?:\.\d{1,8})?(?:,-?\d{1,3}(?:\.\d{1,8})?){3}$/.test(raw))
+    return;
+  const box = raw.split(",").map(Number),
+    [w, s, e, n] = box;
+  if (w < -180 || e > 180 || s < -90 || n > 90 || w >= e || s >= n || e - w > 0.5 || n - s > 0.35)
+    return;
+  return { raw, box };
+}
+
+function visualReference() {
+  return new Response(null, { status: 422, headers: { ...headers, "X-Landform-HLS-Reference": "visual" } });
+}
+
+// Apply the native reader's request checks before offering a same-scene preview.
+export function hostedHlsReference(url: URL) {
+  const path = cropPath.exec(url.pathname);
+  return path?.[1] === "hls-native" && cropWindow(path[1], path[2], url.searchParams) ? visualReference() : reject();
+}
+
 export async function handleAtlasCrops(request: Request, fetcher = globalThis.fetch): Promise<Response> {
   if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET" } });
   const { pathname, searchParams: params } = new URL(request.url);
-  const path = /^\/api\/atlas\/crops\/(hls-native|[a-z]+)(?:\/([\w.-]+))?$/.exec(pathname);
+  const path = cropPath.exec(pathname);
   if (!path) return reject(404);
   const [, kind, key] = path;
   if (kind === "jrc" || kind === "csb") {
@@ -50,13 +74,10 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
     h.set("Content-Type", "application/octet-stream");
     return new Response(result.body, { status: 206, headers: h });
   }
-  const raw = params.get("bbox") ?? "";
-  if (params.size !== 1 || !/^-?\d{1,3}(?:\.\d{1,8})?(?:,-?\d{1,3}(?:\.\d{1,8})?){3}$/.test(raw))
-    return reject();
-  const box = raw.split(",").map(Number),
-    [w, s, e, n] = box;
-  if (w < -180 || e > 180 || s < -90 || n > 90 || w >= e || s >= n || e - w > 0.5 || n - s > 0.35)
-    return reject();
+  const window = cropWindow(kind, key, params);
+  if (!window) return reject();
+  const { raw, box } = window;
+  const [w, s, e, n] = box;
   if (["cdl", "nlcd", "rap"].includes(kind) && (w < -126 || e > -65 || s < 23 || n > 51)) return reject();
   const arcgis = kind === "cdl" || kind === "nlcd";
   const year = /^\d{4}$/.test(key) ? +key : 0;
@@ -236,13 +257,11 @@ export async function handleAtlasCrops(request: Request, fetcher = globalThis.fe
       );
       return Response.json(candidates, { headers });
     } else if (kind === "hls-native") {
-      if (!sceneDate(key)) return reject();
       const { bytes: item } = await load(
         pc + "/stac/v1/collections/hls2-s30/items/" + key, undefined, 65536, /^application\/(geo\+)?json(?:;|$)/i,
       );
       const proof = nativeHlsItem(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(item)), key, raw);
-      if (!proof)
-        return new Response(null, { status: 422, headers: { ...headers, "X-Landform-HLS-Reference": "visual" } });
+      if (!proof) return visualReference();
       identity = hlsHeaders(proof);
       source = pc + nativeHlsPath(proof);
     } else if (kind === "hls") {

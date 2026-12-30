@@ -16,7 +16,7 @@ import { handleGlobalMedia } from "./global-media.mjs";
 import {handleGroundWells} from "./groundwater-wells.ts";
 import {handleGroundAquifers} from "./groundwater-aquifers.ts";
 import {handleAtlasClimate} from "./atlas-climate.ts";
-import {handleAtlasCrops} from "./atlas-crops.ts";
+import { handleAtlasCrops, hostedHlsReference } from "./atlas-crops.ts";
 import {handleAtlasVectors} from "./atlas-vectors.ts";
 import {handleAtlasLife} from "./atlas-life.ts";
 import { handleCover } from "./cover.ts";
@@ -118,7 +118,7 @@ async function serveProvider(request, env, url, local) {
     // registration already returned 410 above and cannot offer a visual fallback.
     if (!local && /^\/api\/atlas\/crops\/hls-native(?:\/|$)/.test(path)) {
       if (atlas instanceof Response) return atlas;
-      return new Response(null, { status: 422, headers: { "X-Landform-HLS-Reference": "visual" } });
+      return hostedHlsReference(url);
     }
     const ip = request.headers.get("CF-Connecting-IP") || "local";
     if (env.RASTER_RATE && !(await env.RASTER_RATE.limit({ key: ip })).success) {

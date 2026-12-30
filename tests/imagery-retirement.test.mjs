@@ -183,3 +183,26 @@ test("a hosted HLS retirement blocks visual fallback while active legacy views s
   assert.equal(limit.mock.callCount(), 2);
   assert.equal(upstream.mock.callCount(), 0);
 });
+
+test("invalid hosted native HLS requests never authorize a visual fallback", async t => {
+  const upstream = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
+  const limit = t.mock.fn(async () => ({ success: true }));
+  const env = hosted(limit);
+  for (const path of [
+    native.replace("v2.0", "v2.1"),
+    crop("hls-native/invalid"),
+    crop("hls-native"),
+    native + "&bbox=-80,36,-79.99,36.01",
+    native.replace("-79.99", "-79"),
+    native.replace("36.01", "36.5"),
+    native.replace("-79.99", "-80"),
+  ]) {
+    const response = await active.fetch(request(path), env);
+    assert.equal(response.status, 400, path);
+    assert.equal(response.headers.has("X-Landform-HLS-Reference"), false);
+    assert.equal(hlsVisualFallback(response), false);
+    assert.equal((await retired.fetch(request(path), env)).status, 410, path);
+  }
+  assert.equal(limit.mock.callCount(), 0);
+  assert.equal(upstream.mock.callCount(), 0);
+});

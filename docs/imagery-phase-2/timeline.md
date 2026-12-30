@@ -16,6 +16,8 @@ Open **Landscape → Property atlas → Fields** and choose **Study imagery** un
 
 **Study outline** uses the whole outline. Choose **Around probe** and adjust **Side length** in the current display units. The dashed preview follows the probe and clips to the study, including disconnected pieces. **Use this area** fixes the solid boundary. Moving the probe, changing dates or sliding the divider leaves it in place. If a preview misses the study or contains no sample centers, move it or enlarge it. A failed attempt keeps the previous selection. Select **Study outline** to reset.
 
+In **Greenness** and **Land cover**, the timeline hides comparison results during a preview and names the area that remains selected. Choose **Use this area** to see results for the new square.
+
 The displayed area measures the clipped polygon. Coverage counts grid centers inside the outline and, for a fixed area, inside the square. The west and north edges are inclusive and the east and south edges are exclusive. Each side reports valid display samples over all selected centers. A visible strip can contribute imagery without adding a center to this count. If a narrow study falls entirely between centers, the timeline still shows its imagery and reports **No sample centers**. **Both** counts centers with valid imagery on both sides, independent of the divider. Several samples can come from one source pixel.
 
 **Visual comparison only.** Lighting, shadows, season, crop stage and [alignment](registration.md) can change how a field looks. Check a fixed landmark. **Unregistered archive photos** opens public USGS EROS references for single frames and the National Aerial Photography Program. These static links omit study details and send no referrer. The planner never fetches or places the scans.
@@ -39,7 +41,7 @@ From a Node 24 checkout with dependencies and Chromium installed, run the focuse
 
 ```sh
 npm run build
-node --test --test-concurrency=1 tests/atlas-imagery.test.mjs tests/legend-study.test.mjs tests/browser/atlas-imagery.test.mjs tests/browser/property-atlas.test.mjs tests/browser/atlas-annual.test.mjs
+node --test --test-concurrency=1 tests/atlas-imagery.test.mjs tests/legend-study.test.mjs tests/browser/atlas-imagery.test.mjs tests/browser/imagery-area-draft.test.mjs tests/browser/property-atlas.test.mjs tests/browser/atlas-annual.test.mjs
 ```
 
-The imagery journeys use synthetic, routed responses, including split flight days, two satellite scenes on one UTC day, cloud masks, interval-only editions, clipped credit and access loss. They check rendered pixels, keyboard interaction, narrow layouts, map and 3D switching, print and an offline reopen. These fixtures cannot establish provider coverage, local ground accuracy or physical phone and headset behavior.
+The imagery journeys use synthetic, routed responses, including split flight days, two satellite scenes on one UTC day, cloud masks, interval-only editions, clipped credit and access loss. They check rendered pixels, keyboard interaction, narrow layouts, map and 3D switching, print and an offline reopen. The [area preview test](../../tests/browser/imagery-area-draft.test.mjs) moves between squares with opposite NDVI changes (+0.500 and −0.500) and checks that an unsuccessful attempt to apply the preview keeps the first selection. These fixtures cannot establish provider coverage, local ground accuracy or physical phone and headset behavior.

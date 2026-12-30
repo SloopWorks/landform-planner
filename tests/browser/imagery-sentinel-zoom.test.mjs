@@ -288,7 +288,7 @@ for (const mode of ["Map", "3D"]) {
   });
 }
 
-async function changingStudy(t) {
+function grayScene() {
   // A complete, opaque original is initially eligible for a project JPEG.
   // The ordinary narrow stripe fixtures already have gaps at their edges.
   const cols = Math.ceil((frame.east - frame.west) / 20);
@@ -300,18 +300,21 @@ async function changingStudy(t) {
     scl: classification(),
     tci: raster(cols * 2, rows * 2, frame.west, frame.north, 10, 3, new Uint8Array(cols * rows * 12).fill(120)),
   };
+  function cloud(east = 0, radius = 1) {
+    const middle = Math.floor((centerX + east - frame.west) / 20);
+    for (let i = middle; i < mask.length; i += cols) mask.fill(9, i - radius, i + radius + 1);
+    observation.scl = classification();
+  }
+  return { observation, cloud };
+}
+
+async function changingStudy(t) {
+  const { observation, cloud } = grayScene();
   const { page, reads, unavailable } = await openStudy(t, [observation]);
   await page.click("#imagery-center");
   const probe = page.locator("#satellite-probe");
   assert.match(await probe.textContent(), /Overview pixel.*2026-06-02.*Non-vegetated/);
   assert.match(await page.textContent("#satellite-status"), /^100%/);
-  function cloud() {
-    // The same three native columns now report cloud. They had clear
-    // overview centers, unlike the subpixel stripe in the other journeys.
-    const middle = Math.floor(cols / 2);
-    for (let i = middle; i < mask.length; i += cols) mask.fill(9, i - 1, i + 2);
-    observation.scl = classification();
-  }
   async function correct() {
     cloud();
     const start = reads.length;
@@ -330,6 +333,10 @@ async function projectDrawer(page) {
     saved = route.request().postDataJSON();
     return route.fulfill({ json: { project } });
   });
+  await page.route(origin + "/api/v1/projects/" + project.id, route => {
+    assert.equal(route.request().method(), "GET");
+    return route.fulfill({ json: { project, snapshot: saved.snapshot, notes: saved.notes ?? "" } });
+  });
   await page.route("**/api/v1/projects/*/room", route =>
     route.fulfill({ json: { annotations: [], participants: [], layers: [], role: "owner", revision: 1 } }));
   async function newProject() {
@@ -339,6 +346,62 @@ async function projectDrawer(page) {
   }
   return { newProject, written: () => saved };
 }
+
+test("Sentinel review after first save and reopen uses only saved pixels without a new lookup", async t => {
+  // A 20 m cloud 360 m east of center falls between two overview samples.
+  // The blue day can be previewed but contributes nothing to the gray original.
+  const original = grayScene();
+  original.cloud(360, 0);
+  const { page, reads, unavailable } = await openStudy(t, [original.observation, scene(older, "unused", older)]);
+  const { newProject, written } = await projectDrawer(page);
+  await page.selectOption("#satellite-date", older);
+  assert.equal(await centerColor(page, "Map"), "older");
+  unavailable.add(newer + " TCI");
+  const start = reads.length;
+  async function review(saved) {
+    await page.click("#atlas-landscape-tab");
+    await page.click('[data-do="mode:online"]');
+    await page.click('[data-do="vision:prepare"]');
+    const [ground, cloud] = await page.locator(".ls-preview").evaluate(async image => {
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(image, 0, -Math.floor(image.naturalHeight / 2));
+      return [560, 360].map(x => [...ctx.getImageData(Math.floor(canvas.width * (.5 + x / 14000)), 0, 1, 1).data]);
+    });
+    assert.ok(ground.slice(0, 3).every(c => Math.abs(c - 120) < 3), "Review must use the gray original");
+    assert.ok(cloud.slice(0, 3).every(c => Math.abs(c - (saved ? 120 : 0)) < 8), "Cloud sample " + cloud);
+    const description = await page.innerText(".ls-online");
+    assert.match(description, /Sentinel-2 · overview/);
+    assert.equal(description.includes("Saved pixels only. The native cloud mask is unavailable."), saved);
+  }
+  await review(false);
+  assert.deepEqual([...new Set(reads.slice(start))], [newer + " SCL", newer + " TCI"]);
+  const done = reads.length;
+  await newProject();
+  await page.click(".wp-drawer [data-form=save] [type=submit]");
+  await page.locator(".wp-drawer").getByText(/Project saved/).waitFor();
+  const { snapshot: { grid }, scene: savedScene } = written();
+  assert.equal(grid.aerialDate, newer);
+  assert.ok(grid.aerial?.startsWith("data:image/jpeg;") && grid.aerial === savedScene.image);
+  assert.equal(grid.satelliteOverview, undefined);
+  assert.equal(grid.detailSource, undefined);
+  assert.equal(await page.locator('#satellite-date option,.ls-preview,[data-do="vision-job"]').count(), 0);
+  await page.click(".wp-drawer [data-wp=close]");
+  await review(true);
+
+  await page.click("#atlas-property-menu > summary");
+  await page.click("#farm-button");
+  await page.click("#project-workspace");
+  await page.locator(".wp-drawer [data-wp=open]").first().click();
+  await page.click(".wp-confirm [data-wp=confirm]");
+  await page.locator(".wp-drawer").getByText(/Project opened/).waitFor();
+  await page.click(".wp-drawer [data-wp=close]");
+  assert.ok((await page.getAttribute('#map [data-layer="aerial"] image', "href")) === grid.aerial);
+  await review(true);
+  assert.equal(reads.length, done);
+});
 
 for (const change of ["cloud", "color fill", "outage", "unchanged"]) {
   test("a sharper first project save rechecks native support without a preceding zoom · " + change, async t => {

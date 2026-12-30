@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { infer } from "../landscape/inference.ts";
+import { infer, overview } from "../landscape/inference.ts";
 import { samples } from "../landscape/inference-labels.ts";
 import { emptyEdits, emptyEvidence, groundValue } from "../landscape/model.ts";
 import { decodeStudy } from "../landscape/study.ts";
@@ -46,6 +46,7 @@ function installPhoto(color = colors, naturalWidth = 240, naturalHeight = 180) {
         getContext: () => ({
           drawImage(_image, ...args) {
             seen.crop = args;
+            seen.smoothing = this.imageSmoothingEnabled;
           },
           getImageData(_x, _y, w, h) {
             return { data: pixels(w, h, color) };
@@ -86,6 +87,81 @@ test("uses the aligned local crop and predicts unmarked pixels reproducibly with
   assert.ok(out.agreement.values.every((v) => v >= 0 && v <= 1));
   const live = { ...site, dataset: { ...site.dataset, aerial: "blob:https://planner.test/abc" } };
   assert.deepEqual(await infer(live, data, edits, signal()), out);
+});
+
+test("original NAIP gaps never train, predict or influence neighboring texture", async () => {
+  const live = { ...site, dataset: { ...site.dataset, live: true, aerialType: "Aerial imagery" } };
+  const edits = emptyEdits();
+  edits.patches = [
+    { kind: "grass", ring: rect(45, 55, 6, 6) },
+    { kind: "water", ring: rect(142, 55, 6, 6) },
+  ];
+  const data = emptyEvidence();
+  const fixture = (missing) => (x, y) =>
+    y === 36 && (x === 16 || x === 17) ? missing[x - 16] : colors(x);
+  const transparent = [0, 0, 0, 0];
+  installPhoto(fixture([transparent, transparent]));
+  const reference = await infer(live, data, edits, signal());
+  assert.equal(reference.trainingPixels, 30);
+  installPhoto(
+    fixture([
+      [0, 0, 0, 255],
+      [244, 122, 211, 254],
+    ]),
+  );
+  const result = await infer(live, data, edits, signal());
+  assert.equal(result.trainingPixels, reference.trainingPixels);
+  assert.deepEqual(result, reference);
+  for (const x of [46, 47]) {
+    assert.equal(groundValue(result.classes, x, 56), 0);
+    assert.equal(groundValue(result.agreement, x, 56), null);
+  }
+});
+
+test("resizing a NAIP overview takes color and coverage from the containing source cell", async () => {
+  const live = { ...site, dataset: { ...site.dataset, live: true, aerialType: "Aerial imagery" } };
+  // At half size, the output centers fall on source edges. The eastern
+  // and southern samples own the edge, even when the browser rounds down.
+  const seen = installPhoto((x, y) => (x === 17 ? [0, 0, 0, 255] : [x, y, 1, y === 19 ? 254 : 255]));
+  const { frame, rgba } = await overview(live, signal(), undefined, 80);
+  assert.equal(frame.columns, 80);
+  assert.equal(frame.rows, 60);
+  const at = (x, y) => [...rgba.subarray(4 * (y * 80 + x), 4 * (y * 80 + x + 1))];
+  assert.deepEqual(at(8, 8), [0, 0, 0, 255]);
+  assert.deepEqual(at(9, 9), [19, 19, 1, 254]);
+  assert.deepEqual(at(79, 59), [159, 119, 1, 255]);
+  assert.deepEqual(seen.crop, [30, 20, 160, 120, 0, 0, 160, 120]);
+  assert.equal(seen.smoothing, false);
+  const area = { left: 30.75, top: 20.25, width: 160, height: 120 };
+  const shifted = await overview(live, signal(), area);
+  assert.deepEqual(seen.crop, [30, 20, 161, 121, 0, 0, 161, 121]);
+  assert.deepEqual([...shifted.rgba.subarray(0, 4)], [1, 0, 1, 255]);
+  assert.deepEqual([...shifted.rgba.subarray(-4)], [160, 119, 1, 255]);
+});
+
+test("a native NAIP crop cannot allocate an oversized canvas", async () => {
+  const live = { ...site, dataset: { ...site.dataset, live: true, aerialType: "Aerial imagery" } };
+  const seen = installPhoto(colors, 2400, 1800);
+  await assert.rejects(overview(live, signal()), /review limit/);
+  assert.equal(seen.crop, undefined);
+  live.dataset.aerialType = "Satellite imagery";
+  await assert.rejects(overview(live, signal()), /review limit/);
+  delete live.dataset.aerialType;
+  await overview(live, signal());
+  assert.deepEqual(seen.crop, [300, 200, 1600, 1200, 0, 0, 384, 288]);
+});
+
+test("a saved satellite image preserves exact alpha gaps, black pixels and its evidence limit", async () => {
+  const saved = { ...site, dataset: { ...site.dataset, live: true, aerialType: "Satellite imagery" } };
+  const seen = installPhoto((x) => x === 17 ? [14, 55, 93, 0] : x === 19 ? [0, 0, 0, 255] : colors(x));
+  const crop = await overview(saved, signal(), { left: 30.25, top: 20.5, width: 160, height: 120 }, 80);
+  assert.equal(seen.smoothing, false);
+  assert.deepEqual(seen.crop, [30, 20, 161, 121, 0, 0, 161, 121]);
+  assert.deepEqual([...crop.rgba.slice(32, 40)], [14, 55, 93, 0, 0, 0, 0, 255]);
+  const out = await infer(saved, emptyEvidence(), labels(), signal());
+  assert.equal(groundValue(out.classes, 47, 44), 0);
+  assert.equal(groundValue(out.agreement, 47, 44), null);
+  assert.match(out.summary, /Saved pixels only.*cloud mask is unavailable/);
 });
 
 test("missing image, concave mask, novel colors and ties never become a confident class", async () => {

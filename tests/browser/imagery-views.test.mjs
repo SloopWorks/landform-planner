@@ -72,24 +72,31 @@ test("actual overview decode stays available for recent, detail, date, season an
   assert.equal(requests.length,initial);
 });
 
-async function partialUSGS(t, overview = .4, detail = 1, black = false) {
+async function partialUSGS(t, overview = .4, detail = 1, black = false, invalid = false) {
   const encoder = await browser.newPage({offline:true,serviceWorkers:"block"});
   t.after(() => encoder.close());
   await encoder.context().route(/^https?:/, route => route.abort());
-  return openImagery(t,browser,{intercept: async url => {
+  return openImagery(t,browser,{waitForRefinement:!invalid, intercept: async url => {
+    if (invalid && url.pathname.endsWith("/catalog")) return new Response(null,{status:503});
     if (url.pathname !== "/api/us/imagery") return;
     const zoom = url.searchParams.has("sourceIds");
-    const data = await encoder.evaluate(({width,height,coverage,zoom,black}) => {
+    const data = await encoder.evaluate(({width,height,coverage,zoom,black,invalid}) => {
       const canvas = document.createElement("canvas");
       canvas.width = width;
       canvas.height = height;
       const paint = canvas.getContext("2d");
       if (black && zoom) paint.fillRect(0,0,width,height);
+      if (invalid) {
+        paint.fillStyle = "#0000ff7f";
+        paint.fillRect(0,0,width,height);
+        paint.fillStyle = "#000";
+        paint.fillRect(Math.floor(.85*width),0,width,height);
+      }
       paint.fillStyle = zoom ? "#ff0000" : "#0033ff";
       paint.fillRect(0,0,Math.floor(coverage * width),height);
       return canvas.toDataURL("image/png").split(",")[1];
     }, {width:+url.searchParams.get("columns"), height:+url.searchParams.get("rows"),
-      coverage:zoom ? detail : overview, zoom, black});
+      coverage:zoom ? detail : overview, zoom, black, invalid});
     return new Response(Buffer.from(data,"base64"), {headers:{
       "Content-Type":"image/png", "X-Imagery-Coverage":"partial", "X-Imagery-Delivery":"usgs-naip",
       "X-Raster-Source-Ids":"100", "X-Imagery-Native-Meters":"1", "X-Acquisition-Date":"2025-06-18",
@@ -131,6 +138,42 @@ async function centerRGB(page, surface) {
     return [0,1,2].map(channel => pixels.filter((_,i) => i%4 === channel).sort()[40]);
   }, png.toString("base64"));
 }
+
+test("a lone USGS overview keeps its native grid and clears fractional or black samples before Map, 3D and print", async t => {
+  const {page, requests} = await partialUSGS(t,.35,1,false,true);
+  await page.click("#atlas-info-tab");
+  await page.waitForFunction(() => document.querySelector("#imagery-evidence")?.textContent.includes("Only usable image"));
+  const original = requests.find(u => u.pathname === "/api/us/imagery");
+  const probe = page.locator("#satellite-probe");
+  for (const mode of ["Map", "3D"]) {
+    if (mode === "3D") {
+      await page.click("#view-terrain");
+      await page.locator('#terrain-3d[data-aerial-status="ready"]').waitFor();
+    }
+    const surface = page.locator(mode === "Map" ? "#map" : "#terrain-3d");
+    for (const restore of [false,true]) {
+      if (restore) await page.click("#imagery-original");
+      await page.click("#imagery-center");
+      assert.match(await probe.textContent(), /No clear sample/);
+      const rgb = await centerRGB(page,surface);
+      assert.ok(rgb[0] > 155 && rgb[1] > rgb[2], mode+" shows terrain at an invalid center "+rgb);
+      if (mode === "Map") {
+        const image = await mapPixels(page);
+        assert.equal(image.width,+original.searchParams.get("columns"));
+        assert.equal(image.height,+original.searchParams.get("rows"));
+        assert.deepEqual(image.left,[0,51,255,255]);
+        assert.deepEqual(image.right,[0,0,0,0]);
+      }
+    }
+    if (mode === "Map") await page.click("#imagery-original");
+  }
+  await page.click("#view-map");
+  await page.click("#print-button");
+  const print = await mapPixels(page,'#sheet-map [data-layer="aerial"] image');
+  assert.deepEqual(print.left,[0,51,255,255]);
+  assert.deepEqual(print.right,[0,0,0,0]);
+  assert.equal(requests.length,2);
+});
 
 for (const mode of ["Map","3D"]) for (const fallback of [false,"transparent","black"])
 test(mode + " probes visible USGS " + (fallback ? "overview beneath a "+fallback+" detail gap" : "detail over a restored overview gap"), async t => {

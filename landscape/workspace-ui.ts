@@ -185,7 +185,7 @@ export function editor(
     <small>Request the full study bounds from the imagery provider for this project and Quest. If unavailable, keep a complete overview.</small></span></label>`
         : ""
     }
-    <p>${role ? "Everyone with access gets your changes." : "Only you can access a new project."} Saves the outline, terrain, layers, plan, field designs and landscape edits. <span data-save-imagery>Only a complete original or approved sharper image can be saved. Gaps keep verified dates and coverage only. Withdrawn imagery and its details are omitted.</span> Includes any loaded gridMET precipitation summary.</p>
+    <p>${role ? "Everyone with access gets your changes." : "Only you can access a new project."} Saves the outline, terrain, layers, plan, field designs and landscape edits. <span data-save-imagery>Only a complete original or approved sharper image can be saved. If the image has gaps, the project keeps verified dates and coverage without the image. Images with unverified or withdrawn coverage and their details are omitted.</span> Includes any loaded gridMET precipitation summary.</p>
     ${drawings ? '<label class="wp-finer"><input name="drafts" type="checkbox"><span>Include my project layers and marks<small>Uploads all local drawings, notes, links and original files with your name, including hidden layers. Files may contain location data. Unchecked drawings are discarded when the new project opens.</small></span></label>' : ""}
     <p class="wp-fine">Soil logs and private Site model captures stay on this device. Shared marks are saved separately and stay with the original project.</p>
     <button class="wp-primary" type="submit">${role ? "Save changes" : "Save project"}</button>

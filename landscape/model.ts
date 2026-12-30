@@ -29,6 +29,8 @@ export interface Dataset {
   aerialPartial?: boolean;
   /** Live only, non-enumerable. The verified footprint excludes part of the original. */
   aerialClipped?: boolean;
+  /** Live only, non-enumerable. The original NAIP response has no verified alpha channel. */
+  aerialMaskUnknown?: boolean;
   live?: boolean;
   planningAllowed?: boolean;
   aerial?: string;
@@ -46,13 +48,18 @@ export interface Dataset {
   studyArea?: Ring;
   localImport?: boolean;
 }
-// A flattened image cannot reproduce a correction held in the live library.
-// Keep the original and its credit in memory for visual reference only.
+// Keep a contradicted or unverified original in memory for visual reference.
+// A new copy would lose these temporary limits on its use.
+export function visualOnlyAerial(dataset?: Dataset): boolean {
+  return !!(dataset?.aerialClipped || dataset?.aerialMaskUnknown);
+}
+
 export function copySurvey(d: Dataset): Dataset {
   const copy = { ...d };
-  if (d.aerialClipped) {
+  if (visualOnlyAerial(d)) {
     for (const key of ["aerial", "aerialCredit", "aerialType", "aerialDate", "aerialNativeSpacing",
-      "aerialPartial", "aerialClipped", "imageryCoverage", "imageryContributions"] as const) delete copy[key];
+      "aerialPartial", "aerialClipped", "aerialMaskUnknown", "imageryCoverage", "imageryContributions"] as const)
+      delete copy[key];
   }
   return copy;
 }

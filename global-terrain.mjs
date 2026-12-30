@@ -1287,7 +1287,8 @@ export function satelliteReport(s) {
   const checked = s.available ? "Checked " + s.checked + " of " + s.available +
     (s.available === 1 ? " eligible scene." : " eligible scenes.") : "No eligible scenes to check.";
   const earlier = s.earlier ? " The catalog included eligible scenes earlier than requested." : "";
-  return ("Sentinel-2 · " + period + receipt + checked + earlier + " " + s.stop).trim();
+  const result = ("Sentinel-2 · " + period + receipt + checked + earlier + " " + s.stop).trim();
+  return result + " Earth Search can omit acquisitions, even on a short page.";
 }
 
 /** Create a texture for the exact study frame. Cloud and missing pixels are transparent.

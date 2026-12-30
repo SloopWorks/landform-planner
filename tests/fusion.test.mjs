@@ -2,12 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fusionCellCenter, prepareFusion, refineFusion } from "../landscape/fusion.ts";
 import { fusionPhoto } from "../landscape/fusion-image.ts";
-import { replayGrade } from "../landscape/grade.ts";
+import { training } from "../landscape/fusion-labels.ts";
+import { imageAsset } from "../landscape/ar-surfaces.ts";
+import { editGrade, replayGrade } from "../landscape/grade.ts";
 import { imagerySources } from "../landscape/imagery-regions.ts";
-import { emptyEvidence, emptyEdits, groundValue } from "../landscape/model.ts";
+import { overview, photoFeatures } from "../landscape/inference.ts";
+import { copySurvey, emptyEvidence, emptyEdits, groundValue } from "../landscape/model.ts";
 import { decodeStudy } from "../landscape/study.ts";
 import { assembleJob, VisionSession } from "../landscape/vision.ts";
 import { desktopOrigin, fingerprint } from "../landscape/vision-contract.ts";
+import { maskedPixels } from "../landscape/vision-inspect.ts";
 
 const signal = () => new AbortController().signal;
 const rect = (x, y, w, h) => [
@@ -65,6 +69,7 @@ function browser(t, color = colors) {
       getContext: () => ({
         drawImage(image, ...args) {
           if (image instanceof Image) seen.crop = args;
+          if (image instanceof Image || args.length === 2) seen.smoothing = this.imageSmoothingEnabled;
         },
         getImageData(_x, _y, w, h) {
           const data = new Uint8ClampedArray(w * h * 4);
@@ -156,6 +161,65 @@ test("registered detail preserves feet, masks missing pixels and concavities, an
   assert.deepEqual([...seen.masked.slice(0, 4)], vegetation);
   assert.deepEqual([...fusion.rgba.slice(32, 36)], [99, 55, 77, 120]);
   assert.doesNotMatch(JSON.stringify(request), /Private study|private notes|blob:|https:|left|rgba/);
+});
+
+for (const mode of ["detail", "overview"])
+  test(
+    "NAIP " + mode + " excludes opaque fill and fractional coverage from review and training",
+    async (t) => {
+      const half = mode === "detail" ? 8 : 4;
+      const gap = [0, 0, 0, 255],
+        partial = [51, 153, 26, 254];
+      const seen = browser(t, (x) =>
+        x === half ? gap : x === 5 * half ? partial : x === 3 * half ? [0, 0, 1, 255] : vegetation,
+      );
+      const site = live();
+      if (mode === "overview") delete site.dataset.detailSource;
+      const data = emptyEvidence(),
+        edits = emptyEdits();
+      edits.patches.push({ kind: "grass", ring: rect(28, 60, 50, 16) });
+      const fusion = await prepareFusion(site, data, edits, signal());
+      const { frame, request, valid } = fusion;
+      assert.match(fusion.source, new RegExp("NAIP · " + mode));
+      assert.equal(request.cells[0].id, 2);
+      assert.equal(request.cells[1].id, 4);
+      assert.deepEqual(
+        assembleJob(fusion, data).cells.map((c) => c.id),
+        seen.ids.map((c) => c.id),
+      );
+      assert.equal(seen.smoothing, false);
+      assert.equal(seen.requests.length, mode === "detail" ? 1 : 0);
+      const inspected = maskedPixels(fusion);
+      const { features } = await photoFeatures(frame, fusion.rgba, valid, undefined, signal());
+      const [, , , light, , , fine, wide, mean] = features;
+      for (const x of [half, 5 * half]) {
+        const i = frame.columns * half + x;
+        assert.equal(valid[i], 0);
+        assert.deepEqual([...inspected.subarray(4 * i, 4 * i + 4)], [0, 0, 0, 0]);
+        assert.deepEqual([...seen.masked.subarray(4 * i, 4 * i + 4)], gap);
+        assert.equal(mean[i + 1], light[i + 1]);
+        assert.ok(fine[i + 1] < 0.001 && wide[i + 1] < 0.001);
+      }
+      assert.equal(valid[frame.columns * half + 3 * half], 1);
+      const { groups } = await training(fusion, [{ id: 4, code: 30 }], signal());
+      assert.equal(groups.length, 1);
+      assert.ok(
+        groups[0].pixels.every((i) => i % frame.columns !== half && i % frame.columns !== 5 * half),
+      );
+      await assert.rejects(training(fusion, [{ id: 1, code: 30 }], signal()), /Unknown/);
+    },
+  );
+
+test("a black sample with valid satellite coverage remains visible", async (t) => {
+  const seen = browser(t, () => [0, 0, 0, 255]);
+  const site = live();
+  site.dataset.aerialType = "Satellite imagery";
+  delete site.dataset.detailSource;
+  const fusion = await prepareFusion(site, emptyEvidence(), emptyEdits(), signal());
+  assert.match(fusion.source, /Sentinel-2/);
+  assert.equal(fusion.request.cells[0].id, 1);
+  assert.ok(fusion.valid.every(Boolean));
+  assert.deepEqual(seen.requests, []);
 });
 
 test("weak centers refine an off-grid boundary using original pixels, abstain in gaps and obey user edits", async (t) => {
@@ -258,29 +322,78 @@ test("a correction before the decoded fallback returns invalidates that crop", a
   await assert.rejects(fusionPhoto(site, undefined, signal()), { name: "AbortError" });
 });
 
-test("a corrected survey withdraws model imagery under a grade without withdrawing the separate NC lookup", async (t) => {
+for (const restriction of ["aerialClipped", "aerialMaskUnknown"])
+  test(
+    restriction +
+      " blocks model and field imagery through grade and undo, preserving separate NC lookup",
+    async (t) => {
+      const seen = browser(t);
+      const site = live();
+      site.center = { lat: 36, lon: -80 };
+      const original = Object.assign(site.dataset, {
+        columns: 100,
+        rows: 80,
+        elevations: new Int16Array(8000),
+        elevationOffset: 0,
+        crs: "EPSG:32617",
+        planningAllowed: true,
+        source: { class: "bare-earth", nativeSpacing: 1 },
+      });
+      const points = [
+        [72, 90],
+        [80, 100],
+      ];
+      site.dataset = replayGrade(site, [{ points, radius: 8, delta: 1 }], () => 0);
+      assert.equal(imagerySources(site).display.id, "usda-naip");
+      Object.defineProperty(original, restriction, { value: true, configurable: true });
+      const restored = editGrade(site, "undo", () => 0);
+      assert.equal(restored, original);
+      for (const dataset of [site.dataset, restored]) {
+        const area = { ...site, dataset };
+        assert.equal(dataset.aerial, original.aerial);
+        assert.equal(imagerySources(area).analysis.id, "nc-rgbn");
+        assert.equal(imagerySources(area).display, undefined);
+        assert.equal(imageAsset({ site: area }, "aerial"), undefined);
+        await assert.rejects(overview(area, signal()), { name: "AbortError" });
+        await assert.rejects(fusionPhoto(area, undefined, signal()), { name: "AbortError" });
+      }
+      assert.deepEqual(seen.requests, []);
+      assert.equal(seen.overview, undefined);
+    },
+  );
+
+test("a new survey copy cannot restore support to a live aerial without a coverage mask", () => {
+  const { dataset } = live();
+  dataset.aerialCredit = "Example";
+  dataset.aerialDate = "2025-05-02";
+  dataset.imageryCoverage = "footprint";
+  Object.defineProperty(dataset, "aerialMaskUnknown", { value: true });
+  const copy = copySurvey(dataset);
+  for (const key of [
+    "aerial",
+    "aerialType",
+    "aerialDate",
+    "aerialCredit",
+    "aerialNativeSpacing",
+    "imageryCoverage",
+    "aerialMaskUnknown",
+  ])
+    assert.equal(copy[key], undefined, key);
+  assert.equal(copy.width, dataset.width);
+  assert.equal(dataset.aerial, "blob:https://test.invalid/abc");
+});
+
+test("an older saved private image keeps its local path without authorizing live detail", async (t) => {
   const seen = browser(t);
   const site = live();
-  site.center = { lat: 36, lon: -80 };
-  const original = Object.assign(site.dataset, {
-    columns: 100,
-    rows: 80,
-    elevations: new Int16Array(8000),
-    elevationOffset: 0,
-    crs: "EPSG:32617",
-    planningAllowed: true,
-    source: { class: "bare-earth", nativeSpacing: 1 },
-  });
-  const points = [[72, 90], [80, 100]];
-  site.dataset = replayGrade(site, [{ points, radius: 8, delta: 1 }], () => 0);
-  assert.equal(imagerySources(site).display.id, "usda-naip");
-  correct(original);
-  assert.equal(site.dataset.aerial, original.aerial);
-  assert.equal(imagerySources(site).analysis.id, "nc-rgbn");
-  assert.equal(imagerySources(site).display, undefined);
-  await assert.rejects(fusionPhoto(site, undefined, signal()), /changed|registered/);
+  site.privateProject = true;
+  site.dataset.aerial = "data:image/jpeg;base64,/9j/AA==";
+  delete site.dataset.detailSource;
+  const review = await prepareFusion(site, emptyEvidence(), emptyEdits(), signal());
+  assert.match(review.source, /NAIP · overview/);
+  assert.equal(seen.overview, site.dataset.aerial);
+  assert.equal(copySurvey(site.dataset).aerial, site.dataset.aerial);
   assert.deepEqual(seen.requests, []);
-  assert.equal(seen.overview, undefined);
 });
 
 for (const mode of ["detail", "fallback"])

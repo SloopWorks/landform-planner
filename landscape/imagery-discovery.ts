@@ -1,5 +1,5 @@
 import { checkRegionalReserve, loadGlobalImagery, mapSatellitePlane, satelliteReport, stopFallback } from "../global-terrain.mjs";
-import { sampleAxis } from "./imagery-sampling.ts";
+import { sampleAxis, validAerialSample } from "./imagery-sampling.ts";
 import { projectedCenters } from "./imagery-projection.ts";
 import { supportBytes } from "./imagery-support.ts";
 import { shareImageryCooldowns } from "../shared/evidence/imagery-cooldown.ts";
@@ -343,8 +343,9 @@ export class StudyImages {
     let gaps: Uint8Array | undefined;
     for (let i = 0; i < columns * rows; i++) {
       const offset = 4 * i;
-      if (rgba[offset + 3] === 255 && (rgba[offset] || rgba[offset+1] || rgba[offset+2])) continue;
-      if (rgba[offset + 3] === 255) this.originalMasked = true;
+      if (validAerialSample(rgba, offset)) continue;
+      // checkedOverview already removes any visible fill on the full
+      // original. Keep its actual dimensions for display and point reads.
       rgba.fill(0, offset, offset + 4);
       gaps ??= new Uint8Array(Math.ceil(columns * rows / 8));
       gaps[i >> 3] |= 1 << (i & 7);

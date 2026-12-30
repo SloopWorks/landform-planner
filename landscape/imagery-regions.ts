@@ -1,14 +1,15 @@
 import { imageryRegionPoint } from "../shared/evidence/imagery-grid.ts";
 import { imagerySource } from "../shared/sources/imagery.ts";
 import { surveyDataset } from "./grade.ts";
-import { bounds, inRing, type Site, type Dataset } from "./model.ts";
+import { originalSatellite } from "./imagery-model.ts";
+import { bounds, inRing, visualOnlyAerial, type Site, type Dataset } from "./model.ts";
 import type { XY } from "./types.ts";
 
-// A confirmed correction can leave the old URL visible as a reference.
-// The unmodified survey owns this flag, including under a grade proposal.
+// A correction or an original without a coverage mask can leave the URL
+// visible as a reference. The survey owns both flags, even under a grade.
 function originalSurvey(dataset?: Dataset) {
   const survey = surveyDataset(dataset);
-  return !survey?.aerialClipped && survey?.aerial === dataset?.aerial ? survey : undefined;
+  return !visualOnlyAerial(survey) && survey?.aerial === dataset?.aerial ? survey : undefined;
 }
 
 export function modelImage(dataset?: Dataset) {
@@ -18,8 +19,10 @@ export function modelImage(dataset?: Dataset) {
 export function guardModelImage(site: Site) {
   const { dataset } = site;
   const original = dataset?.aerial;
+  const satellite = originalSatellite(dataset);
   return (current = site) => {
-    if (!original || current !== site || site.dataset !== dataset || modelImage(dataset) !== original)
+    if (!original || current !== site || site.dataset !== dataset || modelImage(dataset) !== original ||
+        originalSatellite(dataset) !== satellite)
       throw new DOMException("The study image changed. Reload the study before review.", "AbortError");
   };
 }

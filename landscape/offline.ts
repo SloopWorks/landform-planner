@@ -1,6 +1,6 @@
 import { atlasFor, permitted } from "./evidence.ts";
 import { gradeStrokes, replayGrade, surveyDataset } from "./grade.ts";
-import { copySurvey, type Dataset, type Site, type Transform } from "./model.ts";
+import { copySurvey, visualOnlyAerial, type Dataset, type Site, type Transform } from "./model.ts";
 import type { ViewState } from "./view.ts";
 import type { OfflineState } from "./offline-codec.ts";
 import { exceedsOfflineLimit } from "./offline-limits.ts";
@@ -189,7 +189,7 @@ export async function saveOffline(
   if (v.pending || v.atlas?.pending.length) throw new Error("Wait for the site layers to finish loading.");
   const signal = AbortSignal.timeout(30000);
   const base = surveyDataset(v.site.dataset);
-  const original = base?.aerial, clipped = base?.aerialClipped;
+  const original = base?.aerial, clipped = visualOnlyAerial(base);
   const dataset = base && copySurvey(base);
   const baseLayers: OfflineState["baseLayers"] = { terrainSurface: input("terrain-surface").value };
   for (const box of document.querySelectorAll<HTMLInputElement>('input[type="checkbox"][id^="layer-"]'))
@@ -236,7 +236,7 @@ export async function saveOffline(
     encodeDrawingFiles(drawings, files),
   ]);
   if (
-    !current() || base?.aerial !== original || base?.aerialClipped !== clipped || v.atlas?.pending.length ||
+    !current() || base?.aerial !== original || visualOnlyAerial(base) !== clipped || v.atlas?.pending.length ||
     included.some(({ id, layer, origin }) =>
       v.atlas.layers[id] !== layer || v.atlas.origin[id] !== origin || !permitted(v.atlas, id, "offline"))
   )

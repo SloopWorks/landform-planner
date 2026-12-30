@@ -195,7 +195,8 @@ export function replayGrade(
     } : undefined,
   };
   // Keep the visual-only restriction across edits without serializing it.
-  if (source.aerialClipped) Object.defineProperty(derived, "aerialClipped", { value: true, configurable: true });
+  for (const key of ["aerialClipped","aerialMaskUnknown"] as const)
+    if (source[key]) Object.defineProperty(derived, key, { value: true, configurable: true });
   proposals.set(derived, { source, strokes, info });
   return derived;
 }

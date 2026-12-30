@@ -241,8 +241,13 @@ function timeline(v: ViewState) {
     radar = a.id === "opera",
     f = current(a);
   if (!f || (!radar && a.id !== "hls" && list.length <= 1)) return "";
-  const comparison = list[a.pin] && compareMaps(a.id, list[a.pin], f, areaBox(a));
-  const area = !!comparison && (a.id === "hls" || a.id === "nlcd") && f.grid && list[a.pin]?.grid;
+  const left = list[a.pin];
+  const area = left?.grid && f.grid && (a.id === "hls" || a.id === "nlcd");
+  const selection = areaSelection(a);
+  const comparison =
+    area && selection?.preview
+      ? `The ${selection.fixed ? "previous fixed area" : "study outline"} stays selected. Apply the preview to update results.`
+      : left && compareMaps(a.id, left, f, areaBox(a));
   const preview = radar
     ? sources.opera.caveat +
       (a.pin >= 0 ? " Visual comparison only. Both requests may show the same observation." : "")

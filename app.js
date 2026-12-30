@@ -175,9 +175,10 @@
 
   const imagery = () => window.LandformLandscape?.imagerySession?.(state.site.dataset);
   const imageView = () => window.LandformLandscape?.imageryView?.(state.site.dataset);
+  const visualOnlyAerial = dataset => window.LandformLandscape?.visualOnlyAerial?.(dataset);
   function hasAerial(print = false) {
     const { dataset } = state.site;
-    if (print && dataset?.aerialClipped) return false;
+    if (print && visualOnlyAerial(dataset)) return false;
     return !dataset || Boolean(dataset.aerial || (!print && imageView()?.url));
   }
 
@@ -233,7 +234,7 @@
       flat, layers:slice ? {slope:layers.slope} : layers, lines, manual, surface:surfaceFor(state.view,print),
       imagery:preview ? {label:preview.legend ?? preview.label,credit:preview.credit,analysis:Boolean(session?.analysisVisible),
         fallback:preview.fallback || session?.choice.fallback.includes(1)}
-        : dataset?.aerialClipped ? {label:"Original · Visual reference only",credit:dataset.aerialCredit} : undefined,
+        : visualOnlyAerial(dataset) ? {label:"Original · Visual reference only",credit:dataset.aerialCredit} : undefined,
       satellite:dataset?.aerialType === "Satellite imagery" ? dataset.aerialDate : undefined,
       aerialStatus:flat ? undefined : canvas.dataset.aerialStatus,
       range:flat ? undefined : terrainView?.reliefRange()?.map(n => U.format(n, "ft", 1)),
@@ -288,7 +289,7 @@
     const overlays = cachedSceneLines.routes;
     const surface = surfaceFor("terrain");
     const sceneLayers = { ...layers, aerial: surface === "aerial", hillshade: surface === "relief" };
-    const restrictedOverlay = landscape?.restrictedAtlasOverlay() || (sceneLayers.aerial && state.site.dataset?.aerialClipped);
+    const restrictedOverlay = landscape?.restrictedAtlasOverlay() || (sceneLayers.aerial && visualOnlyAerial(state.site.dataset));
     terrainView.render({ restrictedOverlay, dataset: state.site.dataset, boundary: state.site.boundary, layers: sceneLayers, overlays, flow,
       exaggeration: Number(byId("exaggeration").value), interval: state.interval, selection: state.selectedId,
       focus: landscape?.focus() ?? fieldWorkspace?.getInspectionPoint() ?? visibleProfilePoint(),
@@ -696,7 +697,7 @@
         ["Usable grid cells", dataset.dataPercent.toFixed(1) + "%"]
       ];
       if (source.seamNote) rows.push(["Survey comparison",source.seamNote]);
-      if (!print && !dataset.aerialClipped && dataset.aerialAlternative) {
+      if (!print && !visualOnlyAerial(dataset) && dataset.aerialAlternative) {
         const other = dataset.aerialAlternative;
         rows.push(["Newer aerial tile", other.date + " at " + other.spacing + " m. Local flight day unknown. The original overview uses the finer tile."]);
       }
@@ -705,14 +706,15 @@
       if (source.fallbackNote) rows.push(["Survey availability",source.fallbackNote]);
       if (source.credit && !print) rows.push(["Elevation credit", source.credit]);
       if (source.date) rows.push(["Elevation acquisition", source.date]);
-      if (dataset.aerialClipped) {
-        rows.push(["Original imagery", print ? "Omitted because coverage changed." :
-          "Visual reference only. Coverage changed. Omitted from analysis and saved copies. " + (dataset.aerialCredit || "")]);
+      if (visualOnlyAerial(dataset)) {
+        const reason = dataset.aerialClipped ? "coverage changed" : "the coverage mask is unavailable";
+        rows.push(["Original imagery", print ? "Omitted because " + reason + "." :
+          "Visual reference only because " + reason + ". Omitted from analysis and saved copies. " + (dataset.aerialCredit || "")]);
       } else if (dataset.aerial) rows.push([dataset.aerialType, (dataset.aerialCredit || "Provider imagery") +
         (dataset.aerialDate ? (dataset.aerialType === "Aerial imagery" ?
           " · Tile date " + dataset.aerialDate + " · local day unknown" : " · " + dataset.aerialDate) : "") +
         (dataset.aerialNativeSpacing ? " · " + dataset.aerialNativeSpacing + " m at source" : "")]);
-      if (!dataset.aerialClipped && dataset.aerial && dataset.imageryContributions?.length) {
+      if (!visualOnlyAerial(dataset) && dataset.aerial && dataset.imageryContributions?.length) {
         const shares = dataset.imageryContributions.map(({date, percent}) => date + " · " + percent.toFixed(1) + "%");
         rows.push(["Clear overview coverage", window.LandformLandscape.overviewCoverage(dataset.imageryCoverage)],
           ["Overview pixels by acquisition", shares.join(" / ")]);
@@ -1157,7 +1159,7 @@
     if (studyCredit !== undefined) label = studyCredit ? "Study imagery" : "Study imagery hidden";
     const mode = byId("map-mode-label");
     if (dataset?.proposedGrade) label = "Proposed grade" + (aerial || studyCredit ? " · Aerial imagery" : "");
-    if (aerial && !preview && studyCredit === undefined && dataset?.aerialClipped) label += " · Visual reference only";
+    if (aerial && !preview && studyCredit === undefined && visualOnlyAerial(dataset)) label += " · Visual reference only";
     if (pendingImagery && pendingImagery.dataset === dataset) label += " · Imagery loading";
     if (mode.textContent !== label) mode.textContent = label;
     const credit = studyCredit ?? preview?.credit ?? dataset?.aerialCredit ?? terrain.aerialCredit;
@@ -1186,7 +1188,7 @@
     graphics.mapLayers(map, mapLayersFor("map"));
     const activeSurface = surfaceFor(state.view);
     const paused = fieldWorkspace?.field.setImageryPreview(Boolean(imageView() || landscape?.showingStudyImagery()),
-      dataset?.aerialClipped && activeSurface === "aerial");
+      visualOnlyAerial(dataset) && activeSurface === "aerial");
     if (paused) {
       if (!legend.open) byId("map-legend").replaceChildren();
       if (!preview.hidden) openPrint();
@@ -1414,7 +1416,7 @@
     const trace = activeProfile();
     sheetMap.setAttribute("viewBox", [x, y, width, height].join(" "));
     graphics.mountMap(sheetMap, dataset);
-    if (dataset?.aerialClipped) sheetMap.querySelector('[data-layer="aerial"]')?.remove();
+    if (visualOnlyAerial(dataset)) sheetMap.querySelector('[data-layer="aerial"]')?.remove();
     graphics.mapContours(sheetMap, dataset, state.interval);
     graphics.mapLayers(sheetMap, mapLayersFor(state.view, true));
     graphics.planMarks(sheetMap, state.overlays, layers, state.selectedId, width / 760, false);
@@ -1449,7 +1451,7 @@
     byId("sheet-status").textContent = byId("site-type").textContent + (sheetNotice ? " · " + sheetNotice : "");
     drawLegend(true);
     const details = qualityRows(dataset, true);
-    const imageLabel = dataset?.aerialClipped ? "Original imagery" : dataset?.aerialType || "Aerial imagery";
+    const imageLabel = visualOnlyAerial(dataset) ? "Original imagery" : dataset?.aerialType || "Aerial imagery";
     const aerial = dataset?.aerial && details.find(([label]) => label === imageLabel);
     renderDefinitionList(byId("sheet-quality"), aerial ? [...details.slice(0, 4), aerial] : details.slice(0, 5));
     renderDefinitionList(byId("sheet-metrics"), [
@@ -1978,7 +1980,7 @@
     for (const source of new Set([dataset, survey])) {
       if (source.aerial?.startsWith("blob:")) URL.revokeObjectURL(source.aerial);
       for (const field of ["aerial","aerialCredit","aerialType","aerialDate","aerialNativeSpacing",
-          "satelliteOverview","aerialAlternative","aerialClipped","imageryCoverage","imageryContributions"]) delete source[field];
+          "satelliteOverview","aerialAlternative","aerialClipped","aerialMaskUnknown","imageryCoverage","imageryContributions"]) delete source[field];
       window.LandformLandscape?.previewImagery?.(source);
       if (source !== dataset) graphics.addAerial(map, source);
     }

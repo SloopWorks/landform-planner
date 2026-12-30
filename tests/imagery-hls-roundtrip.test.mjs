@@ -143,6 +143,7 @@ test("The browser and isolated Worker agree on S30 shape, band order, masks and 
   const layer = await load();
   assert.deepEqual(calls.sort(), ["crop", "crop", "item", "item", "search", "search"]);
   assert.match(compareMaps("hls", ...layer.frames), /1110 of 1110.*\+0\.500 NDVI/);
+  assert.equal(/older S30 processing.*swath edges/i.test(layer.note), year - 1 <= 2025);
   assert.match(hlsProbe(layer.frames[1], [100, 100]), /Fmask 64.*NDMI 0\.200.*MNDWI 0\.333/);
   // The same well-formed TIFF cannot authorize pixels beyond the actual item.
   for (source.last of [
@@ -183,12 +184,41 @@ test("an unsupported processing level cannot provide a second calibrated HLS ima
   assert.deepEqual(calls.sort(), ["crop", "item", "item", "search", "search"]);
 });
 
+// NASA's S30 STAC generator fixture maps ACCODE and CLOUD_MASKING_CODE to these pairs.
+const s30Software = { "Atmospheric Correction": "LaSRC v3.1.0", "Cloud Masking": "Fmask v4.7" };
+const s30Processing = {
+  instruments: ["msi"],
+  "sci:doi": "10.5067/HLS/HLSS30.002",
+  "processing:software": s30Software,
+};
+
+test("NASA S30 software names and versions survive the Worker and native Atlas decode", async t => {
+  const { load, source } = delivery(t);
+  source.first = processed(s30Processing);
+  source.last = processed({
+    ...s30Processing,
+    "processing:software": Object.fromEntries(Object.entries(s30Software).reverse()),
+  });
+  const { frames } = await load();
+  assert.equal(frames.length, 2);
+  for (const frame of frames)
+    assert.match(frame.summary, /Atmospheric Correction=LaSRC v3\.1\.0, Cloud Masking=Fmask v4\.7/);
+  assert.equal(comparableHls(...frames), true);
+  assert.match(compareMaps("hls", ...frames), /1110 of 1110.*\+0\.500 NDVI/);
+});
+
 for (const [scenario, first, last] of [
   ["different versions", { "processing:version": "1.0" }, { "processing:version": "2.0" }],
   ["one version missing", { "processing:version": "1.0" }, {}],
   ["one level missing", {}, { "processing:level": "L2" }],
   ["different levels", { "processing:level": "L2" }, { "processing:level": "L2G" }],
   ["different software", { "processing:software": { MSI: "1" } }, { "processing:software": { MSI: "2" } }],
+  ["a changed S30 mask version", s30Processing, {
+    ...s30Processing, "processing:software": { ...s30Software, "Cloud Masking": "Fmask v4.8" },
+  }],
+  ["a space added to a software version", s30Processing, {
+    ...s30Processing, "processing:software": { ...s30Software, "Atmospheric Correction": "LaSRC  v3.1.0" },
+  }],
   ["one software record missing", {}, { "processing:software": { MSI: "1" } }],
   ["partial declarations", { "processing:version": "1.0" }, { "processing:version": "1.0" }],
 ]) {

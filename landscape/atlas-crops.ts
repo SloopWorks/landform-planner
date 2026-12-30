@@ -424,6 +424,9 @@ async function vegetation(frame: Frame, signal: AbortSignal): Promise<AtlasLayer
     note:
       "One scene per month. Prefer more clear NDVI centers, then more distinct NDMI and MNDWI readings. Cloud, shadow, snow, high aerosol and uncertain pixels stay blank. Water flags exclude NDVI greenness and NDMI vegetation moisture. MNDWI suggests possible water. It cannot establish flooding." +
       (attempts === limit ? " Scene limit reached." : "") +
+      (verified.some(x => x.item.date < "2025-07-01")
+        ? " Older S30 processing can miss data loss or leave artifacts near swath edges. Cross-check other dates."
+        : "") +
       (references
         ? " Resized references can repeat pixels. They are excluded from clear sample counts, medians and change estimates."
         : "") +

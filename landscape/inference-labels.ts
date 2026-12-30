@@ -1,4 +1,5 @@
 import { workSlice } from "./cover-work.ts";
+import { validAerialSample } from "./imagery-sampling.ts";
 import { seededRandom, type Samples } from "./inference-forest.ts";
 import type { Evidence, Edits, Kind } from "./model.ts";
 import type { Grid, Ring } from "./types.ts";
@@ -195,6 +196,19 @@ function partition(pools: Pool[], frame: Frame, gap: number, reserve: boolean) {
   return { train, test };
 }
 
+// Use one support mask for numbered centers, nearby texture and both
+// training paths. Keep the decoded bytes and the full outline area intact.
+export function modelMask(frame: Frame, boundary: Ring, rgba: Uint8ClampedArray, naip: boolean) {
+  const valid = new Uint8Array(frame.columns * frame.rows);
+  stamp(frame, valid, [boundary], 1);
+  let total = 0;
+  for (let i = 0; i < valid.length; i++) {
+    total += valid[i];
+    if (naip ? !validAerialSample(rgba, 4 * i) : rgba[4 * i + 3] !== 255) valid[i] = 0;
+  }
+  return { valid, total };
+}
+
 export async function samples(
   frame: Frame,
   boundary: Ring,
@@ -202,14 +216,9 @@ export async function samples(
   data: Evidence,
   edits: Edits,
   signal: AbortSignal,
+  naip = false,
 ) {
-  const valid = new Uint8Array(frame.columns * frame.rows);
-  stamp(frame, valid, [boundary], 1);
-  let total = 0;
-  for (let i = 0; i < valid.length; i++) {
-    if (valid[i]) total++;
-    if (rgba[4 * i + 3] !== 255) valid[i] = 0;
-  }
+  const { valid, total } = modelMask(frame, boundary, rgba, naip);
   const pools = await labelPools(frame, valid, data, edits, signal);
   const available = pools.filter((p) => p.drawn.length + p.mapped.length + p.coarse.length >= minimum);
   if (available.length < 2)

@@ -151,6 +151,7 @@ test("the search receipt separates rejected, filtered and duplicate records from
   assert.equal(inspection.checked, 2);
   assert.equal(logs.requests.length, 5);
   assert.match(satelliteReport(inspection), /5 records returned.*1 rejected.*1 outside the filter.*1 duplicate.*2 of 2 eligible scenes/);
+  assert.match(satelliteReport(inspection), /Earth Search can omit acquisitions/, "a short page cannot prove complete historical coverage");
 });
 
 test("the automatic receipt distinguishes the requested interval from older eligible results", async t => {

@@ -3,7 +3,7 @@ import clipping, { type MultiPolygon, type Ring } from "polygon-clipping";
 import proj4 from "proj4";
 import { sceneInfo } from "../../shared/evidence/hls.ts";
 import {
-  hlsBands, hlsLevels, hlsOrigin, hlsProof, hlsSide, hlsSoftwareLimit, hlsToken,
+  hlsBands, hlsLevels, hlsOrigin, hlsProof, hlsSide, hlsSoftwareField, hlsSoftwareLimit, hlsToken,
   type HlsProcessing, type HlsProof,
 } from "../../shared/evidence/hls-grid.ts";
 
@@ -24,8 +24,8 @@ const spectra = {
   Fmask: undefined,
 } as const;
 const band = z.record(z.string(), z.unknown()).refine((b) => Object.keys(b).length > 0);
-const processorToken = z.string().regex(hlsToken);
-const software = z.record(processorToken, processorToken)
+const softwareField = z.string().regex(hlsSoftwareField);
+const software = z.record(softwareField, softwareField)
   .refine(value => Object.keys(value).length > 0 && Object.keys(value).length <= hlsSoftwareLimit)
   .transform(value => Object.keys(value).sort().map(key => key + "=" + value[key]).join("+"));
 // Preserve extension fields until checkBand has checked each declaration.
@@ -38,7 +38,7 @@ const observation = z.looseObject({
   version: z.enum(["v2.0", "2.0"]).optional(),
   "sci:doi": z.string().regex(/^10\.5067\/HLS\/HLSS30\.002$/i).optional(),
   "processing:level": z.enum(hlsLevels).optional(),
-  "processing:version": processorToken.optional(),
+  "processing:version": z.string().regex(hlsToken).optional(),
   "processing:software": software.optional(),
   bands: z.tuple([band]).optional(),
   "raster:bands": z.tuple([band]).optional(),

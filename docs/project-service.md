@@ -69,7 +69,7 @@ A regional or FPAC preview, a US Sentinel-2 lookup and the [NC four-band analysi
 
 On the next authorized Worker release, an authenticated GET for a disabled, removed or unbound delivery returns 410 before quota or provider work, even when the raster budget is exhausted. Keep this restriction in any rollback build. An active service can still report 404 for a missing tile or 409 for a stale aerial catalog pin.
 
-[Browser limits and retention](data-foundation.md#operations-and-units) apply in addition to the Worker limiter. Alternative imagery stays outside D1, R2, room traffic and portable scenes. Only the original study image is eligible for [separate project refinement](workspace.md#save-a-sharper-view-for-quest). Verify routing with `node --test tests/imagery-{provider,remote,permissions,retirement,hls-worker,atlas-refusal}.test.mjs tests/reference-imagery-worker.test.mjs` using isolated transports.
+[Browser limits and retention](data-foundation.md#operations-and-units) apply in addition to the Worker limiter. Alternative imagery stays outside D1, R2, room traffic and portable scenes. New copies omit live originals without verified coverage masks and any withdrawn imagery. Only the eligible original study image can supply [separate project refinement](workspace.md#save-a-sharper-view-for-quest). Verify routing with `node --test tests/imagery-{provider,remote,permissions,retirement,hls-worker,atlas-refusal}.test.mjs tests/reference-imagery-worker.test.mjs` using isolated transports.
 
 ## Manage beta access
 

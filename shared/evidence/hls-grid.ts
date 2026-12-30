@@ -30,6 +30,9 @@ const pitch = 30;
 // reflectance grid. Never infer a missing declaration from the product ID.
 export const hlsLevels = ["L2", "L2A", "L2G", "L3"] as const;
 export const hlsToken = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/;
+// S30 names and software versions both contain spaces. Keep them verbatim
+// inside each 1–32 byte field and reserve /, + and = for the v2 grid.
+export const hlsSoftwareField = /^[A-Za-z0-9](?:[A-Za-z0-9_. -]{0,30}[A-Za-z0-9_.-])?$/;
 export const hlsSoftwareLimit = 8;
 
 export function compatibleHlsProcessing(a: HlsProof, b: HlsProof) {
@@ -49,7 +52,8 @@ function readProcessing(fields: string[]): HlsProcessing | undefined {
     let previous = "";
     for (const pair of pairs) {
       const [name, value, ...extra] = pair.split("=");
-      if (!value || extra.length || !hlsToken.test(name) || !hlsToken.test(value) || name <= previous) return;
+      if (!value || extra.length || name <= previous) return;
+      if (!hlsSoftwareField.test(name) || !hlsSoftwareField.test(value)) return;
       previous = name;
     }
   }

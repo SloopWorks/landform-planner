@@ -1,6 +1,7 @@
 import proj4 from "proj4";
 import { fromArrayBuffer } from "geotiff";
 import { tileDate } from "./landscape/imagery-date.ts";
+import { sampleAxis, sampleRgba, validAerialSample } from "./landscape/imagery-sampling.ts";
 import { shareImageryCooldowns } from "./shared/evidence/imagery-cooldown.ts";
 import { coversImageryRegion } from "./shared/evidence/imagery-grid.ts";
 import { imagerySource } from "./shared/sources/imagery.ts";
@@ -221,6 +222,50 @@ async function imageryDimensions(blob) {
   return null;
 }
 
+// Normalize NAIP support before any viewer can mount the original blob.
+// Keep the supplied dimensions and all supported pixels. Only re-encode
+// when nonzero alpha would paint a missing sample onto the ground.
+async function checkedOverview(blob, dimensions, signal) {
+  let bitmap, canvas, url;
+  try {
+    if (typeof createImageBitmap === "function") {
+      bitmap = await createImageBitmap(blob);
+    } else if (typeof document !== "undefined") {
+      bitmap = new Image();
+      bitmap.src = url = URL.createObjectURL(blob);
+      await bitmap.decode();
+    }
+    signal.throwIfAborted();
+    if (bitmap && (bitmap.width !== dimensions.width || bitmap.height !== dimensions.height))
+      throw invalidGrid("Aerial decoder changed the requested grid.");
+    if (!dimensions.alpha || typeof document === "undefined") return blob;
+    canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw invalidGrid("Cannot check aerial coverage.");
+    ctx.drawImage(bitmap, 0, 0);
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const { data } = pixels;
+    let changed = false;
+    for (let i = 0; i < data.length; i += 4) {
+      if (!data[i+3] || validAerialSample(data, i)) continue;
+      data.fill(0, i, i + 4);
+      changed = true;
+    }
+    if (!changed) return blob;
+    ctx.putImageData(pixels, 0, 0);
+    const cleaned = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+    signal.throwIfAborted();
+    if (!cleaned || cleaned.size > 8 * 1024 * 1024) throw invalidGrid("Cannot preserve aerial coverage.");
+    return cleaned;
+  } finally {
+    bitmap?.close?.();
+    if (url) URL.revokeObjectURL(url);
+    if (canvas) canvas.width = canvas.height = 0;
+  }
+}
+
 function eligibleUSImagery(frame) {
   const delivery = imagerySource(frame.sourceIds?.[0] > 2 ** 31 ? "fpac-naip" : "usgs-naip");
   return delivery && coversImageryRegion(delivery.region, frame);
@@ -258,7 +303,7 @@ async function loadUSImagery(frame, signal, refine = false, budget) {
   // response, a pinned crop or a different service grants no further scope.
   const delivery = !refine && pins?.length && pins.every(id => id < 2 ** 31) &&
     response.headers.get("X-Imagery-Delivery") === "usgs-naip" ? "usgs-naip" : undefined;
-  return { alternative, delivery, records, alpha:dimensions.alpha, blob: bytes, type: "Aerial imagery", sourceIds: pins, sampleSpacing, credit: response.headers.get("X-Imagery-Credit") || "USDA NAIP · USGS The National Map",
+  return { alternative, delivery, records, dimensions, alpha:dimensions.alpha, blob: bytes, type: "Aerial imagery", sourceIds: pins, sampleSpacing, credit: response.headers.get("X-Imagery-Credit") || "USDA NAIP · USGS The National Map",
     date: response.headers.get("X-Acquisition-Date"), nativeSpacing: headerMeters(response.headers, "X-Imagery-Native-Meters"),
     coverage: response.headers.get("X-Imagery-Coverage") };
 }
@@ -678,9 +723,8 @@ export async function loadLiveTerrain({ lat, lon, name, boundary, signal: parent
         if (useUS && !eligibleUSImagery(frame)) return "Outside eligible USGS imagery coverage. Review another source.";
         return imageryContext.satelliteNotice ?? "No usable overhead imagery was available.";
       }
-      if (imagery.blob && typeof createImageBitmap === "function") {
-        const bitmap = await createImageBitmap(imagery.blob);
-        bitmap.close();
+      if (imagery.blob) {
+        imagery.blob = await checkedOverview(imagery.blob, imagery.dimensions, active);
         active.throwIfAborted();
         if (!matches()) return;
       }
@@ -693,6 +737,8 @@ export async function loadLiveTerrain({ lat, lon, name, boundary, signal: parent
         }))
       });
       // Non-enumerable session state stays out of snapshots and offline files.
+      if (imagery.type === "Aerial imagery" && !imagery.alpha)
+        Object.defineProperty(dataset, "aerialMaskUnknown", {value:true, configurable:true});
       if (imagery.inspection) Object.defineProperty(dataset, "satelliteOverview", {value: imagery.inspection, configurable:true});
       if (imagery.alternative) Object.defineProperty(dataset, "aerialAlternative", {value: imagery.alternative, configurable:true});
       imageryContext.overviewService = imagery.delivery;
@@ -900,9 +946,8 @@ function satelliteDetail({ sample, coverage, credit, degraded, contributors }, [
 // An original NAIP crop is painted over the overview. Keep its registered
 // support after the renderer releases the tile. Transparent cells defer to
 // the overview probe at the original point, including a possible terrain gap.
-function aerialDetail({ credit, date, nativeSpacing, sourceIds }, [left, top, right, bottom], ctx, lifetime) {
+function aerialDetail({ credit, date, nativeSpacing, sourceIds }, [left, top, right, bottom], ctx, pixels, lifetime) {
   const { width, height } = ctx.canvas;
-  const pixels = ctx.getImageData(0, 0, width, height);
   let gaps, changed = false, valid = 0;
   const { data } = pixels;
   for (let i = 0; i < width * height; i++) {
@@ -910,7 +955,7 @@ function aerialDetail({ credit, date, nativeSpacing, sourceIds }, [left, top, ri
     // Opaque black can be NAIP fill. A gap must reveal the same permitted
     // overview in the texture and at the probe.
     const color = data[j] || data[j+1] || data[j+2];
-    if (data[j+3] === 255 && color) { valid++; continue; }
+    if (validAerialSample(data, j)) { valid++; continue; }
     gaps ??= new Uint8Array(Math.ceil(width * height / 8));
     gaps[i >> 3] |= 1 << (i & 7);
     if (data[j+3] || color) {
@@ -937,7 +982,7 @@ function aerialDetail({ credit, date, nativeSpacing, sourceIds }, [left, top, ri
   };
 }
 
-async function registeredDetailImage(data, crop, signal, inspect) {
+async function registeredDetailImage(data, crop, signal, inspect, onIncomplete) {
   if (!data) return null;
   const input = data.image ?? (data.blob ? await createImageBitmap(data.blob) : null);
   if (!input) return null;
@@ -951,22 +996,39 @@ async function registeredDetailImage(data, crop, signal, inspect) {
       output = input;
       return output;
     }
-    const scaleX = crop.width / (crop.columns * crop.spacing);
-    const scaleY = crop.height / (crop.rows * crop.spacing);
-    if (!inspect && Math.abs(scaleX - 1) < 1e-8 && Math.abs(scaleY - 1) < 1e-8
-        && input.width === crop.outputColumns && input.height === crop.outputRows) {
+    const { width, height } = input;
+    if (width !== crop.columns || height !== crop.rows) return null;
+    const padded = width !== crop.outputColumns || height !== crop.outputRows;
+    if (!inspect && !padded) {
       output = input;
       return output;
     }
     canvas = document.createElement("canvas");
-    canvas.width = crop.outputColumns;
-    canvas.height = crop.outputRows;
+    canvas.width = width;
+    canvas.height = height;
     const context = canvas.getContext("2d");
     if (!context) return null;
-    // Keep display masks on the same centers as color when removing padding.
-    if (inspect || data.sourceIds) context.imageSmoothingEnabled = false;
-    context.drawImage(input, 0, 0, input.width * scaleX, input.height * scaleY, 0, 0, canvas.width, canvas.height);
-    inspect?.(context);
+    context.drawImage(input, 0, 0);
+    let pixels = context.getImageData(0, 0, width, height);
+    if (padded) {
+      // Check the full source before a crop can skip a narrow gap. The
+      // model can still work with its own mask. A JPEG needs complete data.
+      if (onIncomplete) {
+        for (let i = 0; i < pixels.data.length; i += 4) {
+          if (!validAerialSample(pixels.data, i)) {
+            onIncomplete();
+            break;
+          }
+        }
+      }
+      const x = sampleAxis(width, crop.outputColumns, 0, crop.width / crop.spacing);
+      const y = sampleAxis(height, crop.outputRows, 0, crop.height / crop.spacing);
+      canvas.width = crop.outputColumns;
+      canvas.height = crop.outputRows;
+      pixels = new ImageData(sampleRgba(pixels.data, width, x, y), canvas.width, canvas.height);
+      context.putImageData(pixels, 0, 0);
+    }
+    inspect?.(context, pixels);
     output = canvas;
     return output;
   } finally {
@@ -1047,11 +1109,11 @@ export async function requestPropertyDetail(dataset, request, signal) {
         if (data.degraded) context.onLimit?.(context.zoom.stopped ?? Error("Detail unavailable here."));
       }
       if (request.display && data?.sourceIds) {
-        return registeredDetailImage(data, photoFrame, active, ctx => {
-          provenance = aerialDetail(data, bounds, ctx, studySignal(context));
+        return registeredDetailImage(data, photoFrame, active, (ctx, pixels) => {
+          provenance = aerialDetail(data, bounds, ctx, pixels, studySignal(context));
         });
       }
-      return registeredDetailImage(data, photoFrame, active);
+      return registeredDetailImage(data, photoFrame, active, undefined, () => { provenance = { degraded:true }; });
     }),
   ]);
   if (current.aborted || context.denied) {

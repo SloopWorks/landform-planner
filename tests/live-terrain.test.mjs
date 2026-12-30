@@ -449,14 +449,62 @@ function photoResponse(url) {
 }
 const detailRequest = { bounds:[0,0,200,200], pixels:128, elevation:true, imagery:true, display:true };
 
+test("a cancelled or dimension-changing aerial decode cannot publish an overview", async t => {
+  const { loadLiveTerrain } = await import("../live-terrain.mjs");
+  t.mock.method(globalThis, "fetch", async raw => {
+    const url = new URL(raw, "https://test.invalid");
+    return url.pathname === "/api/us/elevation" ? surveyResponse(url) : photoResponse(url);
+  });
+  const before = { createImageBitmap: globalThis.createImageBitmap, document: globalThis.document };
+  t.after(() => Object.assign(globalThis, before));
+  const preparing = Promise.withResolvers();
+  let resized = false, closed = 0, canvas, normalized;
+  globalThis.createImageBitmap = async blob => {
+    const view = new DataView(await blob.arrayBuffer());
+    return { width: view.getUint32(16) + Number(resized), height: view.getUint32(20), close() { closed++; } };
+  };
+  globalThis.document = { createElement() {
+    return canvas = {
+      getContext: () => ({
+        drawImage() {},
+        getImageData(x, y, w, h) {
+          const data = new Uint8ClampedArray(w * h * 4);
+          data.set([0, 0, 255, 127, 0, 0, 0, 255, 0, 0, 1, 255]);
+          return { data };
+        },
+        putImageData({ data }) { normalized = [...data.slice(0, 12)]; },
+      }),
+      toBlob(done) { preparing.resolve(done); },
+    };
+  } };
+  const controller = new AbortController();
+  const { site, loadImagery } = await loadLiveTerrain({ ...study, signal: controller.signal });
+  const pending = loadImagery();
+  const finishEncoding = await Promise.race([preparing.promise, pending.then(() => assert.fail("published before coverage validation"))]);
+  assert.deepEqual(normalized, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 255]);
+  assert.deepEqual([canvas.width, canvas.height], [465, 465]);
+  controller.abort();
+  finishEncoding(new Blob(["cleaned"], { type: "image/png" }));
+  await assert.rejects(pending, { name: "AbortError" });
+  assert.equal(site.dataset.aerial, undefined);
+  assert.deepEqual([canvas.width, canvas.height, closed], [0, 0, 1]);
+  resized = true;
+  globalThis.document.createElement = () => assert.fail("resized pixels must fail before canvas allocation");
+  const second = await loadLiveTerrain(study);
+  assert.match(await second.loadImagery(), /did not match the requested grid/);
+  assert.equal(second.site.dataset.aerial, undefined);
+  assert.equal(closed, 2);
+});
+
 test("only the registered display crop reports USGS pixels, with transparent holes and measured pitch", async t => {
   const {loadLiveTerrain} = await import("../live-terrain.mjs");
   t.mock.method(globalThis, "fetch", async raw => {
     const url = new URL(raw, "https://test.invalid");
     return url.pathname === "/api/us/elevation" ? surveyResponse(url) : photoResponse(url);
   });
-  const before = {createImageBitmap:globalThis.createImageBitmap, document:globalThis.document};
+  const before = {createImageBitmap:globalThis.createImageBitmap, document:globalThis.document,ImageData:globalThis.ImageData};
   t.after(() => Object.assign(globalThis,before));
+  globalThis.ImageData = class { constructor(data) { this.data=data; } };
   let closed = 0;
   globalThis.createImageBitmap = async blob => {
     const image = new DataView(await blob.arrayBuffer());
@@ -472,9 +520,11 @@ test("only the registered display crop reports USGS pixels, with transparent hol
         const data = new Uint8ClampedArray(w*h*4);
         if (empty) return {data};
         data.fill(255);
-        data[7] = 0;
-        data[11] = 127;
-        data[15] = 0;
+        if (w===4) {
+          data[7] = 0;
+          data[11] = 127;
+          data[19] = 0;
+        }
         return {data};
       },
       putImageData({data}) { painted = data; },
@@ -486,17 +536,20 @@ test("only the registered display crop reports USGS pixels, with transparent hol
   const {site:{dataset}, loadImagery} = await loadLiveTerrain({...study,signal:controller.signal});
   await loadImagery();
   t.after(() => URL.revokeObjectURL(dataset.aerial));
+  assert.deepEqual(reads.splice(0), [[0,0,465,465]], "check the original before publishing the blob");
   // The 4 × 3 padded 0.6 m request is clipped to 3 × 2 display cells.
   const [left,top,right,bottom] = [30,60,32.15,61.55].map(m => m/.3048);
   const options = {bounds:[left,top,right,bottom],pixels:256,imagery:true};
   const original = await requestPropertyDetail(dataset,options);
   assert.equal(original.sample, undefined);
   assert.equal(original.credits, undefined);
-  assert.deepEqual(reads, []);
+  assert.deepEqual(reads, [[0,0,4,3]], "read the supplied pixels before removing padding");
+  assert.equal(original.degraded,true, "the complete source grid is required for a sharper JPEG");
+  assert.equal(painted[11],127, "raw detail preserves alpha for model validation");
   original.close();
   const tile = await requestPropertyDetail(dataset,{...options,display:true});
   assert.equal(typeof tile.sample, "function");
-  assert.deepEqual(reads, [[0,0,3,2]]);
+  assert.deepEqual(reads, [[0,0,4,3],[0,0,4,3]]);
   assert.equal(painted[11], 0, "fractional alpha cannot tint an overview fallback");
   assert.deepEqual(tile.credits, ["Test imagery"]);
   assert.equal(tile.degraded, true);
@@ -724,6 +777,19 @@ test("US original asks for an alpha mask and distinguishes older opaque response
     assert.ok(context.dataset.aerial.startsWith("blob:"));
     assert.deepEqual(requests.at(-1).searchParams.getAll("mask"),["1"]);
     assert.equal(context.overviewAlpha,kind==="rgba");
+    assert.equal(!!context.dataset.aerialMaskUnknown,kind!=="rgba");
+    assert.ok(!Object.keys(context.dataset).includes("aerialMaskUnknown"));
+    if (kind !== "rgba") {
+      const {encodeGrid} = await import("../landscape/project-grid.ts");
+      const {projectImage,canRefine} = await import("../landscape/project-imagery.ts");
+      const {modelImage} = await import("../landscape/imagery-regions.ts");
+      assert.equal(modelImage(context.dataset),undefined);
+      assert.equal(canRefine(context.dataset),false);
+      assert.deepEqual(await projectImage(context.dataset,true),{image:undefined,refined:false});
+      const grid = encodeGrid(context.dataset, "data:image/jpeg;base64,/9j/AA==");
+      assert.equal(grid.aerial,undefined);
+      assert.equal(grid.aerialDate,undefined);
+    }
     assert.equal(context.dataset.detailSource.imagerySpacing !== null,kind==="rgba");
     assert.equal(context.overviewService,"usgs-naip");
     assert.equal(context.discovery.requests,31);

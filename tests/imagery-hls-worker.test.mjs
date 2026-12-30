@@ -264,6 +264,34 @@ test("incompatible or unsafe processing metadata cannot trigger a crop or visual
   }
 });
 
+test("software fields preserve internal spaces and reject ambiguous names and versions at both ends", async t => {
+  const { readHlsProof } = await import("../shared/evidence/hls-grid.ts");
+  const candidate = item();
+  const upstream = t.mock.method(globalThis, "fetch", async url =>
+    String(url).includes("/stac/") ? Response.json(candidate) : tiff());
+  const key = "X-Landform-HLS-Grid";
+  candidate.properties["processing:software"] = { "Cloud  Masking": "Fmask  v4.7" };
+  const { status, headers } = await execute();
+  assert.equal(status, 200);
+  const software = "Cloud  Masking=Fmask  v4.7";
+  assert.deepEqual(readHlsProof(headers, scene, bbox)?.processing, { software });
+  for (const invalid of [
+    "", " leading", "trailing ", "x".repeat(33), "A/B", "A+B", "A=B", "A\tB", "A\u00a0B", "A,B",
+  ]) {
+    for (const [name, value] of [[invalid, "1"], ["Cloud Masking", invalid]]) {
+      candidate.properties["processing:software"] = { [name]: value };
+      const before = upstream.mock.callCount();
+      const result = await execute();
+      assert.equal(result.status, 502);
+      assert.equal(result.headers.has("X-Landform-HLS-Reference"), false);
+      assert.equal(upstream.mock.callCount(), before + 1);
+      const altered = new Headers(headers);
+      altered.set(key, headers.get(key).replace(software, name + "=" + value));
+      assert.equal(readHlsProof(altered, scene, bbox), undefined);
+    }
+  }
+});
+
 test("processing proof binds the verified level, version, ordered software and completeness", async t => {
   const { readHlsProof } = await import("../shared/evidence/hls-grid.ts");
   const candidate = item();
@@ -525,6 +553,7 @@ test("NASA-shaped MultiPolygon, UTC range, DOI and EO band names must agree with
   p.start_datetime = p.datetime;
   p.end_datetime = "2024-02-29T15:40:28.000Z";
   p["sci:doi"] = "10.5067/HLS/HLSS30.002";
+  p["processing:software"] = { "Atmospheric Correction": "LaSRC v3.1.0", "Cloud Masking": "Fmask v4.7" };
   for (const [name, asset] of Object.entries(feature.assets)) {
     asset.type = "image/tiff; application=geotiff; profile=cloud-optimized";
     asset.roles = ["data"];
@@ -545,6 +574,7 @@ test("NASA-shaped MultiPolygon, UTC range, DOI and EO band names must agree with
     (f) => (f.properties.start_datetime = "2024-02-28T15:40:22.000Z"),
     (f) => (f.properties.end_datetime = "2024-02-29T15:40:10.000Z"),
     (f) => (f.properties["sci:doi"] = "10.5067/HLS/HLSL30.002"),
+    (f) => (f.assets.B04["processing:software"] = { ...p["processing:software"], "Cloud Masking": "Fmask v4.8" }),
     (f) => (f.properties["eo:bands"][1].common_name = "red"),
     (f) => (f.assets.B04["eo:bands"][0].common_name = "green"),
     (f) => (f.assets.B11.roles = ["thumbnail"]),

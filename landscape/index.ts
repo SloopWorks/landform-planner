@@ -61,6 +61,7 @@ import { readOffline, saveOffline } from "./offline.ts";
 
 export { renderLegend, mapLegend } from "./legend.ts";
 export { surveyDataset };
+export { visualOnlyAerial } from "./model.ts";
 export * as scene from "./scene.ts";
 export { openFlowScenario } from "./flow-scenario.ts";
 export { createFlowRenderer } from "./flow-gl.ts";
@@ -1002,7 +1003,9 @@ export function mount(api: Bridge) {
             generation = atlas,
             demoAtStart = demo;
           const missing = excluded(atlas, "offline");
-          if (surveyDataset(site.dataset)?.aerialClipped) missing.unshift("original imagery (coverage changed)");
+          const original = surveyDataset(site.dataset);
+          if (original?.aerialClipped) missing.unshift("original imagery (coverage changed)");
+          else if (original?.aerialMaskUnknown) missing.unshift("original imagery (coverage mask unavailable)");
           await saveOffline(
             state(),
             drawings,

@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { decodeStudy } from "../../landscape/offline-codec.ts";
 import { mapPixels, openImagery } from "../fixtures/imagery-browser.mjs";
 import { colors } from "../fixtures/imagery-service.mjs";
 import { fieldFiles } from "../fixtures/mark-media.mjs";
@@ -244,6 +249,72 @@ test("a failed first POST cannot put a sharper JPEG into an unchecked retry", as
   assert.equal(widths[1], Number(reads[0].searchParams.get("columns")));
   await saveChanges(page, writes);
   assert.ok(writes[1].snapshot.grid.aerial === accepted && writes[1].scene.image === accepted);
+});
+
+test("an older maskless NAIP image remains viewable without becoming verified in a new copy", async t => {
+  const encoder = await browser.newPage({ offline:true, serviceWorkers:"block" });
+  t.after(() => encoder.close());
+  const {page,requests} = await openImagery(t,browser,{waitForRefinement:false, intercept:async url => {
+    if (url.pathname !== "/api/us/imagery") return;
+    const encoded = await encoder.evaluate(([width,height]) => {
+      const image = document.createElement("canvas");
+      image.width = width;
+      image.height = height;
+      const paint = image.getContext("2d");
+      paint.fillStyle = "#237050";
+      paint.fillRect(0,0,width,height);
+      return image.toDataURL("image/jpeg",.92).split(",")[1];
+    },["columns","rows"].map(key=>+url.searchParams.get(key)));
+    return new Response(Buffer.from(encoded,"base64"),{headers:{
+      "Content-Type":"image/jpeg","X-Imagery-Coverage":"footprint",
+      "X-Raster-Source-Ids":"100","X-Imagery-Native-Meters":"1","X-Acquisition-Date":"2025-06-18",
+    }});
+  }});
+  await page.click("#atlas-info-tab");
+  await page.waitForFunction(() => document.querySelector("#satellite-status")?.textContent.includes("no verified coverage mask"));
+  assert.equal((await mapPixels(page)).left[3],255);
+  await page.click("#imagery-center");
+  assert.match(await page.textContent("#satellite-probe"),/Local support unknown/);
+  assert.match(await page.textContent("#terrain-quality"),/Visual reference only.*mask/i);
+  await page.click("#print-button");
+  assert.equal(await page.locator('#sheet-map [data-layer="aerial"] image').count(),0);
+  assert.match(await page.textContent("#sheet-quality"),/Omitted.*mask/i);
+  await page.click("#back-from-print");
+  await page.click("#atlas-landscape-tab");
+  const [file] = await Promise.all([page.waitForEvent("download"),page.click("#ls-save:enabled")]);
+  const dir = await mkdtemp(join(tmpdir(),"landform-naip-"));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const path = join(dir,"study.html");
+  await file.saveAs(path);
+  const html = await readFile(path,"utf8");
+  const payload = /<script[^>]*\bid="landform-study-snapshot"[^>]*>([\s\S]*?)<\/script>/.exec(html);
+  const {site:{dataset},baseLayers} = decodeStudy(payload[1]);
+  assert.equal(dataset.aerial,undefined);
+  assert.equal(dataset.aerialDate,undefined);
+  assert.ok(dataset.elevations.length);
+  assert.equal(baseLayers.aerial,false);
+  assert.equal(baseLayers.terrainSurface,"relief");
+  const reopened = await browser.newPage({ offline:true, serviceWorkers:"block" });
+  t.after(() => reopened.close());
+  const outside = [];
+  await reopened.context().route(/^https?:/,route=>{outside.push("external");return route.abort();});
+  await reopened.goto(pathToFileURL(path).href);
+  await reopened.locator("#ls-save:enabled").waitFor();
+  assert.equal(await reopened.textContent("#site-title"),"Clover field");
+  assert.ok(await reopened.isDisabled("#layer-aerial"));
+  assert.equal(await reopened.locator('#map [data-layer="aerial"] image').count(),0);
+  assert.equal(outside.length,0);
+  const writes = await projectService(page);
+  await page.click("#project-workspace");
+  await page.click(".wp-drawer [data-wp=create]");
+  assert.equal(await page.locator(".wp-drawer [name=finer]").count(),0);
+  await page.click(".wp-drawer [data-form=save] [type=submit]");
+  await page.locator(".wp-drawer").getByText(/Project saved.*Image omitted/).waitFor();
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].snapshot.grid.aerial,undefined);
+  assert.equal(writes[0].snapshot.grid.aerialDate,undefined);
+  assert.equal(writes[0].scene.image,undefined);
+  assert.equal(requests.length,1);
 });
 
 for (const sharper of [false,true]) test("save twice with a single missing PNG pixel, sharper " + sharper, async t => {

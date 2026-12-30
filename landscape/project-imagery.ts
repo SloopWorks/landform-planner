@@ -1,6 +1,7 @@
 import { imageryStopped } from "../shared/evidence/imagery-access.ts";
 import { imagerySession } from "./imagery-session.ts";
-import type { Dataset } from "./model.ts";
+import { validAerialSample } from "./imagery-sampling.ts";
+import { visualOnlyAerial, type Dataset } from "./model.ts";
 
 type Detail = {
   bounds: number[];
@@ -31,10 +32,10 @@ function provider() {
 export function guardProjectImage(dataset?: Dataset) {
   const source = dataset?.aerial;
   const session = imagerySession(dataset);
-  const clipped = dataset?.aerialClipped;
+  const clipped = visualOnlyAerial(dataset);
   return () => {
     if (
-      dataset?.aerial !== source || dataset?.aerialClipped !== clipped ||
+      dataset?.aerial !== source || visualOnlyAerial(dataset) !== clipped ||
       (source && (session !== imagerySession(dataset) || session?.context.denied || session?.context.signal.aborted))
     )
       throw Error("Map imagery changed. Review it and save again.");
@@ -81,7 +82,7 @@ function refinementGrid(dataset: Dataset) {
 // this option only when the full frame can improve on the current overview.
 export function canRefine(dataset?: Dataset): boolean {
   const session = imagerySession(dataset);
-  if (dataset?.aerialClipped || session?.context.denied || session?.context.signal.aborted) return false;
+  if (visualOnlyAerial(dataset) || session?.context.denied || session?.context.signal.aborted) return false;
   if (!session && dataset?.aerial && acceptedImages.get(dataset)?.source === dataset.aerial) return false;
   const native = dataset?.detailSource?.imagerySpacing;
   const overview = dataset?.detailSource?.overviewImagerySpacing;
@@ -103,7 +104,7 @@ function encode(image: HTMLImageElement | ImageBitmap | HTMLCanvasElement, aeria
   // padding on the live aerial service. Satellite masks use alpha.
   const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
   for (let i = 0; i < data.length; i += 4) {
-    if (data[i+3] !== 255 || (aerial && !(data[i] || data[i+1] || data[i+2]))) return;
+    if (aerial ? !validAerialSample(data, i) : data[i+3] !== 255) return;
   }
   for (const quality of [0.91, 0.82, 0.7]) {
     const url = canvas.toDataURL("image/jpeg", quality);
@@ -152,7 +153,7 @@ export async function projectImage(
   assertCurrent();
   const source = dataset?.aerial;
   if (!source || !dataset) return { image: undefined, refined: false };
-  if (dataset.aerialClipped) return { image: undefined, refined: false };
+  if (visualOnlyAerial(dataset)) return { image: undefined, refined: false };
   const stored = imagerySession(dataset) ? undefined : acceptedImages.get(dataset);
   if (stored?.source === source) return { image: stored.url, refined: stored.refined };
   if (requestDetail && canRefine(dataset)) {

@@ -1,5 +1,6 @@
 import { imageryStopped } from "../shared/evidence/imagery-access.ts";
 import { overviewDate } from "./imagery-date.ts";
+import { satelliteLimit } from "./imagery-model.ts";
 import { surveyDataset } from "./grade.ts";
 import { overview } from "./inference.ts";
 import type { Dataset, Site } from "./model.ts";
@@ -100,6 +101,7 @@ async function liveDetail(
     canvas.height = rows;
     const ctx = canvas.getContext("2d");
     if (!ctx) return null;
+    ctx.imageSmoothingEnabled = false;
     ctx.drawImage(detail.image, 0, 0);
     return { frame: { ...area, columns, rows }, rgba: ctx.getImageData(0, 0, columns, rows).data };
   } finally {
@@ -161,5 +163,6 @@ export async function fusionPhoto(
   const fallback = await overview(site, signal, area, maxSide);
   signal.throwIfAborted();
   checkImage();
-  return { ...fallback, source: source + " · overview" + date };
+  const limit = satelliteLimit(dataset);
+  return { ...fallback, source: source + " · overview" + date + (limit ? " · " + limit : "") };
 }

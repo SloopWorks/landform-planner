@@ -3,7 +3,7 @@ import { fusionPhoto, type Photo } from "./fusion-image.ts";
 import { centerIndex, training } from "./fusion-labels.ts";
 import { guardModelImage } from "./imagery-regions.ts";
 import { fitForest } from "./inference-forest.ts";
-import { labelMask, stamp } from "./inference-labels.ts";
+import { labelMask, modelMask } from "./inference-labels.ts";
 import { photoFeatures, type Inference } from "./inference.ts";
 import { groundValue, inRing, type Edits, type Evidence, type Site } from "./model.ts";
 import type { Grid, XY } from "./types.ts";
@@ -109,13 +109,8 @@ export async function prepareFusion(
   signal.throwIfAborted();
   checkImage();
   const { frame, rgba, bands } = photo;
-  const valid = new Uint8Array(frame.columns * frame.rows);
-  stamp(frame, valid, [site.boundary], 1);
-  let total = 0;
-  for (let i = 0; i < valid.length; i++) {
-    total += valid[i];
-    if (rgba[i * 4 + 3] !== 255) valid[i] = 0;
-  }
+  const naip = !bands && site.dataset?.aerialType === "Aerial imagery";
+  const { valid, total } = modelMask(frame, site.boundary, rgba, naip);
   const pitch = Math.max(8, frame.columns / 12, frame.rows / 12);
   const columns = Math.max(1, Math.round(frame.columns / pitch));
   const rows = Math.max(1, Math.round(frame.rows / pitch));

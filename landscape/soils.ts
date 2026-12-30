@@ -1,8 +1,8 @@
-import { providerError, ProviderError } from "../shared/evidence/transport.ts";
+import { ProviderError } from "../shared/evidence/transport.ts";
 import clipping from "polygon-clipping";
 import { fromArrayBuffer } from "geotiff";
 import { readCoverRaster, type CoverAccess } from "./cover-raster.ts";
-import { expireSiteSession, siteDeadline, siteRequest, siteRetryAt } from "./site-request.ts";
+import { expireSiteSession, siteDeadline, siteRetryAt, siteRetryGate } from "./site-request.ts";
 import { area, bounds, center } from "./model.ts";
 import {
   fieldScale,
@@ -59,39 +59,7 @@ function fieldBounds(frame: Frame): Bounds {
   return [left - pad, top - pad, left + width + pad, top + height + pad];
 }
 
-// Retry replaces the request signal, but a refusal or cooldown belongs to
-// this provider for the lifetime of the study, even if a sibling is pending.
-function retryGate() {
-  const access: CoverAccess = {};
-  return {
-    access,
-    ready(deferred?: (until: number) => void) {
-      const deadline = access.refusal ? Infinity : (access.retryAt ?? 0);
-      if (Date.now() >= deadline) return true;
-      deferred?.(deadline);
-      return false;
-    },
-    pause(error: unknown) {
-      const next = siteRetryAt(error);
-      if (next == null) return false;
-      access.retryAt = Math.max(access.retryAt ?? 0, next);
-      return true;
-    },
-  };
-}
-
-type SoilGate = ReturnType<typeof retryGate>;
-
-async function soilRequest(path: string, signal: AbortSignal, gate: SoilGate) {
-  const response = await siteRequest(path, signal);
-  if (!response.ok) {
-    const error = providerError(response);
-    gate.pause(error);
-    void response.body?.cancel().catch(() => {});
-    throw error;
-  }
-  return response;
-}
+type SoilGate = ReturnType<typeof siteRetryGate>;
 
 async function localRequest<T>(
   endpoint: "ssurgo" | "fema",
@@ -101,7 +69,7 @@ async function localRequest<T>(
 ): Promise<T> {
   const bbox = box.map((n) => n.toFixed(6)).join(",");
   const path = "/api/soils/" + endpoint + "?bbox=" + bbox;
-  const response = await soilRequest(path, siteDeadline(signal, 15500), gate);
+  const response = await gate.request(path, siteDeadline(signal, 15500));
   return response.json();
 }
 
@@ -324,7 +292,7 @@ async function soilGrids(
     depth,
     statistic,
   });
-  const response = await soilRequest("/api/remote/soilgrids?" + q, siteDeadline(signal, 4500), gate);
+  const response = await gate.request("/api/remote/soilgrids?" + q, siteDeadline(signal, 4500));
   const maxBytes = 128 * 1024;
   if (
     !response.body ||
@@ -372,7 +340,7 @@ type RegionalTexture = Pick<Soils, "centerPoint" | "centerProfile" | "context">;
 // WCS serves one map per request. Prioritize means, then uncertainty only
 // where a mean exists. A single center pixel must never become a field map.
 export function textureAtCenter(frame: Frame, signal: AbortSignal) {
-  return readTexture(frame, signal, { samples: new Map(), complete: false }, retryGate());
+  return readTexture(frame, signal, { samples: new Map(), complete: false }, siteRetryGate());
 }
 
 interface TextureProgress {
@@ -517,8 +485,8 @@ export function soilReader(frame: Frame) {
   let soilResult = empty(),
     floodResult = empty();
   let model: Soils | undefined, river: Soils | undefined;
-  const ssurgo = retryGate(), fema = retryGate(), glofas = retryGate();
-  const hiHydro = retryGate(), soilGrids = retryGate();
+  const ssurgo = siteRetryGate(), fema = siteRetryGate(), glofas = siteRetryGate();
+  const hiHydro = siteRetryGate(), soilGrids = siteRetryGate();
   let texture: RegionalTexture = {};
   let progress: TextureProgress = { samples: new Map(), complete: false };
   const needRiver = () => !river || (small && !river.sources.length);

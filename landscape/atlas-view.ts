@@ -1,3 +1,4 @@
+import { watershedNotice } from "./atlas-vectors.ts";
 import { modelImage } from "./imagery-regions.ts";
 import { provenance, evidenceStatus, regionalAvailability, excluded } from "./evidence.ts";
 import { btn, rows, toggle, select, escape as e, fmt } from "./markup.ts";
@@ -144,6 +145,8 @@ function supplement(v: ViewState) {
   const { atlas: a } = v;
   const wbd = a.layers[a.id]?.basin?.wbd;
   if (!wbd || wbd.state !== "failed") return "";
+  const stop = watershedNotice(a.layers[a.id]);
+  if (stop) return `<div class="pa-annual"><p role="status">${e(stop)}</p></div>`;
   const wait =
     wbd.retryAt && wbd.retryAt > Date.now()
       ? " Retry after " + new Date(wbd.retryAt).toLocaleTimeString() + "."
@@ -200,7 +203,7 @@ function access(v: ViewState) {
   const file = importIds.includes(id) || id === "alphaearth";
   const online = !a.offline && /^https?:$/.test(location.protocol);
   const guide = id === "alphaearth" ? preparePack(v) : e(importGuide(id));
-  const region = availability(v);
+  const region = watershedNotice(l) ?? availability(v);
   const canRead = id === "plants" || (online && !region);
   const reports = `${pick("report", "Review", ["", "Follow-up required", "Report requested", "Reviewed with specialist"], a.report)}${action("report", "Save review", a.report ? "" : "disabled")}<p>Record the review stage only. Keep sensitive locations in the official service.</p>`;
   return `<div class="pa-access"><p>${e(s.use)} ${e(s.caveat)}</p><p>${e(s.scale)} · ${e(s.access)} ${url(id)}</p>

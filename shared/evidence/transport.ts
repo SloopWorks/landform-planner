@@ -75,6 +75,7 @@ export function providerError(response: Response) {
 
 const responseBytes = 2 * 1024 * 1024;
 const studyBytesPerMinute = 32 * 1024 * 1024;
+const basinService = "vectors/hydrobasins";
 interface Work {
   path: string;
   service: string;
@@ -87,7 +88,7 @@ class Queue {
   active = new Map<string, number>();
   pending = new Map<string, Work>();
   cooldown = new Map<string, number>();
-  private stopped = new Map<string, ProviderError>();
+  stopped = new Map<string, ProviderError>();
   private expired?: ProviderError;
   keyUntil = 0;
   operations = 0;
@@ -165,12 +166,17 @@ class Queue {
       cache: "no-store",
     });
     controller.signal.throwIfAborted();
-    const failure = response.ok ? undefined : providerError(response);
+    // The v1 basin can remain usable even after WBD refused the study.
+    // Stop both ways to reach WBD as soon as headers arrive.
+    const wbd = service === basinService && response.ok && response.headers.get("X-WBD-Status");
+    const failure = wbd === "403" || wbd === "410"
+      ? providerError(new Response(null, { status: Number(wbd) }))
+      : response.ok ? undefined : providerError(response);
     if (failure && (failure.reason === "denied" || failure.reason === "retired")) {
       if (failure.sessionExpired) this.expired = failure;
       else if (refusalPriority(failure) > refusalPriority(this.stopped.get(service)))
         this.stopped.set(service, failure);
-      void response.body?.cancel().catch(() => {});
+      if (!response.ok) void response.body?.cancel().catch(() => {});
       // Block starts immediately. Let already resolved headers update the
       // refusal before aborting siblings. Never await an outstanding fetch.
       await Promise.resolve();
@@ -182,7 +188,7 @@ class Queue {
         other.controller.abort(reason);
       }
       if (reason !== failure) throw reason;
-      return new Response(null, { status: response.status, headers: response.headers });
+      if (!response.ok) return new Response(null, { status: response.status, headers: response.headers });
     }
     const after = failure?.retryAt;
     if (after != null) this.cooldown.set(service, Math.max(after, this.cooldown.get(service) ?? 0));
@@ -214,12 +220,14 @@ function queue(signal: AbortSignal) {
   scopes.set(signal, scope);
   return scope;
 }
-// WBD can return a rate limit inside a successful primary response. Both
+// WBD can refuse or rate limit inside a successful primary response. Both
 // the combined query and the focused retry would contact that same service.
+export function watershedRefusal(signal: AbortSignal) {
+  return scopes.get(signal)?.stopped.get(basinService);
+}
 export function watershedCooldown(signal: AbortSignal, until: number) {
   const scope = queue(signal);
-  const key = "vectors/hydrobasins";
-  scope.cooldown.set(key, Math.max(until, scope.cooldown.get(key) ?? 0));
+  scope.cooldown.set(basinService, Math.max(until, scope.cooldown.get(basinService) ?? 0));
 }
 export function requestScope(parent: AbortSignal) {
   const controller = new AbortController();

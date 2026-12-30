@@ -1,6 +1,6 @@
 import { boundedRasterWindow, openCrop, pixelIndex } from "../global-terrain.mjs";
 import { workSlice } from "./cover-work.ts";
-import { expireSiteSession, siteRetryAt } from "./site-request.ts";
+import { expireSiteSession, siteRetryAt, type SiteAccess } from "./site-request.ts";
 import type { Frame, Grid, XY } from "./types.ts";
 
 const soilURL = "/api/remote/hihydro";
@@ -122,10 +122,7 @@ function validValue(layer: Layer, value: number) {
 
 // Keep each provider's stop across attempts, even if Retry interrupts
 // the current read before it can commit a partially decoded layer.
-export interface CoverAccess {
-  refusal?: Error;
-  retryAt?: number;
-}
+export type CoverAccess = SiteAccess;
 
 interface PartialRaster {
   frame: Frame;

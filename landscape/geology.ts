@@ -4,7 +4,7 @@ import { PbfReader } from "pbf";
 import clipping from "polygon-clipping";
 import { webMercatorUnit } from "./cover-raster.ts";
 import { workSlice } from "./cover-work.ts";
-import { siteDeadline, siteRequest } from "./site-request.ts";
+import { siteDeadline, siteRetryGate } from "./site-request.ts";
 import { area, bounds, center, contains } from "./model.ts";
 import {
   label,
@@ -50,11 +50,15 @@ function coordinates(frame: Frame, xy: XY) {
   return [lng, lat] as XY;
 }
 
-export async function loadGeologyPoint(frame: Frame, signal: AbortSignal): Promise<Geology["point"]> {
+export async function loadGeologyPoint(
+  frame: Frame,
+  signal: AbortSignal,
+  gate = siteRetryGate(),
+): Promise<Geology["point"]> {
   signal.throwIfAborted();
   const xy = center(frame.boundary);
   const [lng, lat] = coordinates(frame, xy);
-  const response = await siteRequest(
+  const response = await gate.request(
     `/api/geology/point?lng=${lng.toFixed(7)}&lat=${lat.toFixed(7)}`,
     siteDeadline(signal, 12500),
   );
@@ -249,7 +253,12 @@ interface PartialMap {
   pieces: Map<string, Group[]>;
   remaining: Budget;
 }
-async function overlay(frame: Frame, signal: AbortSignal, previous?: PartialMap) {
+async function overlay(
+  frame: Frame,
+  signal: AbortSignal,
+  gate: ReturnType<typeof siteRetryGate>,
+  previous?: PartialMap,
+) {
   const plan = tiles(frame);
   const budget: Budget = previous
     ? { ...previous.remaining }
@@ -264,7 +273,7 @@ async function overlay(frame: Frame, signal: AbortSignal, previous?: PartialMap)
   const missing = plan.filter((tile) => !pieces.has(tile.path));
   const results = await Promise.allSettled(
     missing.map(async (tile) => {
-      const response = await siteRequest(tile.path, siteDeadline(signal, 12500));
+      const response = await gate.request(tile.path, siteDeadline(signal, 12500));
       return boundedBytes(response, tileLimit, "application/x-protobuf");
     }),
   );
@@ -350,6 +359,8 @@ function credits(records: GeologicRecord[]): Source[] {
 }
 
 export function geologyReader(frame: Frame) {
+  // The center and all tiles go to Macrostrat, including on a later Retry.
+  const gate = siteRetryGate();
   let map: Awaited<ReturnType<typeof overlay>> | undefined;
   let point: Geology["point"];
   let pointReady = false,
@@ -358,6 +369,7 @@ export function geologyReader(frame: Frame) {
 
   function compose(): Geology {
     const notes: string[] = [];
+    if (gate.access.refusal) notes.push("Macrostrat requests have stopped for this study.");
     // Never mutate a published map when a later point supplies the source scale.
     const scaleBySource = new Map(point?.records.map((r) => [r.sourceId, r.scale]));
     const units = (map?.units ?? []).map((unit) => ({
@@ -381,9 +393,10 @@ export function geologyReader(frame: Frame) {
     };
   }
 
-  return (signal: AbortSignal) => {
+  return (signal: AbortSignal, deferred?: (until: number) => void) => {
     signal.throwIfAborted();
     const jobs: Promise<Geology>[] = [];
+    if (!gate.ready(deferred)) return jobs;
     if (frame.boundary.length < 3 || frame.boundary.length > 4096 || !(area(frame.boundary) > 0)) {
       if (!mapAttempted)
         jobs.push(
@@ -399,7 +412,7 @@ export function geologyReader(frame: Frame) {
     const timeout = siteDeadline(signal, 24000);
     if (!map || map.retry)
       jobs.push(
-        overlay(frame, timeout, map?.retry)
+        overlay(frame, timeout, gate, map?.retry)
           .catch(() => undefined)
           .then((next) => {
             signal.throwIfAborted();
@@ -410,7 +423,7 @@ export function geologyReader(frame: Frame) {
       );
     if (!pointReady)
       jobs.push(
-        loadGeologyPoint(frame, timeout)
+        loadGeologyPoint(frame, timeout, gate)
           .then(
             (value) => ({ value }),
             () => undefined,

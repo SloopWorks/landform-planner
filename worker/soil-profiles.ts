@@ -1,4 +1,5 @@
 import type { Horizon, SoilComponent, SoilProperty, SoilRange } from "../shared/providers/types.ts";
+import { UpstreamStatus } from "./providers/atlas-response.ts";
 
 type Row = Record<string, unknown>;
 type Query = (limit: number, sql: string) => Promise<Row[]>;
@@ -172,10 +173,15 @@ async function components(ids: string[], query: Query) {
   return byUnit;
 }
 
+function missingProfile(error: unknown) {
+  if (error instanceof UpstreamStatus) throw error;
+  return null;
+}
+
 export async function surveyProfiles(units: Row[], query: Query) {
   const keys = units.map((r) => numericId(r.mukey));
   const dominant = units.flatMap((r) => (r.cokey == null ? [] : [numericId(r.cokey)]));
-  const byUnit = await components(keys, query).catch(() => new Map<string, SoilComponent[]>());
+  const byUnit = (await components(keys, query).catch(missingProfile)) ?? new Map<string, SoilComponent[]>();
   let detailsUnavailable = false;
   // Headers and component lists must agree on the primary identity. If SDA
   // is mid-refresh, retain only the existing primary summary for that unit.
@@ -188,12 +194,12 @@ export async function surveyProfiles(units: Row[], query: Query) {
   const all = [
     ...new Set([...dominant, ...Array.from(byUnit.values()).flatMap((list) => list.map((c) => c.key))]),
   ];
-  let grouped = await horizons(all, query).catch(() => null);
+  let grouped = await horizons(all, query).catch(missingProfile);
   if (!grouped && all.length > dominant.length) {
     // Preserve primary profiles for large map units even if the full table
     // exceeds the row or byte budget. Do not cache an incomplete result.
     detailsUnavailable = true;
-    grouped = await horizons(dominant, query).catch(() => null);
+    grouped = await horizons(dominant, query).catch(missingProfile);
   }
   for (const list of byUnit.values()) {
     for (const c of list) c.horizons = grouped?.get(c.key) ?? [];

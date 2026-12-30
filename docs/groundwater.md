@@ -55,6 +55,8 @@ The state position code is reproduced without converting it to a numeric toleran
 
 The public lookup sends outward-rounded bounds to the same-origin well service and coarse tile indices to the aquifer service. The latter retrieves USGS vector tiles. Neither groundwater request sends the precise property vertices, selected probe, notes or user-entered records. Imported local elevation grids require an explicit refresh for a new groundwater lookup. Exploring a public well uses the usual terrain and imagery services.
 
+**Refresh** checks the well and aquifer services independently. If a service declines access or retires, its requests stop for this study. When both stop, the button is disabled. A temporary rate limit shows a retry time. A partial response may still contain locations without water levels. Missing measurements stay unknown.
+
 **Export GeoJSON** includes all returned well points, even those hidden by filters. Identity, reported coordinates, local distance, observation history, displayed reading, construction and accuracy fields travel with the points. The collection includes source statuses, dates, regional unit references and state record indexes with input file hashes. Regional geometry is available from the linked releases. Coordinates are longitude and latitude. Exported measurements use feet, US gallons per minute, feet per day for conductivity and square feet per day for transmissivity. Null means unknown. GIS readers may omit collection metadata and nested arrays. Keep the original file.
 
 ## Reproducing the data and checks

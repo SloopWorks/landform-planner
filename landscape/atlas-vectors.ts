@@ -1,5 +1,5 @@
 import { parseBasin } from "../shared/evidence/basin.ts";
-import { controlledFetch, providerError, watershedCooldown } from "../shared/evidence/transport.ts";
+import { controlledFetch, providerError, watershedCooldown, watershedRefusal } from "../shared/evidence/transport.ts";
 import { atlasSources } from "../shared/sources/atlas.ts";
 import clipping from "polygon-clipping";
 import type { AtlasFeature, AtlasLayer, AtlasProvider } from "../shared/providers/atlas-contract.ts";
@@ -365,7 +365,12 @@ async function projectResult(
 }
 
 // Never serialize a precise query or reuse it after changing the study.
-const scopes = new WeakMap<AtlasLayer, { boundary: Ring; params: string; transform: Frame["toGeo"] }>();
+const scopes = new WeakMap<AtlasLayer, {
+  boundary: Ring; params: string; transform: Frame["toGeo"]; stop?: string;
+}>();
+export function watershedNotice(layer?: AtlasLayer) {
+  return layer && scopes.get(layer)?.stop;
+}
 export const loadVector: AtlasProvider = (id, frame, signal) => readVector(id, frame, signal);
 export async function retryWatershed(previous: AtlasLayer, frame: Frame, signal: AbortSignal) {
   const status = previous.basin?.wbd;
@@ -420,7 +425,10 @@ async function readVector(
       watershedCooldown(signal, Math.max(Date.now() + 1000, basin.wbd.retryAt ?? Date.now() + 60000));
     const layer = await projectResult(id, frame, basin, signal);
     layer.basin = basin;
-    scopes.set(layer, scope);
+    const refusal = watershedRefusal(signal);
+    const stop = refusal?.reason === "denied" ? "The US subwatershed provider declined access for this study."
+      : refusal?.reason === "retired" ? "The US subwatershed service is no longer available." : undefined;
+    scopes.set(layer, { ...scope, stop });
     return layer;
   }
   const result: VectorResult = raw;

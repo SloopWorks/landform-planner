@@ -2,7 +2,7 @@ import { classifyRings, VectorTile, type VectorTileFeature } from "@mapbox/vecto
 import { PbfReader } from "pbf";
 import clipping from "polygon-clipping";
 import { boundedBytes } from "../shared/providers/response.ts";
-import { siteDeadline, siteRequest } from "./site-request.ts";
+import { siteDeadline, siteRetryGate } from "./site-request.ts";
 import { center, bounds } from "./model.ts";
 import { workSlice } from "./cover-work.ts";
 import type { AquiferData, GroundAquifer, GroundSource } from "../shared/providers/groundwater-contract.ts";
@@ -143,8 +143,14 @@ interface Tile {
   data: Uint8Array | null;
   retrieved: string;
 }
-async function readTile(x: number, y: number, signal: AbortSignal, fetcher: typeof fetch): Promise<Tile> {
-  const response = await siteRequest("/api/groundwater/aquifers?x=" + x + "&y=" + y, signal, fetcher);
+async function readTile(
+  x: number,
+  y: number,
+  signal: AbortSignal,
+  fetcher: typeof fetch,
+  gate: ReturnType<typeof siteRetryGate>,
+): Promise<Tile> {
+  const response = await gate.request("/api/groundwater/aquifers?x=" + x + "&y=" + y, signal, fetcher);
   const retrieved = response.headers.get("X-Retrieved");
   if (!retrieved || !/^\d{4}-\d{2}-\d{2}$/.test(retrieved))
     throw new Error("Unknown aquifer retrieval date.");
@@ -215,6 +221,7 @@ export async function loadAquifers(
   frame: Frame,
   signal: AbortSignal,
   fetcher: typeof fetch = fetch,
+  gate = siteRetryGate(),
 ): Promise<AquiferData> {
   signal.throwIfAborted();
   const [lon, lat] = frame.toGeo(...center(frame.boundary));
@@ -253,7 +260,7 @@ export async function loadAquifers(
   const deadline = siteDeadline(signal, 12500);
   for (let x = Math.floor(region[0] / tileSize); x * tileSize < region[2]; x++)
     for (let y = Math.floor(region[1] / tileSize); y * tileSize < region[3]; y++)
-      requests.push(readTile(x, y, deadline, fetcher));
+      requests.push(readTile(x, y, deadline, fetcher, gate));
   const tiles = await Promise.allSettled(requests);
   const pause = workSlice(signal);
   const groups = new Map<string, GroundAquifer>();

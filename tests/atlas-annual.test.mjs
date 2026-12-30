@@ -373,3 +373,44 @@ test("delayed AlphaEarth reads never update a cancelled or superseded study", as
     assert.deepEqual(a.pending, []);
   }
 });
+
+for (const header of ["403","410"]) {
+  test("a stopped watershed supplement leaves the basin visible without offering retry, " + header, async t => {
+    const { atlasPanel } = await import("../landscape/atlas-view.ts");
+    const { atlas, v, click } = controlsFor();
+    atlas.id = "hydrobasins";
+    atlas.lens = "water";
+    const location = globalThis.location;
+    globalThis.location = { protocol:"https:" };
+    t.after(() => {
+      if (location) globalThis.location = location;
+      else delete globalThis.location;
+    });
+    let calls = 0;
+    const retrieved = "2026-12-27";
+    t.mock.method(globalThis, "fetch", async path => {
+      assert.match(path, /^\/api\/atlas\/vectors\/hydrobasins\?/);
+      calls++;
+      const fields = { fid:1, hybas_id:12, sub_area:null, up_area:null, next_down:0, pfaf_id:null };
+      return Response.json({
+        version:1, retrieved, records:[{fields}],
+        wbd:{state:"failed", reason:"unavailable", retrieved},
+      }, {headers:{"X-WBD-Status":header}});
+    });
+    const panel = () => atlasPanel({ ...v, probe:[0,0], data:{}, maps:{}, edits:{marks:[]} }, []);
+    click("load:hydrobasins");
+    await settled(atlas);
+    const basin = atlas.layers.hydrobasins;
+    assert.match(basin.summary, /Basin 12/);
+    const html = panel();
+    assert.doesNotMatch(html, /data-atlas="(watershed|load:hydrobasins)"/);
+    assert.match(html, header==="403" ? /declined/ : /no longer available/);
+    click("watershed");
+    await settled(atlas);
+    click("load:hydrobasins");
+    await settled(atlas);
+    assert.equal(calls, 1);
+    assert.equal(atlas.layers.hydrobasins, basin);
+    assert.match(panel(), /Basin 12/);
+  });
+}

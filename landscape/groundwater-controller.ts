@@ -1,5 +1,6 @@
 import { siteFrame } from "./atlas.ts";
 import { watchSiteSession } from "./site-request.ts";
+import { groundAccess } from "./groundwater-access.ts";
 import { loadAquifers, sampleAquifers } from "./groundwater-aquifers.ts";
 import { loadWells, sampleWells } from "./groundwater-wells.ts";
 import { localRecords, type Collection } from "./groundwater-nc.ts";
@@ -25,6 +26,9 @@ export function groundControls(api: {
       g = v.gw,
       f = siteFrame(v);
     if (!f || !online(g) || g.pending) return;
+    const { wells, aquifers } = groundAccess(g);
+    const readWells = wells.ready(), readAquifers = aquifers.ready();
+    if (!readWells && !readAquifers) return;
     const job = (task = new AbortController());
     const signal = AbortSignal.any([job.signal, AbortSignal.timeout(25000)]);
     watchSiteSession(signal, api.denied);
@@ -38,14 +42,14 @@ export function groundControls(api: {
       if (first) g.vicinity = false;
       if (api.active()) api.render();
     };
-    const error = (source: string, saved: boolean) => {
-      if (task === job)
+    const error = (source: string, saved: boolean, retry = true) => {
+      if (task === job && (saved || retry))
         g.issues.push(
           source + " lookup failed. " + (saved ? "Previous results retained." : "Try refreshing."),
         );
     };
     await Promise.all([
-      loadWells(f, signal)
+      readWells && loadWells(f, signal, wells)
         .then(
           (data) => {
             if (task !== job) return;
@@ -58,10 +62,10 @@ export function groundControls(api: {
               g.wellOrigin = "online";
             }
           },
-          () => error("Well", !!g.wells),
+          () => error("Well", !!g.wells, wells.ready()),
         )
         .then(refresh),
-      loadAquifers(f, signal)
+      readAquifers && loadAquifers(f, signal, fetch, aquifers)
         .then(
           (data) => {
             if (task !== job) return;
@@ -75,7 +79,7 @@ export function groundControls(api: {
               g.aquiferOrigin = "online";
             }
           },
-          () => error("Aquifer", !!g.aquifers),
+          () => error("Aquifer", !!g.aquifers, aquifers.ready()),
         )
         .then(refresh),
     ]);

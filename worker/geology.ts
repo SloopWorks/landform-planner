@@ -1,4 +1,6 @@
 import { boundedBytes } from "../shared/providers/response.ts";
+import { UpstreamStatus } from "./providers/atlas-response.ts";
+import { checkLandscapeStatus } from "./providers/landscape-response.ts";
 import {
   mapRecord,
   minZoom,
@@ -71,6 +73,7 @@ export async function handleGeology(request: Request, fetcher = globalThis.fetch
       redirect: "manual",
       headers: { Accept: type, "User-Agent": "LandformPlanner/1.0 (geologic map viewer)" },
     });
+    checkLandscapeStatus(response);
     const bytes = await boundedBytes(response, source.tile ? tileLimit : pointLimit, type);
     signal.throwIfAborted();
     const headers = {
@@ -81,7 +84,8 @@ export async function handleGeology(request: Request, fetcher = globalThis.fetch
     const tile = new Response(bytes, { headers: { ...headers, "Content-Type": type } });
     if (cache && bytes.length) await cache.put(url.href, tile.clone()).catch(() => {});
     return tile;
-  } catch {
+  } catch (failure) {
+    if (failure instanceof UpstreamStatus) return failure.reply();
     return error("Geologic mapping is unavailable.", 502);
   }
 }

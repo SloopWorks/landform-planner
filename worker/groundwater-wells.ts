@@ -1,4 +1,6 @@
 import { boundedBytes } from "../shared/providers/response.ts";
+import { UpstreamStatus } from "./providers/atlas-response.ts";
+import { checkLandscapeStatus } from "./providers/landscape-response.ts";
 import { label, type Row } from "../shared/providers/geology-contract.ts";
 import type { GroundReading, GroundSource, GroundWell, WellData } from "../shared/providers/groundwater-contract.ts";
 import { fieldScale, usSurveyArea, type Bounds } from "../shared/providers/soils-contract.ts";
@@ -40,6 +42,7 @@ async function read(service: Service, box: Bounds, signal: AbortSignal, fetcher:
     redirect: "manual",
     headers: { Accept: "application/geo+json, application/json" },
   });
+  checkLandscapeStatus(response);
   const mime = response.headers.get("content-type")?.split(";")[0];
   const bytes = await boundedBytes(
     response,
@@ -202,7 +205,12 @@ function regional([w, s, e, n]: Bounds): Bounds {
   ];
 }
 
-async function lookup(local: Bounds, signal: AbortSignal, fetcher: typeof fetch): Promise<WellData> {
+async function lookup(
+  local: Bounds,
+  signal: AbortSignal,
+  fetcher: typeof fetch,
+  headers: Headers,
+): Promise<WellData> {
   const box = regional(local);
   const source: GroundSource = {
     id: "usgs",
@@ -219,23 +227,42 @@ async function lookup(local: Bounds, signal: AbortSignal, fetcher: typeof fetch)
     return result;
   }
   const messages: string[] = [];
-  async function page(service: Service) {
-    const broad = await read(service, box, signal, fetcher);
-    if (broad.more && format(local) !== format(box)) {
-      const focused = await read(service, local, signal, fetcher).catch(() => null);
-      if (focused?.features.length) return { ...focused, box: local };
+  let cooldown: UpstreamStatus | undefined;
+  let retryAt = 0;
+  async function page(service: Service, area: Bounds) {
+    try {
+      return { ...(await read(service, area, signal, fetcher)), box: area };
+    } catch (error) {
+      if (error instanceof UpstreamStatus) {
+        if ([401, 403, 410].includes(error.status)) throw error;
+        const until = error.retryAt ?? Date.now() + 60000;
+        if (until > retryAt) {
+          cooldown = error;
+          retryAt = until;
+        }
+      }
+      return null;
     }
-    return { ...broad, box };
   }
-  const [locations, observations] = await Promise.all([
-    page(sites).catch(() => null),
-    page(levels).catch(() => null),
-  ]);
+  // Both collections share a supplier. Wait for both decisions before
+  // sending the more precise envelope to either collection.
+  let [locations, observations] = await Promise.all([page(sites, box), page(levels, box)]);
   if (!locations) {
+    if (cooldown) throw cooldown;
     source.status = "unavailable";
     source.note = "USGS well locations unavailable. Try again later.";
     return result;
   }
+  if (!cooldown && format(local) !== format(box)) {
+    const [focusedSites, focusedLevels] = await Promise.all([
+      locations.more ? page(sites, local) : null,
+      observations?.more ? page(levels, local) : null,
+    ]);
+    if (focusedSites?.features.length) locations = focusedSites;
+    if (focusedLevels?.features.length) observations = focusedLevels;
+  }
+  // Preserve usable sites when levels or a focused page were throttled.
+  if (cooldown) headers.set("Retry-After", String(Math.max(1, Math.ceil((retryAt - Date.now()) / 1000))));
   source.description += ` WGS84 search (west, south, east, north) · ${format(locations.box)}.`;
   if (locations.box === local || observations?.box === local) {
     const narrow =
@@ -297,10 +324,16 @@ export async function handleGroundWells(request: Request, fetcher = globalThis.f
     !fieldScale(values.map(Number) as Bounds)
   )
     return Response.json({ message: "Invalid rounded study bounds." }, { status: 400 });
-  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(14000)]);
-  const result = await lookup(values.map(Number) as Bounds, signal, fetcher);
-  request.signal.throwIfAborted();
-  return Response.json(result, {
-    headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
-  });
+  const scope = new AbortController();
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(14000), scope.signal]);
+  const headers = new Headers({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+  try {
+    const result = await lookup(values.map(Number) as Bounds, signal, fetcher, headers);
+    request.signal.throwIfAborted();
+    return Response.json(result, { headers });
+  } catch (error) {
+    scope.abort();
+    if (error instanceof UpstreamStatus) return error.reply();
+    throw error;
+  }
 }

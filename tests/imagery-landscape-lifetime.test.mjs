@@ -173,3 +173,34 @@ for (const endpoint of endpoints) {
     assert.deepEqual(late, []);
   });
 }
+
+for (const status of [401,403,410,429,503,200]) {
+  test("a study gate checks concurrent retry on abort or cancellation, status "+status, async () => {
+    const { siteRetryGate } = await import("../landscape/site-request.ts");
+    const scope=siteRetryGate();
+    let count=0, retry, expired=0;
+    const parent=new AbortController();
+    const attempt=() => scope.request("/api/groundwater/wells",parent.signal,async ()=>{
+      count++;
+      assert.equal(count,1);
+      return new Response(new ReadableStream({
+        cancel() { retry=attempt().catch(error => error); },
+      }), {status,headers:{"Retry-After":"150"}});
+    });
+    watchSiteSession(parent.signal,()=>{ expired++; parent.abort(); });
+    if (status===200) {
+      const result=await attempt();
+      assert.ok(result.ok);
+      await result.body.cancel();
+    } else await assert.rejects(attempt());
+    assert.ok((await retry) instanceof Error);
+    assert.equal(expired,Number(status===401));
+    assert.equal(count,1);
+    if (status===401) return;
+    let until;
+    assert.equal(scope.ready(value=>{until=value;}),false);
+    if ([403,410].includes(status)) assert.equal(until,Infinity);
+    else assert.ok(Number.isFinite(until) && until>Date.now()+100000);
+    assert.ok(siteRetryGate().ready());
+  });
+}

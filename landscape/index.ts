@@ -424,7 +424,7 @@ export function mount(api: Bridge) {
               data.soils = next;
             }),
           );
-        for (const job of geologyJobs(token.signal))
+        for (const job of geologyJobs(token.signal, deferred))
           jobs.push(
             job.then((next) => () => {
               data.geology = next;

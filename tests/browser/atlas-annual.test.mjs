@@ -158,6 +158,11 @@ test("invited Atlas · independent years, late history, interruption and targete
     if (file === "api/atlas/vectors/hydrobasins") {
       const part = url.searchParams.get("part");
       parts.push(part);
+      if (parts.length === 3) {
+        const json = watershed(null);
+        json.wbd.reason = "unavailable";
+        return route.fulfill({ json, headers: { "X-WBD-Status": "403" } });
+      }
       return route.fulfill({ json: watershed(part) });
     }
     if (file === "api/atlas/crops/radar") {
@@ -437,6 +442,13 @@ test("invited Atlas · independent years, late history, interruption and targete
   assert.match(await panel.innerText(), /Synthetic watershed/);
   await page.setViewportSize({ width: 1440, height: 900 });
   await printed("hydrobasins");
+  await refresh("hydrobasins");
+  assert.match(await panel.innerText(), /subwatershed provider declined/);
+  assert.match(await panel.innerText(), /Basin 12/);
+  assert.doesNotMatch(await panel.innerText(), /Synthetic watershed/);
+  assert.equal(await control("watershed").count(), 0);
+  assert.equal(await control("load:hydrobasins").count(), 0);
+  assert.deepEqual(parts, [null, "wbd", null]);
 
   const [download] = await Promise.all([page.waitForEvent("download"), act("export")]);
   const file = JSON.parse(await readFile(await download.path(), "utf8"));

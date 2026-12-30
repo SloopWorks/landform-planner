@@ -1113,3 +1113,52 @@ for (const difference of ["colour", "class"]) {
     assert.equal(logs.requests.length,3);
   });
 }
+
+// Both scenes own overview centres. In the northeast crop the first
+// covers just two columns, while the second covers all six.
+for (const reverse of [false, true]) {
+  for (const outage of [false, true]) {
+    test("Finest detail compares overlapping Sentinel scenes on the zoom grid, reversed " + reverse +
+      ", newer colour unavailable " + outage, async t => {
+      const { ImagerySession } = await import("../landscape/imagery-session.ts");
+      const grid = { ...frame, east:120, north:120, columns:4, rows:4 };
+      const a = feature(outage ? 2 : 1), b = feature(1, 1);
+      let zoom = false;
+      const logs = install(t, reverse ? [b, a] : [a, b], (id, mask) => {
+        if (mask) return tiff(true, i => (id === a.id ? i % 6 <= 3 : i % 6 >= 3) ? 4 : 9, 12);
+        if (outage && zoom && id === a.id) return new Response(null, {status:503});
+        return tiff(false, id === a.id ? 111 : 222, 12);
+      });
+      const initial = await loadGlobalImagery({ frame:grid, pixels:4, start:"2024-06-01", end:"2024-06-02" });
+      const { context } = studyImages(grid, initial.inspection);
+      context.dataset.aerial = initial.url;
+      const session = new ImagerySession(context, () => {});
+      t.after(() => session.dispose());
+      await session.ready();
+      assert.deepEqual(Array.from(session.choice.selected), [12, 4]);
+      zoom = true;
+      const bounds = [60, 0, 120, 60].map(m => m / .3048);
+      const check = async () => {
+        assert.ok(session.view?.request, "Matching overview winners cannot fix the order at zoom");
+        const crop = await session.view.request(bounds, 6, context.signal);
+        assert.match(crop.sample(65 / .3048, 5 / .3048), new RegExp(b.id));
+        assert.equal(logs.displays.at(-1)[0], 222);
+        crop.close();
+      };
+      await check();
+      if (!outage) {
+        session.select({priority:"detail", date:"2024-06-01"});
+        await check();
+        session.restore();
+        assert.equal(session.view, undefined);
+        const original = await loadGlobalImagery({
+          frame:{...grid, west:60, south:60}, pixels:6, scenes:initial.scenes,
+          nativeZoom:true, textureOnly:true, overview:{grid, observations:initial.inspection.observations},
+        });
+        assert.match(original.sample(1/12, 1/12), new RegExp(a.id));
+        assert.equal(logs.displays.at(-1)[0], 111);
+      }
+      assert.equal(context.dataset.aerial, initial.url);
+    });
+  }
+}

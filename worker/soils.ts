@@ -1,6 +1,9 @@
 import { readText, SourceTooLarge as Oversize } from "../shared/providers/response.ts";
 import { riverSource } from "../shared/providers/soils-river.ts";
 import { forwardRasterRange } from "./global-media.mjs";
+import { UpstreamStatus } from "./providers/atlas-response.ts";
+import { checkAerialError, checkAerialStatus } from "./providers/imagery-http.ts";
+import { checkLandscapeStatus } from "./providers/landscape-response.ts";
 import { label, measurement, numericId, surveyProfiles } from "./soil-profiles.ts";
 import type { Ring, XY } from "../shared/providers/types.ts";
 import {
@@ -21,13 +24,16 @@ function isRow(value: unknown): value is Row {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-async function boundedJson(response: Response): Promise<Row> {
+async function boundedJson(response: Response, signal: AbortSignal, arcgis: boolean): Promise<Row> {
+  if (arcgis) await checkAerialStatus(response, signal, maxBody);
+  else checkLandscapeStatus(response);
   if (!response.ok || !response.body || Number(response.headers.get("Content-Length")) > maxBody) {
     await response.body?.cancel().catch(() => {});
     if (response.ok && response.body) throw new Oversize();
     throw new Error("Provider unavailable.");
   }
   const data: unknown = JSON.parse(await readText(response.body, maxBody));
+  if (arcgis) checkAerialError(data);
   if (!isRow(data) || data.error) throw new Error("Invalid provider response.");
   return data;
 }
@@ -126,21 +132,18 @@ async function survey(box: Bounds, fetchJson: GetJson): Promise<SurveyData> {
   if (!rows.length) return { units: [], surveys: [], profilesUnavailable: false };
   const keys = rows.map((r) => numericId(r.mukey));
   const clip = "geometry::STGeomFromText('" + wkt + "',4326)";
-  const [shapes, profiles] = await Promise.all([
-    query(
-      fetchJson,
-      600,
-      "p.mukey,p.mupolygongeo.STIntersection(" +
-        clip +
-        ").STAsText() AS wkt " +
-        "FROM mupolygon p WHERE p.mukey IN (" +
-        keys.join(",") +
-        ") AND p.mupolygongeo.STIntersects(" +
-        clip +
-        ") = 1",
-    ),
-    surveyProfiles(rows, (limit, sql) => query(fetchJson, limit, sql)),
-  ]);
+  const shapes = await query(
+    fetchJson,
+    600,
+    "p.mukey,p.mupolygongeo.STIntersection(" +
+      clip +
+      ").STAsText() AS wkt " +
+      "FROM mupolygon p WHERE p.mukey IN (" +
+      keys.join(",") +
+      ") AND p.mupolygongeo.STIntersects(" +
+      clip +
+      ") = 1",
+  );
   const byUnit = new Map<string, Ring[][]>();
   let count = 0;
   for (const shape of shapes) {
@@ -153,6 +156,8 @@ async function survey(box: Bounds, fetchJson: GetJson): Promise<SurveyData> {
     }
     byUnit.set(id, pieces);
   }
+  // A refused geometry query must also stop component and horizon lookups.
+  const profiles = await surveyProfiles(rows, (limit, sql) => query(fetchJson, limit, sql));
   const surveys = new Set<string>();
   const units = rows.flatMap((r, i) => {
     const polygons = byUnit.get(keys[i]);
@@ -262,8 +267,11 @@ export async function handleSoils(request: Request, fetcher = globalThis.fetch):
   if (!box) return error("Select a smaller U.S. study area.", 400);
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(13500)]);
   // workerd accepts "manual" and "follow". Reject 3xx in boundedJson without following them.
-  const fetchJson: GetJson = async (path, init) =>
-    boundedJson(await fetcher(path, { ...init, cache: "no-store", redirect: "manual", signal }));
+  const fetchJson: GetJson = async (path, init) => {
+    signal.throwIfAborted();
+    const response = await fetcher(path, { ...init, cache: "no-store", redirect: "manual", signal });
+    return boundedJson(response, signal, !isSoil);
+  };
   try {
     const data = isSoil ? await survey(box, fetchJson) : await floodHazards(box, fetchJson);
     signal.throwIfAborted();
@@ -271,6 +279,7 @@ export async function handleSoils(request: Request, fetcher = globalThis.fetch):
       headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
     });
   } catch (err) {
+    if (err instanceof UpstreamStatus) return err.reply();
     return err instanceof Oversize
       ? error("The survey is too dense. Try a smaller study area.", 413)
       : error("The survey service is unavailable.", 502);

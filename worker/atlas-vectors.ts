@@ -3,6 +3,7 @@ import { allowsWbd } from "./providers/remote.ts";
 import { sourceFor } from "../shared/sources/atlas.ts";
 import { basinRecords, watersheds, type WatershedResult } from "../shared/evidence/basin.ts";
 import { UpstreamStatus } from "./providers/atlas-response.ts";
+import { checkAerialError, checkAerialStatus } from "./providers/imagery-http.ts";
 import { z } from "zod";
 import {
   GeometryLimit,
@@ -90,7 +91,7 @@ async function readService(address: string, signal: AbortSignal, fetcher: typeof
     redirect: "manual",
     headers: { Accept: "application/geo+json, application/json" },
   });
-  if (response.status !== 200) throw new UpstreamStatus(response);
+  await checkAerialStatus(response, signal, bytes);
   if (!response.body || Number(response.headers.get("content-length")) > bytes) {
     void response.body?.cancel().catch(() => {});
     if (Number(response.headers.get("content-length")) > bytes) throw new TooLarge();
@@ -99,7 +100,7 @@ async function readService(address: string, signal: AbortSignal, fetcher: typeof
   const text = await readText(response.body, bytes);
   signal.throwIfAborted();
   const data = object(JSON.parse(text));
-  if (data.error) return invalid();
+  checkAerialError(data);
   if (data.exceededTransferLimit || (data.properties && object(data.properties).exceededTransferLimit))
     throw new TooLarge();
   return data;
@@ -187,6 +188,15 @@ async function identify(
   return [{ point, fields: { rank: Number(rank) } }];
 }
 
+function refused(err: unknown): err is UpstreamStatus & { status: 403 | 410 } {
+  return err instanceof UpstreamStatus && (err.status === 403 || err.status === 410);
+}
+
+function retryDeadline(err: unknown) {
+  if (!(err instanceof UpstreamStatus) || refused(err)) return;
+  return err.retryAt ?? (err.status === 429 ? Date.now() + 60000 : undefined);
+}
+
 // A child deadline bounds the supplement independently. The primary stays
 // usable if WBD fails or is rate-limited. Caller cancellation still wins.
 async function readWbd(
@@ -195,7 +205,7 @@ async function readWbd(
   fetcher: typeof fetch,
   retrieved: string,
   lookup: typeof sourceFor,
-): Promise<WatershedResult> {
+): Promise<WatershedResult & { failure?: UpstreamStatus }> {
   const base = { version: 1, part: "wbd" } as const;
   if (!allowsWbd(box, lookup)) {
     return { ...base, wbd: { state: "failed", reason: "unavailable", retrieved } };
@@ -219,9 +229,8 @@ async function readWbd(
           : err instanceof Invalid || err instanceof SyntaxError || err instanceof z.ZodError
             ? "invalid"
             : "unavailable";
-    const retryAt =
-      err instanceof UpstreamStatus && err.status === 429 ? (err.retryAt ?? Date.now() + 60000) : undefined;
-    return { ...base, wbd: { state: "failed", reason, retrieved, retryAt } };
+    const failure = err instanceof UpstreamStatus ? err : undefined;
+    return { ...base, wbd: { state: "failed", reason, retrieved, retryAt: retryDeadline(err) }, failure };
   }
 }
 
@@ -253,11 +262,11 @@ export async function handleAtlasVectors(
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(14000)]);
   const retrieved = new Date().toISOString().slice(0, 10);
   const result: VectorResult = { retrieved, records: [] };
-  const response = (data: unknown) => {
+  const response = (data: unknown, supplement?: UpstreamStatus) => {
     request.signal.throwIfAborted();
-    return Response.json(data, {
-      headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
-    });
+    const headers = new Headers({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+    if (refused(supplement)) headers.set("X-WBD-Status", String(supplement.status));
+    return Response.json(data, { headers });
   };
   try {
     if (id === "nccpt") {
@@ -272,22 +281,36 @@ export async function handleAtlasVectors(
       const us = usSurveyArea(box);
       if (retry) {
         if (!us) return error(400, "WBD only covers US studies.");
-        return response(await readWbd(box, signal, fetcher, retrieved, lookup));
+        const { failure, ...data } = await readWbd(box, signal, fetcher, retrieved, lookup);
+        return response(data, failure);
       }
       const scope = new AbortController();
       const child = AbortSignal.any([signal, scope.signal]);
       try {
         const [records, detail] = await Promise.all([
-          query(sources[id], box, child, fetcher).then((rows) => basinRecords.parse(rows)),
+          query(sources[id], box, child, fetcher)
+            .then((rows) => basinRecords.parse(rows))
+            .catch((cause: unknown) => {
+              // A temporary primary outage must not hide a refusal or longer
+              // cooldown from WBD. Its independent deadline still applies.
+              if (refused(cause) || request.signal.aborted) throw cause;
+              return { cause };
+            }),
           us ? readWbd(box, child, fetcher, retrieved, lookup) : undefined,
         ]);
+        if ("cause" in records) {
+          const failure = detail?.failure;
+          if (refused(failure) || (retryDeadline(failure) ?? 0) > (retryDeadline(records.cause) ?? 0))
+            throw failure;
+          throw records.cause;
+        }
         return response({
           version: 1,
           retrieved,
           records,
           wbd: detail?.wbd ?? { state: "outside", retrieved },
           subwatersheds: detail?.subwatersheds,
-        });
+        }, detail?.failure);
       } finally {
         scope.abort();
       }

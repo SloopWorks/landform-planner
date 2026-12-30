@@ -332,9 +332,11 @@ export class ImagerySession {
     if (this.library.originalMasked) return false;
     if (!satellite) return this.items.every(item => item.overview);
     const { observations } = satellite;
-    // A loaded scene can own no overview centres yet be the only clear
-    // source at zoom. The original's short pin list is for Restore only.
-    if (contributorCount < observations.length && observations.some(o => o.native && o.native < .99 * o.delivered)) return false;
+    // Coverage order can change in a finer window even when every scene
+    // won overview centres. A scene that won none may also fill a gap there.
+    // Only Restore can use the original ordering for competing zoom reads.
+    if ((observations.length > 1 || !contributorCount) &&
+        observations.some(o => o.native && o.native < .99 * o.delivered)) return false;
     if (observations.length !== this.items.length ||
         observations.some((item, i) => item.id !== this.items[i].id)) return false;
     // A regional lookup can reserve a larger comparison grid. Compare the

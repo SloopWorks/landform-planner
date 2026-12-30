@@ -31,7 +31,7 @@ import {
 } from "./atlas-imagery.ts";
 import { previewArea, resetArea, useArea } from "./atlas-imagery-area.ts";
 import { areaStatus } from "./atlas-imagery-view.ts";
-import { ProviderError, requestScope } from "../shared/evidence/transport.ts";
+import { ProviderError, requestScope, watershedRefusal } from "../shared/evidence/transport.ts";
 import type { ViewState } from "./view.ts";
 import type { Ring, XY } from "./types.ts";
 import { center, inRing, type Site } from "./model.ts";
@@ -188,6 +188,9 @@ export function atlasControls(api: {
       f = siteFrame(v),
       { signal } = task;
     if (v.demo || !f || a.pending.includes(id)) return;
+    // Both operations would contact the refused supplement. A stale
+    // control may still fire after the valid primary has been displayed.
+    if (id === "hydrobasins" && watershedRefusal(signal)) return;
     const year = a.nlcdYear ?? landCoverYears[0];
     const previous = a.origin.nlcd === "live" ? a.layers.nlcd : undefined;
     if (history && !previous?.frames?.some((f) => f.annual?.verifiedYear)) return;

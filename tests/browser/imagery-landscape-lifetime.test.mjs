@@ -134,3 +134,24 @@ test("phone history stops readers until the same profile returns and ignores a c
   const catalogs = await page.evaluate(() => window.stalled.reads.filter(({ path }) => path === "/api/remote/planet"));
   assert.deepEqual(catalogs.map(({ profile }) => profile), ["river", "river"]);
 });
+
+for (const width of [1280, 375]) {
+  test("a signed-in study retains its aerial after both groundwater services stop at " + width, async t => {
+    const page = await stalledStudy(t, { width, height:812 });
+    await release(page, 410);
+    const panel = page.locator(".gw");
+    await panel.getByText("Aquifer requests have stopped for this study.").waitFor();
+    assert.match(await panel.innerText(), /Well requests have stopped for this study/);
+    assert.equal(await page.locator(refresh).isDisabled(), true);
+    assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    assert.ok(await page.locator(photo).count());
+    const count = () => page.evaluate(() => window.stalled.reads.length);
+    const before = await count();
+    await page.click('[data-do="mode:land"]');
+    await page.click('[data-section="sources"] summary');
+    await page.click('[data-do="retry"]');
+    await page.click('[data-do="mode:groundwater"]');
+    assert.equal(await count(), before);
+    assert.equal(await page.locator(refresh).isDisabled(), true);
+  });
+}

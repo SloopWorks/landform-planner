@@ -599,3 +599,34 @@ for (const change of ["fill", "coverage", "conflict", "new year then outage", "t
     }
   });
 }
+
+test("completed NC analysis stays available without superseding a later local choice", async t => {
+  const { beginImagery } = await import("../landscape/imagery-session.ts");
+  const context = study();
+  const pending = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const { reads } = transport(t, {
+    async intercept(response, n) {
+      if (n === 2) {
+        pending.resolve();
+        await release.promise;
+      }
+      return response;
+    },
+  });
+  const session = beginImagery(context, () => {});
+  t.after(() => session.dispose());
+  await session.ready();
+  const work = session.search("nc-rgbn");
+  await pending.promise;
+  const preference = { priority: "recent", season: ["2025-04", "2025-06"] };
+  session.select(preference);
+  release.resolve();
+  await work;
+  assert.deepEqual(session.preference, preference);
+  assert.equal(session.analysisVisible, undefined);
+  assert.match(session.analysis.sample(15, 15), /greenness 0\.60/);
+  session.select({ priority: "analysis" });
+  assert.equal(session.analysisVisible, session.analysis);
+  assert.equal(reads.length, 2);
+});

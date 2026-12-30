@@ -4,6 +4,7 @@ import { PbfReader } from "pbf";
 import clipping from "polygon-clipping";
 import { webMercatorUnit } from "./cover-raster.ts";
 import { workSlice } from "./cover-work.ts";
+import { siteDeadline, siteRequest } from "./site-request.ts";
 import { area, bounds, center, contains } from "./model.ts";
 import {
   label,
@@ -53,10 +54,10 @@ export async function loadGeologyPoint(frame: Frame, signal: AbortSignal): Promi
   signal.throwIfAborted();
   const xy = center(frame.boundary);
   const [lng, lat] = coordinates(frame, xy);
-  const response = await fetch(`/api/geology/point?lng=${lng.toFixed(7)}&lat=${lat.toFixed(7)}`, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(12500)]),
-    redirect: "error",
-  });
+  const response = await siteRequest(
+    `/api/geology/point?lng=${lng.toFixed(7)}&lat=${lat.toFixed(7)}`,
+    siteDeadline(signal, 12500),
+  );
   const bytes = await boundedBytes(response, pointLimit, "application/json");
   signal.throwIfAborted();
   const records: GeologicRecord[] = JSON.parse(new TextDecoder().decode(bytes));
@@ -263,10 +264,7 @@ async function overlay(frame: Frame, signal: AbortSignal, previous?: PartialMap)
   const missing = plan.filter((tile) => !pieces.has(tile.path));
   const results = await Promise.allSettled(
     missing.map(async (tile) => {
-      const response = await fetch(tile.path, {
-        signal: AbortSignal.any([signal, AbortSignal.timeout(12500)]),
-        redirect: "error",
-      });
+      const response = await siteRequest(tile.path, siteDeadline(signal, 12500));
       return boundedBytes(response, tileLimit, "application/x-protobuf");
     }),
   );
@@ -398,7 +396,7 @@ export function geologyReader(frame: Frame) {
       mapAttempted = true;
       return jobs;
     }
-    const timeout = AbortSignal.any([signal, AbortSignal.timeout(24000)]);
+    const timeout = siteDeadline(signal, 24000);
     if (!map || map.retry)
       jobs.push(
         overlay(frame, timeout, map?.retry)

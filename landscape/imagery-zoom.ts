@@ -66,7 +66,7 @@ async function refine(library:StudyImages, index:number, grid:ImageryFrame, pixe
     if (!delivery || !validImageryFrame(delivery,frame) || !intersectsImagery(frame,read.item.rings)) return;
     const bytes = await readPinnedImage(read.delivery,frame,[read.item],signal,context.zoom).catch(error => {
       if (error?.status === 409 && !signal.aborted && library.pins.get(item.id) === read)
-        library.withdraw(item, "The tile changed or could no longer be verified. Search again to check its replacement.");
+        library.withdraw(item, "The tile changed or could no longer be verified. Search again to check its replacement.", "zoom");
       throw error;
     });
     if (!bytes) return;

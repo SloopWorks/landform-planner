@@ -137,6 +137,9 @@ export async function rasterRequest(path, signal, budget, limit, headers, reserv
   // A refusal or expired session takes precedence over any error-body length.
   if (error) {
     cancel();
+    // Landscape treats missing tiles as gaps. Surface an active session
+    // expiry at headers, before GeoTIFF can wrap or retry this failure.
+    if (error.sessionExpired) budget?.onSessionExpired?.();
     if (response.status === 404 && !stopFallback(error)) {
       // Only a complete, repeated query for pinned aerial records can
       // prove absence. A normal missing crop or older Worker cannot.

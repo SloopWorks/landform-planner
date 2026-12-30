@@ -52,18 +52,29 @@ export function observationDay(
   return flight(item, item.days?.index[index] ?? 0) ?? null;
 }
 
+// A grid can have a few valid checks without the spread needed to claim
+// checked alignment. A reduced view cannot relax the original tolerance.
+function consistentChecks(item: Observation) {
+  const { checkpoints = 0, residualM, maximumM } = item;
+  if (!Number.isInteger(checkpoints) || checkpoints < 0 || checkpoints > 4096) return false;
+  if (item.registration === "checked" && checkpoints < 4) return false;
+  if (!checkpoints) return residualM == null && maximumM == null;
+  const pitch = Math.min(item.delivered, item.native ?? Infinity);
+  if (residualM == null || !Number.isFinite(residualM) || residualM < 0 || residualM > pitch / 2)
+    return false;
+  if (maximumM == null) return true;
+  if (!Number.isFinite(maximumM) || maximumM < 0 || maximumM > pitch) return false;
+  // Each distance is bounded by the maximum and its square is one term
+  // of the sum of squares. Allow roundoff only between the two summaries.
+  const slack = 1e-12 * Math.max(maximumM, residualM);
+  return residualM <= maximumM + slack && maximumM <= residualM * Math.sqrt(checkpoints) + slack;
+}
+
 function exclusion(item: Observation, size: number, p: Preference) {
   if (item.blocked !== undefined) return item.blocked || "Image blocked.";
   if (item.registration !== "grid" && item.registration !== "checked")
     return "Image registration failed.";
-  // The grid reader verifies independent locations in all four corners.
-  // A bare label or a contradictory summary must not earn that preference.
-  if (item.registration === "checked" && (
-    !Number.isInteger(item.checkpoints) || (item.checkpoints ?? 0) < 4 ||
-    (item.checkpoints ?? 0) > 4096 || item.residualM == null ||
-    !Number.isFinite(item.residualM) || item.residualM < 0 ||
-    item.residualM > item.delivered / 2
-  )) return "Independent checkpoint support or residual failed.";
+  if (!consistentChecks(item)) return "Independent checkpoint support or residual failed.";
   if (p.priority === "analysis") return analysis;
   if (
     item.rgba.length !== 4 * size ||

@@ -19,8 +19,8 @@ const reading = '[data-ui="terrain-reading"]';
 const probe = '[data-ui="probe-center"]';
 const searchStatus = '[data-ui="search-status"]';
 
-async function explore(t, record = false) {
-  const { page } = await openImagery(t, browser);
+async function explore(t, record = false, beforeOpen) {
+  const { page } = await openImagery(t, browser, record ? {} : { sideMeters: 180 });
   if (record) {
     await page.click("#atlas-info-tab");
     await page.click("#imagery-original");
@@ -54,6 +54,7 @@ async function explore(t, record = false) {
         getSource() {}
         addControl() {}
         resize() {}
+        remove() {}
         fitBounds() {}
         on() {}
       },
@@ -69,6 +70,7 @@ async function explore(t, record = false) {
     addEventListener("beforeunload", () => { window.outgoing = window.outputs(); });
   });
   await page.route(page.url(), route => route.request().isNavigationRequest() ? route.abort("aborted") : route.fallback());
+  await beforeOpen?.(page);
   await page.click("#explorer-button");
   return page;
 }
@@ -183,6 +185,215 @@ test("Explorer binds hosted address and Census calls but keeps Photon independen
   }
   assert.ok(await page.locator(aerial).count());
   assert.equal(await page.evaluate(() => window.outgoing), undefined);
+});
+
+async function startTerrain(page) {
+  const pair = await page.evaluate(() => {
+    const { lat, lon } = JSON.parse(localStorage.getItem("landform-last-atlas-view:river")).input;
+    return lat + ", " + lon;
+  });
+  await search(page, pair);
+  await page.click('[data-ui="load"]');
+}
+
+for (const cause of ["reference 401", "profile switch"]) {
+  test(cause + " closes Explorer before reload and stops delayed geocoding and survey responses", async t => {
+    const release = Promise.withResolvers();
+    t.after(() => release.resolve());
+    const page = await explore(t, false, async page => {
+      if (cause !== "reference 401") return;
+      const path = "**/api/reference/roads?**";
+      await page.route(path, async route => {
+        await release.promise;
+        return route.fulfill({ status: 401 });
+      });
+      await page.click("#layers-button");
+      await page.click(".ft-open");
+      await Promise.all([page.waitForRequest(path), page.check('.ft-reference input[data-reference="roads"]')]);
+      await page.click(".ft-done");
+    });
+    const holdImport = cause === "profile switch";
+    const module = Promise.withResolvers();
+    t.after(() => module.resolve());
+    if (holdImport) {
+      await page.route("**/address-results.mjs", async route => {
+        await module.promise;
+        await route.fallback();
+      });
+    }
+    await page.evaluate(async holdImport => {
+      if (!holdImport) await import("./address-results.mjs");
+      const fetch = window.fetch;
+      window.remoteSends = 0;
+      window.fetch = (input, init) => {
+        const url = new URL(input, location.origin);
+        if (url.origin !== location.origin) {
+          window.remoteSends++;
+          return Promise.resolve(Response.json({ features: [] }));
+        }
+        if (url.pathname === "/api/search") {
+          window.searchSignal = init.signal;
+          // Pause either the successful descriptor body or its subsequent import.
+          const response = Response.json({});
+          response.json = () => new Promise(resolve => {
+            window.sendDescriptor = () => resolve({ provider: "photon", transport: "browser" });
+            if (holdImport) window.sendDescriptor();
+          });
+          return Promise.resolve(response);
+        }
+        if (url.pathname === "/api/us/elevation") {
+          window.probeSignal = init.signal;
+          return new Promise(resolve => { window.finishProbe = () => resolve(new Response(null, { status: 503 })); });
+        }
+        return fetch(input, init);
+      };
+      window.explorerState = () => ({
+        search: window.searchSignal.aborted, probe: window.probeSignal.aborted,
+        open: document.querySelector("#property-explorer").open,
+        query: document.querySelector("#explorer-query").value,
+        reading: document.querySelector('[data-ui="terrain-reading"]').textContent,
+        disabled: document.querySelector("#explorer-button").disabled,
+      });
+      addEventListener("beforeunload", () => { window.leaving = window.explorerState(); });
+    }, holdImport);
+    await checkSurvey(page);
+    const importing = holdImport && page.waitForRequest("**/address-results.mjs");
+    await search(page);
+    await page.waitForFunction(() => window.sendDescriptor && window.finishProbe);
+    await importing;
+    const reload = page.waitForEvent("requestfailed", { predicate: req => req.isNavigationRequest() });
+    if (cause === "reference 401") release.resolve();
+    else {
+      await page.route("**/api/v1/me", route => route.fulfill({
+        json: { access: "full", user: { id: "brook", name: "Brook", handle: "brook", units: "imperial" } },
+      }));
+      await page.evaluate(() => dispatchEvent(new Event("focus")));
+    }
+    await reload;
+    module.resolve();
+    const observed = await page.evaluate(async () => {
+      window.sendDescriptor();
+      window.finishProbe();
+      await import("./address-results.mjs");
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return { outgoing: window.leaving, current: window.explorerState(), sends: window.remoteSends };
+    });
+    const clean = { search: true, probe: true, open: false, query: "", reading: "", disabled: true };
+    assert.deepEqual(observed, { outgoing: clean, current: clean, sends: 0 });
+  });
+}
+
+test("a terrain load 401 closes Explorer before an interrupted reload", async t => {
+  const page = await explore(t);
+  await page.route(elevation, route => route.fulfill({ status: 401 }));
+  await page.evaluate(() => {
+    addEventListener("beforeunload", () => {
+      window.terrainOpen = document.querySelector("#property-explorer").open;
+    });
+  });
+  const reload = page.waitForEvent("requestfailed", { predicate: req => req.isNavigationRequest() });
+  await startTerrain(page);
+  await reload;
+  assert.equal(await page.evaluate(() => window.terrainOpen), false);
+  assert.equal(await page.inputValue(query), "");
+  assert.equal(await page.textContent('[data-ui="load-status"]'), "");
+  assert.equal(await page.locator(aerial).count(), 0);
+});
+
+test("cached history aborts a pending terrain load and waits for the same profile to resume Explorer", async t => {
+  const page = await explore(t);
+  const account = Promise.withResolvers();
+  t.after(() => account.resolve());
+  await page.route("**/api/v1/me", async route => { await account.promise; await route.fallback(); });
+  await page.evaluate(() => {
+    const fetch = window.fetch;
+    window.fetch = (input, init) => {
+      if (new URL(input, location.origin).pathname === "/api/us/elevation") {
+        window.loadSignal = init.signal;
+        return new Promise(resolve => { window.finishLoad = () => resolve(new Response(null, { status: 401 })); });
+      }
+      return fetch(input, init);
+    };
+  });
+  await startTerrain(page);
+  await page.waitForFunction(() => !!window.finishLoad);
+  const checking = page.waitForRequest("**/api/v1/me");
+  const state = await page.evaluate(() => {
+    dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    const open = document.querySelector("#property-explorer").open;
+    dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    window.finishLoad();
+    return { open, aborted: window.loadSignal.aborted, disabled: document.querySelector("#explorer-button").disabled };
+  });
+  await checking;
+  assert.deepEqual(state, { open: false, aborted: true, disabled: true });
+  account.resolve();
+  await page.click("#explorer-button");
+  assert.equal(await page.inputValue(query), "");
+  assert.equal(await page.textContent('[data-ui="load-status"]'), "");
+  assert.equal(await page.evaluate(() => window.outgoing), undefined);
+});
+
+test("a verified return forgets previous matches and ignores old GPS and file callbacks", async t => {
+  const page = await explore(t);
+  const ui = key => page.locator('[data-ui="' + key + '"]');
+  const restore = async () => {
+    await page.evaluate(() => {
+      dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+      dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    });
+    await page.click("#explorer-button");
+  };
+  let calls = 0;
+  await page.route(address, route => route.fulfill({
+    json: { results: [{ lat: 0, lon: 0, name: "Fixture " + ++calls }] },
+  }));
+  await search(page);
+  await page.click(".explorer-result");
+  await search(page);
+  await page.locator(".explorer-result").waitFor();
+  assert.equal(calls, 1);
+  await restore();
+  assert.equal(await ui("results").textContent(), "");
+  assert.doesNotMatch(await ui("location-name").textContent(), /Fixture/);
+  await search(page);
+  await page.locator(".explorer-result").filter({ hasText: "Fixture 2" }).waitFor();
+  assert.equal(calls, 2);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "geolocation", {
+      value: { getCurrentPosition(success) {
+        window.place = () => success({ coords: { latitude: 0, longitude: 0, accuracy: 1 } });
+      } },
+    });
+    const read = File.prototype.text;
+    File.prototype.text = async function () {
+      if (this.name === "delayed.geojson") await new Promise(resolve => { window.finishFile = resolve; });
+      return read.call(this);
+    };
+  });
+  await ui("gps").click();
+  await restore();
+  await page.evaluate(() => window.place());
+  assert.doesNotMatch(await ui("location-name").textContent(), /My location/);
+  await ui("outline-file").setInputFiles({
+    name: "delayed.geojson", mimeType: "application/geo+json",
+    buffer: Buffer.from(JSON.stringify({ type: "Feature", properties: { name: "Held outline" },
+      geometry: { type: "Polygon", coordinates: [[[0, 0], [.01, 0], [.01, .01], [0, 0]]] } })),
+  });
+  await page.waitForFunction(() => !!window.finishFile);
+  await restore();
+  await page.evaluate(async () => {
+    window.finishFile();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  assert.equal(await ui("outline-file").inputValue(), "");
+  assert.equal(await ui("field-choice").textContent(), "");
+  assert.doesNotMatch(await ui("location-name").textContent(), /Held outline/);
+  assert.equal(await ui("load-status").textContent(), "");
+  await page.fill(query, "Temporary fixture");
+  await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false })));
+  assert.equal(await page.inputValue(query), "");
+  assert.equal(await page.locator("#property-explorer").isVisible(), false);
 });
 
 test("border probes prefer session expiry, then refusal, over a sibling failure", async t => {

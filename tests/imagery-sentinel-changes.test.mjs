@@ -215,3 +215,19 @@ for (const mask of [true, false]) for (const lookup of ["search", "zoom"]) {
     assert.equal(modelImage(d), undefined);
   });
 }
+
+test("cancelling or rechecking unchanged imagery retains the selected texture and zoom reader", async t => {
+  install(t,[feature(1)]);
+  const {session} = await open(t);
+  session.select({priority:"detail",date:day});
+  const selected = session.view, reports = session.reports.length;
+  assert.ok(selected?.url);
+  const pending = session.search("sentinel-2",period);
+  session.cancel();
+  await pending;
+  assert.ok(session.view === selected, "cancel replaced the selected view");
+  assert.match(session.notice,/cancelled/);
+  await session.search("sentinel-2",period);
+  assert.ok(session.view === selected, "unchanged result replaced the selected view");
+  assert.ok(session.reports.length > reports, "the completed search still appears in the history");
+});

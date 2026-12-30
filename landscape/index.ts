@@ -34,6 +34,7 @@ import { infer } from "./inference.ts";
 import { coverReader } from "./cover.ts";
 import { soilReader } from "./soils.ts";
 import { loadStudy } from "./study.ts";
+import { watchSiteSession } from "./site-request.ts";
 import { evaluate, coverage, routeWater } from "./analysis.ts";
 import type { FieldCore, Water, Assessment } from "./analysis.ts";
 import { imageCrossings } from "./review.ts";
@@ -116,6 +117,7 @@ export function mount(api: Bridge) {
     root,
     state,
     active: () => active() && maps.mode === "groundwater",
+    denied,
     explore: api.exploreWell,
     setProbe: (p) => {
       probe = p;
@@ -134,16 +136,7 @@ export function mount(api: Bridge) {
       refreshAfterWithdrawal();
       if (exportable) api.invalidateAtlasOutputs?.();
     },
-    denied: () => {
-      demo = true;
-      loading?.abort();
-      groundUI.reset();
-      clearInference();
-      fieldAR?.close();
-      models.reset();
-      if (api.expireSession) api.expireSession();
-      else discardLiveAtlas();
-    },
+    denied,
     root,
     state,
     visit,
@@ -412,6 +405,7 @@ export function mount(api: Bridge) {
           }),
         );
       } else if (!demo && transform && location.protocol !== "file:") {
+        watchSiteSession(token.signal, denied);
         const frame = { ...bounds(site.boundary), boundary: site.boundary, ...transform };
         const delays: number[] = [];
         const deferred = (until: number) => delays.push(until);
@@ -678,7 +672,7 @@ export function mount(api: Bridge) {
     message = "";
     checks = surface = undefined;
     try {
-      if (storage && !site.privateProject) localStorage.setItem(storage, JSON.stringify(edits));
+      if (!demo && storage && !site.privateProject) localStorage.setItem(storage, JSON.stringify(edits));
     } catch {
       message = "Local storage unavailable. Edits last until closing the page.";
     }
@@ -1160,6 +1154,29 @@ export function mount(api: Bridge) {
     click("atlas-landscape-tab");
     chooseMode("land");
   };
+  function suspendLive() {
+    if (offline || demo) return;
+    demo = gw.offline = atlas.offline = true;
+    // Cover, soils and geology share this token. Leave packaged studies
+    // loading normally and keep a fresh token for local regrading.
+    if (loading && coverJobs) {
+      loading.abort();
+      loading = new AbortController();
+      pending = 0;
+    }
+    groundUI.reset();
+    gw.pending = false;
+    controls.cancel();
+    if (enabled && plan) rebuild(state());
+  }
+  function denied() {
+    suspendLive();
+    clearInference();
+    fieldAR?.close();
+    models.reset();
+    if (api.expireSession) api.expireSession();
+    else discardLiveAtlas();
+  }
   function discardLiveAtlas() {
     if (!atlasUI.discardLive(atlas)) return false;
     refreshAfterWithdrawal();
@@ -1216,6 +1233,14 @@ export function mount(api: Bridge) {
       return active() && maps.mode === "atlas" && atlasImagery(atlas) ? atlasImageryCredit(atlas) : undefined;
     },
     discardLiveAtlas,
+    suspendLive,
+    resumeLive() {
+      if (offline || !demo) return;
+      // The same profile was confirmed. Keep unsaved edits and let the
+      // user retry interrupted reads without replaying a previous lookup.
+      demo = gw.offline = atlas.offline = false;
+      if (enabled && plan) rebuild(state());
+    },
     clearStudyImagery() {
       if (!atlasImagery(atlas)) return;
       atlasUI.pause(atlas);

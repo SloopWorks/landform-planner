@@ -597,3 +597,29 @@ test("a closed private print sheet leaves no photograph, text or geometry after 
   await check();
   await checkHistory(t, page, check);
 });
+
+test("losing one property clears its imagery and rechecks the account before allowing new lookups", async t => {
+  const { page, path, reads } = await privateStudy(t, { sideMeters:180 });
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  await page.route("**/api/v1/me", async route => {
+    await release.promise;
+    await route.fallback();
+  });
+  await page.route(path + "/room", route => route.fulfill({ status: 404, json: { message: "Access changed" } }));
+  const explorer = page.locator("#explorer-button");
+  assert.ok(await explorer.isEnabled());
+  const checking = page.waitForRequest("**/api/v1/me");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await checking;
+  assert.ok(await explorer.isDisabled());
+  const withdrawn = async () => {
+    const { study, jpeg, mark, viewer, labels } = await page.evaluate(() => window.privateView());
+    assert.deepEqual([study, jpeg, mark, viewer, labels], [false, false, false, false, false]);
+    assert.equal(reads(), 1);
+  };
+  await withdrawn();
+  release.resolve();
+  await page.locator("#explorer-button:enabled").waitFor({ state: "attached" });
+  await withdrawn();
+});

@@ -2,6 +2,7 @@ import { classifyRings, VectorTile, type VectorTileFeature } from "@mapbox/vecto
 import { PbfReader } from "pbf";
 import clipping from "polygon-clipping";
 import { workSlice } from "./cover-work.ts";
+import { siteDeadline, siteRequest } from "./site-request.ts";
 import { intersection } from "./analysis.ts";
 import { bounds, contains } from "./model.ts";
 import { webMercatorUnit } from "./cover-raster.ts";
@@ -77,13 +78,7 @@ class MissingTile extends Error {}
 
 /** Enforce a decompressed limit too. OpenFreeMap normally serves gzipped PBF. */
 async function readBytes(url: string, budget: Budget, limit: number, signal: AbortSignal) {
-  signal.throwIfAborted();
-  const response = await fetch(url, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(9000)]),
-    redirect: "error",
-    credentials: "same-origin",
-    referrerPolicy: "no-referrer",
-  });
+  const response = await siteRequest(url, siteDeadline(signal, 9000));
   if (!response.ok || !response.body || Number(response.headers.get("Content-Length")) > limit) {
     void response.body?.cancel().catch(() => {});
     if (response.status === 404) throw new MissingTile("Tile unavailable.");

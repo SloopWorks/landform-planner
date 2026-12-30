@@ -1,6 +1,7 @@
 import { boundedRasterWindow, openCrop, pixelIndex } from "../global-terrain.mjs";
 import { ProviderError } from "../shared/evidence/transport.ts";
 import { workSlice } from "./cover-work.ts";
+import { expireSiteSession } from "./site-request.ts";
 import type { Frame, Grid, XY } from "./types.ts";
 
 const soilURL = "/api/remote/hihydro";
@@ -146,9 +147,10 @@ export async function readCoverRaster(
     : outputGrid(frame, layer);
   const completed = new Set(previous?.completed);
   const { positions, tiles } = await groupByTile(layer, frame, grid, signal);
-  const budget: { remaining: number; requests: number; stopped?: Error } = {
+  const budget: { remaining: number; requests: number; stopped?: Error; onSessionExpired: () => void } = {
     remaining: 12 * 1024 * 1024,
     requests: layers[layer].requests,
+    onSessionExpired: () => expireSiteSession(signal),
   };
   let good = previous?.good ?? 0;
   for (const [path, indices] of tiles) {

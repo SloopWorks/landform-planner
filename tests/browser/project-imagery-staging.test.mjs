@@ -414,3 +414,48 @@ for (const undo of [false,true]) test("a closed live provider cannot stall a gra
   assert.equal(/Proposed grade/.test(await page.innerText("#map-mode-label")), !undo);
   assert.equal(requests.length,before);
 });
+
+test("a refusal after submitting a photograph requires reopening the saved project before editing", async t => {
+  const lookup = Promise.withResolvers(), post = Promise.withResolvers();
+  const { page, requests } = await openImagery(t, browser, {
+    sideMeters:180,
+    intercept: url => url.pathname.endsWith("/nc-2024/catalog") ? lookup.promise : undefined,
+  });
+  const writes = await projectService(page, post.promise);
+  const drawer = key => page.locator('.wp-drawer [data-wp="' + key + '"]').first().click();
+  await startLookup(page);
+  await page.click("#project-workspace");
+  await drawer("create");
+  const sent = page.waitForRequest(req => req.method() === "POST" && new URL(req.url()).pathname === "/api/v1/projects");
+  let during;
+  try {
+    await page.click(".wp-drawer [data-form=save] [type=submit]");
+    const grid = (await sent).postDataJSON().snapshot.grid;
+    assert.equal(grid.imageryCoverage, "footprint");
+    assert.match(grid.aerial, /^data:image\/jpeg;base64,/);
+    lookup.resolve(new Response(null, { status:403 }));
+    await page.waitForFunction(() => document.querySelector("#satellite-review").hidden);
+    during = await page.innerText(".wp-drawer [data-save-imagery]");
+  } finally {
+    lookup.resolve(new Response(null, { status:403 }));
+    post.resolve();
+  }
+  await page.locator(".wp-drawer").getByText(/Project saved/).waitFor();
+  const reads = requests.length;
+  const message = await page.innerText(".wp-drawer .wp-status");
+  assert.equal(await page.locator('#map [data-layer="aerial"] image').count(), 0);
+  assert.equal(await page.locator(".wp-drawer [data-wp=edit]").count(), 0);
+  assert.match(during, /already.*(image|photo).*pending/i);
+  assert.match(message, /saved.*(image|photo).*reopen/i);
+  await drawer("open");
+  await page.click(".wp-confirm [data-wp=confirm]");
+  await page.locator(".wp-drawer").getByText(/Project opened/).waitFor();
+  await drawer("edit");
+  await page.fill(".wp-drawer [name=notes]", "Only the note changed");
+  await page.click(".wp-drawer [data-form=save] [type=submit]");
+  await page.locator(".wp-drawer").getByText(/Project updated/).waitFor();
+  assert.equal(writes[1].snapshot.grid.imageryCoverage, writes[0].snapshot.grid.imageryCoverage);
+  assert.ok(writes[1].snapshot.grid.aerial === writes[0].snapshot.grid.aerial);
+  assert.ok(writes[1].scene.image === writes[0].scene.image);
+  assert.equal(requests.length, reads, "Opening the accepted project must not disclose coordinates again");
+});

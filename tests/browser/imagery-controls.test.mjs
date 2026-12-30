@@ -207,3 +207,39 @@ test("the original, preview and four-band samples report their own grid spacing"
   assert.match(await scope(), /four-band/i);
   assert.doesNotMatch(await scope(), /zoom detail/i);
 });
+
+test("a late NC four-band result preserves a newer local priority and acquisition", async t => {
+  const release = Promise.withResolvers();
+  const { page, requests } = await openImagery(t, browser, {
+    sideMeters:180,
+    async intercept(url) {
+      if (url.pathname === "/api/imagery/nc-rgbn/image") {
+        await release.promise;
+      }
+    },
+  });
+  t.after(() => release.resolve());
+  await page.click("#atlas-info-tab");
+  await page.click("#imagery-review-lookup > summary");
+  const provider = page.locator("#imagery-provider");
+  await provider.selectOption("nc-rgbn");
+  await Promise.all([
+    page.waitForRequest(req => new URL(req.url()).pathname === "/api/imagery/nc-rgbn/image"),
+    page.click("#imagery-search"),
+  ]);
+  const date = page.locator("#satellite-date");
+  const priority = page.locator("#imagery-priority");
+  const key = "group:usgs-naip:2023-06-12";
+  await date.selectOption(key);
+  await priority.selectOption("recent");
+  const calls = requests.length;
+  release.resolve();
+  await page.waitForFunction(() => !document.querySelector("#imagery-provider").disabled);
+  assert.deepEqual([await date.inputValue(), await priority.inputValue()], [key, "recent"]);
+  await page.click("#imagery-center");
+  assert.match(await page.innerText("#satellite-probe"), /Tile date 2023-06-12/);
+  await date.selectOption("");
+  await priority.selectOption("analysis");
+  assert.match(await page.textContent("#imagery-scope"), /four-band/i);
+  assert.equal(requests.length, calls);
+});

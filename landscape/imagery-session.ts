@@ -70,6 +70,7 @@ export class ImagerySession {
   private readonly lifetime=new AbortController();
   private selected=new AbortController();
   private pending?:AbortController;
+  private displayed?: { version:number; pins:number; analysis?:NcAnalysis };
   preparing:boolean;
   busy="";
   notice="";
@@ -169,6 +170,7 @@ export class ImagerySession {
     this.context.satellite=undefined;
     this.context.satelliteNotice=undefined;
     this.clearAnalysis();
+    this.displayed=undefined;
     this.choice=chooseImagery([],this.inside,this.preference);
     this.view=neutral("Access ended");
     this.busy="";
@@ -191,6 +193,7 @@ export class ImagerySession {
     context.reads?.abort();
     this.library.clear();
     this.clearAnalysis();
+    this.displayed=undefined;
     this.view=undefined;
     this.busy="";
     sessions.delete(context.dataset);
@@ -213,6 +216,7 @@ export class ImagerySession {
           this.notice="No room for a four-band window in this study.";
           return;
         }
+        const requested = this.preference;
         const image=await readNcAnalysis(context,signal,undefined,pins=>{
           if (this.analysis && this.analysis.pins!==pins) {
             this.clearAnalysis();
@@ -224,9 +228,15 @@ export class ImagerySession {
           this.clearAnalysis();
           this.analysis=image;
           this.library.analysisBytes=image.bytes;
-          this.original=false;
-          this.preference={priority:"analysis"};
-          this.notice=image.source+" · Relative greenness only. Uncalibrated.";
+          // Each local selection gets a fresh preference. Keep a completed
+          // window for later even when the user has moved on during decode.
+          if (this.preference === requested) {
+            this.original = false;
+            this.preference = { priority: "analysis" };
+          }
+          this.notice = this.analysisVisible
+            ? image.source + " · Relative greenness only. Uncalibrated."
+            : "Four-band window loaded. Your selection is unchanged. Choose Best available coverage and Scientific analysis to view it.";
         } else {
           this.clearAnalysis();
           this.notice="No compatible four-band coverage for this area.";
@@ -250,9 +260,19 @@ export class ImagerySession {
       if(this.pending===controller) {
         this.pending=undefined;
         this.busy="";
-        if(this.active) this.paint("library");
+        if(this.active) this.finishSearch();
       }
     }
+  }
+
+  // A cancelled or unchanged lookup must not discard the settled zoom
+  // texture. Binding a new pin can change zoom eligibility on the same
+  // overview, even when there are no additional observations.
+  private finishSearch() {
+    const previous = this.displayed;
+    if (previous?.version === this.version && previous.pins === this.library.pins.size &&
+        previous.analysis === this.analysisVisible) this.update("status");
+    else this.paint("library");
   }
 
   cancel() {
@@ -261,7 +281,7 @@ export class ImagerySession {
     this.pending=undefined;
     this.busy="";
     this.notice="Search cancelled. Completed images kept.";
-    this.paint("library");
+    this.finishSearch();
   }
 
   select(preference:ImageryPreference) {
@@ -410,6 +430,7 @@ export class ImagerySession {
         this.notice="The selected image could not be displayed. Showing terrain.";
       }
     }
+    this.displayed = { version:this.version, pins:this.library.pins.size, analysis:this.analysisVisible };
     this.update(event);
   }
 }

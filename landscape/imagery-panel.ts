@@ -157,6 +157,7 @@ export function mountImageryPanel(options: { center(): void; openInfo(): void })
   const summary = review.querySelector("summary")!;
   let session: ImagerySession | undefined;
   let lastChoice: ImagerySession["choice"] | undefined;
+  let lastReportCount = 0;
   let overviewTitle = "";
   let boundary: ImagerySession["context"]["site"]["boundary"] | undefined;
   let acquisitions: ReturnType<typeof exposureOptions> = [];
@@ -262,7 +263,7 @@ export function mountImageryPanel(options: { center(): void; openInfo(): void })
       target.start ? target.start + " to " + target.end : "All available years";
     const scope = analysis
       ? "Send the projected rectangle around the current outline to " + target.recipient +
-        " for uncalibrated relative greenness. This clears the date filter. Up to 2 reads and 5.25 MiB. No zoom requests."
+        " for uncalibrated relative greenness. Success clears the date filter unless you make another choice. Up to 2 reads and 5.25 MiB. No zoom requests."
       : sentinel
         ? "Earth Search receives the study bounds and dates. AWS receives scene and image range requests for color and quality."
         : "Send the projected rectangle to " + target.recipient + " for a visual preview.";
@@ -331,11 +332,12 @@ export function mountImageryPanel(options: { center(): void; openInfo(): void })
       reviewLookup();
       // A new texture can change the contributing days without changing
       // the selected overview, its coverage counts or the filter controls.
-      if (lastChoice === session.choice) {
+      if (lastChoice === session.choice && lastReportCount === session.reports.length) {
         write("imagery-title", detailTitle ?? overviewTitle);
         return;
       }
       lastChoice = session.choice;
+      lastReportCount = session.reports.length;
       const { items, preference } = session;
       const [title, status] = summarize(session);
       overviewTitle = title;

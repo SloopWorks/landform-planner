@@ -2,6 +2,7 @@ import { providerError, ProviderError } from "../shared/evidence/transport.ts";
 import clipping from "polygon-clipping";
 import { fromArrayBuffer } from "geotiff";
 import { readCoverRaster } from "./cover-raster.ts";
+import { expireSiteSession, siteDeadline, siteRequest } from "./site-request.ts";
 import { area, bounds, center } from "./model.ts";
 import {
   fieldScale,
@@ -60,9 +61,7 @@ function fieldBounds(frame: Frame): Bounds {
 
 async function localRequest<T>(endpoint: "ssurgo" | "fema", box: Bounds, signal: AbortSignal): Promise<T> {
   const bbox = box.map((n) => n.toFixed(6)).join(",");
-  const response = await fetch("/api/soils/" + endpoint + "?bbox=" + bbox, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(15500)]),
-  });
+  const response = await siteRequest("/api/soils/" + endpoint + "?bbox=" + bbox, siteDeadline(signal, 15500));
   if (!response.ok) throw new Error(response.status === 413 ? "oversize" : "unavailable");
   return response.json();
 }
@@ -196,8 +195,8 @@ async function riverHazards(frame: Frame, box: Bounds, signal: AbortSignal): Pro
     return { units: [], zones, sources, notes };
   }
   const windows = riverWindows(box),
-    budget = { requests: 16, remaining: 4 * 1024 * 1024 };
-  const timeout = AbortSignal.any([signal, AbortSignal.timeout(14000)]);
+    budget = { requests: 16, remaining: 4 * 1024 * 1024, onSessionExpired: () => expireSiteSession(signal) };
+  const timeout = siteDeadline(signal, 14000);
   let loaded = 0;
   for (const { id, positions } of windows) {
     signal.throwIfAborted();
@@ -279,12 +278,7 @@ async function soilGrids(
     depth,
     statistic,
   });
-  const response = await fetch("/api/remote/soilgrids?" + q, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(4500)]),
-    credentials: "same-origin",
-    referrerPolicy: "no-referrer",
-    redirect: "error",
-  });
+  const response = await siteRequest("/api/remote/soilgrids?" + q, siteDeadline(signal, 4500));
   const maxBytes = 128 * 1024;
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});
@@ -361,7 +355,7 @@ async function readTexture(
     clayPct: null,
     sandPct: null,
   }));
-  const timeout = AbortSignal.any([signal, AbortSignal.timeout(12000)]);
+  const timeout = siteDeadline(signal, 12000);
   let stopped = false;
   state.complete = true;
   // Three simultaneous requests, at most 12 means and 24 quantiles.
@@ -441,7 +435,7 @@ async function readTexture(
 }
 
 async function hydrology(frame: Frame, signal: AbortSignal): Promise<Soils> {
-  const model = await readCoverRaster("soil", frame, AbortSignal.any([signal, AbortSignal.timeout(14000)]));
+  const model = await readCoverRaster("soil", frame, siteDeadline(signal, 14000));
   signal.throwIfAborted();
   const units = regionalUnits(frame.boundary, model.grid);
   const sources: Source[] = [],
@@ -578,7 +572,7 @@ export function soilReader(frame: Frame) {
       if (!model && !needMap()) deferred?.(modelRetryAt);
       if (!progress.complete && !needTexture()) deferred?.(progress.retryAt);
     }
-    const timeout = AbortSignal.any([signal, AbortSignal.timeout(34000)]);
+    const timeout = siteDeadline(signal, 34000);
     const jobs: Promise<Soils>[] = [];
     if ((local && !survey) || (!survey?.units.length && (needMap() || needTexture())))
       jobs.push(soils(timeout));

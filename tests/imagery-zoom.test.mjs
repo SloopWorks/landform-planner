@@ -13,7 +13,7 @@ const feet = (m) => m / 0.3048;
 const bounds = [248, 248, 256, 256].map(feet);
 const collection = "usgs-naip:2023-06-12";
 
-async function neighbors(t, { older = false, newerOverlap = false } = {}) {
+function aerialStudy(t, { older = false, newerOverlap = false, intercept } = {}) {
   const width = feet(512);
   const dataset = { width, height: width, live: true };
   const site = { dataset, boundary: [[0, 0], [width, 0], [width, width], [0, width]] };
@@ -44,11 +44,10 @@ async function neighbors(t, { older = false, newerOverlap = false } = {}) {
       }
     },
   });
-  t.mock.method(globalThis, "fetch", (raw, init) =>
-    String(raw).startsWith("/api/")
-      ? worker.fetch(new Request("http://127.0.0.1" + raw, init), { LOCAL_TERRAIN: "1" }, {})
-      : provider(raw, init),
-  );
+  t.mock.method(globalThis, "fetch", async (raw, init) => {
+    if (!String(raw).startsWith("/api/")) return provider(raw, init);
+    return await intercept?.(raw) ?? worker.fetch(new Request("http://127.0.0.1" + raw, init), { LOCAL_TERRAIN: "1" }, {});
+  });
   const previous = { document: globalThis.document, ImageData: globalThis.ImageData };
   t.after(() => Object.assign(globalThis, previous));
   globalThis.ImageData = class { constructor(data) { this.data = data; } };
@@ -56,6 +55,11 @@ async function neighbors(t, { older = false, newerOverlap = false } = {}) {
     const canvas = { getContext: () => ({ putImageData(image) { canvas.data = image.data; } }) };
     return canvas;
   } };
+  return { library, signal, site, zoom, log };
+}
+
+async function neighbors(t, options) {
+  const { library, signal, site, zoom, log } = aerialStudy(t, options);
   await library.load("usgs-naip", signal);
   assert.equal(library.items.length, 3);
   const inside = fieldMask(site, library.grid);
@@ -66,7 +70,74 @@ async function neighbors(t, { older = false, newerOverlap = false } = {}) {
     assert.ok(choice.valid[library.items.findIndex((i) => i.id.endsWith(":202"))] > 0);
     return zoomRead(library, choice, preference, signal)(bounds, 26, signal);
   }
-  return { crop, reads, zoom };
+  return { crop, reads, zoom, library, signal };
+}
+
+test("a pending aerial catalog cannot reload a pin withdrawn by a zoom conflict", async t => {
+  const held = Promise.withResolvers(), release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  let repeating = false, zooming = false;
+  const { library, signal, crop, reads } = await neighbors(t, { intercept(raw) {
+    if (zooming) return new Response(null, {status:409});
+    if (repeating && raw.includes("/catalog?")) {
+      held.resolve();
+      return release.promise;
+    }
+  } });
+  repeating = true;
+  const pending = library.load("usgs-naip", signal);
+  await Promise.race([held.promise, pending.then(() => assert.fail("catalog did not load"))]);
+  zooming = true;
+  try {
+    await assert.rejects(crop({ priority:"detail", collection }), {name:"AbortError"});
+    assert.ok(!library.pins.has("usgs-naip:201"));
+  } finally {
+    zooming = false;
+    release.resolve();
+  }
+  await pending;
+  assert.deepEqual([...library.pins.keys()].sort(), ["usgs-naip:100", "usgs-naip:202"]);
+  assert.deepEqual(reads(), []);
+  await library.load("usgs-naip", signal);
+  assert.deepEqual(reads(), [201]);
+  assert.ok(library.pins.has("usgs-naip:201"));
+});
+
+for (const delivery of ["usgs-naip", "nc-2024"]) {
+  test("an original USGS pin changes during a pending " + delivery + " image read", async t => {
+    const same = delivery === "usgs-naip", pin = same ? 201 : 301;
+    const held = Promise.withResolvers(), release = Promise.withResolvers();
+    t.after(() => release.resolve());
+    const { library, signal } = aerialStudy(t, { intercept(raw) {
+      if (raw.includes("pins=" + pin + ".")) {
+        held.resolve();
+        return release.promise;
+      }
+    } });
+    const { context } = library;
+    Object.assign(context.dataset, { aerial:"blob:synthetic", aerialDate:"2023-06-12" });
+    Object.assign(context, { overviewService:"usgs-naip", overviewPins:[pin,202], overviewNative:.3, overviewAlpha:true });
+    const before = globalThis.Image;
+    t.after(() => { globalThis.Image = before; });
+    globalThis.Image = class { naturalWidth = 512; naturalHeight = 512; async decode() {} };
+    globalThis.document.createElement = () => ({ getContext: () => ({
+      drawImage() {}, getImageData: () => ({ data:new Uint8ClampedArray(512 * 512 * 4).fill(255) }),
+    }) });
+    await library.addOriginal(signal);
+    assert.ok(library.items[0].overview);
+    const pending = library.load(delivery, signal);
+    await Promise.race([held.promise, pending.then(() => assert.fail("tile did not load"))]);
+    library.onOriginalConflict([pin]);
+    release.resolve();
+    await pending;
+    assert.equal(context.dataset.aerialClipped, true);
+    assert.deepEqual(library.items.map(i => i.id).sort(), same ? ["usgs-naip:100", "usgs-naip:202"] : ["nc-2024:301"]);
+    if (same) {
+      await library.load(delivery, signal);
+      assert.ok(library.pins.has("usgs-naip:201"));
+      assert.ok(!library.items.some(i => i.overview));
+    }
+  });
 }
 
 test("an equal-pitch neighbor with support elsewhere supplies the last zoom column", async (t) => {

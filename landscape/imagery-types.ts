@@ -47,6 +47,7 @@ export type ImageryObservation = {
   registration: "grid" | "checked" | "failed";
   epoch?: number | null; // coordinate epoch of the delivered aerial grid, independent of flight date
   residualM?: number | null;
+  maximumM?: number | null;
   checkpoints?: number;
   rgba: Uint8ClampedArray;
   classes?: Uint8Array; // Sentinel-2 SCL on matching sample centres

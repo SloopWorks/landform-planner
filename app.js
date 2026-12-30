@@ -1962,7 +1962,8 @@
       projectWorkspace?.discardSession?.(true);
       resetAccountStudy(true);
     } else {
-      pendingTerrain?.abort();
+      suspendStudyReads();
+      if (event.persisted && !demo) explorer?.resume?.();
       stopImagery();
     }
   });
@@ -2033,15 +2034,23 @@
     }
   }
 
-  function resetAccountStudy(cached = false) {
+  // A navigation can stall, or the browser can keep this document alive.
+  // Stop its separate readers together before dismissing any of the views.
+  function suspendStudyReads() {
+    checkingProfile = !!account;
+    if (hosted && (account || demo)) landscape?.suspendLive?.();
+    explorer?.discardSession?.();
     pendingTerrain?.abort();
+  }
+
+  function resetAccountStudy(cached = false) {
+    suspendStudyReads();
     discardAccountImagery(cached);
     if (!state.site.privateProject) return;
     // A saved photograph belongs to the property. Replace the whole study
     // before navigation, even if the browser never finishes the reload.
     // The example itself may have this profile's saved notes and drawings.
     clearProjectOutputs();
-    checkingProfile = !!account;
     farmSession = null;
     fieldWorkspace.cancelDraw();
     currentStudy = farmSite ?? terrain.sample;
@@ -2231,6 +2240,8 @@
   function enablePlanner(userId = "") {
     if (account && userId === account) {
       checkingProfile = false;
+      landscape?.resumeLive?.();
+      explorer?.resume?.();
       enableReferences();
     }
     if (explorer || offline) return;

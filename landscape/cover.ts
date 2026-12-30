@@ -1,5 +1,6 @@
 import { readCoverRaster } from "./cover-raster.ts";
 import { readVectors } from "./cover-vectors.ts";
+import { siteDeadline } from "./site-request.ts";
 import { ProviderError } from "../shared/evidence/transport.ts";
 import type { Cover, Frame, Source } from "./types.ts";
 
@@ -93,7 +94,7 @@ export function coverReader(frame: Frame) {
   }
   return (signal: AbortSignal, deferred?: (until: number) => void) => {
     signal.throwIfAborted();
-    const timeout = AbortSignal.any([signal, AbortSignal.timeout(28000)]);
+    const timeout = siteDeadline(signal, 28000);
     const jobs: Promise<Cover>[] = [];
     function start<T extends Raster | Awaited<ReturnType<typeof readVectors>>>(
       state: Result<T> | undefined,

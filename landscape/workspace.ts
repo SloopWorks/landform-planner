@@ -103,6 +103,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
   let access = new AbortController();
   let loading: AbortController | undefined;
   let staging: AbortController | undefined;
+  let submittedImagery: { label: string; withdrawn: boolean } | undefined;
   let waiting = false;
   let linking: LinkProvider | undefined;
   let changed = false;
@@ -276,6 +277,8 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
       body.replaceChildren();
       notice();
       if (me.access === "full") {
+        // A failed navigation must not let an older profile check unlock this page.
+        discardSession();
         location.reload();
         return false;
       }
@@ -310,6 +313,9 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     else if (active) {
       projects = projects.filter((p) => p.id !== active!.project.id);
       clearProject(true, false);
+      // Losing this property may leave the account active. Only a fresh
+      // profile check can resume independent lookups on the new study.
+      if (me.user) void checkAccount();
     }
     document.querySelector<HTMLDialogElement>(".wp-confirm")?.close();
     if (reopen) {
@@ -493,12 +499,21 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     notice("Saving project…");
     try {
       assertCurrent();
+      const grid = snapshot.grid;
+      const sent = grid?.aerial || grid?.imageryCoverage != null || grid?.imageryContributions?.length ||
+        grid?.aerialDate || grid?.aerialCredit
+        ? { label: grid.aerial ? "photograph" : "imagery record", withdrawn: false }
+        : undefined;
+      submittedImagery = sent;
       const { project } = await api<{ project: ProjectSummary }>(
         current,
         previous ? projectPath(previous.id) : "/projects",
         previous ? "PUT" : "POST",
         { name, notes, revision: previous?.revision, drafts, snapshot, scene },
       );
+      submittedImagery = undefined;
+      projects = [project, ...projects.filter((p) => p.id !== project.id)];
+      const message = previous ? "Project updated." : "Project saved. Only you have access.";
       // Every new property retires captures, sheets and reference choices,
       // even when a deleted project's map is still open. A first save
       // keeps the local reconstruction batch. A copy closes the old project.
@@ -506,15 +521,24 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
         if (active) clearProject();
         else bridge.clearProjectOutputs?.();
       }
+      if (sent?.withdrawn) {
+        // The authorized write already included the previous image or its
+        // coverage. Never attach the now-cleared study to that revision.
+        if (active) clearProject();
+        home();
+        notice(message + " The submitted " + sent.label + " was included. Live imagery changed. Reopen the saved property to edit it.", true);
+        return;
+      }
       active = { project, notes };
       onSaved();
       if (!previous) observe(false);
       else void channel?.poll();
-      projects = [project, ...projects.filter((p) => p.id !== project.id)];
       home();
-      const message = previous ? "Project updated." : "Project saved. Only you have access.";
       notice(imageNote ? message + " " + imageNote : message);
     } catch (error) {
+      const withdrawn = submittedImagery?.withdrawn;
+      submittedImagery = undefined;
+      if (withdrawn && generation === current) withdrawImagery();
       if (error instanceof WorkspaceError && error.status === 409 && previous) {
         notice(error.message, true);
         const conflict = body.querySelector<HTMLElement>("[data-conflict]")!;
@@ -1281,6 +1305,7 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
   // A live image can be withdrawn while a save is in progress. Preserve
   // the name, notes and explicit drawing choice for a reviewed second try.
   function withdrawImagery() {
+    if (submittedImagery) submittedImagery.withdrawn = true;
     if (!panel.open) return;
     const form = body.querySelector<HTMLFormElement>('[data-form="save"]');
     const note = form?.querySelector<HTMLElement>("[data-save-imagery]");
@@ -1290,7 +1315,9 @@ export function mountWorkspace(bridge: WorkspaceBridge) {
     option?.closest("label")?.remove();
     note.className = "wp-warning";
     note.setAttribute("role", "status");
-    note.textContent = "Imagery changed. This project will save without the image, dates or coverage.";
+    note.textContent = submittedImagery
+      ? "Imagery changed. The request already included the " + submittedImagery.label + ". Save confirmation is pending."
+      : "Imagery changed. This project will save without the image, dates or coverage.";
     if (focused) form.querySelector<HTMLElement>('[type="submit"]')?.focus();
   }
 

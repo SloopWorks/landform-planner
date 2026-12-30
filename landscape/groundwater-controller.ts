@@ -1,4 +1,5 @@
 import { siteFrame } from "./atlas.ts";
+import { watchSiteSession } from "./site-request.ts";
 import { loadAquifers, sampleAquifers } from "./groundwater-aquifers.ts";
 import { loadWells, sampleWells } from "./groundwater-wells.ts";
 import { localRecords, type Collection } from "./groundwater-nc.ts";
@@ -12,6 +13,7 @@ export function groundControls(api: {
   state: () => ViewState;
   render: () => void;
   active: () => boolean;
+  denied: () => void;
   setProbe: (p: XY) => void;
   explore: (at: typeof nearbyStudy) => void;
 }) {
@@ -25,6 +27,7 @@ export function groundControls(api: {
     if (!f || !online(g) || g.pending) return;
     const job = (task = new AbortController());
     const signal = AbortSignal.any([job.signal, AbortSignal.timeout(25000)]);
+    watchSiteSession(signal, api.denied);
     g.pending = true;
     g.issues = [];
     g.message = "";

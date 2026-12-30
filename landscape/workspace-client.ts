@@ -27,7 +27,7 @@ export interface WorkspaceBridge {
   };
   finerImage?(): boolean;
   capture(finer?: boolean, checkWorkspace?: () => void): Promise<{
-    snapshot: unknown;
+    snapshot: import("../shared/schema.ts").Snapshot;
     scene: unknown;
     imageNote?: string;
     assertCurrent(): void;

@@ -23,7 +23,7 @@ Read each row from left to right and stop at the first difference. A known nativ
 - Compare the largest of native spacing, delivered spacing and any measured resolved detail, in metres. Prefer finer native sampling on a tie. Unknown optical sharpness stays unknown.
 - Prefer independently checked registration to grid-only alignment. Compare smaller reported residuals, then smaller reported position uncertainty. Missing values follow reported values. These are tie-breaks for display. They establish no new accuracy or measurement claim.
 - Prefer an exact day, then a bounded period, then a nominal NAIP tile date, then an unknown date. Compare two periods by their start dates without claiming to know which exposure happened last.
-- Resolve remaining ties by more eligible centers inside the outline or selected area, then by ascending observation ID. The working rectangle supplies context beyond that area. Its padding cannot increase any count.
+- Resolve remaining ties by more eligible centers inside the outline, then by ascending observation ID. Zoom counts centers within the requested window that are also inside the outline. Padding cannot increase the count. In Property atlas, each date uses the study outline. The comparison square limits support counts without reranking the two images.
 
 The source byte indexes the original observation and therefore its date and class. A value of 255 leaves a gap. A separate byte marks fallback when a preferred observation with usable coverage in the area lacks a sample here. Differences in coverage or ID alone do not mark a neighboring tile as fallback.
 
@@ -33,7 +33,9 @@ The working grid can miss a narrow tile or flight. At zoom, recheck intersecting
 
 ## When evidence changes
 
-A day or scene ID alone cannot identify the version of a mask. On a repeat search, a verified change to the [primary aerial record](pixels.md#footprints-and-flight-days), Sentinel-2 grid, classification, color or valid samples invalidates the earlier observation. The planner re-evaluates alternatives at each center. A selected day stays selected, even if that leaves an empty view. A conflicting zoom read can disprove a scene, but cannot replace the entire study with its crop. Search again to review a new full-frame observation. A temporary failure without contradictory evidence leaves the previous observation available.
+A day or scene ID alone cannot identify the version of a mask. On a repeat search, a verified change to the [primary aerial record](pixels.md#footprints-and-flight-days), Sentinel-2 grid, classification, color or valid samples invalidates the earlier observation. The planner re-evaluates alternatives at each center. A selected day stays selected, even if that leaves an empty view. A conflicting zoom read can disprove a scene, but cannot replace the entire study with its crop. An earlier lookup still in progress skips the disputed scene or tile, even when it already decoded those samples. Other observations can finish. Start a new search to check the disputed record again.
+
+Cancelling before any new result, a temporary failure without contradictory evidence or an unchanged catalog leaves the current zoom image and probe intact. History and remaining budgets still update. Admitting new evidence, withdrawing old support or linking an existing image to a new zoom source can change the display.
 
 An individual record selection applies to that version of the observation. If a publisher replaces a tile under the same identifier, the old choice stays marked **no longer verified**. The replacement is a separate choice. Changing priority cannot authorize it. A correction to a flight boundary on the same photograph changes its day evidence without silently choosing a different photograph.
 
@@ -45,8 +47,8 @@ With Node 24 and the [isolated environment](../../AGENTS.md), run the correctnes
 
 ```sh
 ./node_modules/.bin/tsc -p tsconfig.json
-node --test tests/imagery-choice.test.mjs tests/imagery-phase2.test.mjs tests/imagery-inspect.test.mjs tests/imagery-acquisition.test.mjs tests/imagery-refresh.test.mjs
-npm run build && node --test tests/browser/imagery-revision.test.mjs
+node --test tests/imagery-choice.test.mjs tests/imagery-phase2.test.mjs tests/imagery-inspect.test.mjs tests/imagery-acquisition.test.mjs tests/imagery-refresh.test.mjs tests/imagery-zoom.test.mjs tests/imagery-sentinel-changes.test.mjs
+npm run build && node --test tests/browser/imagery-revision.test.mjs tests/browser/imagery-crop-stability.test.mjs
 node --test --test-name-pattern="a million sample centers" tests/imagery-choice.test.mjs
 ```
 

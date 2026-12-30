@@ -35,7 +35,7 @@ Any future reconstruction belongs in an optional **Estimated image** comparison 
 | Study | Imagery used for analysis | Limits |
 | --- | --- | --- |
 | Bundled Transou study | Embedded [NC OneMap four-band imagery](https://services.nconemap.gov/secure/rest/services/Imagery/Orthoimagery_20242027_analysis/ImageServer/info/iteminfo) from 2026, credited to NC CGIA and the NC 911 Board | The 384 × 309 crop samples about every 5.24 ft. A focused review uses its original pixel edges. Flight day unknown. |
-| Live North Carolina study | A separate [NC OneMap four-band lookup](imagery-phase-2/nc-analysis.md) for local screening only | One compatible tile-date group across the area. The probe reports year, red, near infrared and uncalibrated relative greenness. Excluded from AI review and saved files. |
+| Live North Carolina study | A separate [NC OneMap four-band lookup](imagery-phase-2/nc-analysis.md) for local screening only | One compatible tile-date group across the area. The title shows the year. The probe reports red, near infrared and uncalibrated relative greenness. Excluded from AI review and saved files. |
 | Live US study with NAIP coverage | Original [USDA NAIP](https://www.usgs.gov/national-map-supporting-themes) overview or checked matching detail | A sharper original crop requires matching source records, date evidence and native sampling. Coverage varies. |
 | Live satellite study | Original [Copernicus Sentinel-2](https://documentation.dataspace.copernicus.eu/Data/SentinelMissions/Sentinel2.html) true color with the cloud and gap mask | Narrow tracks, roofs and drains may occupy part of a pixel. Clear areas can have different dates. |
 

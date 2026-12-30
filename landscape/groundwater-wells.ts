@@ -1,4 +1,5 @@
 import { boundedBytes } from "../shared/providers/response.ts";
+import { siteDeadline, siteRequest } from "./site-request.ts";
 import type { GroundLoader, WellData } from "../shared/providers/groundwater-contract.ts";
 import { fieldScale, type Bounds } from "../shared/providers/soils-contract.ts";
 import type { Frame } from "./types.ts";
@@ -29,12 +30,7 @@ function envelope(frame: Frame) {
 
 export const loadWells: GroundLoader<WellData> = async (frame, signal) => {
   signal.throwIfAborted();
-  const response = await fetch("/api/groundwater/wells?bbox=" + envelope(frame), {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(16500)]),
-    credentials: "same-origin",
-    redirect: "error",
-    referrerPolicy: "no-referrer",
-  });
+  const response = await siteRequest("/api/groundwater/wells?bbox=" + envelope(frame), siteDeadline(signal, 16500));
   const bytes = await boundedBytes(response, 768 * 1024, "application/json").catch(() => {
     throw Error("Well service unavailable.");
   });

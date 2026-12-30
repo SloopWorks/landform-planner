@@ -244,7 +244,7 @@ window.LandformExplorer = (() => {
     const stackedLayout = window.matchMedia("(max-width: 720px) and (orientation: portrait)");
     let toolsOpen = false;
     let keepStudyAreaInView = true;
-    let map;
+    let map, scale;
     let pin;
     let outline;
     let editPoints = [];
@@ -308,6 +308,8 @@ window.LandformExplorer = (() => {
 
     function dismissSearch() {
       searchController?.abort();
+      searchController = null;
+      elements.form.removeAttribute("aria-busy");
       setSearchStatus("");
       elements["search-credit"].hidden = true;
       elements.census.hidden = true;
@@ -316,10 +318,6 @@ window.LandformExplorer = (() => {
 
     function expireSession(error) {
       if (!dialog.open || !onExpiredSession || error?.status !== 401) return false;
-      // A failed reload must not leave this profile's other lookup active.
-      stopProbe();
-      dismissSearch();
-      dialog.close();
       onExpiredSession(error);
       return true;
     }
@@ -519,7 +517,7 @@ window.LandformExplorer = (() => {
     const previewUrl="https://s3.amazonaws.com/elevation-tiles-prod/terrarium";
     const pixelsByTile=new Map();
     let probeTimer,probeRequest,probeSerial=0,probePoint;
-    function stopProbe(){clearTimeout(probeTimer);probeRequest?.abort();probeSerial++;}
+    function stopProbe(){clearTimeout(probeTimer);probeRequest?.abort();probeRequest=null;probeSerial++;}
     function queueProbe(lngLat) {
       if(!elements["terrain-preview"].checked || !dialog.open)return;
       stopProbe();
@@ -539,6 +537,7 @@ window.LandformExplorer = (() => {
             const response=await fetch(previewUrl+"/"+key+".png",{signal:AbortSignal.any([controller.signal,AbortSignal.timeout(9000)])});
             if(!response.ok)throw Error();
             const bitmap=await createImageBitmap(await response.blob(),{colorSpaceConversion:"none"});
+            if(serial!==probeSerial){bitmap.close();return;}
             const ctx=document.createElement("canvas").getContext("2d");
             ctx.canvas.width=bitmap.width;ctx.canvas.height=bitmap.height;
             ctx.drawImage(bitmap,0,0);bitmap.close();
@@ -565,9 +564,12 @@ window.LandformExplorer = (() => {
       }
       if(map.getLayer("explorer-hillshade"))map.setLayoutProperty("explorer-hillshade","visibility",enabled?"visible":"none");
     }
+    function showPreviewControls(enabled) {
+      for(const k of ["terrain-reading","terrain-credit","probe-center","terrain-key"])elements[k].hidden=!enabled;
+    }
     elements["terrain-preview"].onchange=()=>{
       const enabled=elements["terrain-preview"].checked;stopProbe();
-      for(const k of ["terrain-reading","terrain-credit","probe-center","terrain-key"])elements[k].hidden=!enabled;
+      showPreviewControls(enabled);
       if(enabled){elements["terrain-reading"].textContent="Mapzen terrain mosaic · regional reconnaissance.";if(map)queueProbe(map.getCenter());}
       previewLayer();
     };
@@ -619,6 +621,14 @@ window.LandformExplorer = (() => {
       map.setStyle(styleUrl, { diff: false });
     }
 
+    const units = window.LandformFieldUnits;
+    units.subscribe(() => {
+      if (!map) return;
+      scale?.setUnit(units.isMetric() ? "metric" : "imperial");
+      render();
+      if (probePoint) queueProbe(probePoint);
+    });
+
     async function startMap() {
       if (mapLoading || map) return;
       mapLoading = true;
@@ -639,10 +649,8 @@ window.LandformExplorer = (() => {
         });
         map.touchZoomRotate.disableRotation();
         map.addControl(new library.NavigationControl({ showCompass: false }), "bottom-right");
-        const units=window.LandformFieldUnits;
-        const scale=new library.ScaleControl({unit:units.isMetric()?"metric":"imperial"});
+        scale=new library.ScaleControl({unit:units.isMetric()?"metric":"imperial"});
         map.addControl(scale,"bottom-left");
-        units.subscribe(()=>{scale.setUnit(units.isMetric()?"metric":"imperial");render();if(probePoint)queueProbe(probePoint);});
         map.on("moveend",storeCamera);
         map.on("movestart", event => {
           if (event.originalEvent) keepStudyAreaInView = false;
@@ -721,10 +729,12 @@ window.LandformExplorer = (() => {
       signal.throwIfAborted();
       if (sameOrigin && expireSession(response)) return [];
       const payload = await response.json().catch(() => ({}));
+      signal.throwIfAborted();
       if (!response.ok) throw new Error(payload.message || "Address search is temporarily unavailable. Try again or enter GPS coordinates.");
       let results = payload.results;
       if (payload.provider === "photon" && payload.transport === "browser") {
         const { photonEndpoint, photonResults } = await import("./address-results.mjs");
+        signal.throwIfAborted();
         const url = new URL(photonEndpoint);
         url.search = new URLSearchParams({ q: value, limit: "6" });
         const searchSignal = AbortSignal.any([signal, AbortSignal.timeout(8500)]);
@@ -744,7 +754,7 @@ window.LandformExplorer = (() => {
 
     async function search(event, census = false) {
       event.preventDefault();
-      if (terrainController) return;
+      if (!dialog.open || terrainController) return;
       const value = elements.query.value.trim();
       if (!value) return;
       if(importing)leaveImport();
@@ -830,7 +840,7 @@ window.LandformExplorer = (() => {
       try{useImportedField(Number(elements["field-choice"].value));}catch(error){setSearchStatus(error.message,true);}
     };
     async function importOutline(file) {
-      if(!file||terrainController)return;
+      if(!file||!dialog.open||terrainController)return;
       leaveImport(); locationVersion++; locating=false;dismissSearch();
       const version=importVersion;
       importing=true;pin=null;outline=null;editPoints=[];mode="explore";storeCamera();setLoadStatus("Reading field boundaries…");render();
@@ -883,7 +893,7 @@ window.LandformExplorer = (() => {
     }
 
     button.addEventListener("click", () => {
-      if (dialog.open) return;
+      if (button.disabled || dialog.open) return;
       elements.landscape.checked = document.getElementById("workspace")?.dataset.atlasDock === "landscape";
       dialog.showModal();
       dialog.returnValue = "";
@@ -893,12 +903,47 @@ window.LandformExplorer = (() => {
       if (stackedLayout.matches) elements.close.focus({ preventScroll: true });
       else elements.query.focus({ preventScroll: true });
     });
-    dialog.addEventListener("close", () => {
+    function cancelPending() {
       importVersion++; importing=false; locationVersion++; locating=false; stopProbe();
       dismissSearch();
       terrainController?.abort();
       terrainController = null;
       setLoadStatus("");
+    }
+
+    // A close event can run after navigation, or not at all. End this
+    // profile's requests and clear its map and form synchronously.
+    function discardSession() {
+      button.disabled = true;
+      dialog.close("session");
+      cancelPending();
+      addressCache.clear();
+      pixelsByTile.clear();
+      leaveImport();
+      elements["field-choice"].replaceChildren();
+      elements["outline-file"].value = "";
+      elements.query.value = "";
+      elements.landscape.checked = false;
+      elements["area-width"].value = String(previewRadius * 2);
+      elements["terrain-reading"].textContent = "";
+      elements["terrain-preview"].checked = false;
+      probePoint = savedView = pin = outline = undefined;
+      editPoints = [];
+      mode = "explore";
+      toolsOpen = false;
+      keepStudyAreaInView = true;
+      syncCorners([]);
+      marker?.remove();
+      map?.remove?.();
+      map = marker = scale = undefined;
+      showPreviewControls(false);
+      setMapStatus("");
+      render();
+    }
+
+    dialog.addEventListener("close", () => {
+      if (dialog.open || dialog.returnValue === "session") return;
+      cancelPending();
       render();
       if (dialog.returnValue !== "loaded") button.focus({ preventScroll: true });
     });
@@ -1001,8 +1046,8 @@ window.LandformExplorer = (() => {
     });
     elements.load.addEventListener("click", openTerrain);
     render();
-    return { dialog, openWell(at) {
-      if (dialog.open || terrainController || !validPoint(at)) return;
+    return { dialog, discardSession, resume() { button.disabled = false; }, openWell(at) {
+      if (button.disabled || dialog.open || terrainController || !validPoint(at)) return;
       selectPin({...at, well:true});
       button.click();
       elements.landscape.checked = true;

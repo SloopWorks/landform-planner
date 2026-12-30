@@ -95,6 +95,9 @@ export class StudyImages {
   correction = "";
   originalMasked = false;
   onEvidenceChange?: () => void;
+  // A zoom can contradict a result already in flight. Keep those IDs
+  // out of the current search, even if its catalog or pixels arrive later.
+  private readonly zoomConflicts = new Set<string>();
   // The original PNG can be a mosaic. A later tile correction can
   // contradict it even before any separate TIFF has been retained.
   private readonly originalPins = new Map<number, string | undefined>();
@@ -123,6 +126,7 @@ export class StudyImages {
   }
 
   clear() {
+    this.zoomConflicts.clear();
     this.originalPins.clear();
     this.originalSupport = undefined;
     this.originalMasked = false;
@@ -180,8 +184,9 @@ export class StudyImages {
 
   // Remove confirmed conflicts from every consumer, even when no new
   // image can be loaded. A cancelled request or service outage is not proof.
-  withdraw(item: ImageryObservation, why: string) {
+  withdraw(item: ImageryObservation, why: string, source: "search" | "zoom" = "search") {
     if (!this.items.includes(item)) return;
+    if (source === "zoom") this.zoomConflicts.add(item.id);
     const constituent = this.originalTile(this.pins.get(item.id));
     this.remove(item);
     const satellite = this.context.satellite;
@@ -193,6 +198,9 @@ export class StudyImages {
 
   readonly onOriginalConflict = (ids: readonly number[]) => {
     if (this.context.denied || this.context.signal.aborted || this.context.dataset.aerialClipped) return;
+    // A constituent of the mosaic may still be waiting for its first TIFF.
+    for (const id of this.originalPins.keys())
+      if (ids.includes(id)) this.zoomConflicts.add(this.context.overviewService + ":" + id);
     for (const item of [...this.items]) {
       const pin = this.pins.get(item.id);
       if (pin && this.originalTile(pin) && ids.includes(pin.item.id)) this.remove(item);
@@ -204,7 +212,7 @@ export class StudyImages {
   readonly onSceneConflict = (id: string) => {
     if (this.context.denied || this.context.signal.aborted || !this.scenes.has(id)) return;
     const prior = this.items.find(item => item.id === id);
-    if (prior) this.withdraw(prior, "The satellite evidence changed. Search again to check this scene.");
+    if (prior) this.withdraw(prior, "The satellite evidence changed. Search again to check this scene.", "zoom");
   };
 
   private markOriginalClipped() {
@@ -422,6 +430,7 @@ export class StudyImages {
     let projected: { epsg:number; positions:Float64Array } | undefined;
     for (const [i, item] of s.observations.entries()) {
       signal.throwIfAborted();
+      if (this.zoomConflicts.has(item.id)) continue;
       const prior = this.scenes.has(item.id) ? this.items.find(o => o.id === item.id) : undefined;
       const shared = this.context.satellite === s;
       const extra = shared || prior?.support === item.support ? 0 : supportBytes(item.support);
@@ -445,6 +454,7 @@ export class StudyImages {
         mapped.colorGrid = [s.columns, s.rows];
       signal.throwIfAborted();
       if (this.context.denied || this.context.signal.aborted) return;
+      if (this.zoomConflicts.has(item.id)) continue;
       if (prior) {
         if (sameSamples(prior, mapped) &&
             JSON.stringify(this.scenes.get(item.id)?.grid) === JSON.stringify(s.scenes[i].grid)) {
@@ -550,6 +560,8 @@ export class StudyImages {
       this.reports.push(memory);
       return;
     }
+    // The session serializes searches. A fresh lookup can verify the ID again.
+    this.zoomConflicts.clear();
     if (id === sentinel.id) {
       let notice = "";
       const image = await loadGlobalImagery({
@@ -655,11 +667,12 @@ export class StudyImages {
     for (const read of reads) {
       const {item} = read;
       checkAccess();
+      const key = id + ":" + item.id;
+      if (this.zoomConflicts.has(key)) continue;
       if (this.room < 1) {
         this.reports.push(memory);
         break;
       }
-      const key = id + ":" + item.id;
       const prior = this.items.find((o) => o.id === key);
       // A matching overview may appear after the last affordable image.
       // Bind its reviewed pin without fetching or retaining another plane.
@@ -684,12 +697,14 @@ export class StudyImages {
         const started = performance.now();
         const data = await readPinnedImage(id,read.frame,[item],signal,budget);
         checkAccess();
+        if (this.zoomConflicts.has(key)) continue;
         if (!data) {
           failed++;
           continue;
         }
         const decoded = await decodeAerial(data,read,signal);
         checkAccess();
+        if (this.zoomConflicts.has(key)) continue;
         decoded.elapsedMs = performance.now()-started;
         decoded.bytes = data.byteLength;
         const verified = aerialPreview(decoded,read,this.grid);

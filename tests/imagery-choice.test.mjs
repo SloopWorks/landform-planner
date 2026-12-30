@@ -401,3 +401,43 @@ test("window selection matches full planes for every input order, exposure and m
     }
   }
 });
+
+test("a grid label cannot override failed independent checks in the preview, probe or detail", async () => {
+  const { detailChoice } = await import("../landscape/imagery-choice.ts");
+  const base = plane("national");
+  const date = "2025-06-28";
+  for (const evidence of [
+    { checkpoints: 4, residualM: 2 },
+    { checkpoints: 1, residualM: 0.041, delivered: 1 },
+    { checkpoints: 5, residualM: 0.04, maximumM: 0.081 },
+    { checkpoints: 1, residualM: 0.02, maximumM: 0.01 },
+    { checkpoints: 4, residualM: 0.02, maximumM: 0.05 },
+    { checkpoints: 4, residualM: 0, maximumM: 0.001 },
+    { checkpoints: 5, residualM: 0.03, maximumM: NaN, registration: "checked" },
+    { checkpoints: 2, residualM: Infinity },
+    { checkpoints: 1, residualM: -0.001 },
+    { checkpoints: 0, residualM: 0 },
+    { checkpoints: 1, residualM: null },
+    { checkpoints: -1 },
+    { checkpoints: 1.5, residualM: 0 },
+    { checkpoints: 4097, residualM: 0 },
+  ]) {
+    const wrong = plane("offset", "1111", { date, native: 0.08, delivered: 0.08, ...evidence });
+    for (const p of [detail, recent, { ...detail, date }]) {
+      const choice = select([base, wrong], p);
+      assert.deepEqual(choice.ids, Array(4).fill(p.date ? null : base.id));
+      assert.match(choice.reasons[1], /checkpoint|residual/i);
+      assert.equal(observationMatches(wrong, 0, p), false);
+      detailChoice(Uint8Array.of(1, 1, 1, 1), p).add(wrong, () => assert.fail("an offset crop won"));
+    }
+  }
+  for (const evidence of [
+    {}, { checkpoints: 0, residualM: null, maximumM: null },
+    { checkpoints: 1, residualM: 0.04, maximumM: 0.04 },
+    { checkpoints: 4, residualM: 0.04, maximumM: 0.08 },
+    { checkpoints: 4, residualM: 0.030000000000000002, maximumM: 0.03 },
+  ]) {
+    const fine = plane("fine", "1111", { native: 0.08, delivered: 0.08, ...evidence });
+    assert.deepEqual(select([base, fine]).ids, Array(4).fill(fine.id));
+  }
+});

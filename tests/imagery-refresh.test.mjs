@@ -484,3 +484,48 @@ for (const key of ["visual", "scl"]) {
     assert.ok(!context.dataset.aerialClipped);
   });
 }
+
+test("a repeat search cannot restore an earlier scene contradicted by zoom while another scene loads", async t => {
+  const area = { ...grid, east:120, north:120 };
+  const [a,b] = [feature(1),feature(2)];
+  const until = "2024-06-02";
+  const held = Promise.withResolvers(), release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  let repeating = false, zoom = false;
+  install(t,[a,b],async (id,mask) => {
+    if (repeating && id === b.id && mask) {
+      held.resolve();
+      await release.promise;
+    }
+    return tiff(mask, mask ? (zoom && id === a.id ? 9 : 4) : 110,12);
+  });
+  const initial = await loadGlobalImagery({frame:area,pixels:4,start:day,end:until});
+  const context = studyImages(area,initial.inspection).context;
+  context.dataset.aerial = initial.url;
+  const session = beginImagery(context,()=>{});
+  t.after(() => session.dispose());
+  await session.ready();
+  session.select({priority:"detail",date:day});
+  assert.equal(session.choice.clear,16);
+  repeating = true;
+  const pending = session.search("sentinel-2",{start:day,end:until});
+  await Promise.race([held.promise,pending.then(() => assert.fail("second scene did not load"))]);
+  zoom = true;
+  try {
+    await assert.rejects(session.view.request([0,0,40,40].map(m=>m/.3048),32,context.signal),{name:"AbortError"});
+    assert.equal(session.choice.clear,0);
+  } finally {
+    release.resolve();
+  }
+  await pending;
+  assert.equal(session.choice.clear,0);
+  assert.equal(session.view.url,null);
+  assert.deepEqual(session.items.map(o=>o.id),[b.id]);
+  assert.match(session.notice,/changed/);
+  session.select({priority:"detail"});
+  assert.match(at(session),/2024-06-02/);
+  zoom = false;
+  await session.search("sentinel-2",period);
+  session.select({priority:"detail",date:day});
+  assert.equal(session.choice.clear,16);
+});

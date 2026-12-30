@@ -2,7 +2,7 @@
 
 [Photography and flight dates](aerial-photography.md) · [Grid checks](registration.md) · [Imagery decisions](../decisions/006-imagery-views.md)
 
-On an eligible live study, open **Info → Terrain & data quality → Review lookup**. Choose **NC OneMap · 2024–27 four-band**. Review the projected rectangle enclosing the study outline, purpose, period and remaining limits. **Search NC OneMap** starts the request and clears the current date filter on success. Opening the review, closing it or choosing **Cancel** before search sends nothing.
+On an eligible live study, open **Info → Terrain & data quality → Review lookup**. Choose **NC OneMap · 2024–27 four-band**. Review the projected rectangle enclosing the study outline, purpose, period and remaining limits. **Search NC OneMap** starts the request and clears the current date filter on success. If you choose another date, season or priority while it loads, that newer choice stays in place. To view the completed analysis, choose **Best available coverage** and **Scientific analysis**. This uses the loaded window without another request. Opening the review, closing it or choosing **Cancel** before search sends nothing.
 
 Turn on **Aerial imagery** to see the temporary layer. Select **Inspect map center** or tap inside the outline on Map. In 3D, the button samples the camera’s ground target. After panning, press it again to inspect the new point. The probe reports red and near-infrared digital numbers and their relative contrast. For example, red 40 and near infrared 160 give (160 − 40) / (160 + 40) = 0.60. No neighboring pixel fills a hole. **Original overview** restores the starting image. Choose **Scientific analysis** without a date filter to inspect the loaded result again.
 

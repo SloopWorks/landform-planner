@@ -16,11 +16,11 @@ import type { ImageryBudget } from "./imagery-types.ts";
 export const catalogByteLimit = 256 * 1024;
 export const imageByteLimit = 5 * 1024 * 1024;
 
-// Only offer regional previews on the local preview host. The Worker
-// separately requires LOCAL_TERRAIN and rechecks each request.
+// Filter the review menu before any lookup. The Worker separately checks
+// the invitation or opt-in loopback preview and each delivery registration.
 export function availableAerial(id: string) {
   const page = globalThis.location;
-  return hostedAerial(id) || !page ||
+  return !page || (page.protocol === "https:" && hostedAerial(id)) ||
     (page.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(page.hostname));
 }
 

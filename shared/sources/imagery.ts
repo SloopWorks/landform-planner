@@ -376,8 +376,22 @@ const registry = defineImagery([
 export const imageryDeliveries = registry.list;
 export const imagerySource = registry.get;
 
-// The hosted beta uses the existing USGS and USDA recipients. A regional
-// binding alone does not authorize a new service to receive property bounds.
+// Hosted approval is separate from a registry entry and a Worker binding.
+// Only the initial USGS lookup may run automatically. A regional delivery
+// needs a named search after the user reviews the recipient and extent.
+const hostedDeliveries = new Set([
+  "usgs-naip", "fpac-naip",
+  "es-ib-2023",
+  "nc-2024", "nc-2020", "nc-rgbn",
+  "ct-2023", "ct-2016", "dc-2025", "ky-2022", "or-2024", "in-current",
+  "nh-2021", "vt-2023", "vt-2024", "tx-brazos-2019", "tx-smith-2016",
+  "nb-2025", "nb-2023", "nb-2021", "nb-2017", "nb-2016", "nb-2015", "nb-2014",
+  "on-swoop-2025", "on-drape-2024", "on-scoop-2023", "on-nwoop-2022",
+  "on-coop-2021", "on-swoop-2020", "on-drape-2019", "on-scoop-2018",
+  "on-nwoop-2017", "on-coop-2016", "on-swoop-2015", "on-algonquin-2015",
+  "on-drape-2014", "on-scoop-2013",
+]);
+
 export function hostedAerial(id: string): boolean {
-  return id === "usgs-naip" || id === "fpac-naip";
+  return hostedDeliveries.has(id);
 }

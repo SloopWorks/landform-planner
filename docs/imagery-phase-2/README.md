@@ -1,6 +1,6 @@
 # Choosing imagery for a property
 
-**Hosted availability.** Invited users can inspect USGS and USDA NAIP and Sentinel-2 imagery where eligible. Live regional aerial lookups and native HLS comparisons require the [local preview](../project-service.md#imagery-routes-and-access). Hosted HLS results are visual references for evaluation with non-sensitive areas.
+**Hosted availability.** Invited users can search eligible regional aerial imagery, USGS and USDA NAIP, and Sentinel-2. Regional searches require a separate choice under **Review lookup**. Hosted HLS results are visual references for evaluation with non-sensitive areas. Native HLS comparisons require the [local preview](../project-service.md#imagery-routes-and-access).
 
 **Start with [Imagery choices](controls.md).** For a ditch or fence, check **Finest detail** and probe both sides of the feature. To check conditions at a particular time, choose the acquisition or season before comparing. A photograph that looks sharper can be unsuitable for measuring change.
 

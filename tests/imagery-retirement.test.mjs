@@ -18,7 +18,8 @@ const root = new URL("../worker/", import.meta.url).href;
 const fixture = `
   import { defineImagery, imageryDeliveries } from "${registry}";
   export * from "${registry}";
-  export const imagerySource = defineImagery(imageryDeliveries
+  const future = { ...imageryDeliveries.find(d => d.id === "nc-2024"), id: "nc-future" };
+  export const imagerySource = defineImagery([...imageryDeliveries, future]
     .filter(d => d.id !== "nc-2024")
     .map(d => ["nc-rgbn", "fpac-naip"].includes(d.id) ? { ...d, enabled: false } : d)).get;
 `;
@@ -34,7 +35,7 @@ const hook = registerHooks({
   load(url, context, next) {
     const result = next(url, context);
     if (url === root + "providers/imagery-catalog.ts?retired")
-      result.source += '\nbindings.delete("nc-2020");';
+      result.source += '\nbindings.delete("nc-2020"); bindings.set("nc-future", bindings.get("nc-2024"));';
     if (url === root + "usgs.mjs?retired") result.source += '\nnaipBindings.delete("usgs-naip");';
     if (url === root + "providers/remote.ts?retired") result.source += '\nrecipients.delete("earth");';
     return result;
@@ -50,9 +51,8 @@ const aerial = id => [
   "imagery/" + id + "/catalog?v=1&" + frame,
   "imagery/" + id + "/image?v=1&" + frame + "&pins=1." + "a".repeat(64),
 ];
-const regional = ["nc-2024", "nc-rgbn", "nc-2020"].flatMap(aerial);
 const groups = {
-  "removed, disabled and unbound regional deliveries": regional,
+  "removed, disabled and unbound regional deliveries": ["nc-2024", "nc-rgbn", "nc-2020"].flatMap(aerial),
   "unbound USGS overview and pins": [overview, overview + "&sourceIds=42", ...aerial("usgs-naip")],
   "disabled FPAC pins": [overview + "&sourceIds=" + (2 ** 31 + 42), ...aerial("fpac-naip")],
   "retired Earth Search": [catalog, catalog + "&start=2024-06-27&end=2024-06-27"],
@@ -96,17 +96,7 @@ for (const [name, routes] of Object.entries(groups)) {
       }
       assert.equal(limit.mock.callCount(), 0);
     }
-    for (const path of routes) {
-      if (routes === regional) {
-        // Only an opted-in local preview can exercise a live regional registration.
-        const local = new Request("http://127.0.0.1/api/" + path);
-        const preview = { ...env, LOCAL_TERRAIN: "1" };
-        assert.equal((await retired.fetch(local, preview)).status, 410, path);
-        assert.equal((await active.fetch(local, preview)).status, 429, path);
-      } else {
-        assert.equal((await active.fetch(request(path), env)).status, 429, path);
-      }
-    }
+    for (const path of routes) assert.equal((await active.fetch(request(path), env)).status, 429, path);
     assert.equal(limit.mock.callCount(), routes.length);
     assert.equal(upstream.mock.callCount(), 0);
   });
@@ -140,16 +130,49 @@ const scene = "HLS.S30.T17SNV.2024060T154021.v2.0";
 const crop = endpoint => "atlas/crops/" + endpoint + "?bbox=-80,36,-79.99,36.01";
 const native = crop("hls-native/" + scene);
 
-const held = imageryDeliveries.filter(d => d.enabled && !["usgs-naip", "fpac-naip"].includes(d.id));
+test("each approved regional catalog and image checks invitation, origin and profile before charging quota", async t => {
+  const upstream = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
+  const limit = t.mock.fn(async () => ({ success: false }));
+  const env = hosted(limit);
+  const regional = imageryDeliveries.filter(d => d.enabled && !["usgs-naip", "fpac-naip"].includes(d.id));
+  assert.equal(regional.length, 36);
+  const routes = regional.flatMap(d => aerial(d.id));
+  for (const path of routes) {
+    assert.equal((await active.fetch(request(path, { Cookie: "" }), env)).status, 401);
+    assert.equal((await active.fetch(request(path), { ...env, LANDFORM_INVITES: "[]" })).status, 401);
+    assert.equal((await active.fetch(request(path, { Origin: "https://outside.invalid" }), env)).status, 403);
+    assert.equal((await active.fetch(request(path, { "X-Landform-Profile": "other" }), env)).status, 401);
+  }
+  assert.equal(limit.mock.callCount(), 0);
+  for (const path of routes) {
+    const response = await active.fetch(request(path), env);
+    assert.equal(response.status, 429, path);
+    assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+  }
+  assert.equal(limit.mock.callCount(), routes.length);
+  assert.equal(upstream.mock.callCount(), 0);
+});
+
+test("a new enabled regional binding still requires separate hosted approval", async t => {
+  const upstream = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
+  const limit = t.mock.fn(async () => ({ success: false }));
+  const env = { ...hosted(limit), LOCAL_TERRAIN: "1" };
+  for (const path of aerial("nc-future")) {
+    assert.equal((await retired.fetch(request(path), env)).status, 410, path);
+    assert.equal((await retired.fetch(new Request("http://127.0.0.1/api/" + path), env)).status, 429, path);
+  }
+  assert.equal(limit.mock.callCount(), 2);
+  assert.equal(upstream.mock.callCount(), 0);
+});
+
 for (const [label, paths, status] of [
-  ["regional previews", held.flatMap(d => aerial(d.id)), 410],
+  ["disabled previews", ["massgis-2025", "nz-dunedin-2024"].flatMap(aerial), 410],
   ["native HLS", [native], 422],
 ]) {
   test("hosted " + label + " stop after session checks and before quota or provider work", async t => {
     const upstream = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
     const limit = t.mock.fn(async () => ({ success: true }));
     const env = hosted(limit);
-    if (status === 410) assert.equal(held.length, 36);
     for (const path of paths) {
       assert.equal((await active.fetch(request(path, { Cookie: "" }), env)).status, 401);
       assert.equal((await active.fetch(request(path, { Origin: "https://outside.invalid" }), env)).status, 403);

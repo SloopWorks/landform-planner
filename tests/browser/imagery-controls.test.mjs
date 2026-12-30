@@ -54,14 +54,25 @@ test("phone credits wrap clear of the map controls and the explorer names recipi
   assert.deepEqual(attempted, ["https://tiles.openfreemap.org/styles/liberty"]);
 });
 
-test("the hosted lookup menu keeps NAIP and Sentinel choices without offering unapproved regional relays", async t => {
-  const { page, requests } = await openImagery(t, browser, { hosted: true, width: 375 });
+test("hosted regional imagery only contacts the named recipient after Search", async t => {
+  const { page, requests, hosts } = await openImagery(t, browser, { hosted: true, width: 375 });
   await page.click("#atlas-info-tab");
   await page.click("#imagery-review-lookup > summary");
   const ids = await page.locator("#imagery-provider option").evaluateAll(options => options.map(o => o.value));
-  assert.deepEqual(ids.filter(Boolean).sort(), ["fpac-naip", "sentinel-2", "usgs-naip"]);
+  assert.deepEqual(ids.sort(), ["fpac-naip", "nc-2020", "nc-2024", "nc-rgbn", "sentinel-2", "usgs-naip"]);
   assert.ok(requests.some(url => url.pathname === "/api/imagery/usgs-naip/catalog"));
+  await page.selectOption("#imagery-provider", "nc-rgbn");
+  assert.match(await page.innerText("#imagery-disclosure"), /current outline to NC OneMap/);
+  await page.selectOption("#imagery-provider", "nc-2024");
+  assert.match(await page.innerText("#imagery-disclosure"), /projected rectangle to NC OneMap.*including padding/);
+  assert.equal(await page.innerText("#imagery-search"), "Search NC OneMap");
   assert.ok(!requests.some(url => url.pathname.startsWith("/api/imagery/nc-")));
+  assert.deepEqual([...new Set(hosts)], ["imagery.nationalmap.gov"]);
+  const start = requests.length, firstHost = hosts.length;
+  await page.click("#imagery-search");
+  await page.locator('#satellite-date option[value="item:nc-2024:301"]').waitFor({ state: "attached" });
+  assert.deepEqual(requests.slice(start).map(url => url.pathname), ["/api/imagery/nc-2024/catalog", "/api/imagery/nc-2024/image"]);
+  assert.deepEqual([...new Set(hosts.slice(firstHost))], ["services.nconemap.gov"]);
   await checkLayout(page);
 });
 
@@ -192,7 +203,7 @@ test("long attribution and focus targets stay usable across portrait, desktop an
 });
 
 test("the original, preview and four-band samples report their own grid spacing", async t => {
-  const { page, requests } = await openImagery(t, browser);
+  const { page, requests } = await openImagery(t, browser, { hosted: true });
   const spacing = path => {
     const { searchParams } = requests.find(url => url.pathname === path);
     const field = key => Number(searchParams.get(key));

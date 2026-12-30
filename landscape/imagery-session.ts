@@ -217,6 +217,8 @@ export class ImagerySession {
   };
 
   async search(id:string,period?:Period,automatic=false) {
+    // Four-band analysis takes a separate path below and always needs review.
+    if(automatic && id!=="usgs-naip") return;
     if(!this.active || this.preparing || this.pending || !this.targets.some(t=>t.id===id)) return;
     const {context}=this;
     const controller=this.pending=new AbortController();

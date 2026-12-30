@@ -28,6 +28,10 @@ export async function mapPixels(page,selector='#map [data-layer="aerial"] image:
 
 export async function openImagery(t,browser,{width=1280,height=820,region="nc",hosted=false,sideMeters,hasTouch=false,intercept,waitForRefinement=true,...settings}={}){
   const origin=hosted?"https://aerial.test":"http://127.0.0.1";
+  const env=hosted ? {
+    LANDFORM_INVITES:JSON.stringify([{subject:"42",emails:[]}]),
+    DB:{prepare:()=>({bind:()=>({first:async()=>({id:"river",github_id:"42"})})})},
+  } : {LOCAL_TERRAIN:"1"};
   const [lat,lon]=locations[region];
   const page=await browser.newPage({viewport:{width,height},hasTouch,offline:true,serviceWorkers:"block"});
   const drawing=await browser.newPage({offline:true,serviceWorkers:"block"});
@@ -96,8 +100,9 @@ export async function openImagery(t,browser,{width=1280,height=820,region="nc",h
         file.startsWith("api/global/sentinel/")||file==="api/regional/ca"||file==="api/remote/canada"){
       requests.push(url);
       const override=await intercept?.(url,requests,route.request());
-      const request=new Request("http://127.0.0.1"+url.pathname+url.search,{headers:route.request().headers()});
-      const response=override??await worker.fetch(request,{LOCAL_TERRAIN:"1"},{});
+      const headers=new Headers(route.request().headers());
+      if (hosted) headers.set("Cookie","__Host-lf="+"a".repeat(43));
+      const response=override??await worker.fetch(new Request(url,{headers}),env,{});
       const body=Buffer.from(await response.arrayBuffer());
       return route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body});
     }

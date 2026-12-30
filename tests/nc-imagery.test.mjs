@@ -1,27 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
+import worker from "../worker/index.mjs";
 import { fusionPhoto } from "../landscape/fusion-image.ts";
 import { imagerySources } from "../landscape/imagery-regions.ts";
 import { ncAnalysisWindow, readNcAnalysis } from "../landscape/nc-imagery.ts";
 import { epochTags, ncProvider } from "./fixtures/nc-imagery.mjs";
-
-// Exercise expiry between authenticated reads under a simulated NC approval.
-// The real hosted release is checked independently in imagery-retirement.
-const registry = new URL("../shared/sources/imagery.ts", import.meta.url).href;
-const approval = `
-  export * from "${registry}";
-  export const hostedAerial = id => id === "nc-rgbn";
-`;
-const hook = registerHooks({
-  resolve(specifier, context, next) {
-    const result = next(specifier, context);
-    if (context.parentURL?.endsWith("/worker/providers/imagery.ts") && result.url === registry)
-      return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(approval) };
-    return result;
-  },
-});
-const { default: worker } = await import("../worker/index.mjs").finally(() => hook.deregister());
 
 const signal = () => new AbortController().signal;
 const rect = (x, y, w, h) => [
@@ -82,8 +65,6 @@ test("no NC disclosure during display, AI preparation, eligibility checks or aft
     delete globalThis.LandformDetail;
   });
   assert.equal(imagerySources(site).analysis.id, "nc-rgbn");
-  assert.equal(ncAnalysisWindow(context), undefined);
-  globalThis.location = new URL("http://127.0.0.1:8789");
   assert.deepEqual(ncAnalysisWindow(context), {
     left: 12,
     top: 10,
@@ -92,6 +73,8 @@ test("no NC disclosure during display, AI preparation, eligibility checks or aft
     columns: 31,
     rows: 31,
   });
+  globalThis.location = new URL("file:///offline.html");
+  assert.equal(ncAnalysisWindow(context), undefined);
   globalThis.location = new URL("https://planner.test");
   const photo = await fusionPhoto(site, undefined, signal());
   assert.match(photo.source, /Sentinel-2 · detail/);
@@ -585,6 +568,20 @@ test("other regions keep registered original imagery only", async (t) => {
   assert.equal(network.mock.callCount(), 0);
 });
 
+test("automatic discovery cannot request a regional preview or NC four-band analysis", async t => {
+  const { beginImagery } = await import("../landscape/imagery-session.ts");
+  const network = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 403 }));
+  const session = beginImagery(study(), () => {});
+  t.after(() => session.dispose());
+  await session.ready();
+  for (const id of ["nc-2024", "nc-rgbn"]) {
+    assert.ok(session.targets.some(target => target.id === id), id);
+    await session.search(id, undefined, true);
+    assert.equal(network.mock.callCount(), 0, id);
+    assert.equal(session.analysis, undefined);
+  }
+});
+
 for (const change of ["fill", "coverage", "conflict", "new year then outage", "temporary outage"]) {
   test("second four-band analysis handles " + change + " without a misleading old number", async t => {
     const {beginImagery}=await import("../landscape/imagery-session.ts");
@@ -651,7 +648,8 @@ test("completed NC analysis stays available without superseding a later local ch
   t.after(() => session.dispose());
   await session.ready();
   const work = session.search("nc-rgbn");
-  await pending.promise;
+  await Promise.race([pending.promise, work]);
+  assert.equal(reads.length, 2, "analysis stopped before the second read");
   const preference = { priority: "recent", season: ["2025-04", "2025-06"] };
   session.select(preference);
   release.resolve();

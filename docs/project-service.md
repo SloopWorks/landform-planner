@@ -50,7 +50,7 @@ For these routes remove a recipient from [the Worker allowlist](../worker/provid
 
 ### Imagery routes and access
 
-**Hosted beta · build 2026123001.** The [aerial allowlist](../shared/sources/imagery.ts) permits USGS and USDA FPAC previews through the existing NAIP services. Authorized Sentinel-2 searches can use a date range. The Worker refuses the 36 regional aerial deliveries, including NC four-band analysis, with 410 before quota or provider work. The browser omits them from the menu. The bundled NC OneMap example needs no live relay.
+**Hosted beta · build 2026123001.** The [aerial allowlist](../shared/sources/imagery.ts) permits the two NAIP services and 36 regional deliveries for invited users. Each regional lookup requires a named search after the browser shows the recipient and area. NC four-band screening requires its own search. A new delivery needs explicit approval for hosted use even if a local binding exists. An unapproved regional delivery returns 410 before quota or provider work. Authorized Sentinel-2 searches can use a date range. The bundled NC OneMap example needs no live relay.
 
 An active HLS registration returns 422 with `X-Landform-HLS-Reference: visual` for a hosted native request before any upstream read. This permits the separately authorized visual reference for evaluation with non-sensitive areas. A retired registration returns 410 and stops both paths. The opt-in HTTP loopback preview can exercise the registered regional and native HLS paths. Keep `LOCAL_TERRAIN` off in production.
 

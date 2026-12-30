@@ -89,6 +89,42 @@ for (const [visit, change, extra = false] of [
   });
 }
 
+for (const field of ["item", "visual", "SCL interval"]) {
+  test("a Worker recheck keeps today's UTC acquisition when the " + field + " uses tomorrow at +14:00", async t => {
+    t.mock.method(Date, "now", () => Date.parse(day + "T10:24:00Z"));
+    const entry = feature(1);
+    const logs = install(t, [entry]);
+    const { session, guard, image } = await open(t);
+    session.select({ priority:"detail", date:day });
+    const offset = other + "T00:23:41.782+14:00";
+    if (field === "item") entry.properties.datetime = offset;
+    if (field === "visual") entry.assets.visual.datetime = offset;
+    if (field === "SCL interval") Object.assign(entry.assets.scl, {
+      start_datetime: offset, end_datetime: other + "T00:23:42+14:00",
+    });
+    const { statuses } = throughWorker(() => [entry]);
+    await session.search("sentinel-2", period);
+    assert.deepEqual(statuses, [200]);
+    assert.equal(session.choice.clear, 64);
+    assert.equal(session.library.scenes.get(entry.id)?.date, day);
+    assert.equal(session.displayLabels().credit, image.credit);
+    assert.equal(logs.requests.length, 5);
+    guard();
+  });
+}
+
+test("a Worker recheck rejects a future instant even on the requested UTC day", async t => {
+  t.mock.method(Date, "now", () => Date.parse(day + "T10:24:00Z"));
+  const entry = feature(1);
+  const logs = install(t, [entry]);
+  const { session } = await open(t);
+  entry.properties.datetime = other + "T00:24:00.001+14:00";
+  const { statuses } = throughWorker(() => [entry]);
+  await session.search("sentinel-2", period);
+  assert.deepEqual(statuses, [502]);
+  assert.equal(logs.requests.length, 3);
+});
+
 const crossing = { ...frame, lon:180, toGeographic:(x,y) => [179.9996 + x/1e5,-33 + y/1e5] };
 for (const invalidFirst of [false,true]) for (const changed of [false,true]) {
   test("a rejected page can disprove a date-line pin without supplying one, invalid first " + invalidFirst +

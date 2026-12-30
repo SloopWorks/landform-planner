@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { writeArrayBuffer } from "geotiff";
 import { loadGlobalImagery, rasterRequest, satelliteReport } from "../global-terrain.mjs";
+import { sentinelInstant, validSentinelDay } from "../shared/providers/sentinel-scene.ts";
 import { fieldMask } from "../landscape/imagery-window.ts";
 import { zoomRead } from "../landscape/imagery-zoom.ts";
 import { chooseImagery } from "../landscape/imagery-choice.ts";
@@ -94,6 +95,24 @@ test("a later clear sample wins locally, same-day holes stay distinct and acquis
   assert.equal(logs.requests.length, 18, "only that acquisition's two ranges");
   assert.equal(await loadGlobalImagery({ frame, scenes: inspection.scenes, date: "2024-06-04" }), null);
   assert.equal(logs.requests.length, 18);
+});
+
+test("only the UTC acquisition instant is bounded by launch and the current clock", t => {
+  t.mock.method(Date, "now", () => Date.parse("2026-12-30T15:00:00.567Z"));
+  assert.ok(!validSentinelDay("2026-12-31"));
+  assert.ok(!validSentinelDay("2015-06-22"));
+  assert.ok(validSentinelDay("2026-12-30"));
+  for (const [value, utc] of [
+    ["2026-12-31T01:00:00+12:00", "2026-12-30T13:00:00.000000000Z"],
+    ["2026-12-31T03:30:00.566999999+12:30", "2026-12-30T15:00:00.566999999Z"],
+    ["2026-12-31T03:00:00.567+12:00", "2026-12-30T15:00:00.567000000Z"],
+    ["2015-06-22T23:00:00-01:00", "2015-06-23T00:00:00.000000000Z"],
+    ["2024-02-29T23:15:00.12-03:30", "2024-03-01T02:45:00.120000000Z"],
+  ]) assert.equal(sentinelInstant(value), utc, value);
+  for (const value of [
+    "2015-06-23T00:01:00+01:00", "2026-12-30T14:01:00-01:00", "2026-12-30T15:00:00.567000001Z",
+    "2026-02-29T01:00:00+12:00", "2024-04-31T09:00:00Z", "2026-12-30T00:00:00+24:00",
+  ]) assert.equal(sentinelInstant(value), undefined, value);
 });
 
 test("paired UTC bounds apply to the query, previews and local pins even when an older response ignores them", async t => {

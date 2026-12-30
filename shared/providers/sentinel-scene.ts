@@ -1,10 +1,18 @@
 export const sentinelPrefix = "/api/global/sentinel/";
 const sceneId = /^S2[A-D]_(0[1-9]|[1-5]\d|60)([C-HJ-NP-X])([A-HJ-NP-Z]{2})_(20\d\d)(\d\d)(\d\d)_\d{1,2}_L2A$/;
 
-export function validSentinelDay(date: unknown): date is string {
-  if (typeof date !== "string" || !/^20\d\d-\d\d-\d\d$/.test(date) || date < "2015-06-23") return false;
+const missionStart = Date.parse("2015-06-23");
+
+// Reject impossible calendar dates that Date.parse would roll into the next month.
+function calendarMs(date: string) {
   const ms = Date.parse(date);
-  return ms <= Date.now() && new Date(ms).toISOString().slice(0, 10) === date;
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === date ? ms : NaN;
+}
+
+export function validSentinelDay(date: unknown): date is string {
+  if (typeof date !== "string" || !/^20\d\d-\d\d-\d\d$/.test(date)) return false;
+  const ms = calendarMs(date);
+  return ms >= missionStart && ms <= Date.now();
 }
 
 // Normalise offsets and trailing zeroes without losing a provider's
@@ -12,10 +20,13 @@ export function validSentinelDay(date: unknown): date is string {
 export function sentinelInstant(value: unknown) {
   if (typeof value !== "string") return;
   const match = /^20\d\d-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.(\d{1,9}))?(?:Z|[+-]\d\d:\d\d)$/.exec(value);
-  if (!match || !validSentinelDay(value.slice(0, 10))) return;
-  const ms = Date.parse(value);
-  if (!(ms <= Date.now())) return;
-  return new Date(ms).toISOString().slice(0, 19) + "." + (match[1] ?? "").padEnd(9, "0") + "Z";
+  // An offset can move the written date across either UTC boundary.
+  if (!match || !Number.isFinite(calendarMs(value.slice(0, 10)))) return;
+  const ms = Date.parse(value), now = Date.now();
+  if (!(ms >= missionStart && ms <= now)) return;
+  const fraction = (match[1] ?? "").padEnd(9, "0");
+  if (ms === now && fraction.slice(3) !== "000000") return;
+  return new Date(ms).toISOString().slice(0, 19) + "." + fraction + "Z";
 }
 
 export function sentinelIdentity(id: unknown) {

@@ -770,6 +770,7 @@ for (const view of ["original", "finest"]) for (const failed of [older + " SCL",
     const map = page.locator("#map");
     if (view === "original") assert.deepEqual(await map.evaluate(el => el.imageCredits), [credit]);
     assert.deepEqual(await map.evaluate(el => el.imageContributors.map(c => c.date).sort()), [older, newer]);
+    assert.ok(await page.isVisible("#map-credit"));
     assert.equal(await page.textContent("#map-credit"), credit);
   });
 }

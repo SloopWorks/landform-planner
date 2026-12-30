@@ -62,12 +62,13 @@ function consistentChecks(item: Observation) {
   const pitch = Math.min(item.delivered, item.native ?? Infinity);
   if (residualM == null || !Number.isFinite(residualM) || residualM < 0 || residualM > pitch / 2)
     return false;
-  if (maximumM == null) return true;
+  // One checkpoint could account for the entire sum of squared errors.
+  const upperBoundM = residualM * Math.sqrt(checkpoints);
+  if (maximumM == null) return upperBoundM <= pitch;
   if (!Number.isFinite(maximumM) || maximumM < 0 || maximumM > pitch) return false;
-  // Each distance is bounded by the maximum and its square is one term
-  // of the sum of squares. Allow roundoff only between the two summaries.
+  // Allow roundoff only between the two summaries.
   const slack = 1e-12 * Math.max(maximumM, residualM);
-  return residualM <= maximumM + slack && maximumM <= residualM * Math.sqrt(checkpoints) + slack;
+  return residualM <= maximumM + slack && maximumM <= upperBoundM + slack;
 }
 
 function exclusion(item: Observation, size: number, p: Preference) {

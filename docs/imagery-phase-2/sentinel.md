@@ -30,6 +30,8 @@ Only the contributing pins determine the original overview, credit and dated pix
 
 ### Checking a loaded scene again
 
+The Worker and browser validate each written calendar date before applying its time zone offset. They compare the resulting UTC instant with the start of the mission and the current clock. Equivalent timestamps on either side of local midnight keep the same acquisition, including fractional seconds. A future instant or an impossible date cannot establish a match.
+
 A [reviewed search](../../tests/imagery-sentinel-changes.test.mjs) can return an ID that is already loaded. The browser checks for a day that contradicts the paired asset paths before applying the requested date filter. On a rejected catalog page, the Worker can still report checked IDs and comparison fields through [the catalog error headers](interfaces.md#satellite-catalog). The browser compares them with retained observations and the other half of a date-line search. It acts on each answered page before the next request can exhaust the budget. A rejected page can never supply pixels or add a candidate. An old Worker can return only a generic outage in this case. An outage alone cannot establish a change.
 
 A new nonzero NoData value in either TIFF changes the interpretation of the entire acquisition. The browser withdraws the old observation even if no current output sample has that value. A successful new search binds the verified value to subsequent reads, including reads with no NoData tag. Zero remains unavailable.

@@ -433,12 +433,45 @@ test("a grid label cannot override failed independent checks in the preview, pro
   }
   for (const evidence of [
     {}, { checkpoints: 0, residualM: null, maximumM: null },
+    { checkpoints: 1, residualM: 0.04 },
     { checkpoints: 1, residualM: 0.04, maximumM: 0.04 },
     { checkpoints: 4, residualM: 0.04, maximumM: 0.08 },
     { checkpoints: 4, residualM: 0.030000000000000002, maximumM: 0.03 },
   ]) {
     const fine = plane("fine", "1111", { native: 0.08, delivered: 0.08, ...evidence });
     assert.deepEqual(select([base, fine]).ids, Array(4).fill(fine.id));
+  }
+});
+
+test("without a maximum, RMS and count must rule out errors above one pixel", async () => {
+  const { detailChoice, matchesWindow } = await import("../landscape/imagery-choice.ts");
+  // Four exact matches and one 1.05 m error give a passing RMS on a 1 m grid.
+  const ambiguous = { checkpoints: 5, residualM: 1.05 / Math.sqrt(5) };
+  for (const registration of ["grid", "checked"]) {
+    for (const [native, delivered] of [[1, 2], [2, 1]]) {
+      for (const [evidence, accepted] of [
+        [ambiguous, false],
+        [{ ...ambiguous, maximumM: null }, false],
+        [{ ...ambiguous, maximumM: 1 }, true],
+        [{ ...ambiguous, maximumM: 1 + Number.EPSILON }, false],
+        [{ checkpoints: 5, residualM: 1 / Math.sqrt(5) }, true],
+        [{ checkpoints: 5, residualM: (1 + Number.EPSILON) / Math.sqrt(5) }, false],
+        [{ checkpoints: 4, residualM: 0.5, maximumM: null }, true],
+        [{ checkpoints: 4, residualM: 0.5 + Number.EPSILON, maximumM: 1 }, false],
+      ]) {
+        const summary = { registration, native, delivered, ...evidence };
+        const item = plane("crop", "1", summary);
+        const preview = select([item], detail, "1");
+        let streamed = false;
+        detailChoice(Uint8Array.of(1), detail).add(item, () => { streamed = true; });
+        assert.deepEqual({
+          preview: preview.covered === 1,
+          probe: observationMatches(item, 0, detail),
+          window: matchesWindow(item, detail),
+          streamed,
+        }, { preview: accepted, probe: accepted, window: accepted, streamed: accepted }, JSON.stringify(summary));
+      }
+    }
   }
 });
 

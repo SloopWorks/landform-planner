@@ -51,7 +51,11 @@ Use only distinct, independently observed, stable points withheld from fitting. 
 | One or more checks in each outer corner quarter along both axes | Checked only if RMS is at most half the smaller pixel spacing and no residual exceeds that spacing. |
 | Exceeded threshold, repeated identity or location, invalid input or a fitting control | Reject the alignment claim. Never move the survey to compensate. |
 
-The [selector](../../landscape/imagery-choice.ts) rechecks supplied control counts, RMS and maximum error even for a grid without a four-corner claim. It uses the finer of reported native and delivered spacing for this safeguard. A reduced overview cannot make a failed check pass. Where both errors are reported, RMS cannot exceed the maximum and the maximum cannot exceed RMS times the square root of the count. The selector allows relative rounding of 10⁻¹² between those summaries. The pixel thresholds remain strict. Missing controls on a verified grid still mean unknown local alignment. The [negative cases](../../tests/imagery-choice.test.mjs) cover both the preview and the streamed detail window.
+The [selector](../../landscape/imagery-choice.ts) rechecks the count and errors for both `grid` and `checked` observations. It uses the finer of the reported native and delivered pixel spacings. A reduced overview cannot make a failed check pass. A verified grid with no checkpoints still has unknown local alignment.
+
+For a positive count, RMS must be at most half a pixel. One checkpoint could account for the entire sum of squared errors, so the largest possible error is **RMS × √count**. If the maximum is missing or null, this bound must be at most one pixel. If supplied, the maximum itself must be at most one pixel and lie between the RMS and that bound. The selector allows relative rounding of 10⁻¹² only when comparing the two summaries. Both pixel limits apply without rounding tolerance.
+
+On a 1 m grid, four exact matches and one 1.05 m error give an RMS of about 0.470 m. That RMS alone leaves a possible 1.05 m error, so the selector rejects the observation. A different set of five checks with the same RMS and a verified maximum of 1 m passes. The [selector tests](../../tests/imagery-choice.test.mjs) cover the preview, point probe, window eligibility and streamed detail.
 
 One half pixel corresponds to the distance from a center to its nearest cell edge. The maximum check also detects isolated offsets hidden by the average. Use the original observation grid. A resampled thumbnail would change these thresholds. The checks do not authorize measurement from rendered RGB.
 
@@ -60,5 +64,5 @@ The synthetic 1 m grid has four independent fixture points. Exact agreement give
 Publisher documentation reviewed 29 December 2026. Reproduce the synthetic checks with Node 24 in the [isolated environment](../../AGENTS.md).
 
 ```sh
-node --test tests/imagery-{grid,contract,raster,zoom}.test.mjs
+node --test tests/imagery-{choice,grid,optics,contract,raster,zoom}.test.mjs
 ```

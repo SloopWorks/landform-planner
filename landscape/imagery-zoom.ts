@@ -165,7 +165,9 @@ async function windowInputs(library: StudyImages, choice: ImageryChoice, prefere
     }
     return false;
   }
-  const coarse = Math.max(...[...shown].map(i => items[i]?.native ?? Infinity));
+  const winners = [...shown].map(i => items[i]);
+  const coarse = Math.max(...winners.map(item => item?.native ?? Infinity));
+  const datedWinner = winners.some(item => item?.days);
   const inputs = [];
   let masked = Infinity;
   for (const [index,item] of items.entries()) {
@@ -177,16 +179,15 @@ async function windowInputs(library: StudyImages, choice: ImageryChoice, prefere
       if (pin && shown.has(index)) masked = Math.min(masked, item.native ?? item.delivered);
       continue;
     }
-    // Do not reread all older, equal-pitch editions at every camera change.
-    // Retain their reviewed samples as fallbacks even when no reread is due.
-    // The native SCL or colour can change between two clear overview centers.
-    // Recheck competing dated scenes before using one to fill a finer hole.
+    // A flight day can enter between preview centers, or the winning
+    // exposure can have a gap there. Recheck both sides of a sampling tie.
+    // If neither side has a flight map, uniform older editions stay cached.
+    const flightTie = !preference.date && (item.days || datedWinner) &&
+      (item.native === coarse || preference.priority === "recent");
+    // Native SCL or colour can change between clear overview centers.
     const target = item.native && item.native < .99*item.delivered && (
       library.scenes.has(item.id) ||
-      // A newer coarser tile can enter between preview centers. Its
-      // date or the absence of a preferred neighbor can decide this crop.
-      pin && (shown.has(index) || item.native < coarse || !represented(item) ||
-        preference.priority === "recent" && !!item.days && !preference.date)
+      pin && (shown.has(index) || item.native < coarse || flightTie || !represented(item))
     );
     inputs.push({index,item,target:!!target});
   }

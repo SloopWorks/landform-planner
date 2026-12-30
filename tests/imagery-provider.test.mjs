@@ -429,6 +429,39 @@ const indiana = {
   Pixel_Size: "3-inch",
   LowPS: 0.0762,
 };
+
+test("Indiana checks primary LowPS against the declared size at discovery and before export", async (t) => {
+  const box = around([-86, 40]);
+  const discovery = path("in-current", box);
+  let row;
+  let exports = 0;
+  t.mock.method(globalThis, "fetch", async (input) => {
+    if (new URL(input).pathname.endsWith("/query")) return catalog([feature(row, box)], box);
+    exports++;
+    return tiff();
+  });
+  const surveyFoot = 1200 / 3937;
+  for (const [Pixel_Size, native, nominal] of [
+    ["3-inch", 0.0762, surveyFoot / 4],
+    ["6 inch", 0.1524, surveyFoot / 2],
+  ]) {
+    row = { ...indiana, Pixel_Size, LowPS: nominal };
+    const original = await (await load(discovery)).json();
+    row.LowPS = native / Math.cos((40 * Math.PI) / 180);
+    const { items } = await (await load(discovery)).json();
+    assert.equal(items[0].native, native);
+    assert.equal((await load(path("in-current", box, pins(original.items)))).status, 409);
+    const image = path("in-current", box, pins(items));
+    assert.equal((await load(image)).status, 200);
+    for (const conflict of [1, native / 2, native * 2, native * 1.12, native * 1.4]) {
+      row.LowPS = conflict;
+      for (const url of [discovery, image])
+        assert.equal((await load(url)).status, 502, Pixel_Size + " at LowPS " + conflict);
+    }
+  }
+  assert.equal(exports, 2);
+});
+
 test("the remaining fixed profiles lock primary products and expose only supported time precision", async (t) => {
   let row, box;
   const calls = [];

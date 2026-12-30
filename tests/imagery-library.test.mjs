@@ -1538,3 +1538,40 @@ test("choosing the original while it decodes survives automatic discovery", asyn
   assert.match(session.probe(1,1),/usgs-naip:201/);
   assert.equal(hits.length,count);
 });
+
+for (const reverse of [false, true]) for (const gap of [false, true])
+  test("equal-pitch flight " + (gap ? "gap" : "strip") + " between overview centers, reversed " + reverse, async t => {
+    images(t);
+    const { library, signal, choice, hits } = study(t, { onQuery(id, features) {
+      if (id !== "seams") return;
+      const newer = "imagedate" in features[0].attributes;
+      const { west, east } = primaryFrame;
+      const middle = west + 256;
+      if (!newer || !gap) features.splice(1);
+      for (const [index, { geometry }] of features.entries()) for (const p of geometry.rings[0]) {
+        if (!newer) p[0] = p[0] === west ? west : east;
+        else if (!gap) p[0] = middle + (p[0] === west ? -.3 : .3);
+        else if (p[0] === middle) p[0] += index === 0 ? -.3 : .3;
+      }
+    }});
+    const editions = ["nc-2020", "nc-2024"];
+    for (const id of reverse ? editions.toReversed() : editions) await library.load(id, signal);
+    // A 0.6 m gap or strip falls between both 0.8 m preview centers.
+    const latest = /2026-02-28.*nc-2024:301/, earlier = /2022-03-05.*nc-2020:302/;
+    for (const priority of ["detail", "recent"]) {
+      const pref = { priority };
+      const preview = choice(pref);
+      assert.match(imageryProbe(library.items, preview, 319), gap ? latest : earlier);
+      const before = hits.length;
+      const crop = await zoomRead(library, preview, pref, signal)(
+        [248, 248, 256, 256].map(m => m / .3048), 52, signal);
+      try {
+        assert.match(crop.sample(255.9 / .3048, 252 / .3048), gap ? earlier : latest);
+        assert.match(crop.sample(255.5 / .3048, 252 / .3048), gap ? latest : earlier);
+        assert.deepEqual(hits.slice(before).map(url => url.split("?")[0]).sort(),
+          editions.map(id => "/api/imagery/" + id + "/image"));
+      } finally {
+        crop.close();
+      }
+    }
+  });

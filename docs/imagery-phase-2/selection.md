@@ -29,7 +29,7 @@ The source byte indexes the original observation and therefore its date and clas
 
 ## When zoom changes the candidates
 
-The working grid can miss a narrow tile or flight. At zoom, recheck intersecting pins that had no winning center, including a coarser flight that could win by date. Under **Most recent clear view**, competing flight days on a single pin can also change the answer. Reapply the same preference, coverage and date checks at the new centers. The [zoom examples](../../tests/imagery-zoom.test.mjs) include a newer 0.6 m strip between 0.8 m centers. A sample that was finer in the overview cannot hide a newer eligible neighbor at the requested scale.
+The working grid can miss a narrow tile or flight. At zoom, recheck intersecting pins that had no winning center, including a coarser flight that could win by date. A flight day can appear between preview centers, or a newer exposure can have a gap there. Recheck competing flight maps under **Most recent clear view** and on a sampling tie under **Finest detail**. The [NC tests](../../tests/imagery-library.test.mjs) exercise both cases at equal nominal pitch and in both discovery orders. If neither side has a flight map, a uniform older edition can still use its cached pixels. Reapply the same preference, coverage and date checks at the new centers. The [zoom examples](../../tests/imagery-zoom.test.mjs) include a newer 0.6 m strip between 0.8 m centers. A sample that was finer in the overview cannot hide a newer eligible neighbor at the requested scale.
 
 ## When evidence changes
 

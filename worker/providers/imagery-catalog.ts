@@ -261,7 +261,14 @@ function describe(source: ImageryDelivery, binding: Service, row: Attributes) {
     const year = row.Image_Year;
     const size = /^(3|6)(?:-|\s+)inch(?:es)?$/i.exec(text(row.Pixel_Size).trim());
     if (!size || typeof year !== "number") throw Error("Unknown collection.");
-    return { id, native: size[1] === "3" ? 0.0762 : 0.1524, date: null, year };
+    const native = size[1] === "3" ? 0.0762 : 0.1524;
+    // Allow nominal spacing or its EPSG:3857 map scale across Indiana
+    // (sec latitude ≈ 1.27–1.34), with rounding room. LowPS only checks plausibility.
+    const ratio = lowPS / native;
+    const nominal = ratio >= 0.99 && ratio <= 1.01;
+    const projected = ratio >= 1.24 && ratio <= 1.36;
+    if (!nominal && !projected) throw Error("Unexpected pixel support.");
+    return { id, native, date: null, year };
   }
   const native = source.native;
   if (!native || !source.start || !source.end) throw Error("No fixed release.");

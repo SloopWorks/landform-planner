@@ -6,20 +6,29 @@ declare const LANDFORM_FEEDBACK_SHA256: string;
 
 const product = "landform";
 const channel = "production";
+// These choices describe the approved interactions. Keep Other available
+// for people whose issue concerns a different control in the same view.
 const categories = {
-  areas: { map: "Map", "3d": "3D", layers: "Layers", edit: "Edit", projects: "Projects", other: "Other" },
+  areas: {
+    other: "Other",
+    map: "Fit area",
+    "3d": "3D to Map",
+    layers: "Toggle layer",
+    edit: "Cancel flag",
+    projects: "Guest panel",
+  },
   bug: {
+    other: "Other",
     wont_open: "Won’t open",
     wrong_result: "Wrong result",
-    missing_information: "Missing information",
+    missing_information: "State missing",
     slow_or_stuck: "Slow or stuck",
-    other: "Other",
   },
   feedback: {
-    add_tool: "Add a tool",
-    improve_controls: "Improve controls",
-    improve_clarity: "Improve clarity",
     other: "Other",
+    add_tool: "Add a tool",
+    improve_controls: "Keyboard access",
+    improve_clarity: "Clearer active state",
   },
 };
 
@@ -168,7 +177,7 @@ export function mountFeedback(owner: () => string | undefined) {
         categories,
         updatesUnavailable: settings.unavailable,
         privacyHint:
-          "Leave out addresses, names and private property details. An authorized reviewer can read your note and PNG for 7 days.",
+          "When you send, your choices alone can start a preset task. Choose Other if unsure. Other and Add a tool go to human review. Leave out addresses, names and private property details. An authorized reviewer can read your note and PNG for 7 days.",
         onRead: () => notice(false),
         onClose: () => {
           active = undefined;

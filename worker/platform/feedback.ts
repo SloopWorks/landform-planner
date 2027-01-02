@@ -13,6 +13,14 @@ const origin = "https://landform-planner-explorer.patjackson52.workers.dev";
 const releases = [
   ...feedbackHistory,
   {
+    id: "2027010201",
+    version: "2027.01.02",
+    build: 2027010201,
+    date: "2027-01-02",
+    notes:
+      "**Feedback**\n- Choose the action that matches your report. Check both choices on the review screen before sending.\n- Choose Other for human review if the action or description doesn’t fit.",
+  },
+  {
     id: "2026123001",
     version: "2026.12.30",
     build: 2026123001,

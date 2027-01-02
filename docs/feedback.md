@@ -4,12 +4,27 @@ Open **Info → Feedback & updates** in the hosted planner. If you are signed in
 
 ## Send feedback
 
-1. Choose **Report a bug** or **Request a change**. Select the area and the closest description of what happened or what would help. Choose **Other** when needed.
+1. Choose **Report a bug** or **Request a change**. Choose an action and a description only if both match. If either differs, choose **Other** for human review. **Add a tool** also goes to human review.
 2. Write up to 2,000 characters. Leave out addresses, names and private property details. An optional PNG must be at most 4 MB, no larger than 4,096 pixels on either axis and at most 8 megapixels. The editor copies the pixels into a fresh PNG of at most 2 MB. Check the visible details yourself.
 3. Select **Review** to check the note, categories, image if selected, build and channel. Use **Edit** to change the draft. Only **Send feedback** on the review screen submits it.
 4. A receipt confirms acceptance. If the reply is lost, choose **Try again** to retry that same report. Closing stops the local upload. A report already accepted cannot be recalled from this screen.
 
 Guests and sessions without verified delivery access see **Preview only**. Saved offline studies do not include the reporting panel. No map, study, location, file name, logs or account details are attached automatically. Access checks use the existing web session. The receipt stays visible for the current confirmation. The planner keeps no receipt history, draft queue or feedback analytics.
+
+## How the choices work
+
+Your selections alone can start an automated task. The task uses a sample study. Your note and optional image stay available to the authorized reviewer. The coding agent receives a preset interaction and acceptance criteria.
+
+| Area | Interaction the agent can check |
+| --- | --- |
+| Fit area | Pan the map and use **Fit study area** to restore the outline. |
+| 3D to Map | Orbit in 3D and return to the same study in Map. |
+| Toggle layer | Switch one overlay, reopen Layers and check its state. |
+| Cancel flag | Start a flag in Edit, then cancel without saving it. |
+| Guest panel | Open and close the guest sign-in panel. |
+| Other | Send the report for human review. |
+
+For example, choose **Other** for a problem with the Map button itself. **Fit area** is specific to recentering the study.
 
 ## Read updates
 
@@ -21,4 +36,4 @@ The shared web host and editor come from the revision and digests in [the compon
 
 [The product adapter](../landscape/feedback.ts) supplies the two code lists and privacy hint. The release document cannot enable submission. Delivery uses a grant scoped to the original browser session, checked on every submission and retry. The page closes the editor on account changes, denied delivery and page exit. A new editor requires a fresh grant.
 
-Run `npm run build`, `npm run typecheck` and `node --test tests/browser/feedback.test.mjs tests/platform-feedback.test.mjs` with the local test prerequisites in [AGENTS.md](../AGENTS.md). The browser tests intercept requests and use only the packaged study and synthetic reports. Set `LANDFORM_FEEDBACK_SHOTS` to a private output directory for desktop and phone screenshots.
+Run `npm run build`, `npm run typecheck` and `node --test tests/browser/feedback.test.mjs tests/platform-feedback.test.mjs tests/platform-feedback-runtime.test.mjs` with the local test prerequisites in [AGENTS.md](../AGENTS.md). The browser tests intercept requests and use only the packaged study and synthetic reports. Set `LANDFORM_FEEDBACK_SHOTS` to a private output directory for desktop and phone screenshots.

@@ -141,6 +141,44 @@ test("Info offers guests private preview, general history and a scoped unread no
   assert.deepEqual(calls, Array(3).fill("feedback/releases"));
 });
 
+test("people see the specific action and a human review option before sending", async (t) => {
+  const { page, frame, launch, posts } = await planner(t, { width: 375, signedIn: true });
+  await page.locator("#atlas-info-tab").click();
+  await launch.click();
+  const area = frame.locator("#area");
+  const symptom = frame.locator("#symptom");
+  const hint = await frame.locator("#privacy").innerText();
+  assert.match(hint, /choices alone can start a preset task/);
+  assert.match(hint, /Other and Add a tool go to human review/);
+  assert.match(hint, /authorized reviewer.*PNG for 7 days/);
+  assert.equal(await area.inputValue(), "");
+  assert.equal(await symptom.inputValue(), "");
+  assert.deepEqual(await area.locator("option").allTextContents(), [
+    "Choose…", "Other", "Fit area", "3D to Map", "Toggle layer", "Cancel flag", "Guest panel",
+  ]);
+  await area.selectOption("map");
+  await symptom.selectOption("other");
+  await frame.getByText("Request a change").click();
+  assert.equal(await symptom.inputValue(), "");
+  await symptom.selectOption("improve_clarity");
+  await frame.locator("#description").fill("Synthetic example");
+  await frame.locator("#review").click();
+  const selection = frame.locator("#classification");
+  assert.equal(await selection.innerText(), "Fit area · Clearer active state");
+  await frame.locator("#edit").click();
+  assert.equal(await area.inputValue(), "map");
+  assert.equal(await symptom.inputValue(), "improve_clarity");
+  await area.selectOption("other");
+  await frame.locator("#review").click();
+  assert.equal(await selection.innerText(), "Other · Clearer active state");
+  assert.equal(posts.length, 0);
+  await frame.locator("#send").click();
+  await frame.getByText("Try again").waitFor();
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].manifest.context.area, "other");
+  assert.equal(posts[0].manifest.context.symptom, "improve_clarity");
+});
+
 test("an invited profile reviews only explicit details and retries the same report", async (t) => {
   const { page, frame, launch, calls, posts, capture, expire } = await planner(t, { signedIn: true });
   await page.locator("#atlas-info-tab").click();

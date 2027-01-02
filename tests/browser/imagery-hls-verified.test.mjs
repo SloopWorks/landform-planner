@@ -113,10 +113,12 @@ test("HLS references remain visual through a timeline drag, comparison and singl
     assert.ok(await panel.evaluate((p) => p.scrollWidth <= p.clientWidth + 1));
     // The panel changes synchronously. The map and its caption follow on
     // the next animation frame, even when a drag returns to its first value.
-    const pair = caption.getByText(preview + " / " + year + "-01-01", { exact: true });
-    await pair.waitFor();
-    const lines = await pair.evaluate((dates) => {
-      const box = dates.closest("#atlas-caption");
+    const expectedDates = preview + " / " + year + "-01-01";
+    await caption.getByText(expectedDates, { exact: true }).waitFor();
+    // A redraw replaces the caption's children. Find and measure the current pair in one callback.
+    const lines = await caption.evaluate((box, expected) => {
+      const dates = box.querySelector(".pa-hls");
+      if (dates?.textContent !== expected) throw new Error("Expected HLS dates " + expected);
       const check = () => {
         const counts = [];
         const walker = document.createTreeWalker(dates, NodeFilter.SHOW_TEXT);
@@ -135,7 +137,7 @@ test("HLS references remain visual through a timeline drag, comparison and singl
       const narrow = check();
       box.style.removeProperty("max-width");
       return [normal, narrow];
-    });
+    }, expectedDates);
     assert.deepEqual(lines, [{ counts: [1, 1], fits: true }, { counts: [1, 1], fits: true }],
       "Both dates should stay readable at " + width);
     await control("compare").click();

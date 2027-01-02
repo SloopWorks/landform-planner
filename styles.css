@@ -101,11 +101,15 @@ a { color: var(--blue-deep); text-underline-offset: 3px; }
 .badge-dot { width: 7px; height: 7px; border-radius: 50%; background: #5b7d58; }
 .north-mark { position: absolute; right: 19px; top: 12px; display: grid; justify-items: center; color: var(--ink); font-weight: 800; font-size: .75rem; text-shadow: 0 0 4px white; }
 .north-mark svg { width: 25px; height: 32px; }
-.map-controls { position: absolute; right: 12px; bottom: 12px; --od-gap: 8px; }
+.map-controls { position: absolute; right: 12px; bottom: 12px; --od-gap: 8px; align-items: flex-end; pointer-events: none; }
 .zoom-buttons { display: grid; }
 .zoom-buttons .button:first-child { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .zoom-buttons .button:last-child { border-top-color: transparent; border-top-left-radius: 0; border-top-right-radius: 0; }
-.map-controls .button { box-shadow: 0 2px 8px #19352a18; }
+.map-controls .button { box-shadow: 0 2px 8px #19352a18; pointer-events: auto; }
+#fit-map[aria-current] { width: auto; padding-inline: var(--s2); gap: var(--s1); font-size: .8125rem; }
+#fit-map:not([aria-current]) span,
+#fit-map:not([aria-current="true"]) use[href="#i-check"],
+#fit-map[aria-current="true"] use[href="#i-target"] { display: none; }
 .scale-bar { position: absolute; bottom: 15px; left: 16px; display: flex; justify-content: space-between; align-items: center; white-space: nowrap; line-height: 1.2; height: 21px; padding-inline: 3px; border-bottom: 3px solid var(--ink); color: var(--ink); font-size: .6875rem; font-weight: 800; background: #f7faf3ed; }
 .scale-bar::after, .scale-bar::before { position: absolute; content: ""; bottom: 0; height: 6px; border-left: 2px solid var(--ink); }
 .scale-bar::before { left: 0; }

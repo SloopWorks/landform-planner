@@ -33,6 +33,7 @@
   } : null;
   const byId = id => document.getElementById(id);
   const map = byId("map");
+  const fitMap = byId("fit-map");
   const aerialDetail = window.LandformDetail?.mapLayer(map);
   const profile = byId("profile");
   const workspace = byId("workspace");
@@ -330,8 +331,10 @@
     byId("terrain-camera").hidden = !is3d;
     byId("live-scale").hidden = is3d;
     mapStage.querySelector(".north-mark").hidden = is3d;
-    byId("fit-map").setAttribute("aria-label", is3d ? "Reset 3D camera" : "Fit study area");
+    fitMap.title = is3d ? "Reset 3D camera" : "Fit study area";
+    fitMap.setAttribute("aria-label", fitMap.title);
     if (is3d) {
+      fitMap.removeAttribute("aria-current");
       byId("zoom-in").disabled = false;
       byId("zoom-out").disabled = false;
     } else updateViewport();
@@ -493,12 +496,12 @@
     return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
   }
 
+  function studyCenter(bounds) {
+    return [(bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2];
+  }
+
   function resetViewport(center) {
-    if (center) state.center = [...center];
-    else {
-      const bounds = studyBounds(state.setup?.boundary || state.site.boundary);
-      state.center = [(bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2];
-    }
+    state.center = center ? [...center] : studyCenter(studyBounds(state.setup?.boundary || state.site.boundary));
     state.zoom = 1;
     updateViewport();
   }
@@ -508,17 +511,19 @@
     const study = studyBounds(state.setup?.boundary || state.site.boundary);
     const fitWidth = Math.max(185, (study.right - study.left) * 1.18, (study.bottom - study.top) * 1.14 * ratio);
     const maxZoom = aerialDetail?.maxZoom(state.site.dataset, fitWidth, bounds, restoring) ?? 12;
-    return {ratio, fitWidth, maxZoom};
+    return {ratio, fitWidth, maxZoom, study};
   }
 
   function updateViewport() {
     const bounds = map.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
     const dataset = state.site.dataset;
-    const {ratio, fitWidth, maxZoom} = mapFrame(bounds);
+    const {ratio, fitWidth, maxZoom, study} = mapFrame(bounds);
     const viewWidth = fitWidth / state.zoom;
     const viewHeight = viewWidth / ratio;
     const [centerX, centerY] = state.center;
+    const [fitX, fitY] = state.setup?.place?.center ?? studyCenter(study);
+    fitMap.setAttribute("aria-current", String(state.zoom === 1 && centerX === fitX && centerY === fitY));
     map.setAttribute("viewBox", [centerX - viewWidth / 2, centerY - viewHeight / 2, viewWidth, viewHeight].join(" "));
     const pixelsPerFoot = bounds.width / viewWidth;
     state.magnification = Math.max(.2, Math.min(dataset ? 6 : 2.35, .85 / pixelsPerFoot));
@@ -1732,7 +1737,7 @@
     state.zoom = Math.max(.8, state.zoom / 1.32);
     updateViewport();
   });
-  byId("fit-map").addEventListener("click", () => {
+  fitMap.addEventListener("click", () => {
     if (state.view === "terrain") terrainView.reset();
     else resetViewport(state.setup?.place?.center);
   });
